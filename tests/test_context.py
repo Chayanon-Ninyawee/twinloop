@@ -186,7 +186,7 @@ async def test_repl_new_command_resets_engine_and_counter(project, log):
     repl = Repl(eng, log, PlainInput(scripted(["one", "two"]), out), out)
     await repl.loop()
     assert eng.history == ["one", "two"] and repl.context_tasks == 2
-    assert "context: 2 tasks" in repl.toolbar()
+    assert "2 tasks in context" in repl.toolbar()
     repl2 = Repl(eng, log, PlainInput(scripted(["/new", "three"]), out), out)
     await repl2.loop()
     assert eng.history == ["three"]

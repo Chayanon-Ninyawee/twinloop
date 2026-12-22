@@ -85,7 +85,9 @@ What asks and what doesn't:
 
 In a terminal you get line editing and arrow-key history, saved to
 `~/.local/state/twinloop/history`. Alt+Enter adds a newline. Tab completes
-`/commands` and model names. A bottom bar shows the engine and model. Your
+`/commands` and model names. Input goes in a box, and a status line just under it shows the engine,
+model and context. There's no separate bar pinned to the bottom of the
+terminal. Your
 answers to approvals are not saved to history. When stdin is a pipe or file,
 twinloop falls back to plain line reading.
 

@@ -13,6 +13,14 @@ cli.py ──> ui.Repl ──> session.run_task ──> Engine.run(task) -> asyn
   output with rich, and never treats engine text as markup. `inputs.py` has
   `PromptInput` (prompt_toolkit, for terminals) and `PlainInput` (pipes and
   tests). Ctrl+C inside a prompt comes back as `INTERRUPT`, not as SIGINT.
+  `PromptInput` changes prompt_toolkit's default layout:
+  - It passes `show_frame=True` on every `prompt_async` call, because that
+    method defaults it to False.
+  - The status line is inserted right under the box. `bottom_toolbar` would
+    pin it to the bottom of the terminal.
+  - Completions are listed under the box, not as a floating menu.
+  - The input fits its text (`dont_extend_height`, `reserve_space_for_menu=0`).
+  - `erase_when_done` clears the box, and a compact `❯ task` echo replaces it.
 
 - **Swap point = the engine**, not the model. `engines/base.py::Engine` has
   `run(task) -> AsyncIterator[Event]`, `cancel()`, `reset()` and `close()`.

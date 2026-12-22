@@ -58,11 +58,44 @@ class PlainInput:
         return None if line is None else line.rstrip("\n")
 
 
+def _round_frame_corners() -> None:
+    """prompt_toolkit draws square frames; use rounded corners instead."""
+    from prompt_toolkit.widgets import base
+
+    base.Border.TOP_LEFT, base.Border.TOP_RIGHT = "╭", "╮"
+    base.Border.BOTTOM_LEFT, base.Border.BOTTOM_RIGHT = "╰", "╯"
+
+
+STYLE = {
+    # task box
+    "frame.border": "#5f5f5f",
+    "prompt": "bold ansicyan",
+    "placeholder": "#6c6c6c italic",
+    # status line under the box: plain grey text, no reverse-video bar
+    "status": "#8a8a8a",
+    # completion list under the box
+    "completion-menu": "bg:default",
+    "completion-menu.completion": "bg:default #bcbcbc",
+    "completion-menu.completion.current": "bg:default bold ansicyan",
+    "completion-menu.meta.completion": "bg:default #6c6c6c",
+    "completion-menu.meta.completion.current": "bg:default #8a8a8a",
+    "scrollbar.background": "bg:default",
+    "scrollbar.button": "bg:#5f5f5f",
+    "status.hint": "#6c6c6c",
+    # echo of submitted input
+    "echo": "bold ansicyan",
+    "echo.text": "",
+    "auto-suggestion": "#6c6c6c",
+}
+
+HINTS = "Alt+Enter newline · / commands"
+
+
 class PromptInput:  # pragma: no cover - needs a real terminal
     def __init__(
         self,
         *,
-        model_names: Callable[[], Iterable[str]],
+        model_names: Callable[[], Iterable[tuple[str, str]]],  # (name, description)
         toolbar: Callable[[], str],
         history_file: Path | None = None,
     ):
@@ -71,6 +104,9 @@ class PromptInput:  # pragma: no cover - needs a real terminal
         from prompt_toolkit.completion import Completer, Completion
         from prompt_toolkit.history import FileHistory, InMemoryHistory
         from prompt_toolkit.key_binding import KeyBindings
+        from prompt_toolkit.styles import Style
+
+        _round_frame_corners()
 
         class SlashCompleter(Completer):
             def get_completions(self, document, complete_event):
@@ -79,9 +115,9 @@ class PromptInput:  # pragma: no cover - needs a real terminal
                     return
                 if text.startswith("/model "):
                     arg = text[len("/model "):]
-                    for name in model_names():
+                    for name, meta in model_names():
                         if name.startswith(arg):
-                            yield Completion(name, start_position=-len(arg))
+                            yield Completion(name, start_position=-len(arg), display_meta=meta)
                     return
                 if " " in text:
                     return
@@ -98,6 +134,11 @@ class PromptInput:  # pragma: no cover - needs a real terminal
         path = history_file or history_path()
         path.parent.mkdir(parents=True, exist_ok=True)
         self._toolbar = toolbar
+        style = Style.from_dict(STYLE)
+        # reserve_space_for_menu=0: otherwise the framed box grows to fill the
+        # rows prompt_toolkit keeps free for the completion menu.
+        common = dict(style=style, erase_when_done=True, include_default_pygments_style=False,
+                      reserve_space_for_menu=0)
         self.tasks = PromptSession(
             history=FileHistory(str(path)),
             auto_suggest=AutoSuggestFromHistory(),
@@ -105,21 +146,114 @@ class PromptInput:  # pragma: no cover - needs a real terminal
             complete_while_typing=True,
             key_bindings=kb,
             enable_history_search=False,
+            **common,
         )
-        self.approvals = PromptSession(history=InMemoryHistory())
+        self.approvals = PromptSession(history=InMemoryHistory(), **common)
+        self._add_status_line(self.tasks)
+        self._completions_below_box(self.tasks)
+        for session in (self.tasks, self.approvals):
+            self._fit_to_content(session)
+
+    @staticmethod
+    def _completions_below_box(session) -> None:
+        """Show completions as a list under the box instead of a floating menu
+        inside it (the box is only as tall as its text, so a float would be
+        clipped away)."""
+        from prompt_toolkit.layout import FloatContainer, walk
+        from prompt_toolkit.layout.menus import CompletionsMenu, MultiColumnCompletionsMenu
+
+        for c in walk(session.layout.container):
+            if isinstance(c, FloatContainer):
+                c.floats[:] = [f for f in c.floats
+                               if not isinstance(f.content, (CompletionsMenu, MultiColumnCompletionsMenu))]
+        from prompt_toolkit.filters import has_completions, to_filter
+        from prompt_toolkit.layout import ConditionalContainer, VSplit, Window
+
+        menu = CompletionsMenu(max_height=8, scroll_offset=1)
+        menu.content.dont_extend_height = to_filter(True)  # only as tall as its entries
+        session.layout.container.children.insert(1, ConditionalContainer(
+            VSplit([Window(width=3), menu]),  # line up with the text inside the box
+            filter=has_completions,
+        ))
+
+    @staticmethod
+    def _fit_to_content(session) -> None:
+        """The input window would otherwise stretch to fill the rest of the
+        screen, making the framed box huge. Grow only with the text."""
+        from prompt_toolkit.filters import to_filter
+
+        session.layout.current_window.dont_extend_height = to_filter(True)
+
+    def _add_status_line(self, session) -> None:
+        """Put a one-line status directly under the input box. (prompt_toolkit's
+        bottom_toolbar is pinned to the bottom of the terminal instead.)"""
+        from prompt_toolkit.filters import is_done
+        from prompt_toolkit.layout import ConditionalContainer, Window
+        from prompt_toolkit.layout.controls import FormattedTextControl
+
+        status = ConditionalContainer(
+            Window(FormattedTextControl(self._status), height=1, style="class:status"),
+            filter=~is_done,
+        )
+        session.layout.container.children.insert(1, status)
+
+    def _status(self):
+        """Status line under the box: info on the left, key hints on the right."""
+        from prompt_toolkit.application import get_app_or_none
+        from prompt_toolkit.formatted_text import FormattedText
+
+        left = "  " + self._toolbar()
+        app = get_app_or_none()
+        width = app.output.get_size().columns if app else 80
+        gap = width - len(left) - len(HINTS) - 2
+        if gap < 2:
+            return FormattedText([("", left)])
+        return FormattedText([("", left), ("", " " * gap), ("class:status.hint", HINTS)])
+
+    @staticmethod
+    def _echo(prompt_style: str, prompt: str, text: str) -> None:
+        """After the box is erased, leave a compact copy of what was entered."""
+        from prompt_toolkit import print_formatted_text
+        from prompt_toolkit.formatted_text import FormattedText
+
+        lines = text.split("\n") or [""]
+        parts = [(prompt_style, prompt), ("class:echo.text", lines[0])]
+        for extra in lines[1:]:
+            parts += [("", "\n" + " " * len(prompt)), ("class:echo.text", extra)]
+        print_formatted_text(FormattedText(parts), style=_style())
 
     async def read(self, prompt: str, kind: Kind) -> str | None | object:
         from prompt_toolkit.formatted_text import FormattedText
 
         try:
             if kind == "approval":
-                return await self.approvals.prompt_async(FormattedText([("bold ansiyellow", prompt)]))
-            return await self.tasks.prompt_async(
-                FormattedText([("bold ansicyan", prompt)]),
-                bottom_toolbar=lambda: FormattedText([("", " " + self._toolbar() + " ")]),
-                prompt_continuation=lambda width, line_number, wrap_count: "… ".rjust(width),
+                answer = await self.approvals.prompt_async(
+                    FormattedText([("bold ansiyellow", " " + prompt)]),
+                    placeholder=FormattedText([("class:placeholder", "y = allow · Enter = deny")]),
+                    style=_style(approval=True),
+                    show_frame=True,  # prompt_async defaults this to False, not None
+                )
+                self._echo("bold ansiyellow", prompt, answer)
+                return answer
+            text = await self.tasks.prompt_async(
+                FormattedText([("class:prompt", " ❯ ")]),
+                placeholder=FormattedText([("class:placeholder", "Type a task, or / for commands")]),
+                show_frame=True,  # prompt_async defaults this to False, not None
+                prompt_continuation=lambda width, line_number, wrap_count: "   ",
             )
+            if text.strip():
+                self._echo("class:echo", "❯ ", text)
+            return text
         except KeyboardInterrupt:
             return INTERRUPT
         except EOFError:
             return None
+
+
+def _style(approval: bool = False):
+    from prompt_toolkit.styles import Style
+
+    d = dict(STYLE)
+    if approval:
+        d["frame.border"] = "ansiyellow"
+    return Style.from_dict(d)

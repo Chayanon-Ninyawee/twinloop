@@ -97,7 +97,7 @@ async def amain(args: argparse.Namespace) -> int:
         from twinloop.inputs import PromptInput
 
         repl = Repl(engine, log, None)  # type: ignore[arg-type]
-        repl.input = PromptInput(model_names=repl.model_names, toolbar=repl.toolbar)
+        repl.input = PromptInput(model_names=repl.model_choices, toolbar=repl.toolbar)
     else:
         repl = Repl(engine, log, PlainInput(await _make_readline()))
     loop = asyncio.get_running_loop()

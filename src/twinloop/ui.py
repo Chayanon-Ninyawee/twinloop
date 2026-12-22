@@ -138,8 +138,19 @@ class Repl:
         return self._models
 
     def model_names(self) -> list[str]:
-        names = [m.id for m in self._models or []]
-        return names + [m.resolved for m in self._models or [] if m.resolved and m.resolved not in names]
+        return [name for name, _ in self.model_choices()]
+
+    def model_choices(self) -> list[tuple[str, str]]:
+        """(name, description) for completion: aliases first, then any resolved
+        ids not already listed. No duplicates."""
+        out: dict[str, str] = {}
+        for m in self._models or []:
+            if m.id not in out:
+                out[m.id] = f"→ {m.resolved}" if m.resolved and m.resolved != m.id else m.description
+        for m in self._models or []:
+            if m.resolved and m.resolved not in out:
+                out[m.resolved] = m.description
+        return list(out.items())
 
     def model_label(self) -> str:
         if self._models is None:
@@ -147,8 +158,9 @@ class Repl:
         return describe_model(self.engine.model, self._models)
 
     def toolbar(self) -> str:
-        ctx = f"context: {self.context_tasks} task{'s' if self.context_tasks != 1 else ''}"
-        return f"{self.engine.name} · model: {self.model_label()} · {ctx} · /new · Alt+Enter newline"
+        n = self.context_tasks
+        ctx = "new conversation" if n == 0 else f"{n} task{'s' if n != 1 else ''} in context"
+        return f"{self.engine.name} · {self.model_label()} · {ctx}"
 
     async def cmd_model(self, arg: str) -> None:
         models = await self.models()
