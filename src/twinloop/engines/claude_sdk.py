@@ -34,6 +34,7 @@ from claude_agent_sdk import (
     PermissionResultAllow,
     PermissionResultDeny,
     ResultMessage,
+    SystemMessage,
     TextBlock,
     ToolPermissionContext,
     ToolResultBlock,
@@ -42,6 +43,7 @@ from claude_agent_sdk import (
 )
 
 from twinloop.engines._stream import stream
+from twinloop.engines.base import ModelInfo
 from twinloop.events import Done, Error, Event, Text, ToolRequest, ToolResult
 from twinloop.gate import Emit, PermissionGate
 
@@ -108,6 +110,7 @@ class ClaudeSDKEngine:
         *,
         cli_path: Path | None = None,
         max_turns: int = 30,
+        model: str | None = None,
         extra: dict[str, Any] | None = None,
         client_factory=ClaudeSDKClient,
     ):
@@ -116,6 +119,10 @@ class ClaudeSDKEngine:
         self.cli_path = cli_path
         self.max_turns = max_turns
         self.extra = dict(extra or {})
+        self.model: str | None = None
+        self.set_model(model)
+        self.active_model: str | None = None  # what the CLI reported for the last run
+        self._models: list[ModelInfo] | None = None
         self._client_factory = client_factory
         self._client: Any = None
         self._cancelled = False
@@ -176,6 +183,7 @@ class ClaudeSDKEngine:
 
         base = ClaudeAgentOptions(
             max_turns=self.max_turns,
+            model=self.model,
             system_prompt={"type": "preset", "preset": "claude_code", "append": SYSTEM_APPEND},
         )
         for k, val in self.extra.items():
@@ -191,11 +199,37 @@ class ClaudeSDKEngine:
 
     # -- Engine protocol ---------------------------------------------------
 
+    def set_model(self, model: str | None) -> None:
+        model = (model or "").strip()
+        self.model = None if model in ("", "default") else model
+
+    async def list_models(self) -> list[ModelInfo]:
+        """Ask the CLI which models this login can use. Connects but sends no
+        prompt, so it costs no usage. Only the 'models' field is read."""
+        if self._models is None:
+            async def noemit(_ev: Event) -> None:
+                pass
+
+            async with self._client_factory(options=self.build_options(noemit)) as client:
+                info = await client.get_server_info() or {}
+            self._models = [
+                ModelInfo(
+                    id=str(m.get("value", "")),
+                    name=str(m.get("displayName", "")),
+                    description=str(m.get("description", "")),
+                    resolved=m.get("resolvedModel"),
+                )
+                for m in info.get("models", [])
+                if isinstance(m, dict) and m.get("value")
+            ]
+        return list(self._models)
+
     def _streamed_flag(self, tid: str) -> asyncio.Event:
         return self._streamed.setdefault(tid, asyncio.Event())
 
     def run(self, task: str) -> AsyncIterator[Event]:
         self.gate.start_run()
+        self.active_model = None
         self._cancelled = False
         self._interrupted = False
         return stream(lambda emit: self._work(task, emit))
@@ -238,7 +272,13 @@ class ClaudeSDKEngine:
             self._client = None
 
     async def _translate(self, msg: Any, emit: Emit) -> Done | None:
-        if isinstance(msg, AssistantMessage):
+        if isinstance(msg, SystemMessage) and msg.subtype == "init":
+            model = (msg.data or {}).get("model")
+            if model:
+                self.active_model = str(model)
+        elif isinstance(msg, AssistantMessage):
+            if msg.model and not self.active_model:
+                self.active_model = msg.model
             if getattr(msg, "error", None):
                 await emit(Error(f"assistant error: {msg.error}"))
             for block in msg.content:
@@ -259,7 +299,7 @@ class ClaudeSDKEngine:
 
     def _done_for(self, msg: ResultMessage) -> Done:
         cost = msg.total_cost_usd
-        detail = f"turns={msg.num_turns}" + (f" cost=${cost:.4f}" if cost else "")
+        detail = (f"model={self.active_model} " if self.active_model else "") + f"turns={msg.num_turns}" + (f" cost=${cost:.4f}" if cost else "")
         if self._cancelled:
             return Done("cancelled", detail)
         if self.gate.limit_hit:

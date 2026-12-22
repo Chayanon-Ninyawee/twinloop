@@ -4,14 +4,27 @@ implements this protocol and nothing else is visible to the UI."""
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
+from dataclasses import dataclass
 from typing import Protocol, runtime_checkable
 
 from twinloop.events import Event
 
 
+@dataclass(frozen=True)
+class ModelInfo:
+    """A model an engine can use. `id` is what set_model() accepts (may be an
+    alias such as "sonnet"); `resolved` is the concrete model it maps to."""
+
+    id: str
+    name: str = ""
+    description: str = ""
+    resolved: str | None = None
+
+
 @runtime_checkable
 class Engine(Protocol):
     name: str
+    model: str | None  # requested model id/alias; None = engine default
 
     def run(self, task: str) -> AsyncIterator[Event]:
         """Do one task, streaming events. Must end with exactly one Done
@@ -23,3 +36,22 @@ class Engine(Protocol):
         """Stop the current run as soon as possible. run() then yields
         Done(reason="cancelled") and returns. Safe to call when idle."""
         ...
+
+    def set_model(self, model: str | None) -> None:
+        """Use this model from the next task on. None = engine default."""
+        ...
+
+    async def list_models(self) -> list[ModelInfo]:
+        """Models this engine can use, if it can tell. Must not spend model
+        usage (no prompts). The default model's entry has id "default" when
+        the engine has a notion of one."""
+        ...
+
+
+def describe_model(model: str | None, models: list[ModelInfo]) -> str:
+    """Human label for the requested model, e.g. 'default → claude-opus-5-6'."""
+    want = model or "default"
+    for m in models:
+        if want in (m.id, m.resolved):
+            return f"{want} → {m.resolved}" if m.resolved and m.resolved != want else want
+    return want if model else "engine default"

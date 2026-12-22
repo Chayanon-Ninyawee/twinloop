@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from twinloop.engines._stream import stream
+from twinloop.engines.base import ModelInfo
 from twinloop.events import Done, Event, Text, ToolRequest, ToolResult
 from twinloop.gate import PermissionGate
 
@@ -39,8 +40,29 @@ class Crash:
 Step = Say | UseTool | Wait | Crash
 
 
+FAKE_MODELS = [
+    ModelInfo("default", "Default", "fake default", resolved="fake-small"),
+    ModelInfo("small", "Fake Small", "pretend small model", resolved="fake-small"),
+    ModelInfo("large", "Fake Large", "pretend large model", resolved="fake-large"),
+]
+
+
 class FakeEngine:
     name = "fake"
+    model: str | None = None
+
+    def set_model(self, model: str | None) -> None:
+        model = (model or "").strip()
+        self.model = None if model in ("", "default") else model
+
+    async def list_models(self) -> list[ModelInfo]:
+        return list(FAKE_MODELS)
+
+    def _resolved(self) -> str:
+        for m in FAKE_MODELS:
+            if (self.model or "default") in (m.id, m.resolved):
+                return m.resolved or m.id
+        return self.model or "fake-small"
 
     def __init__(self, gate: PermissionGate, script: list[Step]):
         self.gate = gate
@@ -86,4 +108,4 @@ class FakeEngine:
                         await emit(ToolResult(tid, result))
                     else:
                         await emit(ToolResult(tid, f"denied: {verdict.reason}", is_error=True))
-        await emit(Done("cancelled" if self._cancel.is_set() else "completed"))
+        await emit(Done("cancelled" if self._cancel.is_set() else "completed", f"model={self._resolved()}"))

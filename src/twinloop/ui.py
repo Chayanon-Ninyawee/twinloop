@@ -13,7 +13,7 @@ import sys
 from collections.abc import Awaitable, Callable
 from typing import Any, TextIO
 
-from twinloop.engines.base import Engine
+from twinloop.engines.base import Engine, ModelInfo, describe_model
 from twinloop.events import ApprovalNeeded, Done, Error, Event, Text, ToolRequest, ToolResult
 from twinloop.log import EventLog
 from twinloop.session import run_task
@@ -133,6 +133,64 @@ class Repl:
             if ans is None:
                 self.say("  (no answer: denied)")
 
+    # -- models ----------------------------------------------------------------
+
+    async def models(self, timeout: float = 30) -> list[ModelInfo] | None:
+        """Engine's model list, or None if it can't tell (or Ctrl+C)."""
+        task = asyncio.ensure_future(self.engine.list_models())
+        waiter = asyncio.ensure_future(self._interrupt.wait())
+        try:
+            await asyncio.wait({task, waiter}, timeout=timeout, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            waiter.cancel()
+        if not task.done():
+            task.cancel()
+            return None
+        if task.cancelled() or task.exception() is not None:
+            return None
+        return task.result()
+
+    async def model_label(self) -> str:
+        models = await self.models()
+        if models is None:
+            return f"{self.engine.model or 'default'} (could not list models)"
+        return describe_model(self.engine.model, models)
+
+    async def cmd_model(self, arg: str) -> None:
+        models = await self.models()
+        if not arg:
+            self.say(f"model: {describe_model(self.engine.model, models or [])}")
+            if models:
+                current = self.engine.model or "default"
+                for m in models:
+                    mark = "*" if current in (m.id, m.resolved) else " "
+                    res = f" → {m.resolved}" if m.resolved and m.resolved != m.id else ""
+                    desc = f"  {m.description}" if m.description else ""
+                    self.say(f" {mark} {m.id}{res}{desc}")
+                self.say(_c("2", "  /model <name> to switch (applies to the next task)"))
+            return
+        known = models is not None and any(arg in (m.id, m.resolved) for m in models)
+        if models is not None and not known and arg != "default":
+            self.say(_c("33", f"  '{arg}' is not in this engine's list; trying it anyway"))
+        self.engine.set_model(arg)
+        self.log.write("model", {"model": self.engine.model})
+        self.say(f"model: {describe_model(self.engine.model, models or [])}")
+
+    async def command(self, line: str) -> bool:
+        """Handle a /command. Returns False to exit."""
+        cmd, _, arg = line.partition(" ")
+        if cmd in ("/exit", "/quit"):
+            return False
+        if cmd == "/model":
+            await self.cmd_model(arg.strip())
+        elif cmd == "/help":
+            self.say("  /model            show current model and options")
+            self.say("  /model <name>     switch model (alias or full id; 'default' resets)")
+            self.say("  /exit             quit (also Ctrl+D, or Ctrl+C at the prompt)")
+        else:
+            self.say(f"  unknown command {cmd}; try /help")
+        return True
+
     # -- loop ------------------------------------------------------------------
 
     async def run_one(self, task: str) -> Done | None:
@@ -151,7 +209,8 @@ class Repl:
         return last
 
     async def loop(self) -> None:
-        self.say(_c("2", f"twinloop · log: {self.log.path} · Ctrl+C cancels, Ctrl+C at prompt or Ctrl+D exits"))
+        self.say(_c("2", f"twinloop · engine: {self.engine.name} · model: {await self.model_label()}"))
+        self.say(_c("2", f"log: {self.log.path} · /help · Ctrl+C cancels, Ctrl+C at prompt or Ctrl+D exits"))
         while not self.exit_requested:
             line = await self.read_line(_c("1", "\n> "))
             if line is None:
@@ -159,8 +218,10 @@ class Repl:
             task = line.strip()
             if not task:
                 continue
-            if task in ("/exit", "/quit"):
-                break
+            if task.startswith("/"):
+                if not await self.command(task):
+                    break
+                continue
             await self.run_one(task)
         self.say("bye")
         if self._line_task and not self._line_task.done():

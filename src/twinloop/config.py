@@ -1,0 +1,58 @@
+"""Optional user config: $XDG_CONFIG_HOME/twinloop/config.toml
+(default ~/.config/twinloop/config.toml). Settings are per engine so each
+engine (SDK, own loop, local models) keeps its own default model.
+
+    engine = "claude"          # default engine
+
+    [engines.claude]
+    model = "sonnet"           # alias or full id; omit for the CLI default
+
+    [engines.local]            # future engines get their own section
+    model = "qwen3-coder"
+
+Command-line flags override this file.
+"""
+
+from __future__ import annotations
+
+import os
+import tomllib
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+
+def config_path() -> Path:
+    if p := os.environ.get("TWINLOOP_CONFIG"):
+        return Path(p).expanduser()
+    base = os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
+    return Path(base) / "twinloop" / "config.toml"
+
+
+@dataclass(frozen=True)
+class Config:
+    engine: str | None = None
+    engines: dict[str, dict[str, Any]] = field(default_factory=dict)
+
+    def model_for(self, engine: str) -> str | None:
+        m = self.engines.get(engine, {}).get("model")
+        return str(m) if m else None
+
+
+class ConfigError(ValueError):
+    pass
+
+
+def load_config(path: Path | None = None) -> Config:
+    path = path or config_path()
+    if not path.exists():
+        return Config()
+    try:
+        data = tomllib.loads(path.read_text(encoding="utf-8"))
+    except (OSError, tomllib.TOMLDecodeError) as exc:
+        raise ConfigError(f"bad config {path}: {exc}") from exc
+    engines = data.get("engines", {})
+    if not isinstance(engines, dict) or not all(isinstance(v, dict) for v in engines.values()):
+        raise ConfigError(f"bad config {path}: [engines.<name>] sections expected")
+    engine = data.get("engine")
+    return Config(engine=str(engine) if engine else None, engines=engines)

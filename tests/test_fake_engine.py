@@ -42,7 +42,7 @@ async def test_denied_tool_does_not_execute(project, log):
     assert eng.executed == []
     res = [e for e in evs if isinstance(e, ToolResult)][0]
     assert res.is_error and "denied" in res.output
-    assert evs[-1] == Done("completed")
+    assert evs[-1].reason == "completed"
 
 
 async def test_step_limit_ends_run(project, log):

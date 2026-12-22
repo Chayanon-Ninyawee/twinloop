@@ -11,7 +11,8 @@ import sys
 from pathlib import Path
 
 from twinloop.auth import AuthError, preflight
-from twinloop.engines import make_engine
+from twinloop.config import ConfigError, load_config
+from twinloop.engines import ENGINES, make_engine
 from twinloop.gate import PermissionGate
 from twinloop.log import EventLog
 from twinloop.ui import Repl
@@ -21,11 +22,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(prog="twinloop", description="Personal coding agent with approvals.")
     p.add_argument("task", nargs="*", help="run one task and exit (otherwise: interactive chat)")
     p.add_argument("-C", "--project", type=Path, default=Path.cwd(), help="project root (default: cwd)")
-    p.add_argument("--engine", default="claude", choices=["claude", "fake"])
+    p.add_argument("--engine", default=None, choices=list(ENGINES), help="default: config file, else claude")
     p.add_argument("--max-steps", type=int, default=30, help="max tool calls per task")
     p.add_argument("--max-turns", type=int, default=30, help="max model turns per task")
     p.add_argument("--approval-timeout", type=float, default=300, help="seconds before an unanswered approval is denied")
-    p.add_argument("--model", default=None)
+    p.add_argument("--model", default=None, help="model alias or id (default: config file, else engine default)")
     return p.parse_args(argv)
 
 
@@ -63,8 +64,19 @@ async def amain(args: argparse.Namespace) -> int:
         print(f"twinloop: project dir not found: {project}", file=sys.stderr)
         return 2
 
+    try:
+        cfg = load_config()
+    except ConfigError as exc:
+        print(f"twinloop: {exc}", file=sys.stderr)
+        return 2
+    engine_name = args.engine or cfg.engine or "claude"
+    if engine_name not in ENGINES:
+        print(f"twinloop: unknown engine {engine_name!r} in config", file=sys.stderr)
+        return 2
+    model = args.model or cfg.model_for(engine_name)
+
     cli_path = None
-    if args.engine == "claude":
+    if engine_name == "claude":
         try:
             cli_path = preflight().cli_path
         except AuthError as exc:
@@ -72,9 +84,9 @@ async def amain(args: argparse.Namespace) -> int:
             return 2
 
     log = EventLog(forbid_inside=project)
-    log.write("start", {"project": str(project), "engine": args.engine, "max_steps": args.max_steps})
+    log.write("start", {"project": str(project), "engine": engine_name, "model": model, "max_steps": args.max_steps})
     gate = PermissionGate(project, log, approval_timeout=args.approval_timeout, max_steps=args.max_steps)
-    engine = make_engine(args.engine, gate, project, cli_path=cli_path, max_turns=args.max_turns, model=args.model)
+    engine = make_engine(engine_name, gate, project, cli_path=cli_path, max_turns=args.max_turns, model=model)
 
     repl = Repl(engine, log, await _make_readline())
     loop = asyncio.get_running_loop()
