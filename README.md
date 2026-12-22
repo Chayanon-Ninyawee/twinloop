@@ -146,7 +146,11 @@ untrusted file is ignored. Rules are read once, at startup. Every
 auto-allowed action is logged with the rule that allowed it.
 
 In a terminal you get line editing and arrow-key history, saved to
-`~/.local/state/twinloop/history`. Alt+Enter adds a newline. Tab completes
+`~/.local/state/twinloop/history`. Shift+Enter adds a newline (so do
+Alt+Enter, Ctrl+J, and `\` at the end of a line followed by Enter, for terminals
+that can't report Shift+Enter). In tmux, Shift+Enter needs
+`set -s extended-keys on` and `set -as terminal-features 'xterm*:extkeys'`
+in `~/.tmux.conf`. Tab completes
 `:commands` and model names. Input goes in a box, and a status line just under it shows the engine,
 model and context. There's no separate bar pinned to the bottom of the
 terminal. Your

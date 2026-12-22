@@ -1,7 +1,7 @@
 """Line input. Two implementations behind one tiny interface:
 
 - PromptInput: interactive terminal (prompt_toolkit) with persistent history,
-  line editing, Alt+Enter for newlines, Tab completion and a status bar.
+  line editing, Shift+Enter for newlines, Tab completion and a status bar.
 - PlainInput: anything else (pipes, files, tests). Ctrl+C arrives as SIGINT.
 
 read() returns the line, None on EOF, or INTERRUPT when the user pressed
@@ -177,7 +177,36 @@ STYLE = {
     "auto-suggestion": "#6c6c6c",
 }
 
-HINTS = f"Alt+Enter newline · {PREFIX} commands"
+HINTS = f"Shift+Enter newline · {PREFIX} commands"
+
+# Terminals only tell Shift+Enter apart from Enter when asked to. We ask for
+# xterm's modifyOtherKeys (mode 1: only otherwise-ambiguous keys change, so
+# Ctrl+C etc. stay as they are) and understand both report formats. Where the
+# terminal can't do it, Alt+Enter, Ctrl+J and "\" + Enter still add a newline.
+SHIFT_ENTER_SEQUENCES = ("\x1b[27;2;13~", "\x1b[13;2u")
+ENABLE_EXTENDED_KEYS = "\x1b[>4;1m"
+DISABLE_EXTENDED_KEYS = "\x1b[>4m"
+
+
+def _map_shift_enter() -> None:
+    """prompt_toolkit reads Shift+Enter as plain Enter; make it Esc+Enter,
+    which our newline binding handles."""
+    from prompt_toolkit.input.ansi_escape_sequences import ANSI_SEQUENCES
+    from prompt_toolkit.keys import Keys
+
+    for seq in SHIFT_ENTER_SEQUENCES:
+        ANSI_SEQUENCES[seq] = (Keys.Escape, Keys.ControlM)
+
+
+def _newline_or_submit(buffer) -> bool:
+    """Enter after a trailing backslash: replace it with a newline (works in
+    every terminal). Returns True if it did."""
+    doc = buffer.document
+    if doc.is_cursor_at_the_end and doc.text.endswith("\\"):
+        buffer.delete_before_cursor(1)
+        buffer.insert_text("\n")
+        return True
+    return False
 
 
 class PromptInput:  # pragma: no cover - needs a real terminal
@@ -198,9 +227,17 @@ class PromptInput:  # pragma: no cover - needs a real terminal
 
         kb = KeyBindings()
 
-        @kb.add("escape", "enter")  # Alt+Enter / Esc Enter: newline
+        _map_shift_enter()
+
+        @kb.add("escape", "enter")  # Shift+Enter (mapped above), Alt+Enter, Esc Enter
+        @kb.add("c-j")
         def _(event):
             event.current_buffer.insert_text("\n")
+
+        @kb.add("enter")
+        def _(event):
+            if not _newline_or_submit(event.current_buffer):
+                event.current_buffer.validate_and_handle()
 
         path = history_file or history_path()
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -325,12 +362,16 @@ class PromptInput:  # pragma: no cover - needs a real terminal
                 )
                 self._echo("bold ansiyellow", prompt, answer)
                 return answer
-            text = await self.tasks.prompt_async(
-                FormattedText([("class:prompt", " ❯ ")]),
-                placeholder=FormattedText([("class:placeholder", f"Type a task, or {PREFIX} for commands")]),
-                show_frame=True,  # prompt_async defaults this to False, not None
-                prompt_continuation=lambda width, line_number, wrap_count: "   ",
-            )
+            _term_write(ENABLE_EXTENDED_KEYS)  # only while we're reading a task
+            try:
+                text = await self.tasks.prompt_async(
+                    FormattedText([("class:prompt", " ❯ ")]),
+                    placeholder=FormattedText([("class:placeholder", f"Type a task, or {PREFIX} for commands")]),
+                    show_frame=True,  # prompt_async defaults this to False, not None
+                    prompt_continuation=lambda width, line_number, wrap_count: "   ",
+                )
+            finally:
+                _term_write(DISABLE_EXTENDED_KEYS)
             if text.strip():
                 self._echo("class:echo", "❯ ", text)
             return text
@@ -338,6 +379,14 @@ class PromptInput:  # pragma: no cover - needs a real terminal
             return INTERRUPT
         except EOFError:
             return None
+
+
+def _term_write(seq: str) -> None:
+    try:
+        sys.__stdout__.write(seq)
+        sys.__stdout__.flush()
+    except (OSError, ValueError, AttributeError):
+        pass
 
 
 def _style(approval: bool = False):
