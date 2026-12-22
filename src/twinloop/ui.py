@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+from dataclasses import dataclass, field
 from typing import TextIO
 
 from twinloop.engines.base import Engine, ModelInfo, describe_model
@@ -16,6 +17,19 @@ from twinloop.inputs import COMMANDS, INTERRUPT, Kind, LineInput
 from twinloop.log import EventLog
 from twinloop.render import Renderer
 from twinloop.session import run_task
+
+
+@dataclass
+class Turn:
+    """One task in the current conversation, as the UI saw it."""
+
+    task: str
+    events: list[Event] = field(default_factory=list)
+    approvals: dict[str, bool] = field(default_factory=dict)  # approval id -> approved?
+
+    @property
+    def done(self) -> Done | None:
+        return next((e for e in reversed(self.events) if isinstance(e, Done)), None)
 
 
 class Repl:
@@ -29,7 +43,7 @@ class Repl:
         self._sigints = 0
         self._interrupt = asyncio.Event()
         self._models: list[ModelInfo] | None = None
-        self.context_tasks = 0  # tasks in the current conversation
+        self.turns: list[Turn] = []  # the current conversation (since /new)
 
     # -- input -------------------------------------------------------------------
 
@@ -85,15 +99,42 @@ class Repl:
             case Done():
                 self.r.done(ev)
 
+    @property
+    def context_tasks(self) -> int:
+        return len(self.turns)
+
     async def ask(self, ev: ApprovalNeeded) -> None:
         self.r.approval(ev)
         ans = await self.read_line("allow? [y/N] ", "approval", abort=ev._future)
         if ans is not None and ans.strip().lower() in ("y", "yes"):
             ev.approve()
+            self._record_approval(ev.id, True)
             self.r.line("  approved", "green")
         else:
             ev.deny()
+            self._record_approval(ev.id, False)
             self.r.line("  denied" + (" (no answer)" if ans is None else ""), "red")
+
+    def _record_approval(self, approval_id: str, ok: bool) -> None:
+        if self.turns:
+            self.turns[-1].approvals[approval_id] = ok
+
+    def cmd_history(self, arg: str) -> None:
+        if not self.turns:
+            self.r.dim("no tasks in this conversation yet")
+            return
+        if not arg:
+            self.r.history_list(self.turns)
+            return
+        try:
+            n = int(arg.lstrip("#"))
+            turn = self.turns[n - 1]
+            if n < 1:
+                raise IndexError
+        except (ValueError, IndexError):
+            self.r.warn(f"no task {arg}; there are {len(self.turns)} (try /history)")
+            return
+        self.r.history_turn(n, turn.task, turn.events, turn.approvals)
 
     # -- models ------------------------------------------------------------------------
 
@@ -147,9 +188,11 @@ class Repl:
             return False
         if cmd == "/model":
             await self.cmd_model(arg.strip())
+        elif cmd == "/history":
+            self.cmd_history(arg.strip())
         elif cmd == "/new":
             await self.engine.reset()
-            self.context_tasks = 0
+            self.turns = []
             self.log.write("reset", {})
             self.r.line("new conversation: previous context cleared", "bold")
         elif cmd == "/help":
@@ -167,9 +210,11 @@ class Repl:
         self._sigints = 0
         self._interrupt.clear()
         last: Done | None = None
-        self.context_tasks += 1
+        turn = Turn(task)
+        self.turns.append(turn)
         try:
             async for ev in run_task(self.engine, task, self.log):
+                turn.events.append(ev)
                 await self.handle(ev)
                 if isinstance(ev, Done):
                     last = ev

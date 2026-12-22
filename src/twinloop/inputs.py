@@ -21,6 +21,7 @@ INTERRUPT = object()
 
 COMMANDS = {
     "/model": "show or switch model",
+    "/history": "list this conversation's tasks; /history <n> replays one",
     "/new": "start a fresh conversation",
     "/help": "list commands",
     "/exit": "quit",

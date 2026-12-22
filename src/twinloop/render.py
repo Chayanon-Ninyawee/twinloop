@@ -20,7 +20,7 @@ from rich.table import Table
 from rich.text import Text
 
 from twinloop.engines.base import ModelInfo
-from twinloop.events import ApprovalNeeded, Done, Error, ToolRequest, ToolResult
+from twinloop.events import ApprovalNeeded, Done, Error, Event, Text as TextEv, ToolRequest, ToolResult
 
 THEME = "ansi_dark"
 MAX_PREVIEW_LINES = 8
@@ -144,6 +144,55 @@ class Renderer:
         if bits:
             t.append("  " + " · ".join(bits), style="dim")
         self.console.print(t)
+
+    # -- history ------------------------------------------------------------------
+
+    def history_list(self, turns: list[Any]) -> None:
+        self.line(f"this conversation: {len(turns)} task{'s' if len(turns) != 1 else ''}", "bold")
+        for n, turn in enumerate(turns, 1):
+            evs = turn.events
+            tools = [e for e in evs if isinstance(e, ToolRequest)]
+            denied = sum(1 for ok in turn.approvals.values() if not ok)
+            done = turn.done
+            t = Text(f"{n:>3}. ", style="dim")
+            t.append(summarize_input("", {"command": turn.task}, 80), style="bold")
+            if done:
+                icon, color = DONE_STYLE.get(done.reason, ("■", "yellow"))
+                t.append(f"  {icon} {done.reason.replace('_', ' ')}", style=color)
+                if done.model:
+                    t.append(f" · {done.model}", style="dim")
+            else:
+                t.append("  … running", style="yellow")
+            if tools:
+                t.append(f" · {len(tools)} tool{'s' if len(tools) != 1 else ''}", style="dim")
+            if denied:
+                t.append(f" ({denied} denied)", style="red")
+            self.console.print(t)
+            last = next((e.text for e in reversed(evs) if isinstance(e, TextEv)), "")
+            if last:
+                first = last.strip().splitlines()[0] if last.strip() else ""
+                self.dim("       " + (first[:100] + ("…" if len(first) > 100 else "")))
+        self.dim("/history <n> replays a task in full · /new clears the conversation")
+
+    def history_turn(self, n: int, task: str, events: list[Event], approvals: dict[str, bool]) -> None:
+        self.console.rule(Text(f"task {n}", style="bold"), align="left", style="dim")
+        self.line("❯ " + task, "bold cyan")
+        for ev in events:
+            if isinstance(ev, TextEv):
+                self.text(ev.text)
+            elif isinstance(ev, ToolRequest):
+                self.tool_request(ev)
+            elif isinstance(ev, ApprovalNeeded):
+                ok = approvals.get(ev.id)
+                label, style = {True: ("approved", "green"), False: ("denied", "red")}.get(ok, ("no answer", "red"))
+                self.line(f"  ? {ev.tool} needed approval ({ev.reason}): {label}", style)
+            elif isinstance(ev, ToolResult):
+                self.tool_result(ev)
+            elif isinstance(ev, Error):
+                self.error(ev)
+            elif isinstance(ev, Done):
+                self.done(ev)
+        self.console.rule(style="dim")
 
     # -- models ------------------------------------------------------------------
 
