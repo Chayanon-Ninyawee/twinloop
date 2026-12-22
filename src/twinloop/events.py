@@ -80,12 +80,31 @@ class Done:
 
 
 @dataclass(frozen=True)
+class Usage:
+    """Token use so far in the current task (running totals), sent whenever
+    the engine learns more. Engines that can't count tokens never send it."""
+
+    kind: ClassVar[str] = "usage"
+    input_tokens: int = 0          # uncached prompt tokens
+    output_tokens: int = 0
+    cache_read_tokens: int = 0
+    cache_write_tokens: int = 0
+    context_tokens: int | None = None   # size of the latest prompt (how full the context is)
+    context_window: int | None = None   # the model's limit, if known
+    cost_usd: float | None = None       # only when the engine reports it
+
+    @property
+    def total(self) -> int:
+        return self.input_tokens + self.output_tokens + self.cache_read_tokens + self.cache_write_tokens
+
+
+@dataclass(frozen=True)
 class Error:
     kind: ClassVar[str] = "error"
     message: str
 
 
-Event = Text | ToolRequest | ToolResult | ApprovalNeeded | Done | Error
+Event = Text | ToolRequest | ToolResult | ApprovalNeeded | Usage | Done | Error
 
 
 def event_to_dict(ev: Event) -> dict[str, Any]:
@@ -94,7 +113,7 @@ def event_to_dict(ev: Event) -> dict[str, Any]:
     return {"kind": ev.kind, **data}
 
 
-_KINDS: dict[str, type] = {c.kind: c for c in (Text, ToolRequest, ToolResult, ApprovalNeeded, Done, Error)}
+_KINDS: dict[str, type] = {c.kind: c for c in (Text, ToolRequest, ToolResult, ApprovalNeeded, Usage, Done, Error)}
 
 
 def event_from_dict(data: dict[str, Any]) -> Event | None:

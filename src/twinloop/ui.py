@@ -11,7 +11,7 @@ import os
 from typing import TextIO
 
 from twinloop.engines.base import Engine, ModelInfo, describe_model
-from twinloop.events import ApprovalNeeded, Done, Error, Event, Text, ToolRequest, ToolResult
+from twinloop.events import ApprovalNeeded, Done, Error, Event, Text, ToolRequest, ToolResult, Usage
 from twinloop.inputs import ALIASES, COMMANDS, INTERRUPT, PREFIX, Kind, LineInput, parse_approval, parse_command
 from twinloop.log import EventLog
 from twinloop.render import Renderer, summarize_input
@@ -62,6 +62,7 @@ class Repl:
         self._interrupt = asyncio.Event()
         self._models: list[ModelInfo] | None = None
         self.turns: list[Turn] = []  # the current conversation (since :new)
+        self.last_usage: Usage | None = None
 
     # -- input -------------------------------------------------------------------
 
@@ -112,9 +113,13 @@ class Repl:
                 self.r.tool_result(ev)
             case ApprovalNeeded():
                 await self.ask(ev)
+            case Usage():
+                self.r.usage(ev)
+                self.last_usage = ev
             case Error():
                 self.r.error(ev)
             case Done():
+                self.r.stop_activity()
                 self.r.done(ev)
 
     @property
@@ -122,6 +127,7 @@ class Repl:
         return len(self.turns)
 
     async def ask(self, ev: ApprovalNeeded) -> None:
+        self.r.pause_activity()
         self.r.approval(ev)
         alert = asyncio.ensure_future(self._alert(ev)) if self.notify else None
         try:
@@ -135,6 +141,7 @@ class Repl:
         finally:
             if alert is not None:
                 alert.cancel()
+            self.r.resume_activity()
         timed_out = ev._future is not None and ev._future.done() and ans is None
         if choice == "once":
             ev.approve()
@@ -231,6 +238,11 @@ class Repl:
     def toolbar(self) -> str:
         n = self.context_tasks
         ctx = "new conversation" if n == 0 else f"{n} task{'s' if n != 1 else ''} in context"
+        from twinloop.render import context_percent
+
+        pct = context_percent(self.last_usage) if self.last_usage and n else None
+        if pct is not None:
+            ctx += f" · context {pct}% used"
         return f"{self.engine.name} · {self.model_label()} · {ctx}"
 
     async def cmd_model(self, arg: str) -> None:
@@ -258,6 +270,7 @@ class Repl:
         elif cmd == f"{PREFIX}new":
             await self.engine.reset()
             self.turns = []
+            self.last_usage = None
             self.log.write("reset", {})
             self.r.line("new conversation: previous context cleared", "bold")
         elif cmd == f"{PREFIX}perms":
@@ -297,13 +310,16 @@ class Repl:
         last: Done | None = None
         turn = Turn(task)
         self.turns.append(turn)
+        self.r.start_activity()
         try:
             async for ev in run_task(self.engine, task, self.log):
-                turn.events.append(ev)
+                if not isinstance(ev, Usage):
+                    turn.events.append(ev)
                 await self.handle(ev)
                 if isinstance(ev, Done):
                     last = ev
         finally:
+            self.r.stop_activity()
             self.running = False
             self._interrupt.clear()
         return last

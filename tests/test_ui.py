@@ -240,3 +240,10 @@ async def test_timeout_tells_agent_to_carry_on(tmp_path):
     res = await gate.check("t1", "Bash", {"command": "make"}, emit)
     assert not res.allowed and "Continue with the parts of the task" in res.reason
     assert isinstance(seen[0], ApprovalNeeded) and seen[0].timeout == 0.05
+
+
+async def test_done_line_shows_tokens_and_status_shows_context(tmp_path):
+    from twinloop.engines.fake import Say
+
+    eng, gate, out = await _run_scripted(tmp_path, ["go"], [Say("hello there, world")])
+    assert "1.2k in · 4 out" in out

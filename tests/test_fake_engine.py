@@ -18,7 +18,7 @@ async def collect(engine, log, answer=True, task="t"):
 
 
 def kinds(evs):
-    return [e.kind for e in evs]
+    return [e.kind for e in evs if e.kind != "usage"]
 
 
 async def test_fake_engine_satisfies_protocol(project, log):
@@ -93,5 +93,5 @@ async def test_every_event_is_logged(project, log):
     evs = await collect(eng, log)
     recs = [json.loads(l) for l in log.path.read_text().splitlines()]
     logged = [r["kind"] for r in recs if r["type"] == "event"]
-    assert logged == kinds(evs)
+    assert logged == [e.kind for e in evs]  # usage too
     assert recs[0]["type"] == "task"

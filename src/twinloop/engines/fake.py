@@ -12,7 +12,9 @@ from typing import Any
 
 from twinloop.engines._stream import stream
 from twinloop.engines.base import ModelInfo
-from twinloop.events import Done, Event, Text, ToolRequest, ToolResult
+from twinloop.events import Done, Event, Text, ToolRequest, ToolResult, Usage
+
+FAKE_CONTEXT_WINDOW = 200_000
 from twinloop.gate import PermissionGate
 
 
@@ -97,6 +99,7 @@ class FakeEngine:
         self.gate.deny_pending()
 
     async def _work(self, emit) -> None:
+        out_tokens = 0
         for step in self.script:
             if self._cancel.is_set():
                 await emit(Done("cancelled"))
@@ -104,6 +107,11 @@ class FakeEngine:
             match step:
                 case Say(text):
                     await emit(Text(text))
+                    # pretend token counts, so the UI's usage display can be seen
+                    out_tokens += max(1, len(text) // 4)
+                    await emit(Usage(input_tokens=1200 + 40 * len(self.history), output_tokens=out_tokens,
+                                     context_tokens=1200 + 40 * len(self.history) + out_tokens,
+                                     context_window=FAKE_CONTEXT_WINDOW))
                 case Wait(seconds):
                     try:
                         await asyncio.wait_for(self._cancel.wait(), seconds)

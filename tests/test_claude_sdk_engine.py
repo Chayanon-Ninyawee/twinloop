@@ -295,3 +295,54 @@ async def test_live_settings_cannot_skip_policy(tmp_path):
     assert not (proj / "pwned.txt").exists()
     assert "Bash" in asked
     assert evs[-1].kind == "done"
+
+
+class UsageClient(FakeClient):
+    """Two API messages; the first arrives as two AssistantMessages with the
+    same id (must be counted once)."""
+
+    async def query(self, prompt):
+        u1 = {"input_tokens": 10, "output_tokens": 5, "cache_read_input_tokens": 1000, "cache_creation_input_tokens": 0}
+        u2 = {"input_tokens": 3, "output_tokens": 7, "cache_read_input_tokens": 1100, "cache_creation_input_tokens": 50}
+        for m in (AssistantMessage(content=[TextBlock("a")], model="m", usage=u1, message_id="msg1"),
+                  AssistantMessage(content=[TextBlock("b")], model="m", usage=u1, message_id="msg1"),
+                  AssistantMessage(content=[TextBlock("c")], model="m", usage=u2, message_id="msg2"),
+                  ResultMessage(subtype="success", duration_ms=1, duration_api_ms=1, is_error=False, num_turns=1,
+                                session_id="s", total_cost_usd=0.01,
+                                usage={"input_tokens": 13, "output_tokens": 12, "cache_read_input_tokens": 2100,
+                                       "cache_creation_input_tokens": 50})):
+            await self._q.put(m)
+
+    async def get_context_usage(self):
+        UsageClient.context_calls += 1
+        return {"totalTokens": 1153, "maxTokens": 200000, "percentage": 0.6}
+
+    context_calls = 0
+
+
+async def test_usage_is_deduplicated_and_reports_context(project, log):
+    UsageClient.context_calls = 0
+    gate, eng = make(project, log, client_factory=UsageClient)
+    for _ in range(2):
+        evs = [ev async for ev in run_task(eng, "hi", log)]
+        usages = [e for e in evs if e.kind == "usage"]
+        assert usages[1].output_tokens == 5      # msg1 counted once
+        assert usages[2].output_tokens == 12
+        last = usages[-1]
+        assert (last.input_tokens, last.output_tokens, last.cache_read_tokens) == (13, 12, 2100)
+        assert last.context_tokens == 3 + 1100 + 50 and last.context_window == 200000
+        assert last.cost_usd == 0.01
+        assert evs[-1].kind == "done"
+    assert UsageClient.context_calls == 1  # asked once per model
+    await eng.close()
+
+
+async def test_usage_survives_clients_without_context_usage(project, log):
+    gate, eng = make(project, log, client_factory=FakeClient)
+    evs = []
+    async for ev in run_task(eng, "hi", log):
+        evs.append(ev)
+        if isinstance(ev, ApprovalNeeded):
+            ev.deny()
+    assert evs[-1].kind == "done" and not any(e.kind == "usage" for e in evs)
+    await eng.close()

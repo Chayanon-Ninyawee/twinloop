@@ -44,7 +44,7 @@ from claude_agent_sdk import (
 
 from twinloop.engines._stream import stream
 from twinloop.engines.base import ModelInfo
-from twinloop.events import Done, Error, Event, Text, ToolRequest, ToolResult
+from twinloop.events import Done, Error, Event, Text, ToolRequest, ToolResult, Usage
 from twinloop.gate import Emit, PermissionGate
 
 # The built-in tools twinloop exposes. Everything else is unavailable.
@@ -118,6 +118,9 @@ class ClaudeSDKEngine:
         client_factory=ClaudeSDKClient,
     ):
         self.gate = gate
+        self._windows: dict[str, int | None] = {}
+        self._last_usage: Usage | None = None
+        self._msg_usage: dict[Any, dict[str, Any]] = {}
         self.project_root = project_root.resolve()
         self.cli_path = cli_path
         self.max_turns = max_turns
@@ -262,6 +265,7 @@ class ClaudeSDKEngine:
         """Forget the conversation: close the client; the next task starts fresh."""
         await self._stop_session()
         self.conversation_id = None
+        self._last_usage = None
 
     async def resume(self, conversation_id: str) -> None:
         await self._stop_session()
@@ -325,12 +329,16 @@ class ClaudeSDKEngine:
         if self._cancelled:
             await emit(Done("cancelled"))
             return
+        self._msg_usage: dict[Any, dict[str, Any]] = {}
         await client.query(task)
         sent_done = False
         async for msg in client.receive_response():  # ends at ResultMessage; no break (SDK advice)
             done = await self._translate(msg, emit)
             if done is not None and not sent_done:
                 sent_done = True
+                window = await self._context_window(client)
+                if window and self._last_usage is not None:
+                    await emit(dataclasses.replace(self._last_usage, context_window=window))
                 done = dataclasses.replace(done, model=self.active_model)
                 if done.reason == "error":
                     await emit(Error(done.detail))
@@ -377,6 +385,11 @@ class ClaudeSDKEngine:
         elif isinstance(msg, AssistantMessage):
             if msg.model:
                 self.active_model = msg.model
+            if isinstance(getattr(msg, "usage", None), dict) and not msg.parent_tool_use_id:
+                # One API message can arrive as several AssistantMessages with
+                # the same id; keep the latest usage per id, sum across ids.
+                self._msg_usage[msg.message_id or id(msg)] = msg.usage
+                await self._emit_usage(emit, latest=msg.usage)
             if getattr(msg, "error", None):
                 await emit(Error(f"assistant error: {msg.error}"))
             for block in msg.content:
@@ -394,8 +407,47 @@ class ClaudeSDKEngine:
         elif isinstance(msg, ResultMessage):
             if msg.session_id:
                 self.conversation_id = msg.session_id
+            if isinstance(getattr(msg, "usage", None), dict):
+                # The result's totals are authoritative for the main loop.
+                self._msg_usage = {"result": msg.usage}
+                await self._emit_usage(emit, cost=getattr(msg, "total_cost_usd", None))
             return self._done_for(msg)
         return None
+
+    async def _emit_usage(self, emit: Emit, latest: dict[str, Any] | None = None, cost: float | None = None) -> None:
+        def n(u: dict[str, Any], k: str) -> int:
+            v = u.get(k)
+            return v if isinstance(v, int) and not isinstance(v, bool) else 0
+
+        us = list(getattr(self, "_msg_usage", {}).values())
+        prev = self._last_usage
+        ctx = prev.context_tokens if prev else None
+        if latest is not None:
+            ctx = n(latest, "input_tokens") + n(latest, "cache_read_input_tokens") + n(latest, "cache_creation_input_tokens")
+        ev = Usage(
+            input_tokens=sum(n(u, "input_tokens") for u in us),
+            output_tokens=sum(n(u, "output_tokens") for u in us),
+            cache_read_tokens=sum(n(u, "cache_read_input_tokens") for u in us),
+            cache_write_tokens=sum(n(u, "cache_creation_input_tokens") for u in us),
+            context_tokens=ctx,
+            context_window=self._windows.get(self.active_model or ""),
+            cost_usd=cost if isinstance(cost, (int, float)) else None,
+        )
+        self._last_usage = ev
+        await emit(ev)
+
+    async def _context_window(self, client: Any) -> int | None:
+        """The model's context size, asked once per model (the SDK answers via
+        token counting, which isn't billed). Failures just mean no %."""
+        key = self.active_model or ""
+        if key not in self._windows:
+            try:
+                info = await asyncio.wait_for(client.get_context_usage(), 10)
+                mx = info.get("maxTokens") if isinstance(info, dict) else getattr(info, "maxTokens", None)
+                self._windows[key] = mx if isinstance(mx, int) and mx > 0 else None
+            except Exception:
+                self._windows[key] = None
+        return self._windows[key]
 
     def _done_for(self, msg: ResultMessage) -> Done:
         cost = msg.total_cost_usd

@@ -44,7 +44,11 @@ cli.py ──> ui.Repl ──> session.run_task ──> Engine.run(task) -> asyn
   Each `task` log record has `requested_model`. Each `done` event has `model`,
   the concrete model that ran.
 - **Events** (`events.py`): `text`, `tool_request`, `tool_result`,
-  `approval_needed`, `done`, `error`. The UI answers `approval_needed` with
+  `approval_needed`, `usage`, `done`, `error`. `usage` carries running token
+  totals for the task plus context size/limit; engines that can't count
+  tokens simply never send it. The SDK engine counts each API message once
+  (by message id) and asks `get_context_usage()` once per model for the
+  window size (token counting is not billed). The UI answers `approval_needed` with
   `ev.approve()` or `ev.deny()`.
 - **Engines**: `claude_sdk.py` is real and is the ONLY module that imports
   `claude_agent_sdk`. `fake.py` is scripted and used in tests.

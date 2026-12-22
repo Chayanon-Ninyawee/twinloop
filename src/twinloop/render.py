@@ -20,7 +20,7 @@ from rich.table import Table
 from rich.text import Text
 
 from twinloop.engines.base import ModelInfo
-from twinloop.events import ApprovalNeeded, Done, Error, Event, Text as TextEv, ToolRequest, ToolResult
+from twinloop.events import ApprovalNeeded, Done, Error, Event, Text as TextEv, ToolRequest, ToolResult, Usage
 
 THEME = "ansi_dark"
 MAX_PREVIEW_LINES = 8
@@ -137,10 +137,59 @@ class Renderer:
     def error(self, ev: Error) -> None:
         self.line(f"✗ error: {ev.message}", "bold red")
 
+    # -- live activity line while a task runs (terminals only) --------------------
+
+    def start_activity(self) -> None:
+        import time
+
+        from rich.status import Status
+
+        self._started = time.monotonic()
+        self._usage: Usage | None = None
+        if not self.console.is_terminal:
+            self._status = None
+            return
+        self._status = Status(_Activity(self), console=self.console, spinner="dots", spinner_style="ansicyan")
+        self._status.start()
+
+    def usage(self, ev: Usage) -> None:
+        self._usage = ev
+
+    def pause_activity(self) -> None:
+        if getattr(self, "_status", None) is not None:
+            self._status.stop()
+
+    def resume_activity(self) -> None:
+        if getattr(self, "_status", None) is not None:
+            self._status.start()
+
+    def stop_activity(self) -> None:
+        if getattr(self, "_status", None) is not None:
+            self._status.stop()
+            self._status = None
+
+    def activity_text(self) -> Text:
+        import time
+
+        secs = int(time.monotonic() - getattr(self, "_started", time.monotonic()))
+        bits = [_elapsed(secs)]
+        u = getattr(self, "_usage", None)
+        if u is not None:
+            bits.append(f"↑ {tokens(u.input_tokens + u.cache_read_tokens + u.cache_write_tokens)} ↓ {tokens(u.output_tokens)} tokens")
+            if (pct := context_percent(u)) is not None:
+                bits.append(f"context {pct}%")
+        bits.append("Ctrl+C to cancel")
+        t = Text("Working… ", style="ansicyan")
+        t.append("(" + " · ".join(bits) + ")", style="dim")
+        return t
+
     def done(self, ev: Done) -> None:
         icon, color = DONE_STYLE.get(ev.reason, ("■", "yellow"))
         t = Text(f"{icon} {ev.reason.replace('_', ' ')}", style=f"bold {color}")
-        bits = [b for b in (ev.model, ev.detail) if b]
+        u = getattr(self, "_usage", None)
+        used = (f"{tokens(u.input_tokens + u.cache_read_tokens + u.cache_write_tokens)} in · "
+                f"{tokens(u.output_tokens)} out") if u is not None else ""
+        bits = [b for b in (ev.model, used, ev.detail) if b]
         if bits:
             t.append("  " + " · ".join(bits), style="dim")
         self.console.print(t)
@@ -204,3 +253,31 @@ class Renderer:
             )
         self.console.print(table)
         self.dim(":model <name> to switch (applies to the next task) · Tab completes names")
+
+
+class _Activity:
+    """Re-rendered on every refresh, so the timer and counts stay current."""
+
+    def __init__(self, r: "Renderer"):
+        self.r = r
+
+    def __rich__(self) -> Text:
+        return self.r.activity_text()
+
+
+def tokens(n: int) -> str:
+    if n < 1000:
+        return str(n)
+    if n < 100_000:
+        return f"{n / 1000:.1f}k"
+    return f"{round(n / 1000)}k"
+
+
+def context_percent(u: Usage) -> int | None:
+    if u.context_tokens is None or not u.context_window:
+        return None
+    return min(100, round(100 * u.context_tokens / u.context_window))
+
+
+def _elapsed(secs: int) -> str:
+    return f"{secs}s" if secs < 60 else f"{secs // 60}m{secs % 60:02d}s"

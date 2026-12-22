@@ -324,9 +324,10 @@ class PromptInput:  # pragma: no cover - needs a real terminal
         left = "  " + self._toolbar()
         app = get_app_or_none()
         width = app.output.get_size().columns if app else 80
+        room = width - len(HINTS) - 4
+        if len(left) > room:  # keep the key hints visible; shorten the info instead
+            left = left[: max(0, room - 1)] + "…"
         gap = width - len(left) - len(HINTS) - 2
-        if gap < 2:
-            return FormattedText([("", left)])
         return FormattedText([("", left), ("", " " * gap), ("class:status.hint", HINTS)])
 
     @staticmethod
