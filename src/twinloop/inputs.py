@@ -11,10 +11,14 @@ Ctrl+C inside the prompt (raw mode: no SIGINT is sent).
 from __future__ import annotations
 
 import os
+import re
 import sys
 from collections.abc import Awaitable, Callable, Iterable
 from pathlib import Path
 from typing import Literal, Protocol, TextIO
+
+from prompt_toolkit.completion import Completer, Completion
+from prompt_toolkit.lexers import Lexer
 
 Kind = Literal["task", "approval"]
 INTERRUPT = object()
@@ -25,6 +29,73 @@ COMMANDS = {
     "/help": "list commands",
     "/exit": "quit",
 }
+
+
+ALIASES = {"/quit": "/exit"}
+_SLASH_WORD = re.compile(r"/[A-Za-z][\w-]*(?=\s|$)")
+
+
+def parse_command(text: str) -> tuple[str, str] | None:
+    """(command, argument) if the input IS a command: it starts with a slash
+    word such as `/model sonnet`. Anything else is a task, including text that
+    merely mentions a command or starts with a path (`/etc/hosts is wrong`).
+    Unknown slash words like `/wat` are returned too, so the UI can say
+    "unknown command" instead of sending a typo to the model."""
+    m = _SLASH_WORD.match(text)
+    if not m:
+        return None
+    return m.group(0), text[m.end():].strip()
+
+
+def known_command(text: str) -> str | None:
+    """The command at the start of `text`, if it is a real one."""
+    parsed = parse_command(text)
+    if parsed and (parsed[0] in COMMANDS or parsed[0] in ALIASES):
+        return parsed[0]
+    return None
+
+
+class SlashCompleter(Completer):
+    """Completes command names while the first word is being typed, and model
+    names after `/model `. Nothing for ordinary text, even if it mentions a
+    command."""
+
+    def __init__(self, model_names: Callable[[], Iterable[tuple[str, str]]]):
+        self.model_names = model_names
+
+    def get_completions(self, document, complete_event):
+        text = document.text_before_cursor
+        if not text.startswith("/") or "\n" in text:
+            return
+        if text.startswith("/model ") and known_command(text) == "/model":
+            arg = text[len("/model "):]
+            if " " in arg:
+                return
+            for name, meta in self.model_names():
+                if name.startswith(arg):
+                    yield Completion(name, start_position=-len(arg), display_meta=meta)
+            return
+        if not re.fullmatch(r"/[\w-]*", text):
+            return
+        for cmd, meta in COMMANDS.items():
+            if cmd.startswith(text):
+                yield Completion(cmd, start_position=-len(text), display_meta=meta)
+
+
+class CommandLexer(Lexer):
+    """Highlight the command word, but only when the input is a command."""
+
+    def lex_document(self, document):
+        lines = document.lines
+        cmd = known_command(document.text)
+
+        def get_line(i):
+            line = lines[i]
+            if i == 0 and cmd:
+                return [("class:command", cmd), ("", line[len(cmd):])]
+            return [("", line)]
+
+        return get_line
 
 
 class LineInput(Protocol):
@@ -85,6 +156,7 @@ STYLE = {
     # echo of submitted input
     "echo": "bold ansicyan",
     "echo.text": "",
+    "command": "bold #af87ff",
     "auto-suggestion": "#6c6c6c",
 }
 
@@ -101,29 +173,11 @@ class PromptInput:  # pragma: no cover - needs a real terminal
     ):
         from prompt_toolkit import PromptSession
         from prompt_toolkit.auto_suggest import AutoSuggestFromHistory
-        from prompt_toolkit.completion import Completer, Completion
         from prompt_toolkit.history import FileHistory, InMemoryHistory
         from prompt_toolkit.key_binding import KeyBindings
         from prompt_toolkit.styles import Style
 
         _round_frame_corners()
-
-        class SlashCompleter(Completer):
-            def get_completions(self, document, complete_event):
-                text = document.text_before_cursor
-                if not text.startswith("/"):
-                    return
-                if text.startswith("/model "):
-                    arg = text[len("/model "):]
-                    for name, meta in model_names():
-                        if name.startswith(arg):
-                            yield Completion(name, start_position=-len(arg), display_meta=meta)
-                    return
-                if " " in text:
-                    return
-                for cmd, meta in COMMANDS.items():
-                    if cmd.startswith(text):
-                        yield Completion(cmd, start_position=-len(text), display_meta=meta)
 
         kb = KeyBindings()
 
@@ -142,7 +196,8 @@ class PromptInput:  # pragma: no cover - needs a real terminal
         self.tasks = PromptSession(
             history=FileHistory(str(path)),
             auto_suggest=AutoSuggestFromHistory(),
-            completer=SlashCompleter(),
+            completer=SlashCompleter(model_names),
+            lexer=CommandLexer(),
             complete_while_typing=True,
             key_bindings=kb,
             enable_history_search=False,
@@ -217,7 +272,9 @@ class PromptInput:  # pragma: no cover - needs a real terminal
         from prompt_toolkit.formatted_text import FormattedText
 
         lines = text.split("\n") or [""]
-        parts = [(prompt_style, prompt), ("class:echo.text", lines[0])]
+        cmd = known_command(text)
+        first = [("class:command", cmd), ("class:echo.text", lines[0][len(cmd):])] if cmd else [("class:echo.text", lines[0])]
+        parts = [(prompt_style, prompt), *first]
         for extra in lines[1:]:
             parts += [("", "\n" + " " * len(prompt)), ("class:echo.text", extra)]
         print_formatted_text(FormattedText(parts), style=_style())

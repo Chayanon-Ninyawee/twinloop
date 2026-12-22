@@ -12,7 +12,7 @@ from typing import TextIO
 
 from twinloop.engines.base import Engine, ModelInfo, describe_model
 from twinloop.events import ApprovalNeeded, Done, Error, Event, Text, ToolRequest, ToolResult
-from twinloop.inputs import COMMANDS, INTERRUPT, Kind, LineInput
+from twinloop.inputs import ALIASES, COMMANDS, INTERRUPT, Kind, LineInput, parse_command
 from twinloop.log import EventLog
 from twinloop.render import Renderer
 from twinloop.session import run_task
@@ -176,8 +176,11 @@ class Repl:
 
     async def command(self, line: str) -> bool:
         """Handle a /command. Returns False to exit."""
-        cmd, _, arg = line.partition(" ")
-        if cmd in ("/exit", "/quit"):
+        parsed = parse_command(line)
+        assert parsed is not None
+        cmd, arg = parsed
+        cmd = ALIASES.get(cmd, cmd)
+        if cmd == "/exit":
             return False
         if cmd == "/model":
             await self.cmd_model(arg.strip())
@@ -227,7 +230,7 @@ class Repl:
             task = line.strip()
             if not task:
                 continue
-            if task.startswith("/"):
+            if parse_command(task):
                 if not await self.command(task):
                     break
                 continue
