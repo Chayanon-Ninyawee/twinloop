@@ -23,25 +23,29 @@ from prompt_toolkit.lexers import Lexer
 Kind = Literal["task", "approval"]
 INTERRUPT = object()
 
+# Commands start with ":" (as in vim), not "/", so they can never be confused
+# with paths: "/dev", "/tmp/x is full" etc. always go to the agent as tasks.
+PREFIX = ":"
+
 COMMANDS = {
-    "/model": "show or switch model",
-    "/new": "start a fresh conversation",
-    "/help": "list commands",
-    "/exit": "quit",
+    f"{PREFIX}model": "show or switch model",
+    f"{PREFIX}new": "start a fresh conversation",
+    f"{PREFIX}help": "list commands",
+    f"{PREFIX}exit": "quit",
 }
 
 
-ALIASES = {"/quit": "/exit"}
-_SLASH_WORD = re.compile(r"/[A-Za-z][\w-]*(?=\s|$)")
+ALIASES = {f"{PREFIX}quit": f"{PREFIX}exit", f"{PREFIX}q": f"{PREFIX}exit"}
+_COMMAND_WORD = re.compile(re.escape(PREFIX) + r"[A-Za-z][\w-]*(?=\s|$)")
 
 
 def parse_command(text: str) -> tuple[str, str] | None:
-    """(command, argument) if the input IS a command: it starts with a slash
-    word such as `/model sonnet`. Anything else is a task, including text that
-    merely mentions a command or starts with a path (`/etc/hosts is wrong`).
-    Unknown slash words like `/wat` are returned too, so the UI can say
-    "unknown command" instead of sending a typo to the model."""
-    m = _SLASH_WORD.match(text)
+    """(command, argument) if the input IS a command: it starts with a command
+    word such as `:model sonnet`. Anything else is a task, including text that
+    mentions a command later or starts with a path. Unknown command words like
+    `:wat` are returned too, so the UI says "unknown command" instead of
+    sending a typo to the model. `:)` is not a command word."""
+    m = _COMMAND_WORD.match(text)
     if not m:
         return None
     return m.group(0), text[m.end():].strip()
@@ -57,7 +61,7 @@ def known_command(text: str) -> str | None:
 
 class SlashCompleter(Completer):
     """Completes command names while the first word is being typed, and model
-    names after `/model `. Nothing for ordinary text, even if it mentions a
+    names after `:model `. Nothing for ordinary text, even if it mentions a
     command."""
 
     def __init__(self, model_names: Callable[[], Iterable[tuple[str, str]]]):
@@ -65,17 +69,18 @@ class SlashCompleter(Completer):
 
     def get_completions(self, document, complete_event):
         text = document.text_before_cursor
-        if not text.startswith("/") or "\n" in text:
+        if not text.startswith(PREFIX) or "\n" in text:
             return
-        if text.startswith("/model ") and known_command(text) == "/model":
-            arg = text[len("/model "):]
+        model_cmd = f"{PREFIX}model "
+        if text.startswith(model_cmd) and known_command(text) == f"{PREFIX}model":
+            arg = text[len(model_cmd):]
             if " " in arg:
                 return
             for name, meta in self.model_names():
                 if name.startswith(arg):
                     yield Completion(name, start_position=-len(arg), display_meta=meta)
             return
-        if not re.fullmatch(r"/[\w-]*", text):
+        if not re.fullmatch(re.escape(PREFIX) + r"[\w-]*", text):
             return
         for cmd, meta in COMMANDS.items():
             if cmd.startswith(text):
@@ -160,7 +165,7 @@ STYLE = {
     "auto-suggestion": "#6c6c6c",
 }
 
-HINTS = "Alt+Enter newline · / commands"
+HINTS = f"Alt+Enter newline · {PREFIX} commands"
 
 
 class PromptInput:  # pragma: no cover - needs a real terminal
@@ -294,7 +299,7 @@ class PromptInput:  # pragma: no cover - needs a real terminal
                 return answer
             text = await self.tasks.prompt_async(
                 FormattedText([("class:prompt", " ❯ ")]),
-                placeholder=FormattedText([("class:placeholder", "Type a task, or / for commands")]),
+                placeholder=FormattedText([("class:placeholder", f"Type a task, or {PREFIX} for commands")]),
                 show_frame=True,  # prompt_async defaults this to False, not None
                 prompt_continuation=lambda width, line_number, wrap_count: "   ",
             )

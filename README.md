@@ -29,8 +29,8 @@ Options: `--max-steps` (tool calls per task, default 30), `--max-turns`
 ## Conversation
 
 Each task continues the same conversation, so "now add a test for that"
-works. `/new` starts a fresh conversation. The bottom bar shows how many tasks
-are in the current context. Switching models with `/model` keeps the context.
+works. `:new` starts a fresh conversation. The bottom bar shows how many tasks
+are in the current context. Switching models with `:model` keeps the context.
 Ctrl+C cancels only the current task, and the conversation carries on.
 
 ### Continuing later
@@ -51,9 +51,9 @@ The startup line shows the engine and model, for example
 `model: default → claude-opus-5-6`. The line at the end of each task shows the
 model that actually ran.
 
-- `/model` lists the models this engine can use. Listing sends no prompt.
-- `/model sonnet` switches, starting with the next task. You can give an
-  alias or a full id. `/model default` resets.
+- `:model` lists the models this engine can use. Listing sends no prompt.
+- `:model sonnet` switches, starting with the next task. You can give an
+  alias or a full id. `:model default` resets.
 - `--model haiku` sets the model for one launch.
 - To set a default for each engine, put it in
   `~/.config/twinloop/config.toml`:
@@ -85,7 +85,7 @@ What asks and what doesn't:
 
 In a terminal you get line editing and arrow-key history, saved to
 `~/.local/state/twinloop/history`. Alt+Enter adds a newline. Tab completes
-`/commands` and model names. Input goes in a box, and a status line just under it shows the engine,
+`:commands` and model names. Input goes in a box, and a status line just under it shows the engine,
 model and context. There's no separate bar pinned to the bottom of the
 terminal. Your
 answers to approvals are not saved to history. When stdin is a pipe or file,

@@ -109,7 +109,7 @@ async def test_reset_starts_fresh_conversation(project, log):
     assert ChatClient.instances[0].closed
     t, _ = await texts(eng, "second", log)
     assert t == ["history: second"]
-    assert ChatClient.instances[1].options.resume is None  # /new really starts fresh
+    assert ChatClient.instances[1].options.resume is None  # :new really starts fresh
     assert len(ChatClient.instances) == 2
     await eng.close()
 
@@ -187,7 +187,7 @@ async def test_repl_new_command_resets_engine_and_counter(project, log):
     await repl.loop()
     assert eng.history == ["one", "two"] and repl.context_tasks == 2
     assert "2 tasks in context" in repl.toolbar()
-    repl2 = Repl(eng, log, PlainInput(scripted(["/new", "three"]), out), out)
+    repl2 = Repl(eng, log, PlainInput(scripted([":new", "three"]), out), out)
     await repl2.loop()
     assert eng.history == ["three"]
     assert "previous context cleared" in out.getvalue()

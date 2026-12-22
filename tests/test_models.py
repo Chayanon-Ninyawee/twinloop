@@ -92,15 +92,15 @@ def scripted(lines):
 async def test_repl_model_commands(project, log):
     eng = FakeEngine(PermissionGate(project, log), [Say("hi")])
     out = io.StringIO()
-    await Repl(eng, log, PlainInput(scripted(["/model", "/model large", "do it", "/model nope", "/model default", "/help", "/wat"])), out).loop()
+    await Repl(eng, log, PlainInput(scripted([":model", ":model large", "do it", ":model nope", ":model default", ":help", ":wat"])), out).loop()
     text = out.getvalue()
-    assert "model: default → fake-small" in text  # startup + /model
+    assert "model: default → fake-small" in text  # startup + :model
     assert re.search(r"●\s+default", text)
     assert "model: large → fake-large" in text
     assert "✓ completed  fake-large" in text  # Done line of the task after switching
     assert "not in this engine's list" in text
     assert eng.model is None
-    assert "unknown command /wat" in text
+    assert "unknown command :wat" in text
 
 
 async def test_repl_survives_list_models_failure(project, log):
@@ -111,7 +111,7 @@ async def test_repl_survives_list_models_failure(project, log):
 
     eng.list_models = boom
     out = io.StringIO()
-    await Repl(eng, log, PlainInput(scripted(["/model"])), out).loop()
+    await Repl(eng, log, PlainInput(scripted([":model"])), out).loop()
     assert "could not list models" in out.getvalue()
 
 
@@ -140,7 +140,7 @@ def _run_cli(tmp_path, args, cfg=None):
     if cfg:
         (tmp_path / "cfg.toml").write_text(cfg)
     return subprocess.run([sys.executable, "-m", "twinloop.cli", "-C", str(proj), *args],
-                          input="/model\n", env=env, capture_output=True, text=True, timeout=30)
+                          input=":model\n", env=env, capture_output=True, text=True, timeout=30)
 
 
 def test_cli_model_from_config_and_flag_overrides(tmp_path):

@@ -25,7 +25,7 @@ cli.py ──> ui.Repl ──> session.run_task ──> Engine.run(task) -> asyn
 - **Swap point = the engine**, not the model. `engines/base.py::Engine` has
   `run(task) -> AsyncIterator[Event]`, `cancel()`, `reset()` and `close()`.
   A run ends with exactly one `Done`, which may come after an `Error`. Tasks
-  continue one conversation until `reset()`, which the `/new` command calls.
+  continue one conversation until `reset()`, which the `:new` command calls.
   The SDK engine keeps ONE `ClaudeSDKClient` per conversation, owned by a
   single background task (`_session_main`), as the SDK docs recommend. Runs
   send requests to it through a queue. Model switches call
@@ -35,11 +35,11 @@ cli.py ──> ui.Repl ──> session.run_task ──> Engine.run(task) -> asyn
   `transcript.py` rebuilds earlier turns from twinloop's OWN logs and never
   reads engine storage such as `~/.claude`. The SDK engine passes
   `resume=conversation_id` whenever it opens a client, so context also
-  survives a CLI crash. Only `reset()` (`/new`) clears it.
+  survives a CLI crash. Only `reset()` (`:new`) clears it.
 - **Models**: every engine has `model` (None means engine default),
   `set_model()` (applies from the next task) and `list_models()`.
   `list_models()` returns a list of `ModelInfo` and must spend no usage. The
-  UI's `/model` command and the `--model` flag both go through these. Per-engine
+  UI's `:model` command and the `--model` flag both go through these. Per-engine
   defaults live in `config.py`, in `[engines.<name>] model = ...`.
   Each `task` log record has `requested_model`. Each `done` event has `model`,
   the concrete model that ran.

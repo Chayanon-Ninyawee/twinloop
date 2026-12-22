@@ -6,22 +6,28 @@ from twinloop.inputs import CommandLexer, SlashCompleter, known_command, parse_c
 
 
 @pytest.mark.parametrize("text,expected", [
-    ("/model", ("/model", "")),
-    ("/model sonnet", ("/model", "sonnet")),
-    ("/new", ("/new", "")),
-    ("/wat", ("/wat", "")),              # unknown but command-shaped: warn, don't send to model
+    (":model", (":model", "")),
+    (":model sonnet", (":model", "sonnet")),
+    (":new", (":new", "")),
+    (":wat", (":wat", "")),              # unknown but command-shaped: warn, don't send to model
     ("/etc/hosts is wrong", None),       # a path: it's a task
-    ("fix the /model handler", None),    # mentions a command: it's a task
-    (" /model", None),
+    ("/dev has weird files", None),      # a path, even as a single word
+    ("/dev", None),
+    ("/model", None),                    # old prefix: just text now
+    (":)", None),                        # not a command word
+    (": model", None),
+    ("fix the :model handler", None),    # mentions a command: it's a task
+    (" :model", None),
+    (":", None),
+    (":123", None),
     ("/", None),
-    ("/123", None),
 ])
 def test_parse_command(text, expected):
     assert parse_command(text) == expected
 
 
 @pytest.mark.parametrize("text,expected", [
-    ("/model sonnet", "/model"), ("/quit", "/quit"), ("/wat", None), ("explain /model", None), ("/models", None),
+    (":model sonnet", ":model"), (":quit", ":quit"), (":wat", None), ("explain :model", None), (":models", None),
 ])
 def test_known_command(text, expected):
     assert known_command(text) == expected
@@ -33,16 +39,19 @@ def completions(text):
 
 
 @pytest.mark.parametrize("text,expected", [
-    ("/mo", ["/model"]),
-    ("/", ["/model", "/new", "/help", "/exit"]),
-    ("/model ", ["sonnet", "haiku"]),
-    ("/model so", ["sonnet"]),
-    ("/model sonnet x", []),
-    ("fix the /model handler", []),
-    ("explain /mo", []),
+    (":mo", [":model"]),
+    (":", [":model", ":new", ":help", ":exit"]),
+    ("/", []),
+    ("/mo", []),
+    (":)", []),
+    (":model ", ["sonnet", "haiku"]),
+    (":model so", ["sonnet"]),
+    (":model sonnet x", []),
+    ("fix the :model handler", []),
+    ("explain :mo", []),
     ("/etc/ho", []),
-    ("/wat ", []),
-    ("/model\nso", []),
+    (":wat ", []),
+    (":model\nso", []),
 ])
 def test_completion_only_for_commands(text, expected):
     assert completions(text) == expected
@@ -55,12 +64,13 @@ def lexed(text):
 
 
 def test_lexer_highlights_only_real_commands():
-    assert lexed("/model sonnet") == [[("class:command", "/model"), ("", " sonnet")]]
-    assert lexed("/new") == [[("class:command", "/new"), ("", "")]]
-    assert lexed("fix the /model handler") == [[("", "fix the /model handler")]]
-    assert lexed("/wat") == [[("", "/wat")]]
+    assert lexed(":model sonnet") == [[("class:command", ":model"), ("", " sonnet")]]
+    assert lexed(":new") == [[("class:command", ":new"), ("", "")]]
+    assert lexed("fix the :model handler") == [[("", "fix the :model handler")]]
+    assert lexed(":wat") == [[("", ":wat")]]
     assert lexed("/etc/hosts") == [[("", "/etc/hosts")]]
-    assert lexed("/models") == [[("", "/models")]]
+    assert lexed("/model sonnet") == [[("", "/model sonnet")]]
+    assert lexed(":models") == [[("", ":models")]]
 
 
 async def test_repl_routes_paths_as_tasks_and_warns_on_typos(project, log):
@@ -71,7 +81,7 @@ async def test_repl_routes_paths_as_tasks_and_warns_on_typos(project, log):
     from twinloop.inputs import PlainInput
     from twinloop.ui import Repl
 
-    it = iter(["/etc/hosts has a bad entry", "/wat", "/quit", "never"])
+    it = iter(["/etc/hosts has a bad entry", "/dev has weird files", ":wat", ":quit", "never"])
 
     async def rl():
         try:
@@ -82,6 +92,6 @@ async def test_repl_routes_paths_as_tasks_and_warns_on_typos(project, log):
     eng = FakeEngine(PermissionGate(project, log), [Say("ok")])
     out = io.StringIO()
     await Repl(eng, log, PlainInput(rl, out), out).loop()
-    assert eng.history == ["/etc/hosts has a bad entry"]   # path went to the agent
-    assert "unknown command /wat" in out.getvalue()        # typo did not
-    assert "never" not in eng.history                       # /quit exited
+    assert eng.history == ["/etc/hosts has a bad entry", "/dev has weird files"]  # paths went to the agent
+    assert "unknown command :wat" in out.getvalue()        # typo did not
+    assert "never" not in eng.history                       # :quit exited

@@ -195,4 +195,4 @@ class Renderer:
                 Text(m.description),
             )
         self.console.print(table)
-        self.dim("/model <name> to switch (applies to the next task) · Tab completes names")
+        self.dim(":model <name> to switch (applies to the next task) · Tab completes names")

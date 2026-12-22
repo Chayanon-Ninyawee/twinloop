@@ -12,7 +12,7 @@ from typing import TextIO
 
 from twinloop.engines.base import Engine, ModelInfo, describe_model
 from twinloop.events import ApprovalNeeded, Done, Error, Event, Text, ToolRequest, ToolResult
-from twinloop.inputs import ALIASES, COMMANDS, INTERRUPT, Kind, LineInput, parse_command
+from twinloop.inputs import ALIASES, COMMANDS, INTERRUPT, PREFIX, Kind, LineInput, parse_command
 from twinloop.log import EventLog
 from twinloop.render import Renderer
 from twinloop.session import run_task
@@ -30,7 +30,7 @@ class Repl:
         self._sigints = 0
         self._interrupt = asyncio.Event()
         self._models: list[ModelInfo] | None = None
-        self.turns: list[Turn] = []  # the current conversation (since /new)
+        self.turns: list[Turn] = []  # the current conversation (since :new)
 
     # -- input -------------------------------------------------------------------
 
@@ -180,21 +180,21 @@ class Repl:
         assert parsed is not None
         cmd, arg = parsed
         cmd = ALIASES.get(cmd, cmd)
-        if cmd == "/exit":
+        if cmd == f"{PREFIX}exit":
             return False
-        if cmd == "/model":
+        if cmd == f"{PREFIX}model":
             await self.cmd_model(arg.strip())
-        elif cmd == "/new":
+        elif cmd == f"{PREFIX}new":
             await self.engine.reset()
             self.turns = []
             self.log.write("reset", {})
             self.r.line("new conversation: previous context cleared", "bold")
-        elif cmd == "/help":
+        elif cmd == f"{PREFIX}help":
             for name, meta in COMMANDS.items():
                 self.r.line(f"  {name:<10} {meta}")
-            self.r.dim("  /model <name> switches ('default' resets) · Ctrl+C cancels a task · Ctrl+D exits")
+            self.r.dim(f"  {PREFIX}model <name> switches ('default' resets) · Ctrl+C cancels a task · Ctrl+D exits")
         else:
-            self.r.warn(f"unknown command {cmd}; try /help")
+            self.r.warn(f"unknown command {cmd}; try {PREFIX}help")
         return True
 
     # -- loop ----------------------------------------------------------------------------
@@ -220,7 +220,7 @@ class Repl:
     async def loop(self) -> None:
         await self.models()
         self.r.line(f"twinloop · engine: {self.engine.name} · model: {self.model_label()}", "bold")
-        self.r.dim(f"log: {self.log.path} · /help · Ctrl+C cancels, Ctrl+C at prompt or Ctrl+D exits")
+        self.r.dim(f"log: {self.log.path} · {PREFIX}help · Ctrl+C cancels, Ctrl+C at prompt or Ctrl+D exits")
         self.flush_transcript()
         while not self.exit_requested:
             self.r.line()

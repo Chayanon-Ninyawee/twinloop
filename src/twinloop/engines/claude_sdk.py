@@ -132,7 +132,7 @@ class ClaudeSDKEngine:
         self._requests: asyncio.Queue | None = None
         self._applied_model: str | None = None
         # Claude session id; the next client resumes it, so context survives
-        # /model switches, CLI crashes and twinloop restarts (via resume()).
+        # :model switches, CLI crashes and twinloop restarts (via resume()).
         self.conversation_id: str | None = None
         self._emit: Emit | None = None
         self._announced: set[str] = set()
