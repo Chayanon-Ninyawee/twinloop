@@ -30,12 +30,22 @@ class ToolResult:
     is_error: bool = False
 
 
+@dataclass(frozen=True)
+class Answer:
+    """A human's answer to an approval request."""
+
+    ok: bool
+    remember: bool = False  # allow the same thing for the rest of the session
+    reason: str = ""        # why it was denied; passed on to the agent
+
+
 @dataclass(eq=False)
 class ApprovalNeeded:
     """The gate is waiting for a human decision.
 
     The UI answers with ``approve()`` or ``deny()``. If nobody answers before
-    the gate's timeout, the gate denies.
+    the gate's timeout, the gate denies. ``can_remember`` says whether
+    ``approve(remember=True)`` is honoured (it never is for protected files).
     """
 
     kind: ClassVar[str] = "approval_needed"
@@ -43,17 +53,19 @@ class ApprovalNeeded:
     tool: str
     input: dict[str, Any]
     reason: str
-    _future: asyncio.Future[bool] | None = field(default=None, repr=False)
+    can_remember: bool = False
+    timeout: float | None = None  # seconds until the gate gives up
+    _future: asyncio.Future[Answer] | None = field(default=None, repr=False)
 
-    def approve(self) -> None:
-        self._answer(True)
+    def approve(self, remember: bool = False) -> None:
+        self._answer(Answer(True, remember=remember and self.can_remember))
 
-    def deny(self) -> None:
-        self._answer(False)
+    def deny(self, reason: str = "") -> None:
+        self._answer(Answer(False, reason=reason.strip()))
 
-    def _answer(self, ok: bool) -> None:
+    def _answer(self, answer: Answer) -> None:
         if self._future is not None and not self._future.done():
-            self._future.set_result(ok)
+            self._future.set_result(answer)
 
 
 DoneReason = Literal["completed", "cancelled", "step_limit", "max_turns", "error"]

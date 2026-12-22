@@ -11,7 +11,7 @@ def test_every_event_kind_serializes_to_json():
             Text("hi"),
             ToolRequest("t1", "Read", {"file_path": "a.py"}),
             ToolResult("t1", "ok"),
-            ApprovalNeeded("t1", "Bash", {"command": "make"}, "shell", loop.create_future()),
+            ApprovalNeeded("t1", "Bash", {"command": "make"}, "shell", _future=loop.create_future()),
             Done("completed"),
             Error("boom"),
         ]
@@ -25,10 +25,10 @@ def test_approval_future_not_serialized_and_answer_is_once():
     loop = asyncio.new_event_loop()
     try:
         fut = loop.create_future()
-        ev = ApprovalNeeded("t1", "Bash", {}, "shell", fut)
+        ev = ApprovalNeeded("t1", "Bash", {}, "shell", _future=fut)
         assert "_future" not in event_to_dict(ev)
         ev.deny()
         ev.approve()  # second answer ignored
-        assert fut.result() is False
+        assert fut.result().ok is False
     finally:
         loop.close()

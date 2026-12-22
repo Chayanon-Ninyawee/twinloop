@@ -128,7 +128,7 @@ class Renderer:
         self.console.print(Panel(
             body,
             title=Text(f"{ev.tool} needs approval", style="bold yellow"),
-            subtitle=Text(ev.reason, style="dim"),
+            subtitle=Text(ev.reason + ("" if ev.can_remember else " · asks every time"), style="dim"),
             border_style="yellow",
             title_align="left",
             subtitle_align="left",

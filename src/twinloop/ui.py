@@ -12,16 +12,46 @@ from typing import TextIO
 
 from twinloop.engines.base import Engine, ModelInfo, describe_model
 from twinloop.events import ApprovalNeeded, Done, Error, Event, Text, ToolRequest, ToolResult
-from twinloop.inputs import ALIASES, COMMANDS, INTERRUPT, PREFIX, Kind, LineInput, parse_command
+from twinloop.inputs import ALIASES, COMMANDS, INTERRUPT, PREFIX, Kind, LineInput, parse_approval, parse_command
 from twinloop.log import EventLog
-from twinloop.render import Renderer
+from twinloop.render import Renderer, summarize_input
 from twinloop.session import run_task
 from twinloop.transcript import Turn
 
 
+def _short_time(seconds: float) -> str:
+    s = round(seconds)
+    if s < 120:
+        return f"{s}s"
+    if s % 60 == 0 or s >= 600:
+        return f"{round(s / 60)}m"
+    return f"{s // 60}m{s % 60:02d}s"
+
+
+async def desktop_notify(title: str, body: str) -> None:
+    """Best-effort desktop notification (notify-send); silently skipped when
+    unavailable, e.g. over SSH."""
+    import shutil
+
+    exe = shutil.which("notify-send")
+    if not exe or not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+        return
+    proc = await asyncio.create_subprocess_exec(
+        exe, "--app-name=twinloop", "--urgency=critical", title, body,
+        stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
+    try:
+        await asyncio.wait_for(proc.wait(), 5)
+    except TimeoutError:
+        proc.kill()
+
+
 class Repl:
-    def __init__(self, engine: Engine, log: EventLog, input: LineInput, out: TextIO | None = None):
+    def __init__(self, engine: Engine, log: EventLog, input: LineInput, out: TextIO | None = None,
+                 *, notify: bool = False, notify_after: float = 10.0):
         self.engine = engine
+        self.notify = notify          # bell + desktop notification for approvals
+        self.notify_after = notify_after
+        self._out = out
         self.log = log
         self.input = input
         self.r = Renderer(out)
@@ -92,15 +122,55 @@ class Repl:
 
     async def ask(self, ev: ApprovalNeeded) -> None:
         self.r.approval(ev)
-        ans = await self.read_line("allow? [y/N] ", "approval", abort=ev._future)
-        if ans is not None and ans.strip().lower() in ("y", "yes"):
+        alert = asyncio.ensure_future(self._alert(ev)) if self.notify else None
+        try:
+            ans = await self.read_line(self._approval_prompt(ev), "approval", abort=ev._future)
+            choice = parse_approval(ans)
+            if choice == "explain":
+                why = await self.read_line("why not / what instead? ", "reason", abort=ev._future)
+                choice, reason = "deny", (why or "").strip()
+            else:
+                reason = ""
+        finally:
+            if alert is not None:
+                alert.cancel()
+        timed_out = ev._future is not None and ev._future.done() and ans is None
+        if choice == "once":
             ev.approve()
             self._record_approval(ev.id, True)
-            self.r.line("  approved", "green")
+            self.r.line("  ✓ allowed", "green")
+        elif choice == "session":
+            ev.approve(remember=True)
+            self._record_approval(ev.id, True)
+            self.r.line("  ✓ allowed for this session", "green")
         else:
-            ev.deny()
+            ev.deny(reason)
             self._record_approval(ev.id, False)
-            self.r.line("  denied" + (" (no answer)" if ans is None else ""), "red")
+            if timed_out:
+                self.r.line("  ✗ no answer in time: denied, the agent will carry on without it", "red")
+            else:
+                self.r.line("  ✗ denied" + (f": {reason}" if reason else "") + (" (no answer)" if ans is None else ""), "red")
+
+    @staticmethod
+    def _approval_prompt(ev: ApprovalNeeded) -> str:
+        keys = "y once · a this session · n no · e no, and say why" if ev.can_remember \
+            else "y yes · n no · e no, and say why"
+        wait = f" · auto-no in {_short_time(ev.timeout)}" if ev.timeout else ""
+        return f"{keys}{wait}  "
+
+    async def _alert(self, ev: ApprovalNeeded) -> None:
+        """Ring the terminal bell now; if still unanswered after a while, send a
+        desktop notification. Never raises."""
+        try:
+            out = self._out or __import__("sys").stdout
+            out.write("\a")
+            out.flush()
+            await asyncio.sleep(self.notify_after)
+            await desktop_notify("twinloop needs approval", f"{ev.tool}: {summarize_input(ev.tool, ev.input)[:120]}")
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            pass
 
     def show_transcript(self, turns: list[Turn], conversation_id: str) -> None:
         """Adopt an earlier conversation we are continuing; it is printed after

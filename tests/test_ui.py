@@ -154,3 +154,89 @@ def test_remember_adds_to_prompt_history(tmp_path):
     remember("fix it", f)
     remember("again", f)
     assert list(FileHistory(str(f)).load_history_strings()) == ["again", "fix it"]
+
+
+# -- approval answers -------------------------------------------------------------
+
+import pytest as _pytest
+
+from twinloop.inputs import parse_approval
+
+
+@_pytest.mark.parametrize("text,choice", [
+    ("y", "once"), ("Y", "once"), ("yes", "once"), ("a", "session"), ("always", "session"),
+    ("n", "deny"), ("", "deny"), (None, "deny"), ("e", "explain"), ("yy", "deny"), ("sure", "deny"),
+])
+def test_parse_approval(text, choice):
+    assert parse_approval(text) == choice
+
+
+async def _run_scripted(tmp_path, answers, script, rules=None, timeout=5.0):
+    import io
+
+    from twinloop.engines.fake import FakeEngine
+    from twinloop.gate import PermissionGate
+    from twinloop.log import EventLog
+    from twinloop.ui import Repl
+
+    proj = tmp_path / "p"
+    proj.mkdir(exist_ok=True)
+    log = EventLog(tmp_path / "logs")
+    gate = PermissionGate(proj, log, approval_timeout=timeout, rules=rules)
+    eng = FakeEngine(gate, script)
+    out = io.StringIO()
+    feed = list(answers)
+
+    async def rl():
+        return (feed.pop(0) + "\n") if feed else None
+
+    await Repl(eng, log, PlainInput(rl, out), out).loop()
+    return eng, gate, out.getvalue()
+
+
+async def test_allow_for_session_skips_later_identical_asks(tmp_path):
+    from twinloop.engines.fake import UseTool
+
+    script = [UseTool("Bash", {"command": "make test"}), UseTool("Bash", {"command": "make test"}),
+              UseTool("Bash", {"command": "make other"})]
+    eng, gate, out = await _run_scripted(tmp_path, ["go", "a", "n"], script)
+    assert out.count("needs approval") == 2  # second `make test` didn't ask; `make other` did
+    assert [s.input["command"] for s in eng.executed] == ["make test", "make test"]
+    assert "Bash:make test" in gate.session_allowed
+
+
+async def test_session_allow_not_offered_for_protected_files(tmp_path):
+    from twinloop.engines.fake import UseTool
+
+    script = [UseTool("Write", {"file_path": ".twinloop.toml", "content": "x"}),
+              UseTool("Write", {"file_path": ".twinloop.toml", "content": "y"})]
+    eng, gate, out = await _run_scripted(tmp_path, ["go", "a", "a"], script)
+    assert "a this session" not in out and "asks every time" in out
+    assert out.count("needs approval") == 2 and not gate.session_allowed
+
+
+async def test_deny_with_reason_reaches_the_agent(tmp_path):
+    from twinloop.engines.fake import UseTool
+
+    eng, gate, out = await _run_scripted(tmp_path, ["go", "e", "use pytest -x instead"],
+                                     [UseTool("Bash", {"command": "make test"})])
+    assert not eng.executed
+    assert "The user says: use pytest -x instead" in out
+
+
+async def test_timeout_tells_agent_to_carry_on(tmp_path):
+    import asyncio
+
+    from twinloop.engines.fake import UseTool
+    from twinloop.events import ApprovalNeeded
+    from twinloop.gate import PermissionGate
+
+    gate = PermissionGate(tmp_path, None, approval_timeout=0.05)
+    seen = []
+
+    async def emit(ev):
+        seen.append(ev)
+
+    res = await gate.check("t1", "Bash", {"command": "make"}, emit)
+    assert not res.allowed and "Continue with the parts of the task" in res.reason
+    assert isinstance(seen[0], ApprovalNeeded) and seen[0].timeout == 0.05

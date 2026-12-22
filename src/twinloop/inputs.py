@@ -20,7 +20,19 @@ from typing import Literal, Protocol, TextIO
 from prompt_toolkit.completion import Completer, Completion
 from prompt_toolkit.lexers import Lexer
 
-Kind = Literal["task", "approval"]
+Kind = Literal["task", "approval", "reason"]
+
+# Approval answers. In a terminal they are single keys (no Enter needed).
+APPROVAL_KEYS = {"y": "once", "a": "session", "n": "deny", "e": "explain"}
+APPROVAL_WORDS = {"yes": "once", "always": "session", "no": "deny", "": "deny"}
+
+
+def parse_approval(text: str | None) -> str:
+    """'once' | 'session' | 'deny' | 'explain'. Anything unclear is 'deny'."""
+    if text is None:
+        return "deny"
+    t = text.strip().lower()
+    return APPROVAL_KEYS.get(t) or APPROVAL_WORDS.get(t) or "deny"
 INTERRUPT = object()
 
 # Commands start with ":" (as in vim), not "/", so they can never be confused
@@ -208,10 +220,19 @@ class PromptInput:  # pragma: no cover - needs a real terminal
             enable_history_search=False,
             **common,
         )
-        self.approvals = PromptSession(history=InMemoryHistory(), **common)
+        akb = KeyBindings()
+        for key in APPROVAL_KEYS:
+            # One keypress answers; Enter on an empty box denies.
+            @akb.add(key)
+            def _(event, key=key):
+                event.current_buffer.text = key
+                event.current_buffer.validate_and_handle()
+
+        self.approvals = PromptSession(history=InMemoryHistory(), key_bindings=akb, **common)
+        self.reasons = PromptSession(history=InMemoryHistory(), **common)
         self._add_status_line(self.tasks)
         self._completions_below_box(self.tasks)
-        for session in (self.tasks, self.approvals):
+        for session in (self.tasks, self.approvals, self.reasons):
             self._fit_to_content(session)
 
     @staticmethod
@@ -291,9 +312,16 @@ class PromptInput:  # pragma: no cover - needs a real terminal
             if kind == "approval":
                 answer = await self.approvals.prompt_async(
                     FormattedText([("bold ansiyellow", " " + prompt)]),
-                    placeholder=FormattedText([("class:placeholder", "y = allow · Enter = deny")]),
                     style=_style(approval=True),
                     show_frame=True,  # prompt_async defaults this to False, not None
+                )
+                return answer
+            if kind == "reason":
+                answer = await self.reasons.prompt_async(
+                    FormattedText([("bold ansiyellow", " " + prompt)]),
+                    placeholder=FormattedText([("class:placeholder", "tell the agent what to do instead")]),
+                    style=_style(approval=True),
+                    show_frame=True,
                 )
                 self._echo("bold ansiyellow", prompt, answer)
                 return answer
