@@ -14,7 +14,7 @@ from twinloop.auth import AuthError, preflight
 from twinloop.config import ConfigError, load_config
 from twinloop.engines import ENGINES, make_engine
 from twinloop.gate import PermissionGate
-from twinloop.inputs import PlainInput
+from twinloop.inputs import PlainInput, remember
 from twinloop.log import EventLog
 from twinloop.transcript import find_last_conversation, load_turns
 from twinloop.ui import Repl
@@ -118,6 +118,8 @@ async def amain(args: argparse.Namespace) -> int:
         if args.task:
             repl.flush_transcript()
             task = " ".join(args.task)
+            if sys.stdin.isatty():
+                remember(task)
             if cid:
                 repl.r.line("❯ " + task, "bold cyan")
             done = await repl.run_one(task)

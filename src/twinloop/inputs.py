@@ -21,7 +21,6 @@ INTERRUPT = object()
 
 COMMANDS = {
     "/model": "show or switch model",
-    "/history": "list this conversation's tasks; /history <n> replays one",
     "/new": "start a fresh conversation",
     "/help": "list commands",
     "/exit": "quit",
@@ -35,6 +34,16 @@ class LineInput(Protocol):
 def history_path() -> Path:
     state = os.environ.get("XDG_STATE_HOME") or str(Path.home() / ".local" / "state")
     return Path(state) / "twinloop" / "history"
+
+
+def remember(line: str, history_file: Path | None = None) -> None:
+    """Add a line typed outside the prompt (a command-line task) to the
+    up-arrow history."""
+    from prompt_toolkit.history import FileHistory
+
+    path = history_file or history_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    FileHistory(str(path)).append_string(line)
 
 
 class PlainInput:

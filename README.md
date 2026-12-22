@@ -29,8 +29,7 @@ Options: `--max-steps` (tool calls per task, default 30), `--max-turns`
 ## Conversation
 
 Each task continues the same conversation, so "now add a test for that"
-works. `/history` lists the tasks in this conversation, and `/history 2` replays
-task 2 in full, including tool calls and your approval answers. `/new` starts a fresh conversation. The bottom bar shows how many tasks
+works. `/new` starts a fresh conversation. The bottom bar shows how many tasks
 are in the current context. Switching models with `/model` keeps the context.
 Ctrl+C cancels only the current task, and the conversation carries on.
 

@@ -143,3 +143,14 @@ def test_stdin_regular_file_answers(tmp_path):
         r = _run_fake(tmp_path, f)
     assert "Traceback" not in r.stderr, r.stderr
     assert "hello" in r.stdout and r.returncode == 0
+
+
+def test_remember_adds_to_prompt_history(tmp_path):
+    from prompt_toolkit.history import FileHistory
+
+    from twinloop.inputs import remember
+
+    f = tmp_path / "h"
+    remember("fix it", f)
+    remember("again", f)
+    assert list(FileHistory(str(f)).load_history_strings()) == ["again", "fix it"]

@@ -69,7 +69,7 @@ def _cli(tmp_path, args, stdin):
 def test_cli_continue_shows_previous_conversation(tmp_path):
     r1 = _cli(tmp_path, [], "remember the otter\ny\n")
     assert r1.returncode == 0, r1.stderr
-    r2 = _cli(tmp_path, ["-c"], "/history\n")
+    r2 = _cli(tmp_path, ["-c"], "")
     assert r2.returncode == 0, r2.stderr
     out = r2.stdout
     banner, rest = out.index("twinloop · engine"), out.index("continuing conversation")
@@ -77,7 +77,6 @@ def test_cli_continue_shows_previous_conversation(tmp_path):
     transcript = out[rest:out.index("now")]
     assert "❯ remember the otter" in transcript
     assert "(fake engine) reading README" in transcript and "echo hello" in transcript
-    assert "this conversation: 1 task" in out  # /history sees resumed turns
 
 
 def test_cli_continue_with_nothing_starts_fresh(tmp_path):

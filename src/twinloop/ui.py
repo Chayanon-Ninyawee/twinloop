@@ -117,23 +117,6 @@ class Repl:
         if self.turns:
             self.turns[-1].approvals[approval_id] = ok
 
-    def cmd_history(self, arg: str) -> None:
-        if not self.turns:
-            self.r.dim("no tasks in this conversation yet")
-            return
-        if not arg:
-            self.r.history_list(self.turns)
-            return
-        try:
-            n = int(arg.lstrip("#"))
-            turn = self.turns[n - 1]
-            if n < 1:
-                raise IndexError
-        except (ValueError, IndexError):
-            self.r.warn(f"no task {arg}; there are {len(self.turns)} (try /history)")
-            return
-        self.r.history_turn(n, turn.task, turn.events, turn.approvals)
-
     # -- models ------------------------------------------------------------------------
 
     async def models(self, timeout: float = 30) -> list[ModelInfo] | None:
@@ -186,8 +169,6 @@ class Repl:
             return False
         if cmd == "/model":
             await self.cmd_model(arg.strip())
-        elif cmd == "/history":
-            self.cmd_history(arg.strip())
         elif cmd == "/new":
             await self.engine.reset()
             self.turns = []
