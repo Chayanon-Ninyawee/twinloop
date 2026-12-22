@@ -37,6 +37,15 @@ class Engine(Protocol):
         Done(reason="cancelled") and returns. Safe to call when idle."""
         ...
 
+    async def reset(self) -> None:
+        """Forget the conversation. Tasks continue the previous conversation
+        until reset() is called; the next task after it starts fresh."""
+        ...
+
+    async def close(self) -> None:
+        """Release resources (subprocesses, connections). Idempotent."""
+        ...
+
     def set_model(self, model: str | None) -> None:
         """Use this model from the next task on. None = engine default."""
         ...

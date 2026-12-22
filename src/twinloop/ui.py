@@ -29,6 +29,7 @@ class Repl:
         self._sigints = 0
         self._interrupt = asyncio.Event()
         self._models: list[ModelInfo] | None = None
+        self.context_tasks = 0  # tasks in the current conversation
 
     # -- input -------------------------------------------------------------------
 
@@ -124,7 +125,8 @@ class Repl:
         return describe_model(self.engine.model, self._models)
 
     def toolbar(self) -> str:
-        return f"{self.engine.name} · model: {self.model_label()} · /help · Alt+Enter newline"
+        ctx = f"context: {self.context_tasks} task{'s' if self.context_tasks != 1 else ''}"
+        return f"{self.engine.name} · model: {self.model_label()} · {ctx} · /new · Alt+Enter newline"
 
     async def cmd_model(self, arg: str) -> None:
         models = await self.models()
@@ -145,6 +147,11 @@ class Repl:
             return False
         if cmd == "/model":
             await self.cmd_model(arg.strip())
+        elif cmd == "/new":
+            await self.engine.reset()
+            self.context_tasks = 0
+            self.log.write("reset", {})
+            self.r.line("new conversation: previous context cleared", "bold")
         elif cmd == "/help":
             for name, meta in COMMANDS.items():
                 self.r.line(f"  {name:<10} {meta}")
@@ -160,6 +167,7 @@ class Repl:
         self._sigints = 0
         self._interrupt.clear()
         last: Done | None = None
+        self.context_tasks += 1
         try:
             async for ev in run_task(self.engine, task, self.log):
                 await self.handle(ev)

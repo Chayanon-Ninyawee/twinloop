@@ -91,3 +91,13 @@ async def test_model_api(engine):
     assert eng.model is None
     models = await eng.list_models()
     assert all(isinstance(m, ModelInfo) and m.id for m in models)
+
+
+async def test_reset_and_close_are_safe_and_idempotent(engine, log):
+    eng, _ = engine
+    await drive(eng, log, False)
+    await eng.reset()
+    evs = await drive(eng, log, False)  # still usable after reset
+    assert isinstance(evs[-1], Done)
+    await eng.close()
+    await eng.close()

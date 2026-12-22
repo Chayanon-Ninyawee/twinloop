@@ -15,8 +15,13 @@ cli.py ──> ui.Repl ──> session.run_task ──> Engine.run(task) -> asyn
   tests). Ctrl+C inside a prompt comes back as `INTERRUPT`, not as SIGINT.
 
 - **Swap point = the engine**, not the model. `engines/base.py::Engine` has
-  `run(task) -> AsyncIterator[Event]` and `cancel()`. A run ends with exactly
-  one `Done`, which may come after an `Error`.
+  `run(task) -> AsyncIterator[Event]`, `cancel()`, `reset()` and `close()`.
+  A run ends with exactly one `Done`, which may come after an `Error`. Tasks
+  continue one conversation until `reset()`, which the `/new` command calls.
+  The SDK engine keeps ONE `ClaudeSDKClient` per conversation, owned by a
+  single background task (`_session_main`), as the SDK docs recommend. Runs
+  send requests to it through a queue. Model switches call
+  `client.set_model()`, so the context is kept.
 - **Models**: every engine has `model` (None means engine default),
   `set_model()` (applies from the next task) and `list_models()`.
   `list_models()` returns a list of `ModelInfo` and must spend no usage. The
@@ -43,7 +48,8 @@ cli.py ──> ui.Repl ──> session.run_task ──> Engine.run(task) -> asyn
      input, emit)` before EVERY tool runs, and run the tool only if the
      result is allowed. Stop on `gate.limit_hit`.
   3. Implement `model`, `set_model()` and `list_models()`. Listing must not
-     spend usage.
+     spend usage. Keep the conversation history across `run()` calls, and
+     clear it in `reset()`. Release resources in `close()`.
   4. Register the engine in `make_engine()` and `ENGINES`. Users set its
      model with `[engines.<name>] model = ...`.
   5. Add a factory with a scripted backend to

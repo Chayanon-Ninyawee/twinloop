@@ -26,6 +26,13 @@ Options: `--max-steps` (tool calls per task, default 30), `--max-turns`
 (default 30), `--approval-timeout` (seconds, default 300), `--model`,
 `--engine fake` (scripted demo, no network).
 
+## Conversation
+
+Each task continues the same conversation, so "now add a test for that"
+works. `/new` starts a fresh conversation. The bottom bar shows how many tasks
+are in the current context. Switching models with `/model` keeps the context.
+Ctrl+C cancels only the current task, and the conversation carries on.
+
 ## Models
 
 The startup line shows the engine and model, for example

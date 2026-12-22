@@ -107,6 +107,7 @@ async def amain(args: argparse.Namespace) -> int:
     finally:
         loop.remove_signal_handler(signal.SIGINT)
         await engine.cancel()
+        await engine.close()
         log.write("exit", {"reason": "normal"})
         log.close()
 

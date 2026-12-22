@@ -127,17 +127,27 @@ class ClaudeSDKEngine:
         self._client: Any = None
         self._cancelled = False
         self._interrupted = False
+        # Long-lived conversation: one client, owned by one background task.
+        self._session: asyncio.Task | None = None
+        self._requests: asyncio.Queue | None = None
+        self._applied_model: str | None = None
+        self._emit: Emit | None = None
+        self._announced: set[str] = set()
+        self._streamed: dict[str, asyncio.Event] = {}
 
     # -- options -----------------------------------------------------------
 
-    def build_options(self, emit: Emit) -> ClaudeAgentOptions:
-        announced: set[str] = set()
-        self._announced = announced
-        self._streamed: dict[str, asyncio.Event] = {}
+    async def _route(self, ev: Event) -> None:
+        """Deliver an event to whichever run is current (session hooks outlive runs)."""
+        if self._emit is not None:
+            await self._emit(ev)
+
+    def build_options(self, emit: Emit | None = None) -> ClaudeAgentOptions:
+        emit = emit or self._route
 
         async def announce(tid: str, tool: str, inp: dict[str, Any]) -> None:
-            if tid not in announced:
-                announced.add(tid)
+            if tid not in self._announced:
+                self._announced.add(tid)
                 await emit(ToolRequest(tid, tool, inp))
 
         async def gate_hook(input_data: dict[str, Any], tool_use_id: str | None, context: Any) -> dict[str, Any]:
@@ -232,12 +242,33 @@ class ClaudeSDKEngine:
         self.active_model = None
         self._cancelled = False
         self._interrupted = False
+        self._announced = set()
+        self._streamed = {}
         return stream(lambda emit: self._work(task, emit))
 
     async def cancel(self) -> None:
         self._cancelled = True
         self.gate.deny_pending()
         await self._interrupt()
+
+    async def reset(self) -> None:
+        """Forget the conversation: close the client; the next task starts fresh."""
+        session, self._session = self._session, None
+        if session is None or session.done():
+            if session is not None and not session.cancelled():
+                session.exception()  # mark retrieved
+            return
+        if self._requests is not None:
+            await self._requests.put(None)
+        try:
+            await asyncio.wait_for(asyncio.shield(session), 15)
+        except (TimeoutError, Exception):
+            session.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await session
+
+    async def close(self) -> None:
+        await self.reset()
 
     async def _interrupt(self) -> None:
         if self._client is None or self._interrupted:
@@ -246,31 +277,82 @@ class ClaudeSDKEngine:
         with contextlib.suppress(Exception):
             await asyncio.wait_for(self._client.interrupt(), 10)
 
+    # -- session -------------------------------------------------------------
+
+    async def _session_main(self) -> None:
+        """Own the client for the whole conversation; serve one task at a time."""
+        assert self._requests is not None
+        try:
+            async with self._client_factory(options=self.build_options()) as client:
+                self._client = client
+                self._applied_model = self.model
+                while True:
+                    req = await self._requests.get()
+                    if req is None:
+                        return
+                    task, fut = req
+                    try:
+                        await self._one(client, task)
+                    except BaseException as exc:
+                        if not fut.done():
+                            fut.set_exception(exc)
+                        raise
+                    if not fut.done():
+                        fut.set_result(None)
+        finally:
+            self._client = None
+
+    async def _one(self, client: Any, task: str) -> None:
+        emit = self._route
+        if self.model != self._applied_model:
+            await client.set_model(self.model)
+            self._applied_model = self.model
+        if self._cancelled:
+            await emit(Done("cancelled"))
+            return
+        await client.query(task)
+        sent_done = False
+        async for msg in client.receive_response():  # ends at ResultMessage; no break (SDK advice)
+            done = await self._translate(msg, emit)
+            if done is not None and not sent_done:
+                sent_done = True
+                done = dataclasses.replace(done, model=self.active_model)
+                if done.reason == "error":
+                    await emit(Error(done.detail))
+                await emit(done)
+        if not sent_done:
+            await emit(Done("cancelled" if self._cancelled else "error", "stream ended without a result"))
+
     # -- worker --------------------------------------------------------------
 
     async def _work(self, task: str, emit: Emit) -> None:
-        opts = self.build_options(emit)
+        self._emit = emit
+        loop = asyncio.get_running_loop()
+        fut: asyncio.Future[None] = loop.create_future()
         try:
-            async with self._client_factory(options=opts) as client:
-                self._client = client
-                if self._cancelled:
-                    await emit(Done("cancelled"))
-                    return
-                await client.query(task)
-                async for msg in client.receive_response():
-                    done = await self._translate(msg, emit)
-                    if done is not None:
-                        done = dataclasses.replace(done, model=self.active_model)
-                        if done.reason == "error":
-                            await emit(Error(done.detail))
-                        await emit(done)
-                        return
-            await emit(Done("cancelled" if self._cancelled else "error", "stream ended without a result"))
+            if self._session is None or self._session.done():
+                if self._session is not None and not self._session.cancelled():
+                    self._session.exception()  # old session died; start a new one
+                self._requests = asyncio.Queue()
+                self._session = asyncio.create_task(self._session_main())
+            session = self._session
+            assert self._requests is not None
+            await self._requests.put((task, fut))
+            await asyncio.wait({fut, session}, return_when=asyncio.FIRST_COMPLETED)
+            if fut.done():
+                exc = fut.exception()
+            elif session.cancelled():
+                exc = ClaudeSDKError("session was cancelled")
+            else:
+                exc = session.exception() or ClaudeSDKError("session ended unexpectedly")
+            if exc is not None:
+                raise exc
         except ClaudeSDKError as exc:
             await emit(Error(f"Claude SDK error: {exc}"))
             await emit(Done("error", type(exc).__name__))
         finally:
-            self._client = None
+            if not fut.done():  # consumer went away mid-task: stop the model
+                await self._interrupt()
 
     async def _translate(self, msg: Any, emit: Emit) -> Done | None:
         if isinstance(msg, SystemMessage) and msg.subtype == "init":
@@ -278,7 +360,7 @@ class ClaudeSDKEngine:
             if model:
                 self.active_model = str(model)
         elif isinstance(msg, AssistantMessage):
-            if msg.model and not self.active_model:
+            if msg.model:
                 self.active_model = msg.model
             if getattr(msg, "error", None):
                 await emit(Error(f"assistant error: {msg.error}"))
