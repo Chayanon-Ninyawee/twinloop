@@ -131,6 +131,9 @@ class ClaudeSDKEngine:
         self._session: asyncio.Task | None = None
         self._requests: asyncio.Queue | None = None
         self._applied_model: str | None = None
+        # Claude session id; the next client resumes it, so context survives
+        # /model switches, CLI crashes and twinloop restarts (via resume()).
+        self.conversation_id: str | None = None
         self._emit: Emit | None = None
         self._announced: set[str] = set()
         self._streamed: dict[str, asyncio.Event] = {}
@@ -194,6 +197,7 @@ class ClaudeSDKEngine:
         base = ClaudeAgentOptions(
             max_turns=self.max_turns,
             model=self.model,
+            resume=self.conversation_id,
             system_prompt={"type": "preset", "preset": "claude_code", "append": SYSTEM_APPEND},
         )
         for k, val in self.extra.items():
@@ -253,6 +257,14 @@ class ClaudeSDKEngine:
 
     async def reset(self) -> None:
         """Forget the conversation: close the client; the next task starts fresh."""
+        await self._stop_session()
+        self.conversation_id = None
+
+    async def resume(self, conversation_id: str) -> None:
+        await self._stop_session()
+        self.conversation_id = conversation_id
+
+    async def _stop_session(self) -> None:
         session, self._session = self._session, None
         if session is None or session.done():
             if session is not None and not session.cancelled():
@@ -268,7 +280,7 @@ class ClaudeSDKEngine:
                 await session
 
     async def close(self) -> None:
-        await self.reset()
+        await self._stop_session()
 
     async def _interrupt(self) -> None:
         if self._client is None or self._interrupted:
@@ -377,6 +389,8 @@ class ClaudeSDKEngine:
                 if isinstance(block, ToolResultBlock):
                     await emit(ToolResult(block.tool_use_id, _result_text(block.content), bool(block.is_error)))
         elif isinstance(msg, ResultMessage):
+            if msg.session_id:
+                self.conversation_id = msg.session_id
             return self._done_for(msg)
         return None
 

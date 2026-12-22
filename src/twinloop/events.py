@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 from dataclasses import dataclass, field
 from typing import Any, ClassVar, Literal
 
@@ -79,3 +80,20 @@ def event_to_dict(ev: Event) -> dict[str, Any]:
     """JSON-safe view of an event (private fields dropped)."""
     data = {k: v for k, v in vars(ev).items() if not k.startswith("_")}
     return {"kind": ev.kind, **data}
+
+
+_KINDS: dict[str, type] = {c.kind: c for c in (Text, ToolRequest, ToolResult, ApprovalNeeded, Done, Error)}
+
+
+def event_from_dict(data: dict[str, Any]) -> Event | None:
+    """Rebuild an event from its logged form (inverse of event_to_dict).
+    Returns None for unknown kinds or malformed records."""
+    cls = _KINDS.get(data.get("kind", ""))
+    if cls is None:
+        return None
+    names = {f.name for f in dataclasses.fields(cls) if not f.name.startswith("_")}
+    fields = {k: v for k, v in data.items() if k in names}
+    try:
+        return cls(**fields)
+    except TypeError:
+        return None

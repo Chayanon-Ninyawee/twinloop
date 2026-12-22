@@ -22,6 +22,12 @@ cli.py ──> ui.Repl ──> session.run_task ──> Engine.run(task) -> asyn
   single background task (`_session_main`), as the SDK docs recommend. Runs
   send requests to it through a queue. Model switches call
   `client.set_model()`, so the context is kept.
+- **Continuing** (`-c` / `--resume`): engines expose `conversation_id` and
+  `resume(id)`. `session.run_task` logs `turn_end` with the conversation id.
+  `transcript.py` rebuilds earlier turns from twinloop's OWN logs and never
+  reads engine storage such as `~/.claude`. The SDK engine passes
+  `resume=conversation_id` whenever it opens a client, so context also
+  survives a CLI crash. Only `reset()` (`/new`) clears it.
 - **Models**: every engine has `model` (None means engine default),
   `set_model()` (applies from the next task) and `list_models()`.
   `list_models()` returns a list of `ModelInfo` and must spend no usage. The

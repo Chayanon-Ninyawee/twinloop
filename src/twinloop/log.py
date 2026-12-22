@@ -32,7 +32,9 @@ class EventLog:
             if log_dir == root or root in log_dir.parents:
                 raise ValueError(f"log dir {log_dir} is inside the project {root}; refusing")
         log_dir.mkdir(parents=True, exist_ok=True)
-        self.session = f"{time.strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(3)}"
+        # Sortable by name: second, then microsecond, then a random tiebreak.
+        now = datetime.now()
+        self.session = f"{now:%Y%m%d-%H%M%S}-{now:%f}-{secrets.token_hex(3)}"
         self.path = log_dir / f"{self.session}.jsonl"
         self._fh = open(self.path, "a", encoding="utf-8")
 

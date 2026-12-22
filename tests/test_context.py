@@ -109,6 +109,7 @@ async def test_reset_starts_fresh_conversation(project, log):
     assert ChatClient.instances[0].closed
     t, _ = await texts(eng, "second", log)
     assert t == ["history: second"]
+    assert ChatClient.instances[1].options.resume is None  # /new really starts fresh
     assert len(ChatClient.instances) == 2
     await eng.close()
 
@@ -152,9 +153,10 @@ async def test_session_crash_reports_error_then_recovers(project, log):
     evs = [e async for e in run_task(eng, "die", log)]
     assert any(isinstance(e, Error) and "cli died" in e.message for e in evs)
     assert isinstance(evs[-1], Done) and evs[-1].reason == "error"
-    t, d = await texts(eng, "after", log)  # new session, fresh context
-    assert d.reason == "completed" and t == ["history: after"]
+    t, d = await texts(eng, "after", log)  # new client resumes the same conversation
+    assert d.reason == "completed"
     assert len(ChatClient.instances) == 2
+    assert ChatClient.instances[1].options.resume == "s1"
     await eng.close()
 
 
@@ -189,3 +191,13 @@ async def test_repl_new_command_resets_engine_and_counter(project, log):
     await repl2.loop()
     assert eng.history == ["three"]
     assert "previous context cleared" in out.getvalue()
+
+
+async def test_resume_passes_session_id_to_new_client(project, log):
+    eng = engine(project, log)
+    await eng.resume("old-session")
+    await texts(eng, "hi", log)
+    assert ChatClient.instances[0].options.resume == "old-session"
+    assert eng.conversation_id == "s1"  # whatever the CLI reports
+    await eng.close()
+    assert eng.conversation_id == "s1"  # close keeps it; reset clears it

@@ -11,6 +11,10 @@ from twinloop.log import EventLog
 
 async def run_task(engine: Engine, task: str, log: EventLog) -> AsyncIterator[Event]:
     log.write("task", {"engine": engine.name, "requested_model": engine.model, "task": task})
-    async for ev in engine.run(task):
-        log.event(ev)
-        yield ev
+    try:
+        async for ev in engine.run(task):
+            log.event(ev)
+            yield ev
+    finally:
+        # Lets a later `twinloop -c` find and replay this conversation.
+        log.write("turn_end", {"engine": engine.name, "conversation_id": engine.conversation_id})

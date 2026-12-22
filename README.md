@@ -34,6 +34,18 @@ task 2 in full, including tool calls and your approval answers. `/new` starts a 
 are in the current context. Switching models with `/model` keeps the context.
 Ctrl+C cancels only the current task, and the conversation carries on.
 
+### Continuing later
+
+```sh
+uv run twinloop -C ~/code/myproject -c            # continue the last conversation here
+uv run twinloop -C ~/code/myproject --resume ID   # continue a specific one
+```
+
+twinloop first prints the earlier conversation: what you typed, the replies,
+and the tool calls, with denied ones marked. It shows the last 20 tasks. The
+agent keeps its full context. The transcript comes from twinloop's own logs,
+so deleting the logs means `-c` has nothing to show.
+
 ## Models
 
 The startup line shows the engine and model, for example

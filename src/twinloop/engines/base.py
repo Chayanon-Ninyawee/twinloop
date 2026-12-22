@@ -25,6 +25,7 @@ class ModelInfo:
 class Engine(Protocol):
     name: str
     model: str | None  # requested model id/alias; None = engine default
+    conversation_id: str | None  # id of the current conversation, once known
 
     def run(self, task: str) -> AsyncIterator[Event]:
         """Do one task, streaming events. Must end with exactly one Done
@@ -40,6 +41,11 @@ class Engine(Protocol):
     async def reset(self) -> None:
         """Forget the conversation. Tasks continue the previous conversation
         until reset() is called; the next task after it starts fresh."""
+        ...
+
+    async def resume(self, conversation_id: str) -> None:
+        """Continue an earlier conversation (e.g. from a previous twinloop run).
+        The next task carries its context."""
         ...
 
     async def close(self) -> None:

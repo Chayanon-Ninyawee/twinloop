@@ -1,0 +1,93 @@
+"""Conversation transcripts rebuilt from twinloop's own JSONL logs.
+
+Engine-agnostic: works for any engine that reports a conversation_id. We
+never read an engine's private storage (e.g. Claude Code's ~/.claude files).
+
+Log records used:
+  start     {"project", "engine", ...}           first line of each log file
+  task      {"engine", "task", ...}              a task begins
+  event     {"kind", ...}                        every event of that task
+  decision  {"id", "allowed", ...}               gate decisions
+  turn_end  {"engine", "conversation_id"}        a task ended in that conversation
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Iterator
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from twinloop.events import ApprovalNeeded, Done, Event, event_from_dict
+
+
+@dataclass
+class Turn:
+    """One task in a conversation: what was typed and everything that followed."""
+
+    task: str
+    events: list[Event] = field(default_factory=list)
+    approvals: dict[str, bool] = field(default_factory=dict)  # approval id -> approved?
+
+    @property
+    def done(self) -> Done | None:
+        return next((e for e in reversed(self.events) if isinstance(e, Done)), None)
+
+
+def _records(path: Path) -> Iterator[dict[str, Any]]:
+    try:
+        with open(path, encoding="utf-8") as fh:
+            for line in fh:
+                try:
+                    rec = json.loads(line)
+                except json.JSONDecodeError:
+                    continue  # e.g. a line cut off by a hard exit
+                if isinstance(rec, dict):
+                    yield rec
+    except OSError:
+        return
+
+
+def _log_files(log_dir: Path) -> list[Path]:
+    return sorted(log_dir.glob("*.jsonl")) if log_dir.is_dir() else []
+
+
+def find_last_conversation(log_dir: Path, project: Path, engine: str) -> str | None:
+    """Most recent conversation id for this project and engine."""
+    project_s = str(project.resolve())
+    for path in reversed(_log_files(log_dir)):
+        recs = list(_records(path))
+        if not recs or recs[0].get("type") != "start" or recs[0].get("project") != project_s:
+            continue
+        for rec in reversed(recs):
+            if rec.get("type") == "turn_end" and rec.get("engine") == engine and rec.get("conversation_id"):
+                return str(rec["conversation_id"])
+    return None
+
+
+def load_turns(log_dir: Path, conversation_id: str) -> list[Turn]:
+    """All finished tasks of a conversation, across every log file, in order."""
+    turns: list[Turn] = []
+    for path in _log_files(log_dir):
+        current: Turn | None = None
+        decisions: dict[str, bool] = {}
+        for rec in _records(path):
+            typ = rec.get("type")
+            if typ == "task":
+                current, decisions = Turn(str(rec.get("task", ""))), {}
+            elif current is None:
+                continue
+            elif typ == "event":
+                ev = event_from_dict(rec)
+                if ev is not None:
+                    current.events.append(ev)
+            elif typ == "decision" and rec.get("id"):
+                decisions[str(rec["id"])] = bool(rec.get("allowed"))
+            elif typ == "turn_end":
+                if rec.get("conversation_id") == conversation_id:
+                    asked = {e.id for e in current.events if isinstance(e, ApprovalNeeded)}
+                    current.approvals = {k: v for k, v in decisions.items() if k in asked}
+                    turns.append(current)
+                current = None
+    return turns

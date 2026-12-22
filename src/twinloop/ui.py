@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import asyncio
 import os
-from dataclasses import dataclass, field
 from typing import TextIO
 
 from twinloop.engines.base import Engine, ModelInfo, describe_model
@@ -17,19 +16,7 @@ from twinloop.inputs import COMMANDS, INTERRUPT, Kind, LineInput
 from twinloop.log import EventLog
 from twinloop.render import Renderer
 from twinloop.session import run_task
-
-
-@dataclass
-class Turn:
-    """One task in the current conversation, as the UI saw it."""
-
-    task: str
-    events: list[Event] = field(default_factory=list)
-    approvals: dict[str, bool] = field(default_factory=dict)  # approval id -> approved?
-
-    @property
-    def done(self) -> Done | None:
-        return next((e for e in reversed(self.events) if isinstance(e, Done)), None)
+from twinloop.transcript import Turn
 
 
 class Repl:
@@ -114,6 +101,17 @@ class Repl:
             ev.deny()
             self._record_approval(ev.id, False)
             self.r.line("  denied" + (" (no answer)" if ans is None else ""), "red")
+
+    def show_transcript(self, turns: list[Turn], conversation_id: str) -> None:
+        """Adopt an earlier conversation we are continuing; it is printed after
+        the startup banner (or right away via flush_transcript())."""
+        self.turns = list(turns)
+        self._pending_transcript = conversation_id
+
+    def flush_transcript(self) -> None:
+        cid, self._pending_transcript = getattr(self, "_pending_transcript", None), None
+        if cid:
+            self.r.transcript(self.turns, cid)
 
     def _record_approval(self, approval_id: str, ok: bool) -> None:
         if self.turns:
@@ -227,6 +225,7 @@ class Repl:
         await self.models()
         self.r.line(f"twinloop · engine: {self.engine.name} · model: {self.model_label()}", "bold")
         self.r.dim(f"log: {self.log.path} · /help · Ctrl+C cancels, Ctrl+C at prompt or Ctrl+D exits")
+        self.flush_transcript()
         while not self.exit_requested:
             self.r.line()
             line = await self.read_line("❯ ", "task")

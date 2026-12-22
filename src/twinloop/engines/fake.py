@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import itertools
+import uuid
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from typing import Any
@@ -69,17 +70,24 @@ class FakeEngine:
         self.script = script
         self.executed: list[UseTool] = []  # tools that actually "ran"
         self.history: list[str] = []  # tasks in the current conversation
+        self.conversation_id: str | None = None
         self._cancel = asyncio.Event()
         self._ids = itertools.count(1)
 
     async def reset(self) -> None:
         self.history = []
+        self.conversation_id = None
+
+    async def resume(self, conversation_id: str) -> None:
+        self.history = [f"<resumed {conversation_id}>"]
+        self.conversation_id = conversation_id
 
     async def close(self) -> None:
         pass
 
     def run(self, task: str) -> AsyncIterator[Event]:
         self.history.append(task)
+        self.conversation_id = self.conversation_id or f"fake-{uuid.uuid4().hex[:8]}"
         self._cancel = asyncio.Event()
         self.gate.start_run()
         return stream(self._work)

@@ -145,6 +145,35 @@ class Renderer:
             t.append("  " + " · ".join(bits), style="dim")
         self.console.print(t)
 
+    # -- transcript (continuing an earlier conversation) --------------------------
+
+    TRANSCRIPT_MAX_TURNS = 20
+
+    def transcript(self, turns: list[Any], conversation_id: str) -> None:
+        self.console.rule(Text(f"continuing conversation {conversation_id[:8]}", style="bold"), align="left", style="dim")
+        hidden = max(0, len(turns) - self.TRANSCRIPT_MAX_TURNS)
+        if hidden:
+            self.dim(f"… {hidden} earlier task{'s' if hidden != 1 else ''} (/history lists all)")
+        for turn in turns[hidden:]:
+            self.line()
+            self.line("❯ " + turn.task, "bold cyan")
+            for ev in turn.events:
+                if isinstance(ev, TextEv):
+                    self.text(ev.text)
+                elif isinstance(ev, ToolRequest):
+                    ok = turn.approvals.get(ev.id)
+                    t = Text("⏺ ", style="dim cyan")
+                    t.append(ev.name, style="cyan")
+                    t.append("  " + summarize_input(ev.name, ev.input, 120), style="dim cyan")
+                    if ok is False:
+                        t.append("  denied", style="red")
+                    self.console.print(t)
+                elif isinstance(ev, Error):
+                    self.error(ev)
+                elif isinstance(ev, Done) and ev.reason != "completed":
+                    self.done(ev)
+        self.console.rule(Text("now", style="dim"), align="left", style="dim")
+
     # -- history ------------------------------------------------------------------
 
     def history_list(self, turns: list[Any]) -> None:

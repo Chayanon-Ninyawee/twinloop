@@ -16,6 +16,7 @@ from twinloop.engines import ENGINES, make_engine
 from twinloop.gate import PermissionGate
 from twinloop.inputs import PlainInput
 from twinloop.log import EventLog
+from twinloop.transcript import find_last_conversation, load_turns
 from twinloop.ui import Repl
 
 
@@ -27,6 +28,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--max-steps", type=int, default=30, help="max tool calls per task")
     p.add_argument("--max-turns", type=int, default=30, help="max model turns per task")
     p.add_argument("--approval-timeout", type=float, default=300, help="seconds before an unanswered approval is denied")
+    p.add_argument("-c", "--continue", dest="cont", action="store_true",
+                   help="continue the last conversation in this project (shows it first)")
+    p.add_argument("--resume", metavar="ID", default=None, help="continue a specific conversation by id")
     p.add_argument("--model", default=None, help="model alias or id (default: config file, else engine default)")
     return p.parse_args(argv)
 
@@ -98,9 +102,25 @@ async def amain(args: argparse.Namespace) -> int:
         repl = Repl(engine, log, PlainInput(await _make_readline()))
     loop = asyncio.get_running_loop()
     loop.add_signal_handler(signal.SIGINT, repl.on_sigint)
+    cid = None
+    if args.resume or args.cont:
+        cid = args.resume or find_last_conversation(log.path.parent, project, engine.name)
+        if cid is None:
+            repl.r.warn("nothing to continue in this project yet; starting a new conversation")
+        else:
+            turns = load_turns(log.path.parent, cid)
+            if args.resume and not turns:
+                repl.r.warn(f"no logged tasks for conversation {cid}; resuming it anyway")
+            await engine.resume(cid)
+            log.write("resume", {"conversation_id": cid, "tasks": len(turns)})
+            repl.show_transcript(turns, cid)
     try:
         if args.task:
-            done = await repl.run_one(" ".join(args.task))
+            repl.flush_transcript()
+            task = " ".join(args.task)
+            if cid:
+                repl.r.line("❯ " + task, "bold cyan")
+            done = await repl.run_one(task)
             return 0 if done and done.reason == "completed" else 1
         await repl.loop()
         return 0
