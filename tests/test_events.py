@@ -11,7 +11,7 @@ def test_every_event_kind_serializes_to_json():
             Text("hi"),
             ToolRequest("t1", "Read", {"file_path": "a.py"}),
             ToolResult("t1", "ok"),
-            ApprovalNeeded("t1", "Bash", {"command": "ls"}, "shell", loop.create_future()),
+            ApprovalNeeded("t1", "Bash", {"command": "make"}, "shell", loop.create_future()),
             Done("completed"),
             Error("boom"),
         ]

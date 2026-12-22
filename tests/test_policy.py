@@ -59,9 +59,18 @@ def test_all_edits_ask_even_inside_project(root, tool):
     assert v(tool, {"file_path": "src/a.py"}, root) is Verdict.ASK
 
 
-@pytest.mark.parametrize("cmd", ["ls", "cat src/a.py", "pytest -q"])
-def test_all_shell_asks(root, cmd):
+@pytest.mark.parametrize("cmd", ["ls", "cat src/a.py", "git status && git diff"])
+def test_read_only_shell_allowed(root, cmd):
+    assert v("Bash", {"command": cmd}, root) is Verdict.ALLOW
+
+
+@pytest.mark.parametrize("cmd", ["pytest -q", "rm src/a.py", "cat /etc/passwd", "ls\nrm x"])
+def test_other_shell_asks(root, cmd):
     assert v("Bash", {"command": cmd}, root) is Verdict.ASK
+
+
+def test_bash_without_command_asks(root):
+    assert v("Bash", {}, root) is Verdict.ASK
 
 
 @pytest.mark.parametrize("tool", ["WebFetch", "WebSearch"])

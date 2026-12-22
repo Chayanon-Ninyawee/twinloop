@@ -11,7 +11,7 @@ from twinloop.transcript import find_last_conversation, load_turns
 
 
 def test_event_roundtrip():
-    for ev in [Text("hi"), ToolRequest("t", "Bash", {"command": "ls"}), Done("completed", "x", model="m")]:
+    for ev in [Text("hi"), ToolRequest("t", "Bash", {"command": "make"}), Done("completed", "x", model="m")]:
         assert event_from_dict(json.loads(json.dumps(event_to_dict(ev)))) == ev
     back = event_from_dict(event_to_dict(ApprovalNeeded("t", "Bash", {}, "r")))
     assert isinstance(back, ApprovalNeeded) and back._future is None
@@ -22,7 +22,7 @@ def test_event_roundtrip():
 async def _session(project, logdir, tasks, answers, resume=None):
     log = EventLog(logdir)
     log.write("start", {"project": str(project.resolve()), "engine": "fake"})
-    eng = FakeEngine(PermissionGate(project, log), [Say("reply"), UseTool("Bash", {"command": "ls"})])
+    eng = FakeEngine(PermissionGate(project, log), [Say("reply"), UseTool("Bash", {"command": "make"})])
     if resume:
         await eng.resume(resume)
     for task, ok in zip(tasks, answers):
@@ -76,7 +76,7 @@ def test_cli_continue_shows_previous_conversation(tmp_path):
     assert banner < rest  # banner first, then transcript
     transcript = out[rest:out.index("now")]
     assert "❯ remember the otter" in transcript
-    assert "(fake engine) reading README" in transcript and "echo hello" in transcript
+    assert "(fake engine) reading README" in transcript and "make hello" in transcript
 
 
 def test_cli_continue_with_nothing_starts_fresh(tmp_path):

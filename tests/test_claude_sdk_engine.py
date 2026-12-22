@@ -73,7 +73,7 @@ def test_options_hardened_against_loosening_extras(project, log):
     [m] = o.hooks["PreToolUse"]
     assert m.matcher is None and m.on_failure == "block" and len(m.hooks) == 1
     assert o.cwd == str(project.resolve())
-    assert o.env == {}
+    assert o.env == {"CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR": "1"}
 
 
 def test_harmless_extras_pass_through(project, log):
@@ -115,8 +115,8 @@ def answering(answer):
     "tool,inp,answer,expected",
     [
         ("Read", {"file_path": "src/a.py"}, False, "allow"),  # in-project read: no prompt
-        ("Bash", {"command": "echo hi"}, False, "deny"),
-        ("Bash", {"command": "echo hi"}, True, "allow"),
+        ("Bash", {"command": "make hi"}, False, "deny"),
+        ("Bash", {"command": "make hi"}, True, "allow"),
         ("Edit", {"file_path": "src/a.py"}, False, "deny"),
         ("mcp__x__y", {}, False, "deny"),
         ("Read", {"file_path": "~/.claude/.credentials.json"}, True, "deny"),
@@ -155,10 +155,10 @@ async def test_can_use_tool_reuses_hook_approval_without_reprompt(project, log):
     gate, eng = make(project, log)
     emit = answering(True)
     o = eng.build_options(emit)
-    await _hook(o)(_hook_input("Bash", {"command": "ls"}, "tu_9"), "tu_9", None)
+    await _hook(o)(_hook_input("Bash", {"command": "make"}, "tu_9"), "tu_9", None)
     n = len(emit.seen)
-    r = await o.can_use_tool("Bash", {"command": "ls"}, _ctx("tu_9"))
-    assert isinstance(r, PermissionResultAllow) and r.updated_input == {"command": "ls"}
+    r = await o.can_use_tool("Bash", {"command": "make"}, _ctx("tu_9"))
+    assert isinstance(r, PermissionResultAllow) and r.updated_input == {"command": "make"}
     assert len(emit.seen) == n
 
 

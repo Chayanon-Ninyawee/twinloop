@@ -26,7 +26,7 @@ def make_engine(name: str, gate: PermissionGate, project: Path, *, cli_path: Pat
         eng = FakeEngine(gate, [
             Say("(fake engine) reading README, then asking to run a command."),
             UseTool("Read", {"file_path": "README.md"}, result="(pretend contents)"),
-            UseTool("Bash", {"command": "echo hello"}, result="hello"),
+            UseTool("Bash", {"command": "make hello"}, result="hello"),
             Wait(0.2),
             Say("(fake engine) done."),
         ])

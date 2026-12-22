@@ -74,7 +74,7 @@ async def test_cancel_during_wait(project, log):
 
 
 async def test_cancel_during_approval_denies_and_stops(project, log):
-    eng = FakeEngine(PermissionGate(project, log), [UseTool("Bash", {"command": "ls"}), Say("after")])
+    eng = FakeEngine(PermissionGate(project, log), [UseTool("Bash", {"command": "make"}), Say("after")])
     out = []
 
     async def consume():
@@ -89,7 +89,7 @@ async def test_cancel_during_approval_denies_and_stops(project, log):
 
 
 async def test_every_event_is_logged(project, log):
-    eng = FakeEngine(PermissionGate(project, log), [Say("hi"), UseTool("Bash", {"command": "ls"})])
+    eng = FakeEngine(PermissionGate(project, log), [Say("hi"), UseTool("Bash", {"command": "make"})])
     evs = await collect(eng, log)
     recs = [json.loads(l) for l in log.path.read_text().splitlines()]
     logged = [r["kind"] for r in recs if r["type"] == "event"]

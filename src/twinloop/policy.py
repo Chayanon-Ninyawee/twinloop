@@ -4,7 +4,8 @@ Rules (v0.1):
 - read inside the project            -> allow
 - read outside the project           -> ask
 - any edit / write                   -> ask
-- any shell command                  -> ask
+- read-only shell command in project -> allow (see bashsafe.py)
+- any other shell command            -> ask
 - any network tool                   -> ask
 - anything that names Claude login credential files -> deny
 - unknown tool                       -> ask
@@ -17,6 +18,8 @@ from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 from typing import Any
+
+from twinloop.policy_paths import is_inside, resolve_path  # noqa: F401  (re-exported)
 
 
 class Verdict(str, Enum):
@@ -47,19 +50,6 @@ NETWORK_TOOLS = frozenset({"WebFetch", "WebSearch"})
 
 # Best-effort tripwire: twinloop must never read or touch Claude login tokens.
 CREDENTIAL_MARKERS = (".credentials.json", ".claude/.credentials", "claude-code-credentials")
-
-
-def _resolve(raw: str, root: Path) -> Path:
-    p = Path(raw).expanduser()
-    if not p.is_absolute():
-        p = root / p
-    return p.resolve(strict=False)
-
-
-def is_inside(raw: str, root: Path) -> bool:
-    root = root.resolve(strict=False)
-    p = _resolve(raw, root)
-    return p == root or root in p.parents
 
 
 def _mentions_credentials(value: Any) -> bool:
@@ -102,6 +92,16 @@ def decide(tool: str, tool_input: dict[str, Any], project_root: Path) -> Decisio
 
     if tool in EDIT_TOOLS:
         return Decision(Verdict.ASK, "edits always ask")
+    if tool == "Bash":
+        cmd = tool_input.get("command")
+        if not isinstance(cmd, str):
+            return Decision(Verdict.ASK, "shell command without a command string")
+        from twinloop.bashsafe import analyze
+
+        a = analyze(cmd, project_root)
+        if a.safe:
+            return Decision(Verdict.ALLOW, "read-only command inside the project")
+        return Decision(Verdict.ASK, f"shell command ({a.reason})")
     if tool in SHELL_TOOLS:
         return Decision(Verdict.ASK, "shell commands always ask")
     if tool in NETWORK_TOOLS:

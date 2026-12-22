@@ -37,7 +37,7 @@ async def test_allow_needs_no_prompt(project, log):
 @pytest.mark.parametrize("answer,allowed", [(True, True), (False, False), ("raise", False)])
 async def test_ask_uses_answer_and_errors_deny(project, log, answer, allowed):
     g = PermissionGate(project, log)
-    r = await g.check("t1", "Bash", {"command": "ls"}, answering(answer))
+    r = await g.check("t1", "Bash", {"command": "make"}, answering(answer))
     assert r.allowed is allowed
 
 
@@ -75,7 +75,7 @@ async def test_deny_pending_answers_open_prompts(project, log):
     async def emit(ev):
         pass
 
-    task = asyncio.create_task(g.check("t1", "Bash", {"command": "ls"}, emit))
+    task = asyncio.create_task(g.check("t1", "Bash", {"command": "make"}, emit))
     await asyncio.sleep(0.01)
     g.deny_pending()
     r = await task
@@ -95,16 +95,16 @@ async def test_step_limit(project, log):
 
 async def test_second_check_of_same_id_reuses_approval_without_new_step(project, log):
     g = PermissionGate(project, log)
-    assert (await g.check("t1", "Bash", {"command": "ls"}, answering(True))).allowed
+    assert (await g.check("t1", "Bash", {"command": "make"}, answering(True))).allowed
     assert g.was_approved("t1")
     emit = answering(False)
-    assert (await g.check("t1", "Bash", {"command": "ls"}, emit)).allowed
+    assert (await g.check("t1", "Bash", {"command": "make"}, emit)).allowed
     assert emit.seen == [] and g.steps == 1
 
 
 async def test_decisions_are_logged(project, log):
     g = PermissionGate(project, log)
-    await g.check("t1", "Bash", {"command": "ls"}, answering(False))
+    await g.check("t1", "Bash", {"command": "make"}, answering(False))
     recs = [json.loads(l) for l in log.path.read_text().splitlines()]
     assert recs[-1]["type"] == "decision" and recs[-1]["allowed"] is False
 

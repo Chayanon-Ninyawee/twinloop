@@ -79,7 +79,10 @@ def harden(opts: ClaudeAgentOptions, *, gate_hook, can_use_tool, project_root: P
         agents=None,
         can_use_tool=can_use_tool,
         hooks={"PreToolUse": [HookMatcher(matcher=None, hooks=[gate_hook], timeout=hook_timeout, on_failure="block")]},
-        env={},  # inherit only; never inject credentials
+        # Inherit the environment; never inject credentials. Make every Bash
+        # call start in the project root, so the read-only checker's relative
+        # paths mean what it thinks they mean.
+        env={"CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR": "1"},
     )
 
 
