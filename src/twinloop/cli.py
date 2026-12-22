@@ -1,0 +1,83 @@
+"""Entry point: wires auth preflight, log, gate, engine and UI together."""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import signal
+import sys
+from pathlib import Path
+
+from twinloop.auth import AuthError, preflight
+from twinloop.engines import make_engine
+from twinloop.gate import PermissionGate
+from twinloop.log import EventLog
+from twinloop.ui import Repl
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    p = argparse.ArgumentParser(prog="twinloop", description="Personal coding agent with approvals.")
+    p.add_argument("task", nargs="*", help="run one task and exit (otherwise: interactive chat)")
+    p.add_argument("-C", "--project", type=Path, default=Path.cwd(), help="project root (default: cwd)")
+    p.add_argument("--engine", default="claude", choices=["claude", "fake"])
+    p.add_argument("--max-steps", type=int, default=30, help="max tool calls per task")
+    p.add_argument("--max-turns", type=int, default=30, help="max model turns per task")
+    p.add_argument("--approval-timeout", type=float, default=300, help="seconds before an unanswered approval is denied")
+    p.add_argument("--model", default=None)
+    return p.parse_args(argv)
+
+
+async def _stdin_reader() -> asyncio.StreamReader:
+    loop = asyncio.get_running_loop()
+    reader = asyncio.StreamReader()
+    await loop.connect_read_pipe(lambda: asyncio.StreamReaderProtocol(reader), sys.stdin)
+    return reader
+
+
+async def amain(args: argparse.Namespace) -> int:
+    project = args.project.expanduser().resolve()
+    if not project.is_dir():
+        print(f"twinloop: project dir not found: {project}", file=sys.stderr)
+        return 2
+
+    cli_path = None
+    if args.engine == "claude":
+        try:
+            cli_path = preflight().cli_path
+        except AuthError as exc:
+            print(f"twinloop: {exc}", file=sys.stderr)
+            return 2
+
+    log = EventLog(forbid_inside=project)
+    log.write("start", {"project": str(project), "engine": args.engine, "max_steps": args.max_steps})
+    gate = PermissionGate(project, log, approval_timeout=args.approval_timeout, max_steps=args.max_steps)
+    engine = make_engine(args.engine, gate, project, cli_path=cli_path, max_turns=args.max_turns, model=args.model)
+
+    reader = await _stdin_reader()
+
+    async def readline() -> str | None:
+        data = await reader.readline()
+        return data.decode(errors="replace") if data else None
+
+    repl = Repl(engine, log, readline)
+    loop = asyncio.get_running_loop()
+    loop.add_signal_handler(signal.SIGINT, repl.on_sigint)
+    try:
+        if args.task:
+            done = await repl.run_one(" ".join(args.task))
+            return 0 if done and done.reason == "completed" else 1
+        await repl.loop()
+        return 0
+    finally:
+        loop.remove_signal_handler(signal.SIGINT)
+        await engine.cancel()
+        log.write("exit", {"reason": "normal"})
+        log.close()
+
+
+def main(argv: list[str] | None = None) -> None:
+    sys.exit(asyncio.run(amain(parse_args(argv))))
+
+
+if __name__ == "__main__":
+    main()
