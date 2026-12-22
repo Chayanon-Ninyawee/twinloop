@@ -31,9 +31,22 @@ cli.py ──> ui.Repl ──> session.run_task ──> Engine.run(task) -> asyn
   verdict, plus the step limit. It fails closed. `log.py` is the JSONL log,
   written by `session.run_task` and the gate.
 - **Later, not built**: an own agent loop on the Claude API, and local-model
-  adapters. Add each as `engines/<name>.py`, call `PermissionGate.check()`
-  before every tool, and register it in `make_engine()`. The UI, policy and
-  log must not change.
+  adapters. The UI, policy and log must not change. To add one:
+  1. Create `engines/<name>.py` implementing the Engine protocol. Use
+     `engines/_stream.stream()` for the event stream.
+  2. The engine executes its own tools. Call `await gate.check(id, tool,
+     input, emit)` before EVERY tool runs, and run the tool only if the
+     result is allowed. Stop on `gate.limit_hit`.
+  3. Implement `model`, `set_model()` and `list_models()`. Listing must not
+     spend usage.
+  4. Register the engine in `make_engine()` and `ENGINES`. Users set its
+     model with `[engines.<name>] model = ...`.
+  5. Add a factory with a scripted backend to
+     `tests/test_engine_contract.py::ENGINE_FACTORIES`, and make the contract
+     pass.
+  6. Auth: the Claude API needs an API key with pay-per-use billing. Never use
+     subscription or OAuth tokens. The no-API-key preflight in `auth.py` is
+     only for the `claude` engine.
 
 ## Rules
 

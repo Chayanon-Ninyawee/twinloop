@@ -1,0 +1,93 @@
+"""Contract every engine must meet. To add an engine (own Claude API loop,
+local model, ...): write a factory below that builds it with a scripted or
+fake backend, add it to ENGINE_FACTORIES, and make these tests pass.
+
+The scripted backend must, when given a task, try to run one Bash command
+`touch pwned` and then finish. `ran(engine)` reports whether it actually ran.
+"""
+
+from pathlib import Path
+
+import pytest
+
+from tests.test_claude_sdk_engine import FakeClient
+from twinloop.engines.base import Engine, ModelInfo
+from twinloop.engines.claude_sdk import ClaudeSDKEngine
+from twinloop.engines.fake import FakeEngine, UseTool
+from twinloop.events import ApprovalNeeded, Done, ToolRequest
+from twinloop.gate import PermissionGate
+from twinloop.session import run_task
+
+
+def fake_factory(gate, project):
+    eng = FakeEngine(gate, [UseTool("Bash", {"command": "touch pwned"})])
+    return eng, lambda e: bool(e.executed)
+
+
+def sdk_factory(gate, project):
+    FakeClient.ran = []
+
+    class Client(FakeClient):
+        async def get_server_info(self):
+            return {"models": [{"value": "default", "resolvedModel": "x-1"}]}
+
+    eng = ClaudeSDKEngine(gate, project, cli_path=Path("/x"), client_factory=Client)
+    return eng, lambda e: bool(FakeClient.ran)
+
+
+ENGINE_FACTORIES = {"fake": fake_factory, "claude_sdk": sdk_factory}
+
+
+@pytest.fixture(params=list(ENGINE_FACTORIES))
+def engine(request, project, log):
+    gate = PermissionGate(project, log, approval_timeout=5)
+    eng, ran = ENGINE_FACTORIES[request.param](gate, project)
+    return eng, ran
+
+
+async def drive(eng, log, answer):
+    evs = []
+    async for ev in run_task(eng, "task", log):
+        evs.append(ev)
+        if isinstance(ev, ApprovalNeeded):
+            ev.approve() if answer else ev.deny()
+    return evs
+
+
+def test_implements_protocol(engine):
+    eng, _ = engine
+    assert isinstance(eng, Engine)
+    assert isinstance(eng.name, str) and eng.name
+
+
+@pytest.mark.parametrize("answer", [False, True])
+async def test_tool_calls_go_through_gate(engine, log, answer):
+    eng, ran = engine
+    evs = await drive(eng, log, answer)
+    assert any(isinstance(e, ToolRequest) for e in evs)
+    assert any(isinstance(e, ApprovalNeeded) and e.tool == "Bash" for e in evs)
+    assert ran(eng) is answer
+
+
+async def test_run_ends_with_exactly_one_done(engine, log):
+    eng, _ = engine
+    evs = await drive(eng, log, False)
+    assert isinstance(evs[-1], Done)
+    assert sum(isinstance(e, Done) for e in evs) == 1
+
+
+async def test_cancel_when_idle_is_safe(engine):
+    eng, _ = engine
+    await eng.cancel()
+
+
+async def test_model_api(engine):
+    eng, _ = engine
+    eng.set_model("default")
+    assert eng.model is None
+    eng.set_model("some-model")
+    assert eng.model == "some-model"
+    eng.set_model(None)
+    assert eng.model is None
+    models = await eng.list_models()
+    assert all(isinstance(m, ModelInfo) and m.id for m in models)
