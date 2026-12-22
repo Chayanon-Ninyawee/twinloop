@@ -12,6 +12,11 @@ cli.py ──> ui.Repl ──> session.run_task ──> Engine.run(task) -> asyn
 - **Swap point = the engine**, not the model. `engines/base.py::Engine` has
   `run(task) -> AsyncIterator[Event]` and `cancel()`. A run ends with exactly
   one `Done`, which may come after an `Error`.
+- **Models**: every engine has `model` (None means engine default),
+  `set_model()` (applies from the next task) and `list_models()`.
+  `list_models()` returns a list of `ModelInfo` and must spend no usage. The
+  UI's `/model` command and the `--model` flag both go through these. Per-engine
+  defaults live in `config.py`, in `[engines.<name>] model = ...`.
 - **Events** (`events.py`): `text`, `tool_request`, `tool_result`,
   `approval_needed`, `done`, `error`. The UI answers `approval_needed` with
   `ev.approve()` or `ev.deny()`.

@@ -26,6 +26,31 @@ Options: `--max-steps` (tool calls per task, default 30), `--max-turns`
 (default 30), `--approval-timeout` (seconds, default 300), `--model`,
 `--engine fake` (scripted demo, no network).
 
+## Models
+
+The startup line shows the engine and model, for example
+`model: default → claude-opus-5-6`. The line at the end of each task shows the
+model that actually ran.
+
+- `/model` lists the models this engine can use. Listing sends no prompt.
+- `/model sonnet` switches, starting with the next task. You can give an
+  alias or a full id. `/model default` resets.
+- `--model haiku` sets the model for one launch.
+- To set a default for each engine, put it in
+  `~/.config/twinloop/config.toml`:
+
+```toml
+engine = "claude"
+
+[engines.claude]
+model = "sonnet"
+```
+
+Command-line flags override the config file. Future engines, such as your own
+loop or local models, get their own `[engines.<name>]` section.
+
+## Permissions
+
 What asks and what doesn't:
 
 | Action                              | Result |
