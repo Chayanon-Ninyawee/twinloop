@@ -2,6 +2,7 @@
 name = "twinloop"
 version = "0.1.0"
 description = "Personal coding/PC agent harness with a swappable engine and shared permissions"
+readme = "README.md"
 authors = [
     { name = "Garfieldcmix", email = "chayanon.nin@gmail.com" }
 ]

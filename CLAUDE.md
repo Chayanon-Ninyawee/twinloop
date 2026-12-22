@@ -1,0 +1,69 @@
+# twinloop: architecture and rules
+
+## Architecture
+
+```
+cli.py ──> ui.Repl ──> session.run_task ──> Engine.run(task) -> async stream of Events
+  │           (knows only Engine + Events)       │
+  │                                              └─ every tool call ─> gate.PermissionGate ─> policy.decide
+  └─ auth.preflight, log.EventLog, engines.make_engine
+```
+
+- **Swap point = the engine**, not the model. `engines/base.py::Engine` has
+  `run(task) -> AsyncIterator[Event]` and `cancel()`. A run ends with exactly
+  one `Done`, which may come after an `Error`.
+- **Events** (`events.py`): `text`, `tool_request`, `tool_result`,
+  `approval_needed`, `done`, `error`. The UI answers `approval_needed` with
+  `ev.approve()` or `ev.deny()`.
+- **Engines**: `claude_sdk.py` is real and is the ONLY module that imports
+  `claude_agent_sdk`. `fake.py` is scripted and used in tests.
+  `engines/_stream.py` turns a worker that emits events into the stream.
+  `make_engine()` is the only place that knows engine names.
+- **Shared, outside engines**: `policy.py` is a pure function returning
+  allow, ask or deny. `gate.py` runs policy, then approval, then the final
+  verdict, plus the step limit. It fails closed. `log.py` is the JSONL log,
+  written by `session.run_task` and the gate.
+- **Later, not built**: an own agent loop on the Claude API, and local-model
+  adapters. Add each as `engines/<name>.py`, call `PermissionGate.check()`
+  before every tool, and register it in `make_engine()`. The UI, policy and
+  log must not change.
+
+## Rules
+
+1. The UI must never branch on which engine is running.
+2. Every tool call goes through `PermissionGate.check()` before it runs.
+   Errors, timeouts, missing answers and Ctrl+C all mean deny.
+3. Policy: reads inside the project are allowed. Reads outside it, all
+   edits, all shell commands, network use and unknown tools ask. Anything
+   naming Claude credential files is denied.
+4. SDK hardening lives in `claude_sdk.harden()` and is applied LAST:
+   - A PreToolUse hook with `matcher=None` and `on_failure="block"`.
+   - `setting_sources=[]`, `allowed_tools=[]`, `permission_mode="default"`.
+   - No settings, skills, agents, plugins, MCP servers or permission
+     prompt tool.
+   - `can_use_tool` as the second gate.
+
+   Never loosen these. `tests/test_claude_sdk_engine.py` (including the
+   `-m live` test) must keep passing.
+5. **Auth**: twinloop uses the user's own Claude Code login through the
+   unmodified `claude` CLI. Never read, copy, store, log or pass
+   tokens or credential files. Don't open `~/.claude` credentials. If
+   `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` or `CLAUDE_CODE_OAUTH_TOKEN`
+   is set, warn and stop. This is personal, single-user use only. Anthropic
+   forbids offering claude.ai login in products for others, and the personal
+   case is not explicitly addressed in the docs. If that changes, switch to
+   API-key auth in the engine only.
+6. Logs go outside the repo, by default `~/.local/state/twinloop/logs`.
+   Log events and decisions only, never the environment.
+7. Git: small commits, one per working step. No co-author or "generated
+   with" lines. No remote, no push. Don't change git config.
+8. Check the current Agent SDK docs before changing `claude_sdk.py`.
+   Don't rely on memory.
+
+## Commands
+
+```sh
+uv run pytest            # offline suite
+uv run pytest -m live    # real CLI, uses your login
+uv run twinloop -C <project>
+```
