@@ -70,18 +70,80 @@ loop or local models, get their own `[engines.<name>]` section.
 
 ## Permissions
 
-What asks and what doesn't:
+What asks and what doesn't, with no rules set:
 
-| Action                              | Result |
-|-------------------------------------|--------|
-| Read / Glob / Grep inside project   | allowed |
-| Read outside project                | asks |
-| Any edit or write                   | asks |
-| Any shell command                   | asks |
-| Web fetch / search                  | asks |
-| Unknown tool                        | asks |
-| Claude credential files             | denied |
-| No answer, error, Ctrl+C at prompt  | denied |
+| Action                                         | Result |
+|------------------------------------------------|--------|
+| Read / Glob / Grep inside project              | allowed |
+| Read-only shell command inside project         | allowed |
+| Read outside project                           | asks |
+| Any edit or write                              | asks |
+| Any other shell command (including tests)      | asks |
+| Web fetch / search                             | asks |
+| Unknown tool                                   | asks |
+| Edit of `.twinloop.toml`, `.git/`, `.claude/`, `.envrc` | asks every time, whatever the rules say |
+| Claude credential files                        | denied, whatever the rules say |
+| No answer, error, Ctrl+C at prompt             | denied |
+
+The read-only shell commands are `ls`, `pwd`, `cat`, `head`, `tail`, `wc`,
+`grep`, `rg`, `find` (without `-exec`/`-delete`), `git status/diff/log/show/
+branch` and a few more (see `bashsafe.py`). They can be chained with `;`,
+`&&`, `||` and `|`. Any redirection, `$`, backtick, `cd` or path outside the
+project makes the command ask. Running tests is not on the list, because a
+test run executes the project's code. Allow your test command with a rule
+instead.
+
+### Answering approvals
+
+One key, no Enter needed:
+
+- `y` allows it once.
+- `a` allows the same thing for the rest of this twinloop session: the same
+  exact command, the same file, or the same web host. Protected files don't
+  offer this.
+- `n` (or Enter) denies it.
+- `e` denies it and asks you for a reason, which is sent to the agent, for
+  example "use pytest -x instead".
+
+When an approval is waiting, the terminal bell rings. If you haven't
+answered after 10 seconds, you also get a desktop notification. If nobody
+answers within `approval_timeout` (5 minutes by default), the action is
+denied, and the agent is told you're away and should carry on with the rest
+of the task and list what still needs your approval at the end. So a
+missing answer never runs anything, and it doesn't stall the task either.
+
+### Rules
+
+You can put rules in your own config, `~/.config/twinloop/config.toml`,
+and/or in a project's `.twinloop.toml`:
+
+```toml
+[permissions]
+edits = "ask"              # "allow" = edits inside the project don't ask
+web   = "ask"              # "ask" | "allow" | "deny"
+approval_timeout = 300     # seconds; then deny and carry on
+notify = true              # bell + desktop notification
+allow = ["Bash(python3 -m unittest*)", "Bash(npm test)", "WebFetch(docs.python.org)"]
+ask   = ["Bash(git commit*)"]
+deny  = ["Bash(git push*)"]
+```
+
+- Rules are written `Tool` or `Tool(pattern)`.
+- `Bash(glob)` is matched against each piece of a command, so an allow
+  covers `npm test && git status` but never `npm test; rm -rf ~`.
+- `Read(glob)` and `Edit(glob)` take paths relative to the project or
+  absolute paths. `Edit` also covers Write.
+- `WebFetch(domain)` covers that domain and its subdomains.
+- When rules disagree, `deny` beats `ask`, and `ask` beats `allow`.
+- Project lists are added to yours. Project values (`edits`, `web`, ...)
+  override yours.
+
+A project file can loosen permissions, so twinloop shows you its rules and
+asks before using them. The trust is stored in
+`~/.local/state/twinloop/trusted.json` and ties to the file's exact
+content: if the file changes, you're asked again. Without a terminal, an
+untrusted file is ignored. Rules are read once, at startup. Every
+auto-allowed action is logged with the rule that allowed it.
 
 In a terminal you get line editing and arrow-key history, saved to
 `~/.local/state/twinloop/history`. Alt+Enter adds a newline. Tab completes

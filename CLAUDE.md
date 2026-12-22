@@ -78,9 +78,24 @@ cli.py ──> ui.Repl ──> session.run_task ──> Engine.run(task) -> asyn
 1. The UI must never branch on which engine is running.
 2. Every tool call goes through `PermissionGate.check()` before it runs.
    Errors, timeouts, missing answers and Ctrl+C all mean deny.
-3. Policy: reads inside the project are allowed. Reads outside it, all
-   edits, all shell commands, network use and unknown tools ask. Anything
-   naming Claude credential files is denied.
+3. Policy (`policy.decide(tool, input, root, rules)`, pure):
+   - Defaults: reads inside the project are allowed, and so are read-only
+     shell commands inside it (`bashsafe.py`, conservative: anything it
+     can't reason about asks). Reads outside, edits, other shell commands,
+     network use and unknown tools ask.
+   - `rules.py` holds user and project rules (`[permissions]`). Precedence:
+     credentials deny > deny rules > protected files (always ask, with no
+     session allow) > ask rules > built-in allows > allow rules > ask.
+   - Bash allow rules must match EVERY piece of a command.
+   - A project `.twinloop.toml` applies only once the user trusts its exact
+     content (sha256 stored outside the repo).
+   - "Allow for session" keys come from `Decision.remember` and live in the
+     gate, never on disk.
+   - A timeout denies, and the reason tells the agent to carry on without the
+     action. Never make a timeout or error allow.
+   - Tests: `test_bashsafe.py` (adversarial), `test_rules.py`,
+     `test_rules_cli.py`. Add a case there for every new safe command or
+     rule form.
 4. SDK hardening lives in `claude_sdk.harden()` and is applied LAST:
    - A PreToolUse hook with `matcher=None` and `on_failure="block"`.
    - `setting_sources=[]`, `allowed_tools=[]`, `permission_mode="default"`.
