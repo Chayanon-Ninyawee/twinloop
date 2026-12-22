@@ -11,11 +11,12 @@ import sys
 from pathlib import Path
 
 from twinloop.auth import AuthError, preflight
-from twinloop.config import ConfigError, load_config
+from twinloop.config import ConfigError, config_path, load_config
 from twinloop.engines import ENGINES, make_engine
 from twinloop.gate import PermissionGate
 from twinloop.inputs import PlainInput, remember
 from twinloop.log import EventLog
+from twinloop.rules import Rules, RulesError, load_project_file, load_toml, parse_rules, trust_digest
 from twinloop.transcript import find_last_conversation, load_turns
 from twinloop.ui import Repl
 
@@ -27,7 +28,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--engine", default=None, choices=list(ENGINES), help="default: config file, else claude")
     p.add_argument("--max-steps", type=int, default=30, help="max tool calls per task")
     p.add_argument("--max-turns", type=int, default=30, help="max model turns per task")
-    p.add_argument("--approval-timeout", type=float, default=300, help="seconds before an unanswered approval is denied")
+    p.add_argument("--approval-timeout", type=float, default=None,
+                   help="seconds before an unanswered approval is denied (default: config, else 300)")
     p.add_argument("-c", "--continue", dest="cont", action="store_true",
                    help="continue the last conversation in this project (shows it first)")
     p.add_argument("--resume", metavar="ID", default=None, help="continue a specific conversation by id")
@@ -63,6 +65,38 @@ async def _make_readline():
     return readline
 
 
+async def load_permission_rules(project: Path) -> Rules:
+    """Your [permissions] from the user config, refined by the project's
+    .twinloop.toml if (and only if) you trust its current contents."""
+    user_cfg = config_path()
+    base = Rules()
+    if user_cfg.exists():
+        base = parse_rules(load_toml(user_cfg).get("permissions"), str(user_cfg))
+    pf = load_project_file(project, base)
+    if pf is None:
+        return base
+    if pf.error:
+        print(f"twinloop: ignoring {pf.path}: {pf.error}", file=sys.stderr)
+        return base
+    assert pf.rules is not None
+    if pf.trusted:
+        return base.merged(pf.rules)
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+        print(f"twinloop: ignoring untrusted {pf.path} (run twinloop in a terminal once to review and trust it)",
+              file=sys.stderr)
+        return base
+    print(f"\n{pf.path} wants these permission rules:")
+    for line in pf.rules.describe():
+        print(f"    {line}")
+    print("Only trust this if you wrote it or have read it. Rules allow commands without asking.")
+    answer = await asyncio.to_thread(input, "Trust this file? [y/N] ")
+    if answer.strip().lower() in ("y", "yes"):
+        trust_digest(pf.path, pf.digest)
+        return base.merged(pf.rules)
+    print("Not trusted: using your own rules only.\n")
+    return base
+
+
 async def amain(args: argparse.Namespace) -> int:
     project = args.project.expanduser().resolve()
     if not project.is_dir():
@@ -89,8 +123,16 @@ async def amain(args: argparse.Namespace) -> int:
             return 2
 
     log = EventLog(forbid_inside=project)
-    log.write("start", {"project": str(project), "engine": engine_name, "model": model, "max_steps": args.max_steps})
-    gate = PermissionGate(project, log, approval_timeout=args.approval_timeout, max_steps=args.max_steps)
+    try:
+        rules = await load_permission_rules(project)
+    except RulesError as exc:
+        print(f"twinloop: {exc}", file=sys.stderr)
+        log.close()
+        return 2
+    timeout = args.approval_timeout or rules.approval_timeout
+    log.write("start", {"project": str(project), "engine": engine_name, "model": model, "max_steps": args.max_steps,
+                        "rules": rules.describe(), "rule_sources": list(rules.sources)})
+    gate = PermissionGate(project, log, approval_timeout=timeout, max_steps=args.max_steps, rules=rules)
     engine = make_engine(engine_name, gate, project, cli_path=cli_path, max_turns=args.max_turns, model=model)
 
     if sys.stdin.isatty() and sys.stdout.isatty():
@@ -135,7 +177,11 @@ async def amain(args: argparse.Namespace) -> int:
 
 
 def main(argv: list[str] | None = None) -> None:
-    sys.exit(asyncio.run(amain(parse_args(argv))))
+    try:
+        sys.exit(asyncio.run(amain(parse_args(argv))))
+    except KeyboardInterrupt:  # Ctrl+C before the chat starts (e.g. at the trust question)
+        print("\ntwinloop: interrupted", file=sys.stderr)
+        sys.exit(130)
 
 
 if __name__ == "__main__":

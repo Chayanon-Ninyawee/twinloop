@@ -32,6 +32,9 @@ class Verdict(str, Enum):
 class Decision:
     verdict: Verdict
     reason: str
+    # For "ask": what an "allow for this session" answer would cover, e.g.
+    # "Bash:make test" or "Edit:/abs/path". None = must ask every time.
+    remember: str | None = None
 
 
 # tool name -> input field holding the path it reads ("" = optional, defaults to cwd)
@@ -66,12 +69,94 @@ def _pattern_escapes(pattern: str) -> bool:
     return pattern.startswith(("/", "~")) or ".." in Path(pattern).parts
 
 
-def decide(tool: str, tool_input: dict[str, Any], project_root: Path) -> Decision:
+# Files that control code execution or twinloop itself: editing them always
+# asks, every time, whatever the rules say.
+PROTECTED_DIRS = (".git", ".claude")
+PROTECTED_NAMES = (".twinloop.toml", ".envrc")
+PROTECTED_MARKERS = (".twinloop.toml", ".envrc", ".git/", ".claude/")
+
+
+def _is_protected(path: Path, root: Path) -> bool:
+    if path.name in PROTECTED_NAMES:
+        return True
+    try:
+        rel = path.relative_to(root)
+    except ValueError:
+        return False
+    return bool(rel.parts) and rel.parts[0] in PROTECTED_DIRS
+
+
+def _rough_pieces(cmd: str) -> list[str]:
+    """Split on shell separators without understanding quotes. Only used to
+    find deny/ask matches in commands we can't parse properly."""
+    import re
+
+    return [p.strip() for p in re.split(r"&&|\|\||;|\||\n|`|\$\(", cmd) if p.strip()]
+
+
+def _edit_path(tool_input: dict[str, Any]) -> str | None:
+    for key in ("file_path", "notebook_path"):
+        if isinstance(tool_input.get(key), str) and tool_input[key]:
+            return tool_input[key]
+    return None
+
+
+def _match(rules: tuple[Any, ...], tool: str, tool_input: dict[str, Any], root: Path, pieces: list[str]):
+    """First rule that matches this call, else None."""
+    for r in rules:
+        if not r.applies_to(tool):
+            continue
+        if r.pattern is None:
+            return r
+        if tool == "Bash":
+            if any(r.matches_text(p) for p in pieces):
+                return r
+        elif tool in READ_TOOLS or tool in EDIT_TOOLS:
+            raw = _edit_path(tool_input) if tool in EDIT_TOOLS else tool_input.get(READ_TOOLS[tool]) or "."
+            if isinstance(raw, str) and r.matches_path(resolve_path(raw, root), root):
+                return r
+        elif tool == "WebFetch":
+            if isinstance(tool_input.get("url"), str) and r.matches_url(tool_input["url"]):
+                return r
+    return None
+
+
+def decide(tool: str, tool_input: dict[str, Any], project_root: Path, rules: Any = None) -> Decision:
+    from twinloop.bashsafe import analyze
+    from twinloop.rules import Rules
+
     if not isinstance(tool_input, dict):
         raise TypeError(f"tool input must be a dict, got {type(tool_input).__name__}")
+    rules = rules or Rules()
+    root = project_root.resolve()
 
     if _mentions_credentials(tool_input):
         return Decision(Verdict.DENY, "touches Claude login credentials")
+
+    analysis = None
+    pieces: list[str] = []
+    if tool == "Bash":
+        cmd = tool_input.get("command")
+        if not isinstance(cmd, str):
+            return Decision(Verdict.ASK, "shell command without a command string")
+        analysis = analyze(cmd, root)
+        pieces = list(analysis.pieces) if analysis.plain else _rough_pieces(cmd)
+        pieces.append(cmd.strip())
+
+    if r := _match(rules.deny, tool, tool_input, root, pieces):
+        return Decision(Verdict.DENY, f"denied by rule {r}")
+
+    # Protected files: ask every time; rules and session approvals can't skip it.
+    if tool in EDIT_TOOLS:
+        raw = _edit_path(tool_input)
+        if raw is not None and _is_protected(resolve_path(raw, root), root):
+            return Decision(Verdict.ASK, f"protected file: {raw}")
+    if tool == "Bash" and analysis is not None and not analysis.safe:
+        if any(m in tool_input["command"] for m in PROTECTED_MARKERS):
+            return Decision(Verdict.ASK, "command touches a protected file")
+
+    if r := _match(rules.ask, tool, tool_input, root, pieces):
+        return Decision(Verdict.ASK, f"rule {r} always asks")
 
     if tool in READ_TOOLS:
         field = READ_TOOLS[tool]
@@ -85,25 +170,62 @@ def decide(tool: str, tool_input: dict[str, Any], project_root: Path) -> Decisio
         for pf in PATTERN_FIELDS.get(tool, ()):
             pat = tool_input.get(pf)
             if isinstance(pat, str) and _pattern_escapes(pat):
-                return Decision(Verdict.ASK, f"{tool} pattern may leave the project: {pat}")
-        if is_inside(raw, project_root):
+                return Decision(Verdict.ASK, f"{tool} pattern may leave the project: {pat}", f"{tool}:pattern:{pat}")
+        if is_inside(raw, root):
             return Decision(Verdict.ALLOW, "read inside project")
-        return Decision(Verdict.ASK, f"read outside project: {raw}")
+        if r := _match(rules.allow, tool, tool_input, root, pieces):
+            return Decision(Verdict.ALLOW, f"allowed by rule {r}")
+        return Decision(Verdict.ASK, f"read outside project: {raw}", f"Read:{resolve_path(raw, root)}")
 
     if tool in EDIT_TOOLS:
-        return Decision(Verdict.ASK, "edits always ask")
-    if tool == "Bash":
-        cmd = tool_input.get("command")
-        if not isinstance(cmd, str):
-            return Decision(Verdict.ASK, "shell command without a command string")
-        from twinloop.bashsafe import analyze
+        raw = _edit_path(tool_input)
+        if raw is None:
+            return Decision(Verdict.ASK, f"{tool} without a path")
+        path = resolve_path(raw, root)
+        if r := _match(rules.allow, tool, tool_input, root, pieces):
+            return Decision(Verdict.ALLOW, f"allowed by rule {r}")
+        if rules.edits == "allow" and is_inside(raw, root):
+            return Decision(Verdict.ALLOW, "edits inside the project are allowed (edits = allow)")
+        where = "edit" if is_inside(raw, root) else "edit outside project"
+        return Decision(Verdict.ASK, f"{where}: {raw}", f"Edit:{path}")
 
-        a = analyze(cmd, project_root)
-        if a.safe:
+    if tool == "Bash":
+        assert analysis is not None
+        cmd = tool_input["command"].strip()
+        if analysis.safe:
             return Decision(Verdict.ALLOW, "read-only command inside the project")
-        return Decision(Verdict.ASK, f"shell command ({a.reason})")
-    if tool in SHELL_TOOLS:
-        return Decision(Verdict.ASK, "shell commands always ask")
+        whole = next((r for r in rules.allow if r.tool == "Bash" and r.pattern is None), None)
+        if whole is not None:
+            return Decision(Verdict.ALLOW, f"allowed by rule {whole}")
+        if analysis.plain and analysis.pieces:
+            used = []
+            for piece, ok in zip(analysis.pieces, analysis.piece_safe):
+                if ok:
+                    continue
+                r = next((r for r in rules.allow if r.tool == "Bash" and r.matches_text(piece)), None)
+                if r is None:
+                    break
+                used.append(str(r))
+            else:
+                return Decision(Verdict.ALLOW, f"allowed by rule {', '.join(dict.fromkeys(used))}")
+        return Decision(Verdict.ASK, f"shell command ({analysis.reason})", f"Bash:{cmd}")
+
     if tool in NETWORK_TOOLS:
-        return Decision(Verdict.ASK, "network use always asks")
-    return Decision(Verdict.ASK, f"unknown tool: {tool}")
+        if rules.web == "deny":
+            return Decision(Verdict.DENY, "web use is denied (web = deny)")
+        if rules.web == "allow":
+            return Decision(Verdict.ALLOW, "web use is allowed (web = allow)")
+        if r := _match(rules.allow, tool, tool_input, root, pieces):
+            return Decision(Verdict.ALLOW, f"allowed by rule {r}")
+        if tool == "WebFetch":
+            from urllib.parse import urlparse
+
+            host = urlparse(str(tool_input.get("url", ""))).hostname or "?"
+            return Decision(Verdict.ASK, f"web fetch: {host}", f"WebFetch:{host}")
+        return Decision(Verdict.ASK, "web search", "WebSearch")
+
+    if r := _match(rules.allow, tool, tool_input, root, pieces):
+        return Decision(Verdict.ALLOW, f"allowed by rule {r}")
+    if tool in SHELL_TOOLS:
+        return Decision(Verdict.ASK, "shell tool", tool)
+    return Decision(Verdict.ASK, f"unknown tool: {tool}", tool or None)

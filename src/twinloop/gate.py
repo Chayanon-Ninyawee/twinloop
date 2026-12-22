@@ -33,12 +33,14 @@ class PermissionGate:
         approval_timeout: float = 300.0,
         max_steps: int = 30,
         policy: Policy = decide,
+        rules: Any = None,
     ):
         self.project_root = project_root.resolve()
         self.log = log
         self.approval_timeout = approval_timeout
         self.max_steps = max_steps
         self.policy = policy
+        self.rules = rules
         self.start_run()
 
     def start_run(self) -> None:
@@ -76,7 +78,8 @@ class PermissionGate:
             return GateResult(False, f"step limit reached ({self.max_steps})")
 
         try:
-            decision = self.policy(tool, tool_input, self.project_root)
+            decision = (self.policy(tool, tool_input, self.project_root, self.rules)
+                        if self.rules is not None else self.policy(tool, tool_input, self.project_root))
         except Exception as exc:  # policy bug -> deny
             return GateResult(False, f"policy error: {exc!r}")
 

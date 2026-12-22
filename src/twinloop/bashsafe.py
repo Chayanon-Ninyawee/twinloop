@@ -51,6 +51,7 @@ class Analysis:
     plain: bool              # no forbidden constructs (so rules may match per piece)
     safe: bool               # plain and every piece is built-in read-only
     reason: str
+    piece_safe: tuple[bool, ...] = ()  # per piece: built-in read-only?
 
 
 def _tokens(command: str) -> list[str] | None:
@@ -132,8 +133,9 @@ def analyze(command: str, root: Path) -> Analysis:
     if why is not None:
         return Analysis((), False, False, why)
     norm = tuple(" ".join(p) for p in pieces)
-    for argv in pieces:
-        reason = _piece_safe(argv, root)
-        if reason is not None:
-            return Analysis(norm, True, False, reason)
-    return Analysis(norm, True, True, "read-only command inside the project")
+    reasons = [_piece_safe(argv, root) for argv in pieces]
+    flags = tuple(r is None for r in reasons)
+    first = next((r for r in reasons if r is not None), None)
+    if first is not None:
+        return Analysis(norm, True, False, first, flags)
+    return Analysis(norm, True, True, "read-only command inside the project", flags)
