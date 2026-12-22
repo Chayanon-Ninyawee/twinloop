@@ -1,0 +1,30 @@
+[project]
+name = "twinloop"
+version = "0.1.0"
+description = "Personal coding/PC agent harness with a swappable engine and shared permissions"
+authors = [
+    { name = "Garfieldcmix", email = "chayanon.nin@gmail.com" }
+]
+requires-python = ">=3.15"
+dependencies = [
+    "claude-agent-sdk>=0.2.202",
+]
+
+[build-system]
+requires = ["uv_build>=0.13.14,<0.14.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "pytest-asyncio>=1.5.0",
+]
+
+[project.scripts]
+twinloop = "twinloop.cli:main"
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
+markers = ["live: talks to the real Claude CLI (run with -m live)"]
+addopts = "-m 'not live'"
