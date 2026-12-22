@@ -63,6 +63,7 @@ class Done:
     kind: ClassVar[str] = "done"
     reason: DoneReason = "completed"
     detail: str = ""
+    model: str | None = None  # concrete model that actually ran, if the engine knows
 
 
 @dataclass(frozen=True)

@@ -108,4 +108,4 @@ class FakeEngine:
                         await emit(ToolResult(tid, result))
                     else:
                         await emit(ToolResult(tid, f"denied: {verdict.reason}", is_error=True))
-        await emit(Done("cancelled" if self._cancel.is_set() else "completed", f"model={self._resolved()}"))
+        await emit(Done("cancelled" if self._cancel.is_set() else "completed", model=self._resolved()))

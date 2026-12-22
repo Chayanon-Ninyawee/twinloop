@@ -260,6 +260,7 @@ class ClaudeSDKEngine:
                 async for msg in client.receive_response():
                     done = await self._translate(msg, emit)
                     if done is not None:
+                        done = dataclasses.replace(done, model=self.active_model)
                         if done.reason == "error":
                             await emit(Error(done.detail))
                         await emit(done)
@@ -299,7 +300,7 @@ class ClaudeSDKEngine:
 
     def _done_for(self, msg: ResultMessage) -> Done:
         cost = msg.total_cost_usd
-        detail = (f"model={self.active_model} " if self.active_model else "") + f"turns={msg.num_turns}" + (f" cost=${cost:.4f}" if cost else "")
+        detail = f"turns={msg.num_turns}" + (f" cost=${cost:.4f}" if cost else "")
         if self._cancelled:
             return Done("cancelled", detail)
         if self.gate.limit_hit:

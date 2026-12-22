@@ -111,8 +111,9 @@ class Repl:
                 await self.ask(ev)
             case Error(message):
                 self.say(_c("31", f"error: {message}"))
-            case Done(reason, detail):
-                self.say(_c("2", f"[{reason}{' ' + detail if detail else ''}]"))
+            case Done(reason, detail, model):
+                extra = " ".join(x for x in (f"model={model}" if model else "", detail) if x)
+                self.say(_c("2", f"[{reason}{' ' + extra if extra else ''}]"))
 
     async def ask(self, ev: ApprovalNeeded) -> None:
         self.say(_c("1;33", f"? {ev.tool} needs approval ({ev.reason})"))

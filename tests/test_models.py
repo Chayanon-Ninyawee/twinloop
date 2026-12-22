@@ -147,3 +147,18 @@ def test_cli_model_from_config_and_flag_overrides(tmp_path):
     assert "engine: fake · model: large → fake-large" in r.stdout
     r = _run_cli(tmp_path, ["--model", "small"])
     assert "model: small → fake-small" in r.stdout
+
+
+async def test_log_has_requested_and_actual_model(project, log):
+    import json
+    from twinloop.session import run_task
+
+    eng = FakeEngine(PermissionGate(project, log), [Say("hi")])
+    eng.set_model("large")
+    evs = [e async for e in run_task(eng, "t", log)]
+    assert evs[-1].model == "fake-large"
+    recs = [json.loads(l) for l in log.path.read_text().splitlines()]
+    task = next(r for r in recs if r["type"] == "task")
+    done = next(r for r in recs if r.get("kind") == "done")
+    assert task["requested_model"] == "large"
+    assert done["model"] == "fake-large"

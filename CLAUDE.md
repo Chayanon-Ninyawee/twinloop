@@ -17,6 +17,8 @@ cli.py ──> ui.Repl ──> session.run_task ──> Engine.run(task) -> asyn
   `list_models()` returns a list of `ModelInfo` and must spend no usage. The
   UI's `/model` command and the `--model` flag both go through these. Per-engine
   defaults live in `config.py`, in `[engines.<name>] model = ...`.
+  Each `task` log record has `requested_model`. Each `done` event has `model`,
+  the concrete model that ran.
 - **Events** (`events.py`): `text`, `tool_request`, `tool_result`,
   `approval_needed`, `done`, `error`. The UI answers `approval_needed` with
   `ev.approve()` or `ev.deny()`.

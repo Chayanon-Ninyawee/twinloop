@@ -260,7 +260,7 @@ async def test_cancel_interrupts_client(project, log):
         evs.append(ev)
         if isinstance(ev, Text):
             await eng.cancel()
-    assert evs[-1] == Done("cancelled", "model=m turns=1")
+    assert evs[-1] == Done("cancelled", "turns=1", model="m")
     assert not any(isinstance(e, Error) for e in evs)
 
 
