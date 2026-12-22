@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import os
 import signal
+import stat
 import sys
 from pathlib import Path
 
@@ -27,11 +29,32 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     return p.parse_args(argv)
 
 
-async def _stdin_reader() -> asyncio.StreamReader:
+def _stdin_pollable() -> bool:
+    """epoll can watch ttys, pipes and sockets, but not files or /dev/null."""
+    try:
+        mode = os.fstat(sys.stdin.fileno()).st_mode
+    except (OSError, ValueError):
+        return False
+    return sys.stdin.isatty() or stat.S_ISFIFO(mode) or stat.S_ISSOCK(mode)
+
+
+async def _make_readline():
+    if not _stdin_pollable():
+        async def readline_thread() -> str | None:
+            line = await asyncio.to_thread(sys.stdin.readline)
+            return line or None
+
+        return readline_thread
+
     loop = asyncio.get_running_loop()
     reader = asyncio.StreamReader()
     await loop.connect_read_pipe(lambda: asyncio.StreamReaderProtocol(reader), sys.stdin)
-    return reader
+
+    async def readline() -> str | None:
+        data = await reader.readline()
+        return data.decode(errors="replace") if data else None
+
+    return readline
 
 
 async def amain(args: argparse.Namespace) -> int:
@@ -53,13 +76,7 @@ async def amain(args: argparse.Namespace) -> int:
     gate = PermissionGate(project, log, approval_timeout=args.approval_timeout, max_steps=args.max_steps)
     engine = make_engine(args.engine, gate, project, cli_path=cli_path, max_turns=args.max_turns, model=args.model)
 
-    reader = await _stdin_reader()
-
-    async def readline() -> str | None:
-        data = await reader.readline()
-        return data.decode(errors="replace") if data else None
-
-    repl = Repl(engine, log, readline)
+    repl = Repl(engine, log, await _make_readline())
     loop = asyncio.get_running_loop()
     loop.add_signal_handler(signal.SIGINT, repl.on_sigint)
     try:

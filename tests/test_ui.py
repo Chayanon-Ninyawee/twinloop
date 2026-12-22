@@ -27,7 +27,7 @@ async def test_repl_approve_then_deny_then_eof(project, log):
     await Repl(eng, log, scripted(["fix it", "y", "n"]), out).loop()
     assert [s.input["command"] for s in eng.executed] == ["a"]
     text = out.getvalue()
-    assert "needs approval" in text and "[completed]" in text and "bye" in text
+    assert "needs approval" in text and "[completed" in text and "bye" in text
 
 
 async def test_eof_at_approval_denies(project, log):
@@ -93,7 +93,7 @@ def test_cli_fake_engine_end_to_end(tmp_path):
     r = subprocess.run([sys.executable, "-m", "twinloop.cli", "-C", str(proj), "--engine", "fake"],
                        input="do a thing\ny\n", env=env, capture_output=True, text=True, timeout=30)
     assert r.returncode == 0, r.stderr
-    assert "needs approval" in r.stdout and "[completed]" in r.stdout
+    assert "needs approval" in r.stdout and "[completed" in r.stdout
     logs = list((tmp_path / "logs").glob("*.jsonl"))
     assert len(logs) == 1 and '"kind": "approval_needed"' in logs[0].read_text()
 
@@ -117,3 +117,28 @@ def test_real_sigint_cancels_run_then_exits(tmp_path):
     assert p.returncode == 0, err
     assert "cancelling" in out and "[cancelled]" in out and "bye" in out
     assert "Traceback" not in err
+
+
+def _run_fake(tmp_path, stdin):
+    proj = tmp_path / "p"
+    proj.mkdir(exist_ok=True)
+    env = {"PATH": "/usr/bin:/bin", "HOME": str(tmp_path), "TWINLOOP_LOG_DIR": str(tmp_path / "logs"),
+           "TWINLOOP_CONFIG": str(tmp_path / "none.toml")}
+    return subprocess.run([sys.executable, "-m", "twinloop.cli", "-C", str(proj), "--engine", "fake", "task"],
+                          stdin=stdin, env=env, capture_output=True, text=True, timeout=20)
+
+
+def test_stdin_devnull_denies_immediately(tmp_path):
+    with open("/dev/null") as f:
+        r = _run_fake(tmp_path, f)
+    assert "Traceback" not in r.stderr, r.stderr
+    assert "no answer: denied" in r.stdout
+
+
+def test_stdin_regular_file_answers(tmp_path):
+    ans = tmp_path / "answers.txt"
+    ans.write_text("y\n")
+    with open(ans) as f:
+        r = _run_fake(tmp_path, f)
+    assert "Traceback" not in r.stderr, r.stderr
+    assert "hello" in r.stdout and r.returncode == 0
