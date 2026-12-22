@@ -93,6 +93,10 @@ project makes the command ask. Running tests is not on the list, because a
 test run executes the project's code. Allow your test command with a rule
 instead.
 
+The line under the banner sums this up at startup, and `:perms` lists the
+details: project folder, what's read, edited and run without asking, active
+rules and where they came from, and what you allowed for this session.
+
 ### Answering approvals
 
 One key, no Enter needed:

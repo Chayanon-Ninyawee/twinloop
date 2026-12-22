@@ -176,6 +176,14 @@ class Renderer:
 
     # -- models ------------------------------------------------------------------
 
+    def table(self, rows: list[tuple[str, str]]) -> None:
+        t = Table(box=None, show_header=False, pad_edge=False)
+        t.add_column(style="bold")
+        t.add_column()
+        for k, v in rows:
+            t.add_row(k, Text(v))
+        self.console.print(t)
+
     def models(self, current_label: str, current: str | None, models: list[ModelInfo] | None) -> None:
         self.line(f"model: {current_label}", "bold")
         if not models:

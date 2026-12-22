@@ -42,6 +42,7 @@ PREFIX = ":"
 COMMANDS = {
     f"{PREFIX}model": "show or switch model",
     f"{PREFIX}new": "start a fresh conversation",
+    f"{PREFIX}perms": "what twinloop may read, edit and run",
     f"{PREFIX}help": "list commands",
     f"{PREFIX}exit": "quit",
 }

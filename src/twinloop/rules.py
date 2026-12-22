@@ -231,3 +231,37 @@ def trust_digest(path: Path, digest: str, store: Path | None = None) -> None:
     tmp = store.with_suffix(".tmp")
     tmp.write_text(json.dumps(data, indent=2, sort_keys=True), encoding="utf-8")
     tmp.replace(store)
+
+
+def _home(p: Path | str) -> str:
+    s, home = str(p), str(Path.home())
+    return "~" + s[len(home):] if s == home or s.startswith(home + "/") else s
+
+
+def overview(rules: Rules, project: Path) -> list[tuple[str, str]]:
+    """What twinloop may do without asking, in plain words (for :perms and
+    the startup line)."""
+    edits = "inside the project, without asking" if rules.edits == "allow" else "asks every time"
+    web = {"ask": "asks", "allow": "allowed", "deny": "blocked"}[rules.web]
+    rows = [
+        ("project", _home(project)),
+        ("read", "anything inside the project; outside it asks"),
+        ("edit", edits),
+        ("shell", "read-only commands (ls, cat, grep, git status ...) run; others ask"),
+        ("web", web),
+        ("always ask", "edits to .twinloop.toml, .git/, .claude/, .envrc"),
+        ("never", "Claude login credentials"),
+    ]
+    for name, label in (("allow", "rule: allow"), ("ask", "rule: ask"), ("deny", "rule: deny")):
+        items = getattr(rules, name)
+        if items:
+            rows.append((label, ", ".join(map(str, items))))
+    rows.append(("rules from", ", ".join(_home(s) for s in rules.sources) or "built-in defaults only"))
+    return rows
+
+
+def one_line(rules: Rules, project: Path) -> str:
+    edits = "edits allowed" if rules.edits == "allow" else "edits ask"
+    n = len(rules.allow) + len(rules.ask) + len(rules.deny)
+    extra = f" · {n} rule{'s' * (n != 1)}" if n else ""
+    return f"works in {_home(project)} · reads inside it · {edits} · safe shell auto, rest asks · web {rules.web}{extra}"

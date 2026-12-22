@@ -67,3 +67,10 @@ def test_rules_are_logged(tmp_path):
     run(tmp_path, ALLOW_MAKE, trusted=True)
     start = json.loads(next((tmp_path / "logs").glob("*.jsonl")).read_text().splitlines()[0])
     assert "allow: Bash(make*)" in start["rules"]
+
+
+def test_startup_line_and_perms_command(tmp_path):
+    r = run(tmp_path, ALLOW_MAKE, trusted=True, stdin=":perms\n")
+    assert "reads inside it · edits ask" in r.stdout and "1 rule" in r.stdout
+    assert "rule: allow" in r.stdout and "Bash(make*)" in r.stdout
+    assert ".twinloop.toml" in r.stdout  # rules from + always-ask row

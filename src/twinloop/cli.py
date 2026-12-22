@@ -138,10 +138,10 @@ async def amain(args: argparse.Namespace) -> int:
     if sys.stdin.isatty() and sys.stdout.isatty():
         from twinloop.inputs import PromptInput
 
-        repl = Repl(engine, log, None, notify=gate.rules.notify)  # type: ignore[arg-type]
+        repl = Repl(engine, log, None, gate=gate, notify=gate.rules.notify)  # type: ignore[arg-type]
         repl.input = PromptInput(model_names=repl.model_choices, toolbar=repl.toolbar)
     else:
-        repl = Repl(engine, log, PlainInput(await _make_readline()))
+        repl = Repl(engine, log, PlainInput(await _make_readline()), gate=gate)
     loop = asyncio.get_running_loop()
     loop.add_signal_handler(signal.SIGINT, repl.on_sigint)
     cid = None

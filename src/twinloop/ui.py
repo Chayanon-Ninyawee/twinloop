@@ -47,8 +47,9 @@ async def desktop_notify(title: str, body: str) -> None:
 
 class Repl:
     def __init__(self, engine: Engine, log: EventLog, input: LineInput, out: TextIO | None = None,
-                 *, notify: bool = False, notify_after: float = 10.0):
+                 *, gate=None, notify: bool = False, notify_after: float = 10.0):
         self.engine = engine
+        self.gate = gate  # the shared PermissionGate (for :perms); may be None
         self.notify = notify          # bell + desktop notification for approvals
         self.notify_after = notify_after
         self._out = out
@@ -259,6 +260,8 @@ class Repl:
             self.turns = []
             self.log.write("reset", {})
             self.r.line("new conversation: previous context cleared", "bold")
+        elif cmd == f"{PREFIX}perms":
+            self.show_perms()
         elif cmd == f"{PREFIX}help":
             for name, meta in COMMANDS.items():
                 self.r.line(f"  {name:<10} {meta}")
@@ -266,6 +269,24 @@ class Repl:
         else:
             self.r.warn(f"unknown command {cmd}; try {PREFIX}help")
         return True
+
+    def _rules(self):
+        from twinloop.rules import Rules
+
+        if self.gate is None:
+            return Rules(), None
+        return (self.gate.rules or Rules()), self.gate.project_root
+
+    def show_perms(self) -> None:
+        from twinloop.rules import overview
+
+        rules, project = self._rules()
+        if project is None:
+            self.r.warn("no permission gate attached")
+            return
+        rows = overview(rules, project) + [("this session", ", ".join(sorted(self.gate.session_allowed)) or "nothing extra allowed")]
+        self.r.table(rows)
+        self.r.dim(f"  change these in .twinloop.toml or ~/.config/twinloop/config.toml ([permissions]); see README")
 
     # -- loop ----------------------------------------------------------------------------
 
@@ -290,6 +311,11 @@ class Repl:
     async def loop(self) -> None:
         await self.models()
         self.r.line(f"twinloop · engine: {self.engine.name} · model: {self.model_label()}", "bold")
+        rules, project = self._rules()
+        if project is not None:
+            from twinloop.rules import one_line
+
+            self.r.dim(f"{one_line(rules, project)} · {PREFIX}perms for details")
         self.r.dim(f"log: {self.log.path} · {PREFIX}help · Ctrl+C cancels, Ctrl+C at prompt or Ctrl+D exits")
         self.flush_transcript()
         while not self.exit_requested:

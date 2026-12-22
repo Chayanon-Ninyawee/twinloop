@@ -40,7 +40,7 @@ def completions(text):
 
 @pytest.mark.parametrize("text,expected", [
     (":mo", [":model"]),
-    (":", [":model", ":new", ":help", ":exit"]),
+    (":", [":model", ":new", ":perms", ":help", ":exit"]),
     ("/", []),
     ("/mo", []),
     (":)", []),
