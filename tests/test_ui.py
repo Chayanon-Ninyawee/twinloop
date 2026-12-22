@@ -5,6 +5,7 @@ import sys
 
 from twinloop.engines.fake import FakeEngine, Say, UseTool, Wait
 from twinloop.gate import PermissionGate
+from twinloop.inputs import PlainInput
 from twinloop.ui import Repl
 
 
@@ -24,18 +25,18 @@ def scripted(lines):
 async def test_repl_approve_then_deny_then_eof(project, log):
     eng = FakeEngine(PermissionGate(project, log), [UseTool("Bash", {"command": "a"}), UseTool("Bash", {"command": "b"})])
     out = io.StringIO()
-    await Repl(eng, log, scripted(["fix it", "y", "n"]), out).loop()
+    await Repl(eng, log, PlainInput(scripted(["fix it", "y", "n"])), out).loop()
     assert [s.input["command"] for s in eng.executed] == ["a"]
     text = out.getvalue()
-    assert "needs approval" in text and "[completed" in text and "bye" in text
+    assert "needs approval" in text and "✓ completed" in text and "bye" in text
 
 
 async def test_eof_at_approval_denies(project, log):
     eng = FakeEngine(PermissionGate(project, log), [UseTool("Edit", {"file_path": "src/a.py", "old_string": "x", "new_string": "y"})])
     out = io.StringIO()
-    await Repl(eng, log, scripted(["go"]), out).loop()
+    await Repl(eng, log, PlainInput(scripted(["go"])), out).loop()
     assert eng.executed == []
-    assert "no answer: denied" in out.getvalue()
+    assert "denied (no answer)" in out.getvalue()
 
 
 async def test_ctrl_c_during_approval_cancels_run_and_returns_to_prompt(project, log):
@@ -46,7 +47,7 @@ async def test_ctrl_c_during_approval_cancels_run_and_returns_to_prompt(project,
         await never.wait()
 
     out = io.StringIO()
-    repl = Repl(eng, log, readline, out)
+    repl = Repl(eng, log, PlainInput(readline), out)
     t = asyncio.create_task(repl.run_one("task"))
     await asyncio.sleep(0.05)
     repl.on_sigint()
@@ -57,7 +58,7 @@ async def test_ctrl_c_during_approval_cancels_run_and_returns_to_prompt(project,
 
 async def test_ctrl_c_during_work_cancels(project, log):
     eng = FakeEngine(PermissionGate(project, log), [Wait(10), Say("never")])
-    repl = Repl(eng, log, scripted([]), io.StringIO())
+    repl = Repl(eng, log, PlainInput(scripted([])), io.StringIO())
     t = asyncio.create_task(repl.run_one("task"))
     await asyncio.sleep(0.05)
     repl.on_sigint()
@@ -70,7 +71,7 @@ async def test_ctrl_c_at_prompt_exits(project, log):
     async def readline():
         await never.wait()
 
-    repl = Repl(FakeEngine(PermissionGate(project, log), []), log, readline, io.StringIO())
+    repl = Repl(FakeEngine(PermissionGate(project, log), []), log, PlainInput(readline), io.StringIO())
     t = asyncio.create_task(repl.loop())
     await asyncio.sleep(0.05)
     repl.on_sigint()
@@ -93,7 +94,7 @@ def test_cli_fake_engine_end_to_end(tmp_path):
     r = subprocess.run([sys.executable, "-m", "twinloop.cli", "-C", str(proj), "--engine", "fake"],
                        input="do a thing\ny\n", env=env, capture_output=True, text=True, timeout=30)
     assert r.returncode == 0, r.stderr
-    assert "needs approval" in r.stdout and "[completed" in r.stdout
+    assert "needs approval" in r.stdout and "✓ completed" in r.stdout
     logs = list((tmp_path / "logs").glob("*.jsonl"))
     assert len(logs) == 1 and '"kind": "approval_needed"' in logs[0].read_text()
 
@@ -115,7 +116,7 @@ def test_real_sigint_cancels_run_then_exits(tmp_path):
     p.send_signal(signal.SIGINT)  # now at the prompt: exits
     out, err = p.communicate(timeout=10)
     assert p.returncode == 0, err
-    assert "cancelling" in out and "[cancelled]" in out and "bye" in out
+    assert "cancelling" in out and "■ cancelled" in out and "bye" in out
     assert "Traceback" not in err
 
 
@@ -132,7 +133,7 @@ def test_stdin_devnull_denies_immediately(tmp_path):
     with open("/dev/null") as f:
         r = _run_fake(tmp_path, f)
     assert "Traceback" not in r.stderr, r.stderr
-    assert "no answer: denied" in r.stdout
+    assert "denied (no answer)" in r.stdout
 
 
 def test_stdin_regular_file_answers(tmp_path):

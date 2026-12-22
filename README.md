@@ -64,6 +64,12 @@ What asks and what doesn't:
 | Claude credential files             | denied |
 | No answer, error, Ctrl+C at prompt  | denied |
 
+In a terminal you get line editing and arrow-key history, saved to
+`~/.local/state/twinloop/history`. Alt+Enter adds a newline. Tab completes
+`/commands` and model names. A bottom bar shows the engine and model. Your
+answers to approvals are not saved to history. When stdin is a pipe or file,
+twinloop falls back to plain line reading.
+
 Ctrl+C during a task cancels it. A second Ctrl+C force-quits. Ctrl+C or
 Ctrl+D at the prompt exits.
 

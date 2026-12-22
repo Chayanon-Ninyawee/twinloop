@@ -7,80 +7,50 @@ Ctrl+C: during a run -> cancel it (pending approval = deny), back to prompt.
 from __future__ import annotations
 
 import asyncio
-import json
 import os
-import sys
-from collections.abc import Awaitable, Callable
-from typing import Any, TextIO
+from typing import TextIO
 
 from twinloop.engines.base import Engine, ModelInfo, describe_model
 from twinloop.events import ApprovalNeeded, Done, Error, Event, Text, ToolRequest, ToolResult
+from twinloop.inputs import COMMANDS, INTERRUPT, Kind, LineInput
 from twinloop.log import EventLog
+from twinloop.render import Renderer
 from twinloop.session import run_task
-
-ReadLine = Callable[[], Awaitable[str | None]]  # None = EOF
-
-_TTY = sys.stdout.isatty()
-
-
-def _c(code: str, s: str) -> str:
-    return f"\033[{code}m{s}\033[0m" if _TTY else s
-
-
-def summarize_input(tool: str, inp: dict[str, Any], limit: int = 300) -> str:
-    for key in ("command", "file_path", "notebook_path", "url", "query", "pattern", "path"):
-        if key in inp:
-            s = str(inp[key])
-            break
-    else:
-        s = json.dumps(inp, ensure_ascii=False)
-    return s if len(s) <= limit else s[:limit] + "…"
-
-
-def _preview(text: str, lines: int = 8, width: int = 200) -> str:
-    rows = text.splitlines() or [""]
-    out = [r[:width] for r in rows[:lines]]
-    if len(rows) > lines:
-        out.append(f"… ({len(rows) - lines} more lines)")
-    return "\n".join("    " + r for r in out)
 
 
 class Repl:
-    def __init__(self, engine: Engine, log: EventLog, readline: ReadLine, out: TextIO = sys.stdout):
+    def __init__(self, engine: Engine, log: EventLog, input: LineInput, out: TextIO | None = None):
         self.engine = engine
         self.log = log
-        self._readline = readline
-        self.out = out
+        self.input = input
+        self.r = Renderer(out)
         self.running = False
         self.exit_requested = False
         self._sigints = 0
         self._interrupt = asyncio.Event()
-        self._line_task: asyncio.Task | None = None
+        self._models: list[ModelInfo] | None = None
 
-    # -- io ----------------------------------------------------------------
+    # -- input -------------------------------------------------------------------
 
-    def say(self, s: str = "") -> None:
-        self.out.write(s + "\n")
-        self.out.flush()
-
-    async def read_line(self, prompt: str) -> str | None:
-        """Read a line; returns None on EOF or Ctrl+C."""
-        self.out.write(prompt)
-        self.out.flush()
-        if self._line_task is None or self._line_task.done():
-            self._line_task = asyncio.ensure_future(self._readline())
+    async def read_line(self, prompt: str, kind: Kind, abort: asyncio.Future | None = None) -> str | None:
+        """A line, or None on EOF / Ctrl+C / abort (e.g. approval already timed out)."""
+        task = asyncio.ensure_future(self.input.read(prompt, kind))
         waiter = asyncio.ensure_future(self._interrupt.wait())
+        waits = {task, waiter} | ({abort} if abort is not None else set())
         try:
-            await asyncio.wait({self._line_task, waiter}, return_when=asyncio.FIRST_COMPLETED)
+            await asyncio.wait(waits, return_when=asyncio.FIRST_COMPLETED)
         finally:
             waiter.cancel()
-        if self._interrupt.is_set() or not self._line_task.done():
+        if not task.done():
+            task.cancel()
             return None
-        line = self._line_task.result()
-        self._line_task = None
-        return None if line is None else line.rstrip("\n")
+        result = task.result()
+        if result is INTERRUPT:
+            self.on_sigint()
+            return None
+        return result  # type: ignore[return-value]
 
-    # -- signals -------------------------------------------------------------
+    # -- signals -------------------------------------------------------------------
 
     def on_sigint(self) -> None:
         self._sigints += 1
@@ -89,55 +59,47 @@ class Repl:
             self._interrupt.set()
             return
         if self._sigints >= 2:
-            self.say(_c("31", "\n^C again: hard exit"))
+            self.r.line("^C again: hard exit", "bold red")
             self.log.write("exit", {"reason": "double ctrl+c"})
             self.log.close()
             os._exit(130)
-        self.say(_c("33", "\n^C: cancelling (press again to force quit)"))
+        self.r.warn("^C: cancelling (press again to force quit)")
         self._interrupt.set()
         asyncio.get_running_loop().create_task(self.engine.cancel())
 
-    # -- rendering -----------------------------------------------------------
+    # -- events ----------------------------------------------------------------------
 
     async def handle(self, ev: Event) -> None:
         match ev:
             case Text(text):
-                self.say(text)
-            case ToolRequest(_, name, inp):
-                self.say(_c("36", f"→ {name}: {summarize_input(name, inp)}"))
-            case ToolResult(_, output, is_error):
-                self.say(_c("31" if is_error else "2", _preview(output)))
+                self.r.text(text)
+            case ToolRequest():
+                self.r.tool_request(ev)
+            case ToolResult():
+                self.r.tool_result(ev)
             case ApprovalNeeded():
                 await self.ask(ev)
-            case Error(message):
-                self.say(_c("31", f"error: {message}"))
-            case Done(reason, detail, model):
-                extra = " ".join(x for x in (f"model={model}" if model else "", detail) if x)
-                self.say(_c("2", f"[{reason}{' ' + extra if extra else ''}]"))
+            case Error():
+                self.r.error(ev)
+            case Done():
+                self.r.done(ev)
 
     async def ask(self, ev: ApprovalNeeded) -> None:
-        self.say(_c("1;33", f"? {ev.tool} needs approval ({ev.reason})"))
-        if ev.tool in ("Edit", "MultiEdit") and "old_string" in ev.input:
-            self.say(_c("31", _preview("- " + str(ev.input.get("old_string", "")).replace("\n", "\n- "), 20)))
-            self.say(_c("32", _preview("+ " + str(ev.input.get("new_string", "")).replace("\n", "\n+ "), 20)))
-            self.say(f"    in {ev.input.get('file_path')}")
-        elif ev.tool == "Write":
-            self.say(f"    {ev.input.get('file_path')}")
-            self.say(_preview(str(ev.input.get("content", "")), 20))
-        else:
-            self.say("    " + summarize_input(ev.tool, ev.input, 2000))
-        ans = await self.read_line(_c("1;33", "  allow? [y/N] "))
+        self.r.approval(ev)
+        ans = await self.read_line("allow? [y/N] ", "approval", abort=ev._future)
         if ans is not None and ans.strip().lower() in ("y", "yes"):
             ev.approve()
+            self.r.line("  approved", "green")
         else:
             ev.deny()
-            if ans is None:
-                self.say("  (no answer: denied)")
+            self.r.line("  denied" + (" (no answer)" if ans is None else ""), "red")
 
-    # -- models ----------------------------------------------------------------
+    # -- models ------------------------------------------------------------------------
 
     async def models(self, timeout: float = 30) -> list[ModelInfo] | None:
-        """Engine's model list, or None if it can't tell (or Ctrl+C)."""
+        """Engine's model list (cached), or None if it can't tell (or Ctrl+C)."""
+        if self._models is not None:
+            return self._models
         task = asyncio.ensure_future(self.engine.list_models())
         waiter = asyncio.ensure_future(self._interrupt.wait())
         try:
@@ -149,33 +111,32 @@ class Repl:
             return None
         if task.cancelled() or task.exception() is not None:
             return None
-        return task.result()
+        self._models = task.result()
+        return self._models
 
-    async def model_label(self) -> str:
-        models = await self.models()
-        if models is None:
+    def model_names(self) -> list[str]:
+        names = [m.id for m in self._models or []]
+        return names + [m.resolved for m in self._models or [] if m.resolved and m.resolved not in names]
+
+    def model_label(self) -> str:
+        if self._models is None:
             return f"{self.engine.model or 'default'} (could not list models)"
-        return describe_model(self.engine.model, models)
+        return describe_model(self.engine.model, self._models)
+
+    def toolbar(self) -> str:
+        return f"{self.engine.name} · model: {self.model_label()} · /help · Alt+Enter newline"
 
     async def cmd_model(self, arg: str) -> None:
         models = await self.models()
         if not arg:
-            self.say(f"model: {describe_model(self.engine.model, models or [])}")
-            if models:
-                current = self.engine.model or "default"
-                for m in models:
-                    mark = "*" if current in (m.id, m.resolved) else " "
-                    res = f" → {m.resolved}" if m.resolved and m.resolved != m.id else ""
-                    desc = f"  {m.description}" if m.description else ""
-                    self.say(f" {mark} {m.id}{res}{desc}")
-                self.say(_c("2", "  /model <name> to switch (applies to the next task)"))
+            self.r.models(self.model_label(), self.engine.model, models)
             return
-        known = models is not None and any(arg in (m.id, m.resolved) for m in models)
+        known = models is not None and arg in self.model_names()
         if models is not None and not known and arg != "default":
-            self.say(_c("33", f"  '{arg}' is not in this engine's list; trying it anyway"))
+            self.r.warn(f"'{arg}' is not in this engine's list; trying it anyway")
         self.engine.set_model(arg)
         self.log.write("model", {"model": self.engine.model})
-        self.say(f"model: {describe_model(self.engine.model, models or [])}")
+        self.r.line(f"model: {self.model_label()}", "bold")
 
     async def command(self, line: str) -> bool:
         """Handle a /command. Returns False to exit."""
@@ -185,14 +146,14 @@ class Repl:
         if cmd == "/model":
             await self.cmd_model(arg.strip())
         elif cmd == "/help":
-            self.say("  /model            show current model and options")
-            self.say("  /model <name>     switch model (alias or full id; 'default' resets)")
-            self.say("  /exit             quit (also Ctrl+D, or Ctrl+C at the prompt)")
+            for name, meta in COMMANDS.items():
+                self.r.line(f"  {name:<10} {meta}")
+            self.r.dim("  /model <name> switches ('default' resets) · Ctrl+C cancels a task · Ctrl+D exits")
         else:
-            self.say(f"  unknown command {cmd}; try /help")
+            self.r.warn(f"unknown command {cmd}; try /help")
         return True
 
-    # -- loop ------------------------------------------------------------------
+    # -- loop ----------------------------------------------------------------------------
 
     async def run_one(self, task: str) -> Done | None:
         self.running = True
@@ -210,10 +171,12 @@ class Repl:
         return last
 
     async def loop(self) -> None:
-        self.say(_c("2", f"twinloop · engine: {self.engine.name} · model: {await self.model_label()}"))
-        self.say(_c("2", f"log: {self.log.path} · /help · Ctrl+C cancels, Ctrl+C at prompt or Ctrl+D exits"))
+        await self.models()
+        self.r.line(f"twinloop · engine: {self.engine.name} · model: {self.model_label()}", "bold")
+        self.r.dim(f"log: {self.log.path} · /help · Ctrl+C cancels, Ctrl+C at prompt or Ctrl+D exits")
         while not self.exit_requested:
-            line = await self.read_line(_c("1", "\n> "))
+            self.r.line()
+            line = await self.read_line("❯ ", "task")
             if line is None:
                 break
             task = line.strip()
@@ -224,6 +187,4 @@ class Repl:
                     break
                 continue
             await self.run_one(task)
-        self.say("bye")
-        if self._line_task and not self._line_task.done():
-            self._line_task.cancel()
+        self.r.dim("bye")

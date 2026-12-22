@@ -1,3 +1,4 @@
+import re
 import io
 import subprocess
 import sys
@@ -10,6 +11,7 @@ from twinloop.engines.base import ModelInfo, describe_model
 from twinloop.engines.claude_sdk import ClaudeSDKEngine
 from twinloop.engines.fake import FakeEngine, Say
 from twinloop.gate import PermissionGate
+from twinloop.inputs import PlainInput
 from twinloop.ui import Repl
 
 SERVER_INFO = {
@@ -90,12 +92,12 @@ def scripted(lines):
 async def test_repl_model_commands(project, log):
     eng = FakeEngine(PermissionGate(project, log), [Say("hi")])
     out = io.StringIO()
-    await Repl(eng, log, scripted(["/model", "/model large", "do it", "/model nope", "/model default", "/help", "/wat"]), out).loop()
+    await Repl(eng, log, PlainInput(scripted(["/model", "/model large", "do it", "/model nope", "/model default", "/help", "/wat"])), out).loop()
     text = out.getvalue()
     assert "model: default → fake-small" in text  # startup + /model
-    assert "* default" in text
+    assert re.search(r"●\s+default", text)
     assert "model: large → fake-large" in text
-    assert "model=fake-large" in text  # Done line of the task after switching
+    assert "✓ completed  fake-large" in text  # Done line of the task after switching
     assert "not in this engine's list" in text
     assert eng.model is None
     assert "unknown command /wat" in text
@@ -109,7 +111,7 @@ async def test_repl_survives_list_models_failure(project, log):
 
     eng.list_models = boom
     out = io.StringIO()
-    await Repl(eng, log, scripted(["/model"]), out).loop()
+    await Repl(eng, log, PlainInput(scripted(["/model"])), out).loop()
     assert "could not list models" in out.getvalue()
 
 

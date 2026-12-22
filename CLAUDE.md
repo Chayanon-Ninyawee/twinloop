@@ -9,6 +9,11 @@ cli.py ──> ui.Repl ──> session.run_task ──> Engine.run(task) -> asyn
   └─ auth.preflight, log.EventLog, engines.make_engine
 ```
 
+- **UI**: `ui.Repl` holds the loop and commands. `render.Renderer` does all
+  output with rich, and never treats engine text as markup. `inputs.py` has
+  `PromptInput` (prompt_toolkit, for terminals) and `PlainInput` (pipes and
+  tests). Ctrl+C inside a prompt comes back as `INTERRUPT`, not as SIGINT.
+
 - **Swap point = the engine**, not the model. `engines/base.py::Engine` has
   `run(task) -> AsyncIterator[Event]` and `cancel()`. A run ends with exactly
   one `Done`, which may come after an `Error`.

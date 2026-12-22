@@ -14,6 +14,7 @@ from twinloop.auth import AuthError, preflight
 from twinloop.config import ConfigError, load_config
 from twinloop.engines import ENGINES, make_engine
 from twinloop.gate import PermissionGate
+from twinloop.inputs import PlainInput
 from twinloop.log import EventLog
 from twinloop.ui import Repl
 
@@ -88,7 +89,13 @@ async def amain(args: argparse.Namespace) -> int:
     gate = PermissionGate(project, log, approval_timeout=args.approval_timeout, max_steps=args.max_steps)
     engine = make_engine(engine_name, gate, project, cli_path=cli_path, max_turns=args.max_turns, model=model)
 
-    repl = Repl(engine, log, await _make_readline())
+    if sys.stdin.isatty() and sys.stdout.isatty():
+        from twinloop.inputs import PromptInput
+
+        repl = Repl(engine, log, None)  # type: ignore[arg-type]
+        repl.input = PromptInput(model_names=repl.model_names, toolbar=repl.toolbar)
+    else:
+        repl = Repl(engine, log, PlainInput(await _make_readline()))
     loop = asyncio.get_running_loop()
     loop.add_signal_handler(signal.SIGINT, repl.on_sigint)
     try:
