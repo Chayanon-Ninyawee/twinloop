@@ -14,7 +14,7 @@ Sources (merged, project after user):
                              #   sandboxed; ones you approve run normally
                              # "all": every shell command is sandboxed
                              # "off": nothing is sandboxed
-    approval_timeout = 300   # seconds before an unanswered approval is denied
+    approval_timeout = 120   # seconds before an unanswered approval is denied
     notify = true            # bell + desktop notification when approval is needed
     shell = "sandbox"        # "sandbox": shell commands that need nothing outside the
                              #   project (no network, no git writes, ...) run in the
@@ -154,7 +154,7 @@ class Rule:
 class Rules:
     edits: str = "auto"
     web: str = "docs"
-    approval_timeout: float = 300.0
+    approval_timeout: float = 120.0
     notify: bool = True
     sandbox: str = "auto"
     long_commands: str = "split"

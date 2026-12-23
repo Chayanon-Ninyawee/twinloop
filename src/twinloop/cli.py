@@ -32,7 +32,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                    help="tool calls per task before twinloop asks whether to keep going (default 200)")
     p.add_argument("--max-turns", type=int, default=None, help="hard limit on model turns per task (default: none)")
     p.add_argument("--approval-timeout", type=float, default=None,
-                   help="seconds before an unanswered approval is denied (default: config, else 300)")
+                   help="seconds before an unanswered approval is denied (default: config, else 120)")
     p.add_argument("-c", "--continue", dest="cont", action="store_true",
                    help="continue the last conversation in this project (shows it first)")
     p.add_argument("--resume", metavar="ID", default=None, help="continue a specific conversation by id")

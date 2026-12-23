@@ -24,7 +24,7 @@ uv run twinloop -C ~/code/myproject "fix the failing test"   # one task, then ex
 
 Options: `--max-steps` (tool calls per task before twinloop asks whether to
 keep going, default 200; `y` allows as many again, no answer stops the task),
-`--max-turns` (hard limit on model turns, default none), `--approval-timeout` (seconds, default 300), `--model`,
+`--max-turns` (hard limit on model turns, default none), `--approval-timeout` (seconds, default 120), `--model`,
 `--engine fake` (scripted demo, no network).
 
 ## Conversation
@@ -313,7 +313,7 @@ The keys:
 
 When an approval is waiting, the terminal bell rings. If you haven't
 answered after 10 seconds, you also get a desktop notification. If nobody
-answers within `approval_timeout` (5 minutes by default), the action is
+answers within `approval_timeout` (2 minutes by default), the action is
 denied, and the agent is told you're away and should carry on with the rest
 of the task and list what still needs your approval at the end. So a
 missing answer never runs anything, and it doesn't stall the task either.
@@ -328,7 +328,7 @@ and/or in a project's `.twinloop.toml`:
 edits = "auto"             # "auto" = ordinary ones don't ask | "ask" | "allow" (see Edits above)
 web   = "docs"             # "docs" = known documentation sites don't ask | "ask" | "allow" | "deny"
 secrets = "hide"           # "hide" = reading .env, *.pem ... asks, the sandbox hides them | "show"
-approval_timeout = 300     # seconds; then deny and carry on
+approval_timeout = 120     # seconds; then deny and carry on
 notify = true              # bell + desktop notification
 allow = ["Bash(python3 -m unittest*)", "Bash(npm test)", "WebFetch(docs.python.org)"]
 ask   = ["Bash(git commit*)"]

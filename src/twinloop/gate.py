@@ -94,7 +94,7 @@ class PermissionGate:
         project_root: Path,
         log: EventLog | None = None,
         *,
-        approval_timeout: float = 300.0,
+        approval_timeout: float = 120.0,
         max_steps: int = 200,
         policy: Policy = decide,
         rules: Any = None,
