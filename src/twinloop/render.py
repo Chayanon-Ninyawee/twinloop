@@ -25,6 +25,8 @@ from twinloop.events import ApprovalNeeded, Done, Error, Event, Text as TextEv, 
 THEME = "ansi_dark"
 MAX_PREVIEW_LINES = 8
 MAX_APPROVAL_LINES = 40
+COLLAPSED_LINES = 8  # long actions: show this much; the summary covers the rest
+RISK_STYLE = {"high": ("✗", "bold red"), "medium": ("!", "yellow"), "low": ("·", "dim")}
 
 DONE_STYLE = {
     "completed": ("✓", "green"),
@@ -104,42 +106,62 @@ class Renderer:
             t.append(f"    … {more} more lines\n", style="dim italic")
         self.console.print(t, end="")
 
-    def approval(self, ev: ApprovalNeeded, hidden_chars: bool = False) -> None:
+    def approval(self, ev: ApprovalNeeded, hidden_chars: bool = False, full: bool = False) -> None:
+        """The approval box: first what it does (twinloop's own analysis), then
+        the action itself. Long actions are collapsed unless full=True, so the
+        summary is what you read."""
         inp = ev.input
+        limit = 10_000 if full else (COLLAPSED_LINES if ev.long else MAX_APPROVAL_LINES)
         body: Any
         if ev.tool in ("Edit", "MultiEdit") and "old_string" in inp:
             old = str(inp.get("old_string", "")).splitlines(keepends=True)
             new = str(inp.get("new_string", "")).splitlines(keepends=True)
             diff = "".join(difflib.unified_diff(old, new, "before", "after", n=2))
-            diff, more = _clip(diff.rstrip("\n") or "(no change)", MAX_APPROVAL_LINES)
+            diff, more = _clip(diff.rstrip("\n") or "(no change)", limit)
             parts: list[Any] = [Text(str(inp.get("file_path", "")), style="bold"), Syntax(diff, "diff", theme=THEME)]
             if inp.get("replace_all"):
                 parts.insert(1, Text("replace all occurrences", style="yellow"))
-            if more:
-                parts.append(Text(f"… {more} more lines", style="dim"))
-            body = Group(*parts)
         elif ev.tool == "Write":
             path = str(inp.get("file_path", ""))
-            content, more = _clip(str(inp.get("content", "")), MAX_APPROVAL_LINES)
+            content, more = _clip(str(inp.get("content", "")), limit)
             parts = [Text(path, style="bold"), Syntax(content, _lexer_for(path), theme=THEME, line_numbers=True)]
-            if more:
-                parts.append(Text(f"… {more} more lines", style="dim"))
-            body = Group(*parts)
         elif ev.tool == "Bash" and "command" in inp:
-            parts = [Syntax(str(inp["command"]), "bash", theme=THEME, word_wrap=True)]
+            cmd, more = _clip(str(inp["command"]), limit)
+            parts = [Syntax(cmd, "bash", theme=THEME, word_wrap=True)]
             if inp.get("description"):
-                parts.append(Text(str(inp["description"]), style="dim"))
-            body = Group(*parts)
+                parts.append(Text("the agent says: " + str(inp["description"]), style="dim italic"))
         else:
-            body = Syntax(json.dumps(inp, indent=2, ensure_ascii=False), "json", theme=THEME, word_wrap=True)
+            js, more = _clip(json.dumps(inp, indent=2, ensure_ascii=False), limit)
+            parts = [Syntax(js, "json", theme=THEME, word_wrap=True)]
+        if more:
+            parts.append(Text(f"… {more} more lines hidden" + ("; press v to show all" if ev.long else ""),
+                              style="dim"))
+        head: list[Any] = []
         if hidden_chars:
-            body = Group(Text("⚠ contains hidden control characters, shown as \\x.. below. "
-                              "They are part of what will run.", style="bold red"), body)
+            head.append(Text("⚠ contains hidden control characters, shown as \\x.. below. "
+                             "They are part of what will run.", style="bold red"))
+        notes = [(lvl, n) for lvl, n in ev.notes][:6]
+        if notes:
+            t = Text()
+            for i, (lvl, note) in enumerate(notes):
+                mark, style = RISK_STYLE.get(lvl, RISK_STYLE["low"])
+                t.append(("\n" if i else "") + f"{mark} {note}", style=style)
+            if len(ev.notes) > len(notes):
+                t.append(f"\n  … and {len(ev.notes) - len(notes)} more", style="dim")
+            head += [t, Text("")]
+        if ev.sandboxed:
+            head.append(Text("runs in the sandbox (sandbox = all)", style="green"))
+        body = Group(*head, *parts)
+        level = ev.risk if ev.risk in RISK_STYLE else "low"
+        color = {"high": "red", "medium": "yellow", "low": "yellow"}[level]
+        title = Text(f"{ev.tool} needs approval", style=f"bold {color}")
+        if level != "low":
+            title.append(f" · {level.upper()} RISK", style=f"bold {color}")
         self.console.print(Panel(
             body,
-            title=Text(f"{ev.tool} needs approval", style="bold yellow"),
+            title=title,
             subtitle=Text(ev.reason + ("" if ev.can_remember else " · asks every time"), style="dim"),
-            border_style="yellow",
+            border_style=color,
             title_align="left",
             subtitle_align="left",
         ))

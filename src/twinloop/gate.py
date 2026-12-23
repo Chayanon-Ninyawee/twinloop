@@ -163,12 +163,25 @@ class PermissionGate:
         if decision.remember and decision.remember in self.session_allowed:
             return GateResult(True, f"allowed earlier this session ({decision.reason})", sandbox=box)
 
+        try:
+            from twinloop.risk import assess
+
+            risk = assess(tool, tool_input, self.project_root)
+        except Exception as exc:  # never let the analysis hide an action: treat as high
+            from twinloop.risk import Assessment
+
+            risk = Assessment()
+            risk.add("high", f"twinloop couldn't analyse this ({exc!r}): read it carefully")
+        can_sandbox = (tool == "Bash" and not box and isinstance(tool_input.get("command"), str)
+                       and self._why_no_sandbox() is None)
         fut: asyncio.Future[Answer] = asyncio.get_running_loop().create_future()
         self._pending[tool_id] = fut
         try:
             await emit(ApprovalNeeded(tool_id, tool, dict(tool_input), decision.reason,
-                                      can_remember=decision.remember is not None,
-                                      timeout=self.approval_timeout, _future=fut))
+                                      # high risk: decide every time, never "for the session"
+                                      can_remember=decision.remember is not None and risk.level != "high",
+                                      timeout=self.approval_timeout, risk=risk.level, notes=risk.ranked(),
+                                      long=risk.long, can_sandbox=can_sandbox, sandboxed=box, _future=fut))
             ans = await asyncio.wait_for(fut, self.approval_timeout)
         except TimeoutError:
             return GateResult(False, NO_ANSWER.format(seconds=round(self.approval_timeout)))
@@ -181,7 +194,9 @@ class PermissionGate:
         if not isinstance(ans, Answer):
             return GateResult(False, f"approval error: bad answer {ans!r}")
         if ans.ok:
-            if ans.remember and decision.remember:
+            if ans.sandbox and can_sandbox:
+                return GateResult(True, f"approved by user, sandboxed ({decision.reason})", sandbox=True)
+            if ans.remember and decision.remember and risk.level != "high":
                 self.session_allowed.add(decision.remember)
                 return GateResult(True, f"approved by user for this session ({decision.reason})", sandbox=box)
             return GateResult(True, f"approved by user ({decision.reason})", sandbox=box)

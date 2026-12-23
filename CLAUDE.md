@@ -106,6 +106,13 @@ cli.py ──> ui.Repl ──> session.run_task ──> Engine.run(task) -> asyn
      gate, never on disk.
    - A timeout denies, and the reason tells the agent to carry on without the
      action. Never make a timeout or error allow.
+   - Approval fatigue: the gate attaches `risk.assess()` (twinloop's own
+     analysis, never the agent's description) to `ApprovalNeeded`. High
+     risk needs the typed word `yes`, is never remembered for the session,
+     and an analysis error counts as high. Medium/high prompts ignore keys
+     for a moment (`inputs.ARM_DELAY`). `s` answers with
+     `Answer(sandbox=True)`, and the gate returns a sandboxed result.
+     Tests: `test_risk.py`; add a case for every new risk pattern.
    - Sandbox: `Decision.sandbox` (policy) → `GateResult.sandbox` (gate,
      falls back to ask/deny when bwrap is unusable) → engines run ONLY
      `gate.runnable_input(tool, input, result, tool_id)`, the command line

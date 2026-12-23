@@ -135,15 +135,36 @@ approval or write your clipboard.
 
 ### Answering approvals
 
-One key, no Enter needed:
+Each approval box starts with what the action does, worked out by
+twinloop from the action itself (`risk.py`), never from the agent's own
+description of it: "deletes outside the project: ~/x", "pipes something
+downloaded into a shell", "force-pushes", "changes Makefile, which runs code
+when you build". The riskiest points come first, so a danger buried on line
+40 of a long script is the first thing you read. Long commands, files and
+diffs are cut to a few lines; `v` shows all of it.
 
-- `y` allows it once.
+The answer gets more deliberate as the risk rises, so a reflex keypress
+can't wave a dangerous action through:
+
+| Risk | Example | To allow it |
+|---|---|---|
+| low | `chmod +x run.sh`, editing a source file | `y`, one key |
+| medium | `make test`, `npm install`, `git push` | `y`, but keys pressed in the first 0.6 s are ignored |
+| high | `rm -rf ~/x`, `curl … \| sh`, `git push --force`, `sudo`, hidden control characters | type `yes` and Enter (keys in the first 1.2 s are ignored); never "for this session" |
+
+The keys:
+
+- `y` allows it once (`yes` + Enter for high risk).
+- `s` runs it in the sandbox instead (shell commands only): you can allow a
+  script you don't want to read, knowing it can't reach the network, your
+  home folder or protected files.
 - `a` allows the same thing for the rest of this twinloop session: the same
-  exact command, the same file, or the same web host. Protected files don't
-  offer this.
+  exact command, the same file, or the same web host. Protected files and
+  high-risk actions don't offer this.
 - `n` (or Enter) denies it.
 - `e` denies it and asks you for a reason, which is sent to the agent, for
   example "use pytest -x instead".
+- `v` shows the whole action, then asks again.
 
 When an approval is waiting, the terminal bell rings. If you haven't
 answered after 10 seconds, you also get a desktop notification. If nobody

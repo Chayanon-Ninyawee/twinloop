@@ -37,6 +37,7 @@ class Answer:
     ok: bool
     remember: bool = False  # allow the same thing for the rest of the session
     reason: str = ""        # why it was denied; passed on to the agent
+    sandbox: bool = False   # allowed, but run it in the sandbox
 
 
 @dataclass(eq=False)
@@ -55,10 +56,16 @@ class ApprovalNeeded:
     reason: str
     can_remember: bool = False
     timeout: float | None = None  # seconds until the gate gives up
+    # What it would do (twinloop's own analysis, see risk.py) and how risky.
+    risk: str = "low"
+    notes: list[tuple[str, str]] = field(default_factory=list)  # (level, note)
+    long: bool = False
+    can_sandbox: bool = False   # "run it in the sandbox" is offered
+    sandboxed: bool = False     # it runs sandboxed even when simply allowed
     _future: asyncio.Future[Answer] | None = field(default=None, repr=False)
 
-    def approve(self, remember: bool = False) -> None:
-        self._answer(Answer(True, remember=remember and self.can_remember))
+    def approve(self, remember: bool = False, sandbox: bool = False) -> None:
+        self._answer(Answer(True, remember=remember and self.can_remember, sandbox=sandbox and self.can_sandbox))
 
     def deny(self, reason: str = "") -> None:
         self._answer(Answer(False, reason=reason.strip()))

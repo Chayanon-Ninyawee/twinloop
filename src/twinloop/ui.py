@@ -133,17 +133,39 @@ class Repl:
         return len(self.turns)
 
     async def ask(self, ev: ApprovalNeeded) -> None:
+        """Ask about one action. How deliberate the answer must be depends on
+        the risk twinloop found (risk.py): against approval fatigue, the
+        dangerous ones can't be waved through with a reflex keypress."""
         self.r.pause_activity()
         self.r.approval(safe_event(ev), hidden_chars=has_control(ev.input))
         alert = asyncio.ensure_future(self._alert(ev)) if self.notify else None
+        high = ev.risk == "high"
+        kind = {"high": "approval_high", "medium": "approval_medium"}.get(ev.risk, "approval")
+        ans: str | None = None
+        reason = ""
+        choice = "deny"
         try:
-            ans = await self.read_line(self._approval_prompt(ev), "approval", abort=ev._future)
-            choice = parse_approval(ans)
+            for _ in range(6):
+                ans = await self.read_line(self._approval_prompt(ev), kind, abort=ev._future)
+                choice = parse_approval(ans, high=high)
+                if choice == "view":
+                    self.r.approval(safe_event(ev), hidden_chars=has_control(ev.input), full=True)
+                    continue
+                if choice == "need_yes":
+                    self.r.warn("  high risk: type yes and Enter to allow it, or s (sandbox) / n / e")
+                    continue
+                if choice == "sandbox" and not ev.can_sandbox:
+                    self.r.warn("  s isn't available for this action")
+                    continue
+                if choice == "session" and not ev.can_remember:
+                    self.r.warn("  'this session' isn't offered for this one; y allows it once")
+                    continue
+                break
+            else:
+                choice = "deny"
             if choice == "explain":
                 why = await self.read_line("why not / what instead? ", "reason", abort=ev._future)
                 choice, reason = "deny", (why or "").strip()
-            else:
-                reason = ""
         finally:
             if alert is not None:
                 alert.cancel()
@@ -152,11 +174,15 @@ class Repl:
         if choice == "once":
             ev.approve()
             self._record_approval(ev.id, True)
-            self.r.line("  ✓ allowed", "green")
+            self.r.line("  ✓ allowed" + (" (sandboxed)" if ev.sandboxed else ""), "green")
         elif choice == "session":
             ev.approve(remember=True)
             self._record_approval(ev.id, True)
             self.r.line("  ✓ allowed for this session", "green")
+        elif choice == "sandbox":
+            ev.approve(sandbox=True)
+            self._record_approval(ev.id, True)
+            self.r.line("  ✓ allowed in the sandbox (no network; protected files kept out)", "green")
         else:
             ev.deny(reason)
             self._record_approval(ev.id, False)
@@ -167,10 +193,16 @@ class Repl:
 
     @staticmethod
     def _approval_prompt(ev: ApprovalNeeded) -> str:
-        keys = "y once · a this session · n no · e no, and say why" if ev.can_remember \
-            else "y yes · n no · e no, and say why"
+        keys = ["type yes to allow" if ev.risk == "high" else "y yes"]
+        if ev.can_sandbox:
+            keys.append("s run in sandbox")
+        if ev.can_remember and ev.risk != "high":
+            keys.append("a this session")
+        keys += ["n no", "e no + why"]
+        if ev.long:
+            keys.append("v view all")
         wait = f" · auto-no in {_short_time(ev.timeout)}" if ev.timeout else ""
-        return f"{keys}{wait}  "
+        return " · ".join(keys) + wait + "  "
 
     async def _alert(self, ev: ApprovalNeeded) -> None:
         """Ring the terminal bell now; if still unanswered after a while, send a
