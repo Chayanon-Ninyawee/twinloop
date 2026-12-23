@@ -1,4 +1,4 @@
-# Memory and compaction: plan (not built yet)
+# Memory and compaction: plan (built; see Build order for what was left out)
 
 The agent keeps a wiki of plain markdown files. Memory is updated
 automatically (no approval) and pruned automatically, and it's easy for you

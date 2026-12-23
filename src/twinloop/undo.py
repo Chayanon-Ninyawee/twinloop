@@ -1,9 +1,12 @@
-"""Undo for sandboxed commands.
+"""Undo for sandboxed commands and the agent's file edits.
 
-Before the sandbox runner changes a project path, it saves what was there
-(Backup). `undo_last(project)` puts the last run's paths back. The backups
-live in $XDG_STATE_HOME/twinloop/undo/<project id>/<run id>/, outside the
-project and hidden inside the sandbox.
+Before the sandbox runner or an edit tool changes a project path, what was
+there is saved (Backup; EditBackup for edits, made by the gate). Each
+command or edit is one run; runs carry the id of the task they belong to.
+`undo_task(project)` puts back everything the last task changed, newest run
+first; `task_diff(project)` shows it. The backups live in
+$XDG_STATE_HOME/twinloop/undo/<project id>/<run id>/, outside the project
+and hidden inside the sandbox.
 
 Undo never overwrites a path that changed after the run (yours win), never
 writes through a symlink, and reports what it couldn't restore.
@@ -11,6 +14,7 @@ writes through a symlink, and reports what it couldn't restore.
 
 from __future__ import annotations
 
+import difflib
 import hashlib
 import json
 import os
@@ -102,7 +106,8 @@ def _copy(src: str | Path, dst: str | Path) -> None:
 class Backup:
     """Records the state of each project path before its first change."""
 
-    def __init__(self, project: Path, state: Path, command: str, session: int | None = None):
+    def __init__(self, project: Path, state: Path | None, command: str, session: int | None = None, *,
+                 task: int | None = None, reviewed: bool = False):
         self.project = project.resolve()
         self.session = session or 0
         pdir = project_dir(self.project, state)
@@ -113,11 +118,13 @@ class Backup:
         self.seen: set[str] = set()
         self.bytes = 0
         self.meta = {"project": str(self.project), "command": command, "started": time.time_ns(),
-                     "session": self.session}
+                     "session": self.session, "task": task,
+                     "reviewed": reviewed}  # you approved this very change
 
-    def save(self, rel: str) -> bool:
+    def save(self, rel: str, keep_all: bool = False) -> bool:
         """Record `rel` before its first change. False: it's a file of yours
-        that couldn't be backed up (too big), so it must not be changed."""
+        that couldn't be backed up (too big), so it must not be changed.
+        keep_all: back up build output too."""
         if rel in self.seen:
             return True
         self.seen.add(rel)
@@ -136,7 +143,7 @@ class Backup:
             entry.update(before="dir", mode=stat.S_IMODE(st.st_mode))
         elif stat.S_ISREG(st.st_mode):
             entry.update(before="file", mode=stat.S_IMODE(st.st_mode))
-            if rebuildable(rel):
+            if rebuildable(rel) and not keep_all:
                 entry["kept"] = False
             else:
                 need = st.st_blocks * 512
@@ -155,15 +162,96 @@ class Backup:
 
     def finish(self) -> None:
         if not self.entries:
-            if self.dir.exists():
-                shutil.rmtree(self.dir, ignore_errors=True)
+            self.discard()
             return
+        self.write()
+        _prune(self.dir.parent, self.session)
+
+    def write(self) -> None:
         self.dir.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.meta.update(finished=time.time_ns(), entries=self.entries)
-        tmp = self.dir / "manifest.json.tmp"
-        tmp.write_text(json.dumps(self.meta))
-        os.replace(tmp, self.dir / "manifest.json")
-        _prune(self.dir.parent, self.session)
+        _write_manifest(self.dir, self.meta)
+
+    def discard(self) -> None:
+        if self.dir.exists():
+            shutil.rmtree(self.dir, ignore_errors=True)
+
+
+def _write_manifest(d: Path, meta: dict) -> None:
+    tmp = d / "manifest.json.tmp"
+    tmp.write_text(json.dumps(meta))
+    os.replace(tmp, d / "manifest.json")
+
+
+def _stamp(path: Path) -> list[int] | None:
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return None
+    return [st.st_ino, st.st_mtime_ns, st.st_ctime_ns, st.st_size]
+
+
+class EditBackup:
+    """Backup for one call of an edit tool. The engine runs the tool, so this
+    has two halves: create it before the tool runs, finish() right after.
+
+    The manifest is written up front. If twinloop dies in between, the edit
+    looks "changed since", so :undo leaves the file alone and says so."""
+
+    def __init__(self, project: Path, tool: str, raws: list[str], *, session: int | None = None,
+                 task: int | None = None, reviewed: bool = False, state: Path | None = None):
+        """Raises OSError or ValueError if the files can't be backed up."""
+        root = project.resolve()
+        rels = _edit_rels(root, raws)
+        if not rels:
+            raise ValueError("no path inside the project")
+        self.backup = Backup(root, state, f"{tool} {', '.join(rels)}", session, task=task, reviewed=reviewed)
+        try:
+            for rel in rels:
+                parents = [str(p) for p in reversed(Path(rel).parents) if str(p) != "."]
+                for parent in parents:  # folders the tool will create
+                    if not os.path.lexists(root / parent):
+                        self.backup.save(parent)
+                if os.path.isdir(root / rel):
+                    raise ValueError(f"{rel} is a folder")
+                if not self.backup.save(rel, keep_all=True):
+                    raise ValueError(f"{rel} is too big to back up")
+                if self.backup.entries[-1].get("before") == "other":
+                    raise ValueError(f"{rel} isn't a regular file")
+            self.before = {e["path"]: _stamp(root / e["path"]) for e in self.backup.entries}
+            self.backup.write()
+        except BaseException:
+            self.backup.discard()
+            raise
+
+    def finish(self) -> bool:
+        """The tool is done. False: it changed nothing, so nothing is kept."""
+        root = self.backup.project
+        if all(_stamp(root / rel) == st for rel, st in self.before.items()):
+            self.backup.discard()
+            return False
+        self.backup.finish()
+        return True
+
+
+def _edit_rels(root: Path, raws: list[str]) -> list[str]:
+    """Project paths an edit of `raws` can change: the real file, and the
+    symlink itself when the path is one (tools may replace it). Memory has
+    its own undo (:memory undo) and is left out."""
+    out: list[str] = []
+    for raw in raws:
+        p = Path(raw).expanduser()
+        p = p if p.is_absolute() else root / p
+        found = [p.resolve()]
+        link = p.parent.resolve() / p.name
+        if link.is_symlink():
+            found.append(link)
+        for f in found:
+            if f != root and f.is_relative_to(root):
+                rel = str(f.relative_to(root))
+                if Path(rel).parts[0] != ".twinloop" and rel not in out:
+                    out.append(rel)
+    return out
 
 
 def _prune(pdir: Path, session: int = 0) -> None:
@@ -187,12 +275,12 @@ def _prune(pdir: Path, session: int = 0) -> None:
 
 
 def runs(project: Path, state: Path | None = None) -> list[dict]:
-    """Recorded runs for this project, newest first."""
+    """Recorded runs for this project, last finished first."""
     pdir = project_dir(project, state)
-    out = []
+    out: list[dict] = []
     if not pdir.is_dir():
         return out
-    for d in sorted(pdir.iterdir(), reverse=True):
+    for d in pdir.iterdir():
         m = d / "manifest.json"
         try:
             meta = json.loads(m.read_text())
@@ -200,17 +288,68 @@ def runs(project: Path, state: Path | None = None) -> list[dict]:
             continue
         meta["dir"] = str(d)
         out.append(meta)
+    out.sort(key=lambda m: (m.get("finished", 0), m["dir"]), reverse=True)
     return out
+
+
+def _tasks(all_runs: list[dict]) -> list[list[dict]]:
+    """Runs grouped by task, newest task first. A run without a task id is
+    its own group."""
+    groups: dict[object, list[dict]] = {}
+    for m in all_runs:
+        groups.setdefault(m.get("task") or m["dir"], []).append(m)
+    return list(groups.values())
+
+
+def changed_by_task(project: Path, task: int, state: Path | None = None) -> list[str]:
+    """Files this task changed (no folders, build output or caches)."""
+    root = project.resolve()
+    first: dict[str, str] = {}  # what was there before the task
+    for m in reversed(runs(project, state)):
+        if m.get("task") == task:
+            for e in m.get("entries", []):
+                first.setdefault(e["path"], e.get("before", ""))
+    return sorted(p for p, before in first.items()
+                  if before != "dir" and not rebuildable(p)
+                  and (os.path.islink(root / p) or not os.path.isdir(root / p))
+                  and (before != "absent" or os.path.lexists(root / p)))  # not made and deleted again
 
 
 def changed_since(project: Path, since_ns: int, state: Path | None = None) -> list[tuple[str, int]]:
-    """(path, when) for paths sandboxed runs changed since `since_ns`."""
+    """(path, when) for paths changed since `since_ns` without you approving
+    that change: by sandboxed commands and by edits that didn't ask."""
     out = []
     for meta in runs(project, state):
-        if meta.get("finished", 0) < since_ns:
+        if meta.get("finished", 0) < since_ns or meta.get("reviewed"):
             continue
-        out += [(e["path"], meta["finished"]) for e in meta.get("entries", [])]
+        out += [(e["path"], meta["finished"]) for e in meta.get("entries", [])
+                if not _is_folder(project / e["path"])]  # the files in it are listed themselves
     return out
+
+
+def _is_folder(path: Path) -> bool:
+    return os.path.isdir(path) and not os.path.islink(path)
+
+
+def session_diff(project: Path, since_ns: int, only: set[str],
+                 state: Path | None = None) -> list[tuple[str, list[str]]]:
+    """Like task_diff, for the files in `only`: from before the first change
+    since `since_ns` that you didn't approve, to now."""
+    found = [m for m in runs(project, state) if m.get("finished", 0) >= since_ns and not m.get("reviewed")]
+    return _diff(found, project, only)
+
+
+def summarize_diff(lines: list[str]) -> str:
+    """'+12 -3', 'new, 40 lines', 'deleted' ... for one file of a diff."""
+    if not lines or lines[0].startswith("("):
+        return lines[0].strip("()") if lines else "changed"
+    added = sum(x.startswith("+") for x in lines[2:])
+    removed = sum(x.startswith("-") for x in lines[2:])
+    if lines[0] == "--- /dev/null":
+        return f"new, {added} line{'s' * (added != 1)}"
+    if lines[1] == "+++ /dev/null":
+        return f"deleted, {removed} line{'s' * (removed != 1)}"
+    return f"+{added} -{removed}"
 
 
 @dataclass
@@ -223,11 +362,98 @@ class UndoResult:
 
 
 def undo_last(project: Path, state: Path | None = None) -> UndoResult:
-    """Put back the paths the last sandboxed run changed."""
+    """Put back the paths the last run (one command or edit) changed."""
     all_runs = runs(project, state)
     if not all_runs:
         return UndoResult(nothing=True)
-    meta = all_runs[0]
+    return _undo_run(all_runs[0], project, state)
+
+
+def undo_task(project: Path, state: Path | None = None) -> UndoResult:
+    """Put back everything the last task changed, newest run first. A task
+    that was already tried and has nothing left to restore (the rest is
+    yours now) is passed over, so :undo can always go further back."""
+    for group in _tasks(runs(project, state)):
+        total = UndoResult(command=", ".join(dict.fromkeys(
+            (m.get("command") or "?").splitlines()[0][:60] for m in reversed(group))))
+        for meta in group:
+            res = _undo_run(meta, project, state)
+            total.restored += [p for p in res.restored if p not in total.restored]
+            total.skipped += [s for s in res.skipped if s not in total.skipped]
+            total.kept = total.kept or res.kept
+        if total.restored or not all(m.get("tried") for m in group):
+            return total
+    return UndoResult(nothing=True)
+
+
+MAX_DIFF_BYTES = 512 << 10  # per file
+
+
+def task_diff(project: Path, state: Path | None = None) -> list[tuple[str, list[str]]]:
+    """(path, diff lines) from before the last task to now. A file changed
+    several times is one diff. Lines are raw: clean them before printing."""
+    groups = _tasks(runs(project, state))
+    return _diff(groups[0], project) if groups else []
+
+
+def _diff(found: list[dict], project: Path, only: set[str] | None = None) -> list[tuple[str, list[str]]]:
+    """Diffs over these runs (newest first)."""
+    root = project.resolve()
+    first: dict[str, tuple[dict, Path]] = {}
+    for meta in reversed(found):  # oldest first: its backup is the "before"
+        for e in meta.get("entries", []):
+            if only is None or e["path"] in only:
+                first.setdefault(e["path"], (e, Path(meta["dir"]) / "files"))
+    out: list[tuple[str, list[str]]] = []
+    for rel, (e, files) in sorted(first.items()):
+        before = e.get("before")
+        if Path(rel).is_absolute() or ".." in Path(rel).parts:
+            continue
+        path = root / rel
+        if _is_folder(path):
+            continue
+        if before == "dir":
+            before = "absent"  # a file where a folder was is a new file
+        if before == "file" and not e.get("kept"):
+            if not rebuildable(rel):
+                out.append((rel, ["(changed; the old version wasn't kept)"]))
+            continue
+        there = os.path.lexists(path) and _real_dir_chain_ok(root, str(Path(rel).parent))
+        if before == "absent" and not there:
+            continue  # created and deleted again
+        old = _side(files / rel, e.get("target")) if before in ("file", "symlink") else b""
+        new = _side(path, os.readlink(path) if os.path.islink(path) else None) if there else b""
+        if old is None or new is None:
+            out.append((rel, ["(changed; too big to show)"]))
+            continue
+        if old == new and there and before != "absent":
+            continue  # back to what it was
+        try:
+            if b"\0" in old + new:
+                raise ValueError("binary")
+            a, b = (x.decode("utf-8").splitlines() for x in (old, new))
+        except ValueError:
+            out.append((rel, ["(binary file changed)"]))
+            continue
+        lines = list(difflib.unified_diff(a, b, "/dev/null" if before == "absent" else f"a/{rel}",
+                                          f"b/{rel}" if there else "/dev/null", lineterm=""))
+        out.append((rel, lines or ["(new empty file)" if before == "absent"
+                                   else "(deleted)" if not there else "(only line endings changed)"]))
+    return out
+
+
+def _side(path: Path, target: str | None) -> bytes | None:
+    """One side of a diff; None: too big or unreadable. A symlink is shown
+    as its target, never followed."""
+    if target is not None:
+        return f"symlink to {target}\n".encode("utf-8", "surrogateescape")
+    try:
+        return None if os.path.getsize(path) > MAX_DIFF_BYTES else path.read_bytes()
+    except OSError:
+        return None
+
+
+def _undo_run(meta: dict, project: Path, state: Path | None = None) -> UndoResult:
     root = Path(meta["project"]).resolve()
     if root != project.resolve():
         return UndoResult(nothing=True)
@@ -353,6 +579,15 @@ def undo_last(project: Path, state: Path | None = None) -> UndoResult:
         shutil.rmtree(meta["dir"], ignore_errors=True)
     else:
         res.kept = True
+        # Only what's left: another try must not put back paths that an
+        # older run of the same task has restored further since.
+        done = set(res.restored)
+        left = {k: v for k, v in meta.items() if k != "dir"}
+        left.update(entries=[e for e in meta.get("entries", []) if e["path"] not in done], tried=True)
+        try:
+            _write_manifest(Path(meta["dir"]), left)
+        except OSError:
+            pass
     try:
         marks_file.write_text(json.dumps({**marks, **new_marks}))
     except OSError:

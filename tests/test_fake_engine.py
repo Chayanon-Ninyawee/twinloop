@@ -25,15 +25,17 @@ async def test_fake_engine_satisfies_protocol(project, log):
     assert isinstance(FakeEngine(PermissionGate(project), []), Engine)
 
 
-async def test_read_runs_without_approval_and_edit_asks(project, log):
+async def test_read_and_ordinary_edit_run_without_approval_and_code_file_asks(project, log):
     eng = FakeEngine(PermissionGate(project, log), [
         Say("looking"),
         UseTool("Read", {"file_path": "src/a.py"}),
         UseTool("Edit", {"file_path": "src/a.py"}),
+        UseTool("Edit", {"file_path": "Makefile"}),
     ])
     evs = await collect(eng, log, answer=True)
-    assert kinds(evs) == ["text", "tool_request", "tool_result", "tool_request", "approval_needed", "tool_result", "done"]
-    assert [s.name for s in eng.executed] == ["Read", "Edit"]
+    assert kinds(evs) == ["text", "tool_request", "tool_result", "tool_request", "tool_result",
+                          "tool_request", "approval_needed", "tool_result", "done"]
+    assert [s.name for s in eng.executed] == ["Read", "Edit", "Edit"]
 
 
 async def test_denied_tool_does_not_execute(project, log):
@@ -46,9 +48,13 @@ async def test_denied_tool_does_not_execute(project, log):
 
 
 async def test_step_limit_ends_run(project, log):
-    eng = FakeEngine(PermissionGate(project, log, max_steps=1), [UseTool("Read", {"file_path": "src/a.py"})] * 3)
-    evs = await collect(eng, log)
+    script = [UseTool("Read", {"file_path": "src/a.py"})] * 3
+    eng = FakeEngine(PermissionGate(project, log, max_steps=1), script)
+    evs = await collect(eng, log, answer=False)
     assert evs[-1].reason == "step_limit" and len(eng.executed) == 1
+    eng = FakeEngine(PermissionGate(project, log, max_steps=1), script)
+    evs = await collect(eng, log, answer=True)  # "keep going?" yes
+    assert evs[-1].reason == "completed" and len(eng.executed) == 3
 
 
 async def test_crash_becomes_error_then_done(project, log):

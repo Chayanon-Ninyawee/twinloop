@@ -147,6 +147,7 @@ class FakeEngine:
                         self.sandboxed.append(verdict.sandbox)
                         if getattr(step, "effect", None) is not None:
                             step.effect(run)
+                        self.gate.finished(tid)
                         await emit(ToolResult(tid, result))
                     else:
                         await emit(ToolResult(tid, f"denied: {verdict.reason}", is_error=True))

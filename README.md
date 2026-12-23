@@ -22,8 +22,9 @@ uv run twinloop -C ~/code/myproject          # interactive chat
 uv run twinloop -C ~/code/myproject "fix the failing test"   # one task, then exit
 ```
 
-Options: `--max-steps` (tool calls per task, default 30), `--max-turns`
-(default 30), `--approval-timeout` (seconds, default 300), `--model`,
+Options: `--max-steps` (tool calls per task before twinloop asks whether to
+keep going, default 200; `y` allows as many again, no answer stops the task),
+`--max-turns` (hard limit on model turns, default none), `--approval-timeout` (seconds, default 300), `--model`,
 `--engine fake` (scripted demo, no network).
 
 ## Conversation
@@ -79,7 +80,8 @@ What asks and what doesn't, with no rules set:
 | Shell command that needs nothing outside the project (build, test, `mkdir`, `cp`, `sed -i`, deleting build output ...) | allowed, in the sandbox |
 | Shell command that needs more: network, `git commit`/`push`, files outside the project, deleting your own folders, `sudo`, containers ... | asks |
 | Read outside project                           | asks |
-| Edit or write with the agent's edit tools      | asks |
+| Ordinary edit inside the project               | allowed, `:undo` reverts it |
+| Edit outside the project, of a file that runs code (`Makefile`, `pyproject.toml`, `*.sh`, CI workflows ...), in a tool or hook folder (`.venv`, `node_modules`, `.husky` ...), or one that can't be backed up | asks |
 | Web fetch / search                             | asks |
 | Unknown tool                                   | asks |
 | Edit of `.twinloop.toml`, `.git/`, `.claude/`, `.envrc` | asks every time, whatever the rules say |
@@ -166,17 +168,28 @@ the output lists what changed, flagging files like `Makefile` or
 the sandbox, the agent is told to run it again starting with
 `TWINLOOP_OUTSIDE=1`, which always asks you. Note that this means shell
 commands can change project files without asking, even with `edits =
-"ask"`; use `git diff` to review, or set `shell = "ask"`.
+"ask"`; use `:diff` to review, or set `shell = "ask"`.
 
-**Undo.** Before a sandboxed command's changes are copied into the
-project, twinloop keeps the old versions (outside the project, sparse,
-up to 8 GiB per project; runs from your current session are never dropped,
-older ones after 7 days). Build output and caches at the top of the
-project aren't kept. A change that can't be backed up (a huge file) isn't
-made. `:undo` puts back what the last
-sandboxed command changed; run it again to go further back. Files you
-changed since are left alone. Commands run outside the sandbox and the
-agent's own edits aren't covered: use git for those.
+**Edits.** Ordinary edits inside the project don't ask either
+(`edits = "auto"`, the default), because you can review and undo them: after
+each task one line lists the changed files, `:diff` shows what changed, and
+`:undo` reverts it. Edits that could do more than change a file still ask
+(see the table above), and so does any edit twinloop can't back up first, or
+every edit if the project is your home folder or holds twinloop's own running
+code. `edits = "ask"` asks about every edit; `edits = "allow"` never asks
+inside the project, except for protected files.
+
+**Undo.** Before an edit, or before a sandboxed command's changes are copied
+into the project, twinloop keeps the old versions (outside the project,
+sparse, up to 8 GiB per project; runs from your current session are never
+dropped, older ones after 7 days). `:undo` puts back everything the last
+task changed; run it again to go one task further back. Files you changed
+since are left alone. Not covered:
+- commands you approved to run outside the sandbox (use git for those);
+- build output and caches at the top of the project that a command changed;
+- memory notes, which have `:memory undo`.
+
+A sandboxed change that can't be backed up (a huge file) isn't made.
 
 **Mass deletions.** If a sandboxed command would delete or empty more than
 25 of your files (build output and caches don't count), none of its
@@ -194,9 +207,14 @@ These are always high risk, never run in the sandbox, and never allowed
 "for the session", so you decide each one.
 
 **Planted code.** If an approval would run code (tests, builds, scripts,
-`git commit` hooks) after a sandboxed command changed files this session,
-the approval box says so at the top, as high risk, and lists the changed
-files. `s` runs it in the sandbox instead.
+`git commit` hooks) after files changed this session without your approval
+(by a sandboxed command or an edit that didn't ask), the approval box says
+so at the top, as high risk, and lists the changed files with how much
+changed in each. `v` shows the exact changes. `s` runs it in the sandbox
+instead; the prompt says when it likely fails there (no network, no login).
+Documentation and test caches don't count, files that are back to how they
+were don't either, and `git commit` counts only if it runs hooks or other
+programs.
 
 Long commands are avoided rather than reviewed. The agent is told to run
 shell commands as short, one-line steps. If it still sends a long one
@@ -236,7 +254,7 @@ and/or in a project's `.twinloop.toml`:
 
 ```toml
 [permissions]
-edits = "ask"              # "allow" = edits inside the project don't ask
+edits = "auto"             # "auto" = ordinary ones don't ask | "ask" | "allow" (see Edits above)
 web   = "ask"              # "ask" | "allow" | "deny"
 approval_timeout = 300     # seconds; then deny and carry on
 notify = true              # bell + desktop notification
@@ -271,7 +289,7 @@ fire off a half-written task.
 |---|---|
 | **INSERT** (where you start) | Type normally. Enter = new line. **Ctrl+S sends.** Esc = normal mode. |
 | **NORMAL** | vim motions and edits (`h j k l w b 0 $ dd x u p` ...). `i`/`a`/`o` back to typing. Enter just moves down. `:` opens the command line. |
-| **Command line** | Shown on its own line under the box. `:w` sends, `:q` quits, `:model`, `:new`, `:perms`, `:help`. Tab completes, Esc cancels. |
+| **Command line** | Shown on its own line under the box. `:w` sends, `:q` quits, `:model`, `:new`, `:diff`, `:undo`, `:perms`, `:help`. Tab completes, Esc cancels. |
 
 The status line shows the current mode. Running a command keeps your
 unsent text, so `:model sonnet` in the middle of writing a task is fine.
@@ -420,7 +438,7 @@ agent.
 Run an installed copy, not the repo: the copy runs the sandbox and
 the permission checks, so the agent can't change the code that is
 guarding it. Run from the repo itself, twinloop turns the sandbox off and
-asks for every shell command (and says so at start).
+asks for every shell command and edit (and says so at start).
 
 ```sh
 uv tool install --force --from ~/git/twinloop twinloop   # a stable copy in ~/.local/share/uv/tools

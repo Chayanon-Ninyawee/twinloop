@@ -20,6 +20,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
+from twinloop.githooks import commit_runs_code
+from twinloop.shelldata import mask
 from twinloop.shellscan import SHELL_C, argv_of, inner_command, nested_commands, nested_in, scan, unwrap
 from twinloop.policy_paths import is_inside
 
@@ -40,7 +42,7 @@ def too_long(cmd: str) -> str | None:
     pieces, _ = scan(body)
     if len(pieces) > SPLIT_PIECES:
         return f"it chains {len(pieces)} commands"
-    inner = nested_commands(body)
+    inner = nested_commands(mask(body))
     if inner:
         return f"it runs commands inside other commands ({', '.join(inner[:3])})"
     return None
@@ -101,6 +103,7 @@ class Assessment:
     long: bool = False  # the full input is too long to read comfortably
     nested: list[str] = field(default_factory=list)  # commands run by other commands
     needs_host: list[str] = field(default_factory=list)  # why the sandbox can't do it
+    changed: list[str] = field(default_factory=list)  # files behind the "changed without your approval" note
 
     def add(self, level: str, note: str, host: bool = False) -> None:
         if all(n != note for _, n in self.items):
@@ -183,12 +186,12 @@ def _access(tool: str, inp: dict[str, Any], a: "Assessment") -> None:
 
 def assess(tool: str, inp: dict[str, Any], project: Path,
            recent: list[tuple[str, int]] | None = None) -> Assessment:
-    """`recent`: (path, when) changed by sandboxed commands this session."""
+    """`recent`: (path, when) changed this session without your approval."""
     a = Assessment()
     root = project.resolve()
     _access(tool, inp, a)
     if tool == "Bash" and recent:
-        _recently_changed(str(inp.get("command", "")), recent, a)
+        _recently_changed(str(inp.get("command", "")), recent, root, a)
     if _has_hidden(inp):
         a.add("high", "contains hidden control characters (shown as \\x.. in the box)")
     if tool == "Bash":
@@ -231,8 +234,8 @@ def _hidden_outside(arg: str, root: Path) -> str | None:
     return None
 
 
-def _recently_changed(cmd: str, recent: list[tuple[str, int]], a: Assessment) -> None:
-    """A sandboxed command may have planted code that this (unsandboxed)
+def _recently_changed(cmd: str, recent: list[tuple[str, int]], root: Path, a: Assessment) -> None:
+    """A sandboxed command or an edit may have planted code that this (unsandboxed)
     command would run: say so in the approval box."""
     import time as _time
 
@@ -245,19 +248,36 @@ def _recently_changed(cmd: str, recent: list[tuple[str, int]], a: Assessment) ->
         argv = unwrap(argv_of(piece))
         if argv:
             progs.add(Path(argv[0]).name)
-            if argv[0].startswith(("./", "/")) or (argv[0] == "git" and "commit" in argv):
+            if argv[0].startswith(("./", "/")):
                 progs.add("<script>")
+            if Path(argv[0]).name == "git" and "commit" in argv and (argv[1] != "commit" or commit_runs_code(root)):
+                progs.add("<script>")  # its hooks
     runs_code = bool(progs & (RUNS_CODE | {"<script>"})) or any(INTERP_RE.match(p) for p in progs)
-    named = [p for p in latest if p in cmd or Path(p).name in re.findall(r"[\w.\-/]+", cmd)]
-    # Running code after a sandboxed change can run whatever it planted:
+    # `git add x` or `cat x` only names a file. Programs we don't know may run it.
+    only_names = not runs_code and progs <= NAMES_ONLY and not nested_commands(mask(cmd))
+    named = [] if only_names else [p for p in latest if p in cmd or Path(p).name in re.findall(r"[\w.\-/]+", cmd)]
+    # Running code after such a change can run whatever it planted:
     # tests, hooks, build files, the venv. List what changed.
-    code = sorted(latest, key=lambda p: (not CODE_FILES.search(p), p)) if runs_code else []
-    hits = list(dict.fromkeys(named + code))
-    if hits:
-        when = _time.strftime("%H:%M", _time.localtime(max(latest[p] for p in hits) / 1e9))
-        a.add("high", f"runs code after a sandboxed command changed files this session (last at {when}): "
-                      f"{_short(', '.join(hits), 80)}. Check them first (git diff), or press s to run it "
-                      "in the sandbox")
+    code = sorted((p for p in latest if not _never_code(p)),
+                  key=lambda p: (not CODE_FILES.search(p), p)) if runs_code else []
+    a.changed = list(dict.fromkeys(named + code))
+    if a.changed:
+        n = len(a.changed)
+        when = _time.strftime("%H:%M", _time.localtime(max(latest[p] for p in a.changed) / 1e9))
+        a.add("high", f"can run code from {n} file{'s' * (n != 1)} changed without your approval this session "
+                      f"(last at {when})")
+
+
+# Programs that don't run the files they are given (awk and sed can: -f).
+NAMES_ONLY = KNOWN - {"awk", "sed", "command", "env", "time", "timeout"}
+# Data that tools write and documentation: nothing runs these on its own.
+# (.txt isn't here: requirements.txt and CMakeLists.txt matter.)
+DATA_DIRS = {".pytest_cache", ".ruff_cache", "htmlcov"}
+DOC_SUFFIXES = (".md", ".rst", ".adoc")
+
+
+def _never_code(path: str) -> bool:
+    return bool(DATA_DIRS & set(Path(path).parts)) or path.lower().endswith(DOC_SUFFIXES)
 
 
 def _edit(tool: str, inp: dict[str, Any], root: Path, a: Assessment) -> None:
@@ -306,13 +326,14 @@ def _clean_argv(argv: list[str]) -> list[str]:
 
 
 def _bash(cmd: str, root: Path, a: Assessment, depth: int = 0) -> None:
-    if depth == 0:
-        a.nested = nested_commands(cmd)
     lines = cmd.count("\n") + 1
     if depth == 0:
         a.long = lines > LONG_LINES or len(cmd) > LONG_CHARS
     if a.long and depth == 0:
         a.add("medium", f"long command ({lines} lines, {len(cmd)} characters): twinloop checked all of it for the points listed here, press v to read it")
+    cmd = mask(cmd)  # sed scripts and grep patterns aren't paths or variables
+    if depth == 0:
+        a.nested = nested_commands(cmd)
     texts, nesting = scan(cmd)
     pieces = [_clean_argv(argv_of(t)) for t in texts]
     if nesting:

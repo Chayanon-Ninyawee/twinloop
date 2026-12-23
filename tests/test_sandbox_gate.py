@@ -91,7 +91,7 @@ async def test_sdk_hook_returns_wrapped_command(tmp_path):
                 "tool_use_id": tid, "session_id": "s", "cwd": "/", "transcript_path": "/x", "permission_mode": "default"}
     out = (await hook(hin("ls", "a"), "a", None))["hookSpecificOutput"]
     assert out["permissionDecision"] == "allow"
-    assert out["updatedInput"]["command"] == sandbox.wrap("ls", tmp_path, session=gate.started_ns)
+    assert out["updatedInput"]["command"] == sandbox.wrap("ls", tmp_path, session=gate.started_ns, task=gate.task_ns)
     eng._emit = None
 
 

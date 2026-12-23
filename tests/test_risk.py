@@ -281,13 +281,13 @@ def test_approval_warns_about_files_a_sandboxed_command_changed(root):
 
     now = t.time_ns()
     a = assess("Bash", {"command": "TWINLOOP_OUTSIDE=1 make install"}, root, recent=[("Makefile", now)])
-    assert a.level == "high" and "Makefile" in a.notes[0]
+    assert a.level == "high" and a.changed == ["Makefile"] and "1 file changed without" in a.notes[0]
     a = assess("Bash", {"command": "bash scripts/deploy.sh"}, root, recent=[("scripts/deploy.sh", now)])
     assert a.level == "high"
     a = assess("Bash", {"command": "git commit -qm x"}, root, recent=[(".husky/pre-commit", now)])
     assert a.level == "high"  # commit hooks are code
     a = assess("Bash", {"command": "curl -sO https://x"}, root, recent=[("Makefile", now)])
-    assert not any("sandboxed command changed" in n for n in a.notes)
+    assert not any("changed without your approval" in n for n in a.notes)
 
 
 async def test_gate_passes_recent_sandboxed_changes(tmp_path, monkeypatch):
@@ -313,7 +313,7 @@ async def test_gate_passes_recent_sandboxed_changes(tmp_path, monkeypatch):
             ev.deny()
 
     await gate.check("t", "Bash", {"command": "TWINLOOP_OUTSIDE=1 make install"}, emit)
-    assert seen and seen[0].risk == "high" and any("Makefile" in n for _, n in seen[0].notes)
+    assert seen and seen[0].risk == "high" and seen[0].changes == [("Makefile", "new, 2 lines")]
 
 
 @pytest.mark.parametrize("cmd", [
@@ -379,7 +379,7 @@ def test_any_code_run_after_sandboxed_changes_is_high(root):
                          ("npm test", "node_modules/.bin/jest"), ("python -m src.app", "src/app.py"),
                          ("TWINLOOP_OUTSIDE=1 cargo build", ".cargo/config.toml")]:
         a = assess("Bash", {"command": cmd}, root, recent=[(changed, now)])
-        assert a.level == "high" and changed in a.notes[0], (cmd, a.items)
+        assert a.level == "high" and a.changed == [changed], (cmd, a.items)
 
 
 # -- access to this computer or your accounts ---------------------------------------

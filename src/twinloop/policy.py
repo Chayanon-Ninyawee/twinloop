@@ -3,7 +3,8 @@
 Rules (v0.1):
 - read inside the project            -> allow
 - read outside the project           -> ask
-- any edit / write                   -> ask
+- ordinary edit inside the project   -> allow, if the gate can back it up
+- edit outside it, of a file that runs code, or otherwise risky -> ask
 - read-only shell command in project -> allow (see bashsafe.py)
 - any other shell command            -> ask
 - any network tool                   -> ask
@@ -42,6 +43,9 @@ class Decision:
     remember: str | None = None
     # Run it in the sandbox (Bash only). See rules.sandbox.
     sandbox: bool = False
+    # Allowed only because it can be undone: the gate must back the files up
+    # first, and ask if it can't.
+    undoable: bool = False
 
 
 # tool name -> input field holding the path it reads ("" = optional, defaults to cwd)
@@ -180,6 +184,51 @@ def _memory_edit(tool: str, tool_input: dict[str, Any], root: Path, rules: Any) 
     return Decision(Verdict.ALLOW, "memory note (needs no approval; :memory undo reverts it)")
 
 
+def _why_edit_asks(tool: str, tool_input: dict[str, Any], raws: list[str], root: Path) -> str | None:
+    """edits = "auto": why this edit inside the project still asks, or None
+    for an ordinary one. Held to what the sandbox would copy back, and
+    stricter: files that run code when you build or test ask too. Every path
+    is checked as written and with symlinks resolved."""
+    from twinloop.risk import CODE_FILES, assess
+    from twinloop.sandbox_run import GITDIR_MARKERS, CopyBack
+
+    real = {k: str(resolve_path(v, root)) if "path" in k.lower() and isinstance(v, str) and v else v
+            for k, v in tool_input.items()}
+    for inp in (tool_input, real):
+        a = assess(tool, inp, root)
+        if a.level != "low":
+            return a.notes[0]
+    for raw in raws:
+        p = Path(raw).expanduser()
+        full = resolve_path(raw, root)
+        for path in (Path(os.path.abspath(p if p.is_absolute() else root / p)), full):
+            if path == root or not path.is_relative_to(root):
+                continue  # as written it's elsewhere; resolved it's inside (checked by the caller)
+            rel = str(path.relative_to(root))
+            for name in (rel, rel.casefold()):
+                if CopyBack.protected(name):
+                    return "protected file"
+                if CopyBack.tool_dir(name):
+                    return "in a tool or hook folder, whose code runs later"
+                if CopyBack.auto_runs(name) or CODE_FILES.search(name):
+                    return "this kind of file runs code by itself or when you build or test"
+        if full == root:
+            return "not a file"
+        try:
+            if full.stat().st_nlink > 1 and full.is_file():
+                return "the file is hard-linked, so the edit could change another file too"
+        except FileNotFoundError:
+            pass
+        below = full
+        while below != root:  # a folder git would treat as a repository, whatever its name
+            folder = below.parent
+            names = {below.name} | (set(os.listdir(folder)) if folder.is_dir() else set())
+            if GITDIR_MARKERS <= names:
+                return f"{folder.name} looks like a git repository's own folder"
+            below = folder
+    return None
+
+
 def _decide(tool: str, tool_input: dict[str, Any], project_root: Path, rules: Any = None) -> Decision:
     from twinloop.bashsafe import analyze
     from twinloop.rules import Rules
@@ -257,6 +306,12 @@ def _decide(tool: str, tool_input: dict[str, Any], project_root: Path, rules: An
             return Decision(Verdict.ALLOW, "edits inside the project are allowed (edits = allow)")
         where = "edit" if inside else "edit outside project"
         key = "Edit:" + "|".join(sorted(str(resolve_path(x, root)) for x in raws))
+        if rules.edits == "auto" and inside:
+            why = _why_edit_asks(tool, tool_input, raws, root)
+            if why is None:
+                return Decision(Verdict.ALLOW, "ordinary edit inside the project (:undo reverts it)", key,
+                                undoable=True)
+            return Decision(Verdict.ASK, f"edit: {', '.join(raws)} ({why})", key)
         return Decision(Verdict.ASK, f"{where}: {', '.join(raws)}", key)
 
     if tool == "Bash":

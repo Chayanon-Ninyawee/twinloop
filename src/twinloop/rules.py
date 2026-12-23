@@ -5,7 +5,9 @@ Sources (merged, project after user):
   <project>/.twinloop.toml         [permissions]   per project (must be trusted)
 
     [permissions]
-    edits = "ask"            # "ask" | "allow"   (allow = edits inside the project)
+    edits = "auto"           # "auto": ordinary edits inside the project run without asking,
+                             #   and :undo reverts them; risky ones (Makefile, *.sh, ...) ask
+                             # "ask": every edit asks; "allow": no edit inside the project asks
     web   = "ask"            # "ask" | "allow" | "deny"
     sandbox = "auto"         # "auto": shell commands that run without asking are
                              #   sandboxed; ones you approve run normally
@@ -137,7 +139,7 @@ class Rule:
 
 @dataclass(frozen=True)
 class Rules:
-    edits: str = "ask"
+    edits: str = "auto"
     web: str = "ask"
     approval_timeout: float = 300.0
     notify: bool = True
@@ -186,8 +188,8 @@ def parse_rules(data: Any, source: str, base: Rules | None = None) -> Rules:
         raise RulesError(f"{source}: unknown permission setting(s): {', '.join(sorted(unknown))}")
     edits = data.get("edits", base.edits)
     web = data.get("web", base.web)
-    if edits not in ("ask", "allow"):
-        raise RulesError(f'{source}: edits must be "ask" or "allow"')
+    if edits not in ("auto", "ask", "allow"):
+        raise RulesError(f'{source}: edits must be "auto", "ask" or "allow"')
     if web not in ("ask", "allow", "deny"):
         raise RulesError(f'{source}: web must be "ask", "allow" or "deny"')
     timeout = data.get("approval_timeout", base.approval_timeout)
@@ -305,7 +307,9 @@ def _home(p: Path | str) -> str:
 def overview(rules: Rules, project: Path) -> list[tuple[str, str]]:
     """What twinloop may do without asking, in plain words (for :perms and
     the startup line)."""
-    edits = "inside the project, without asking" if rules.edits == "allow" else "asks every time"
+    edits = {"auto": "ordinary files inside the project, without asking (:diff shows it, :undo reverts it); "
+                     "files that run code (Makefile, *.sh ...) ask",
+             "allow": "inside the project, without asking", "ask": "asks every time"}[rules.edits]
     web = {"ask": "asks", "allow": "allowed", "deny": "blocked"}[rules.web]
     rows = [
         ("project", _home(project)),
@@ -329,7 +333,7 @@ def overview(rules: Rules, project: Path) -> list[tuple[str, str]]:
 
 
 def one_line(rules: Rules, project: Path) -> str:
-    edits = "edits allowed" if rules.edits == "allow" else "edits ask"
+    edits = {"auto": "edits undoable", "allow": "edits allowed", "ask": "edits ask"}[rules.edits]
     n = len(rules.allow) + len(rules.ask) + len(rules.deny)
     extra = f" · {n} rule{'s' * (n != 1)}" if n else ""
     box = {"auto": "sandboxed", "all": "all sandboxed", "off": "no sandbox"}[rules.sandbox]

@@ -487,7 +487,8 @@ def run(spec: dict) -> int:
             signal.signal(sig, signal.SIG_IGN)  # don't leave a half-applied copy
         from twinloop.undo import Backup
 
-        backup = Backup(project, state, spec["command"], session=spec.get("session"))
+        backup = Backup(project, state, spec["command"], session=spec.get("session"),
+                        task=spec.get("task"))
         cb = CopyBack(upper, project, started_ns=started, backup=backup)
         try:
             cb.apply()

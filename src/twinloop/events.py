@@ -62,6 +62,11 @@ class ApprovalNeeded:
     long: bool = False
     can_sandbox: bool = False   # "run it in the sandbox" is offered
     sandboxed: bool = False     # it runs sandboxed even when simply allowed
+    needs_outside: bool = False  # it likely fails in the sandbox (network, login ...)
+    # Files it could run that changed without your approval: (path, "+3 -1").
+    changes: list[tuple[str, str]] = field(default_factory=list)
+    # Their diffs, for "view". Raw text, and never logged.
+    _diff: list[tuple[str, list[str]]] = field(default_factory=list, repr=False)
     _future: asyncio.Future[Answer] | None = field(default=None, repr=False)
 
     def approve(self, remember: bool = False, sandbox: bool = False) -> None:

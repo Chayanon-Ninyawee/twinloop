@@ -224,9 +224,11 @@ def _runtime_dirs() -> list[str]:
 
 
 def spec(command: str, project: Path, *, home: Path | None = None, env: dict[str, str] | None = None,
-         read: tuple[str, ...] = READ_DIRS, hint: bool = False, session: int | None = None) -> dict:
+         read: tuple[str, ...] = READ_DIRS, hint: bool = False, session: int | None = None,
+         task: int | None = None) -> dict:
     env = dict(os.environ if env is None else env)
     return {
+        "task": task,  # :undo reverts a whole task
         "session": session,  # undo history from this session is never pruned
         "hint": hint,  # on failure, tell the agent how to ask for a run outside
         "command": command,

@@ -56,7 +56,7 @@ from twinloop.gate import AGENT_GUIDANCE
 SYSTEM_APPEND = AGENT_GUIDANCE
 
 
-def harden(opts: ClaudeAgentOptions, *, gate_hook, can_use_tool, project_root: Path, cli_path: Path | None,
+def harden(opts: ClaudeAgentOptions, *, gate_hook, after_edit, can_use_tool, project_root: Path, cli_path: Path | None,
            hook_timeout: float, compact_window: int | None = None) -> ClaudeAgentOptions:
     """Force every permission-relevant option. Applied last, so nothing a
     caller passed in can loosen the policy."""
@@ -77,7 +77,10 @@ def harden(opts: ClaudeAgentOptions, *, gate_hook, can_use_tool, project_root: P
         skills=None,
         agents=None,
         can_use_tool=can_use_tool,
-        hooks={"PreToolUse": [HookMatcher(matcher=None, hooks=[gate_hook], timeout=hook_timeout, on_failure="block")]},
+        hooks={"PreToolUse": [HookMatcher(matcher=None, hooks=[gate_hook], timeout=hook_timeout, on_failure="block")],
+               # After an edit ran: completes its undo record. Decides nothing.
+               **{ev: [HookMatcher(matcher="Write|Edit|NotebookEdit", hooks=[after_edit], timeout=30)]
+                  for ev in ("PostToolUse", "PostToolUseFailure")}},
         # Inherit the environment; never inject credentials. Make every Bash
         # call start in the project root, so the read-only checker's relative
         # paths mean what it thinks they mean.
@@ -114,7 +117,7 @@ class ClaudeSDKEngine:
         project_root: Path,
         *,
         cli_path: Path | None = None,
-        max_turns: int = 30,
+        max_turns: int | None = None,  # the gate's step limit is the runaway guard
         model: str | None = None,
         extra: dict[str, Any] | None = None,
         client_factory=ClaudeSDKClient,
@@ -193,6 +196,10 @@ class ClaudeSDKEngine:
                 out["updatedInput"] = updated
             return {"hookSpecificOutput": out}
 
+        async def after_edit(input_data: dict[str, Any], tool_use_id: str | None, context: Any) -> dict[str, Any]:
+            self.gate.finished(str(input_data.get("tool_use_id") or tool_use_id or ""))
+            return {}
+
         async def can_use_tool(tool: str, inp: dict[str, Any], ctx: ToolPermissionContext):
             try:
                 tid = getattr(ctx, "tool_use_id", None) or f"cut-{id(inp)}"
@@ -221,10 +228,12 @@ class ClaudeSDKEngine:
         return harden(
             base,
             gate_hook=gate_hook,
+            after_edit=after_edit,
             can_use_tool=can_use_tool,
             project_root=self.project_root,
             cli_path=self.cli_path,
-            hook_timeout=self.gate.approval_timeout + 30,
+            # one call can wait for two answers: "keep going?", then its own
+            hook_timeout=2 * self.gate.approval_timeout + 30,
             compact_window=self.compact_window,
         )
 
@@ -426,6 +435,7 @@ class ClaudeSDKEngine:
         elif isinstance(msg, UserMessage) and isinstance(msg.content, list):
             for block in msg.content:
                 if isinstance(block, ToolResultBlock):
+                    self.gate.finished(block.tool_use_id)  # if the after_edit hook didn't come
                     await emit(ToolResult(block.tool_use_id, _result_text(block.content), bool(block.is_error)))
         elif isinstance(msg, ResultMessage):
             if msg.session_id:

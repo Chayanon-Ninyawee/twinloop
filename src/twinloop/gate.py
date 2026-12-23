@@ -13,7 +13,8 @@ from typing import Any
 
 from twinloop.events import Answer, ApprovalNeeded, Event
 from twinloop.log import EventLog
-from twinloop.policy import Decision, Verdict, decide
+from twinloop.policy import EDIT_TOOLS, OUTSIDE_PREFIX, Decision, Verdict, _edit_paths, decide
+from twinloop.undo import EditBackup
 
 Emit = Callable[[Event], Awaitable[None]]
 Policy = Callable[[str, dict[str, Any], Path], Decision]
@@ -30,6 +31,7 @@ class GateResult:
     allowed: bool
     reason: str
     sandbox: bool = False  # run it with gate.runnable_input(), never as-is
+    reviewed: bool = False  # you approved this very action (not "this session")
 
 
 def _sandbox_available() -> bool:
@@ -48,8 +50,9 @@ SPLIT_MESSAGE = (
 
 # For every engine's system prompt: fewer, shorter approvals.
 AGENT_GUIDANCE = (
-    "You are running inside twinloop, a harness where a human approves edits, shell commands and "
-    "network calls that aren't known to be safe. Keep shell commands short and simple: one step per "
+    "You are running inside twinloop, a harness where a human approves shell commands, network calls "
+    "and edits that aren't known to be safe. Ordinary edits inside the project with your edit tools run "
+    "without approval, and the user can review and undo them. Keep shell commands short and simple: one step per "
     "call, one line, no long chains with && or ;, no heredocs or multi-line scripts. Read-only commands "
     "(ls, cat, grep, rg, find, git status/diff/log, ...) run without approval, so prefer them, and "
     "use separate calls instead of combining them with commands that change things. Don't nest commands "
@@ -68,7 +71,7 @@ class PermissionGate:
         log: EventLog | None = None,
         *,
         approval_timeout: float = 300.0,
-        max_steps: int = 30,
+        max_steps: int = 200,
         policy: Policy = decide,
         rules: Any = None,
         sandbox_available: Callable[[], bool] | None = None,
@@ -92,10 +95,44 @@ class PermissionGate:
     def start_run(self) -> None:
         self.steps = 0
         self.limit_hit = False
+        self._step_limit = self.max_steps  # goes up each time you say "keep going"
+        self._limit_lock = asyncio.Lock()  # parallel calls: ask once
         self._approved: set[str] = set()
         self._sandboxed: set[str] = set()
         self._runnable: dict[str, dict[str, Any]] = {}
         self._pending: dict[str, asyncio.Future[Answer]] = {}
+        self.task_ns = time.time_ns()  # id of this task's undo records
+        # Backups of edits that are running. Leftovers of a run that never
+        # ended stay as they were first written (:undo then skips the file).
+        self._edits: dict[str, EditBackup] = {}
+
+    # -- undo for the agent's edits ----------------------------------------------
+
+    def _back_up(self, tool_id: str, tool: str, tool_input: dict[str, Any], reviewed: bool = False) -> str | None:
+        """Save the files this edit will change. None if done, else why not."""
+        try:
+            self._edits[tool_id] = EditBackup(self.project_root, tool, _edit_paths(tool_input),
+                                              session=self.started_ns, task=self.task_ns, reviewed=reviewed)
+            return None
+        except Exception as exc:
+            return str(exc) or repr(exc)
+
+    def finished(self, tool_id: str) -> None:
+        """Engines call this right after a tool ran (or failed), so :undo can
+        tell the agent's change from later ones. Safe to repeat; never raises."""
+        backup = self._edits.pop(tool_id, None)
+        if backup is None:
+            return
+        try:
+            backup.finish()
+        except Exception as exc:
+            if self.log:
+                self.log.write("undo_error", {"id": tool_id, "error": repr(exc)})
+
+    def end_run(self) -> None:
+        """The task is over: complete the backups no result came back for."""
+        for tool_id in list(self._edits):
+            self.finished(tool_id)
 
     def _sandbox_mode(self) -> str:
         return getattr(self.rules, "sandbox", "off") if self.rules is not None else "off"
@@ -114,6 +151,17 @@ class PermissionGate:
         except Exception as exc:
             return f"the sandbox check failed ({exc!r})"
 
+    def _why_no_undo(self) -> str | None:
+        """None if edits here may run unasked. Same limits as the sandbox
+        (your home folder, twinloop's own running code ...), except that
+        bubblewrap isn't needed."""
+        from twinloop import sandbox
+
+        try:
+            return sandbox.unusable_reason(self.project_root)
+        except Exception as exc:
+            return f"the project check failed ({exc!r})"
+
     def was_approved(self, tool_id: str) -> bool:
         return tool_id in self._approved
 
@@ -124,8 +172,13 @@ class PermissionGate:
                 fut.set_result(Answer(False))
 
     async def check(self, tool_id: str, tool: str, tool_input: dict[str, Any], emit: Emit) -> GateResult:
+        first = tool_id not in self._approved
         result = await self._check(tool_id, tool, tool_input, emit)
         if result.allowed:
+            if first and tool in EDIT_TOOLS and tool_id not in self._edits:
+                # You or a rule allowed it: undoable when possible, but it
+                # doesn't depend on that (outside the project it never is).
+                self._back_up(tool_id, tool, tool_input, reviewed=result.reviewed)
             self._approved.add(tool_id)
             if result.sandbox:
                 self._sandboxed.add(tool_id)
@@ -172,18 +225,71 @@ class PermissionGate:
 
             run = {**tool_input, "command": sandbox.wrap(cmd, self.project_root,
                                                          hint=SANDBOX_FIRST in (result.reason or ""),
-                                                         session=self.started_ns)}
+                                                         session=self.started_ns, task=self.task_ns)}
         if tool_id is not None:
             self._runnable[tool_id] = run
         return run
+
+    async def _keep_going(self, tool_id: str, step: int, emit: Emit) -> bool:
+        """The task used up its steps: ask whether it may have as many again.
+        Anything but a yes ends the task (limit_hit). A yes only lifts the
+        limit; the action itself is still checked as usual."""
+        async with self._limit_lock:
+            if self.limit_hit:
+                return False
+            if step <= self._step_limit:  # a parallel call already asked
+                return True
+            ask_id = f"{tool_id}:steps"
+            fut: asyncio.Future[Answer] = asyncio.get_running_loop().create_future()
+            self._pending[ask_id] = fut
+            ok = False
+            try:
+                await emit(ApprovalNeeded(
+                    ask_id, "Keep going?", {"tool calls so far": step - 1, "allow this many more": self.max_steps},
+                    f"step limit ({self._step_limit}) reached", timeout=self.approval_timeout, risk="low",
+                    notes=[("low", f"the agent has made {step - 1} tool calls on this task: y lets it carry on, "
+                                   "n stops the task")], _future=fut))
+                ans = await asyncio.wait_for(fut, self.approval_timeout)
+                ok = isinstance(ans, Answer) and ans.ok is True
+            except asyncio.CancelledError:
+                raise
+            except Exception:  # no answer, UI error: stop
+                ok = False
+            finally:
+                self._pending.pop(ask_id, None)
+                if not ok:
+                    self.limit_hit = True
+            if ok:
+                self._step_limit += self.max_steps
+            if self.log:
+                self.log.write("step_limit", {"step": step, "continued": ok, "limit": self._step_limit})
+            return ok
+
+    async def _what_changed(self, paths: list[str]) -> tuple[
+            list[tuple[str, str]], list[tuple[str, list[str]]], set[str]]:
+        """For the approval box: (path, summary) and the diff of each file, and
+        the files that are back to how they were. If the diffs can't be made
+        (or not quickly), the files are still listed."""
+        from twinloop.undo import rebuildable, session_diff, summarize_diff
+
+        try:
+            diff = await asyncio.wait_for(
+                asyncio.to_thread(session_diff, self.project_root, self.started_ns, set(paths)), 5)
+        except Exception:
+            return [(p, "changed") for p in paths], [], set()
+        found = dict(diff)
+        same = {p for p in paths if p not in found and not rebuildable(p)}
+        order = [p for p in paths if p not in same]
+        return ([(p, summarize_diff(found[p]) if p in found else "build output") for p in order],
+                [(p, found[p]) for p in order if p in found], same)
 
     async def _check(self, tool_id: str, tool: str, tool_input: dict[str, Any], emit: Emit) -> GateResult:
         if tool_id in self._approved:
             return GateResult(True, "already approved", sandbox=tool_id in self._sandboxed)
         self.steps += 1
-        if self.steps > self.max_steps:
-            self.limit_hit = True
-            return GateResult(False, f"step limit reached ({self.max_steps})")
+        step = self.steps
+        if self.limit_hit or (step > self._step_limit and not await self._keep_going(tool_id, step, emit)):
+            return GateResult(False, f"step limit reached ({self._step_limit}); the task was stopped here")
 
         try:
             decision = (self.policy(tool, tool_input, self.project_root, self.rules)
@@ -201,6 +307,12 @@ class PermissionGate:
             if self._sandbox_mode() == "all":
                 return GateResult(False, f"sandbox = \"all\" but {why_not}, so nothing runs")
 
+        if decision.verdict is Verdict.ALLOW and getattr(decision, "undoable", False):
+            # Runs without asking only because :undo can revert it.
+            why_not = self._why_no_undo() or self._back_up(tool_id, tool, tool_input)
+            if why_not:
+                decision = Decision(Verdict.ASK, f"edit that :undo couldn't revert: {why_not}", decision.remember)
+
         if decision.verdict is Verdict.ALLOW:
             return GateResult(True, decision.reason + (" · sandboxed" if box else ""), sandbox=box)
         if decision.verdict is Verdict.DENY:
@@ -217,6 +329,8 @@ class PermissionGate:
             why_long = too_long(str(tool_input.get("command", "")))
             if why_long:
                 return GateResult(False, SPLIT_MESSAGE.format(why=why_long))
+        changes: list[tuple[str, str]] = []
+        diff: list[tuple[str, list[str]]] = []
         try:
             from twinloop.risk import assess
 
@@ -224,6 +338,10 @@ class PermissionGate:
 
             recent = changed_since(self.project_root, self.started_ns) if tool == "Bash" else None
             risk = assess(tool, tool_input, self.project_root, recent=recent)
+            if risk.changed and recent:
+                changes, diff, same = await self._what_changed(risk.changed)
+                if same:  # back to how they were: nothing left to warn about
+                    risk = assess(tool, tool_input, self.project_root, recent=[r for r in recent if r[0] not in same])
         except Exception as exc:  # never let the analysis hide an action: treat as high
             from twinloop.risk import Assessment
 
@@ -238,7 +356,10 @@ class PermissionGate:
                                       # high risk: decide every time, never "for the session"
                                       can_remember=decision.remember is not None and risk.level != "high",
                                       timeout=self.approval_timeout, risk=risk.level, notes=risk.ranked(),
-                                      long=risk.long, can_sandbox=can_sandbox, sandboxed=box, _future=fut))
+                                      long=risk.long, can_sandbox=can_sandbox, sandboxed=box,
+                                      needs_outside=bool(risk.needs_host) or str(
+                                          tool_input.get("command", "")).lstrip().startswith(OUTSIDE_PREFIX),
+                                      changes=changes, _diff=diff, _future=fut))
             ans = await asyncio.wait_for(fut, self.approval_timeout)
         except TimeoutError:
             return GateResult(False, NO_ANSWER.format(seconds=round(self.approval_timeout)))
@@ -256,7 +377,7 @@ class PermissionGate:
             if ans.remember and decision.remember and risk.level != "high":
                 self.session_allowed.add(decision.remember)
                 return GateResult(True, f"approved by user for this session ({decision.reason})", sandbox=box)
-            return GateResult(True, f"approved by user ({decision.reason})", sandbox=box)
+            return GateResult(True, f"approved by user ({decision.reason})", sandbox=box, reviewed=True)
         if ans.reason:
             return GateResult(False, f"denied by user ({decision.reason}). The user says: {ans.reason}")
         return GateResult(False, f"denied by user ({decision.reason})")

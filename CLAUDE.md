@@ -78,7 +78,8 @@ cli.py ──> ui.Repl ──> session.run_task ──> Engine.run(task) -> asyn
   + `Engine.compact()`; the Repl adds the memory checkpoint and the pins.
 - **Shared, outside engines**: `policy.py` is a pure function returning
   allow, ask or deny. `gate.py` runs policy, then approval, then the final
-  verdict, plus the step limit. It fails closed. `log.py` is the JSONL log,
+  verdict, plus the step limit (a checkpoint: it asks "keep going?", and
+  anything but yes sets `limit_hit`). It fails closed. `log.py` is the JSONL log,
   written by `session.run_task` and the gate.
 - **Later, not built**: an own agent loop on the Claude API, and local-model
   adapters. The UI, policy and log must not change. To add one:
@@ -86,7 +87,8 @@ cli.py ──> ui.Repl ──> session.run_task ──> Engine.run(task) -> asyn
      `engines/_stream.stream()` for the event stream.
   2. The engine executes its own tools. Call `await gate.check(id, tool,
      input, emit)` before EVERY tool runs, and run the tool only if the
-     result is allowed. Stop on `gate.limit_hit`.
+     result is allowed. Call `gate.finished(id)` right after it ran or
+     failed (it completes the undo record). Stop on `gate.limit_hit`.
   3. Implement `compact(instructions)` (summarize the history, run no
      tools, end with one Done; `compaction.py` decides when).
      Implement `model`, `set_model()` and `list_models()`. Listing must not
@@ -114,9 +116,20 @@ cli.py ──> ui.Repl ──> session.run_task ──> Engine.run(task) -> asyn
      nothing in `needs_host`: network, git writes, paths outside the
      project, recursive deletes of non-build folders, ...); `shell = "ask"`
      or `sandbox = "off"` turns that off, and `TWINLOOP_OUTSIDE=1 ...`
-     always asks. Reads outside, edits, other shell commands, network use
-     and unknown tools ask. A sandbox-first decision must never become an
+     always asks. Reads outside, risky edits, other shell commands, network
+     use and unknown tools ask. A sandbox-first decision must never become an
      unsandboxed allow: if the sandbox is unusable the gate asks.
+   - Edits (`edits = "auto"`, the default): an ordinary edit inside the
+     project is allowed with `Decision.undoable`; `policy._why_edit_asks()`
+     lists what still asks (files that run code, tool/hook folders, hard
+     links, disguised git folders, anything not low risk; raw and resolved
+     paths). The gate makes an `undo.EditBackup` BEFORE allowing it, and
+     asks if that fails or `sandbox.unusable_reason()` is set: never allow
+     an undoable edit without its backup. Other allowed edits are backed up
+     when possible. Every undo record carries the task id
+     (`gate.task_ns`), so `:undo`/`:diff` cover a whole task; only edits the
+     user approved one by one count as `reviewed` (no planted-code warning).
+     Tests: `test_edit_undo.py`, `test_policy.py`.
    - `rules.py` holds user and project rules (`[permissions]`). Precedence:
      credentials deny > deny rules > protected files (always ask, with no
      session allow) > ask rules > built-in allows > allow rules > ask.
@@ -143,6 +156,10 @@ cli.py ──> ui.Repl ──> session.run_task ──> Engine.run(task) -> asyn
      answers with `Answer(sandbox=True)`, and the gate returns a sandboxed
      result.
      Tests: `test_risk.py`; add a case for every new risk pattern.
+     `shelldata.mask()` hides words that are certainly plain text (sed
+     scripts, grep patterns, awk programs) from the path checks. It must
+     prove a word harmless; anything unclear stays visible. Tests:
+     `test_shelldata.py`.
      Access grants (`risk.ACCESS_PATHS` / `ACCESS_COMMANDS`: SSH keys and
      config, sudoers, accounts, firewall, tunnels, remote desktop) are
      always high + host, named first; never weaken that.
@@ -156,10 +173,13 @@ cli.py ──> ui.Repl ──> session.run_task ──> Engine.run(task) -> asyn
      `sandbox.PROTECTED` names at any depth (keep it equal to
      `policy.PROTECTED_PARTS`), and copies nothing if the command was
      killed. Before each change, copy-back saves the old path with
-     `undo.Backup` (`:undo` → `undo.undo_last()`), and it keeps nothing if
+     `undo.Backup` (`:undo` → `undo.undo_task()`), and it keeps nothing if
      more than `sandbox_run.MAX_DELETES` of the user's files would be
      deleted or emptied. The gate passes `undo.changed_since()` to
-     `risk.assess(recent=...)` so approvals warn about planted code.
+     `risk.assess(recent=...)` so approvals warn about planted code, and
+     adds `ApprovalNeeded.changes` (summaries) and `_diff` (for `v`, never
+     logged). `githooks.commit_runs_code()` decides if a commit counts;
+     any doubt means it does.
      Copy-back never applies changes under `sandbox_run.KEPT_OUT_DIRS`
      (.venv, node_modules, hook folders). The sandbox hides
      `sandbox.HIDDEN_ROOTS` and the project's neighbours. Shell parsing
@@ -176,6 +196,8 @@ cli.py ──> ui.Repl ──> session.run_task ──> Engine.run(task) -> asyn
    - No settings, skills, agents, plugins, MCP servers or permission
      prompt tool.
    - `can_use_tool` as the second gate.
+   - PostToolUse/PostToolUseFailure hooks on edit tools only call
+     `gate.finished()`; they never decide anything.
 
    Never loosen these. `tests/test_claude_sdk_engine.py` (including the
    `-m live` test) must keep passing.

@@ -26,8 +26,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("task", nargs="*", help="run one task and exit (otherwise: interactive chat)")
     p.add_argument("-C", "--project", type=Path, default=Path.cwd(), help="project root (default: cwd)")
     p.add_argument("--engine", default=None, choices=list(ENGINES), help="default: config file, else claude")
-    p.add_argument("--max-steps", type=int, default=30, help="max tool calls per task")
-    p.add_argument("--max-turns", type=int, default=30, help="max model turns per task")
+    p.add_argument("--max-steps", type=int, default=200,
+                   help="tool calls per task before twinloop asks whether to keep going (default 200)")
+    p.add_argument("--max-turns", type=int, default=None, help="hard limit on model turns per task (default: none)")
     p.add_argument("--approval-timeout", type=float, default=None,
                    help="seconds before an unanswered approval is denied (default: config, else 300)")
     p.add_argument("-c", "--continue", dest="cont", action="store_true",
@@ -168,7 +169,7 @@ def _warn_if_running_from(project: Path) -> None:
     why = unusable_reason(project)
     if why and "twinloop's own" in why:
         print("twinloop: this project contains the twinloop that is running, so the sandbox is off and every shell "
-              "command asks. To work on twinloop itself, run an installed copy:\n"
+              "command and edit asks. To work on twinloop itself, run an installed copy:\n"
               "    uv tool install --force --from . twinloop   # then: twinloop -C .", file=sys.stderr)
 
 

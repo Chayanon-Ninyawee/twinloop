@@ -26,6 +26,7 @@ THEME = "ansi_dark"
 MAX_PREVIEW_LINES = 8
 MAX_APPROVAL_LINES = 40
 COLLAPSED_LINES = 8  # long actions: show this much; the summary covers the rest
+MAX_CHANGED_FILES = 10  # in the approval box; v lists all
 RISK_STYLE = {"high": ("✗", "bold red"), "medium": ("!", "yellow"), "low": ("·", "dim")}
 
 DONE_STYLE = {
@@ -148,6 +149,15 @@ class Renderer:
                 t.append(("\n" if i else "") + f"{mark} {note}", style=style)
             if len(ev.notes) > len(notes):
                 t.append(f"\n  … and {len(ev.notes) - len(notes)} more", style="dim")
+            if ev.changes:
+                shown = ev.changes if full else ev.changes[:MAX_CHANGED_FILES]
+                t.append("\nChanged files:", style="bold")
+                for path, what in shown:
+                    t.append(f"\n  {path}", style="bold").append(f"  {what}", style="dim")
+                if len(ev.changes) > len(shown):
+                    t.append(f"\n  … and {len(ev.changes) - len(shown)} more", style="dim")
+                if not full:
+                    t.append("\nPress v to see exactly what changed.", style="bold")
             head += [t, Text("")]
         if ev.sandboxed:
             head.append(Text("runs in the sandbox (sandbox = all)", style="green"))
@@ -382,6 +392,8 @@ def clean_value(v: Any) -> Any:
         return {clean(k) if isinstance(k, str) else k: clean_value(x) for k, x in v.items()}
     if isinstance(v, list):
         return [clean_value(x) for x in v]
+    if isinstance(v, tuple):  # (level, note) and (path, change) pairs
+        return tuple(clean_value(x) for x in v)
     return v
 
 

@@ -71,6 +71,6 @@ def test_rules_are_logged(tmp_path):
 
 def test_startup_line_and_perms_command(tmp_path):
     r = run(tmp_path, ALLOW_MAKE, trusted=True, stdin=":perms\n")
-    assert "reads inside it · edits ask" in r.stdout and "1 rule" in r.stdout
+    assert "reads inside it · edits undoable" in r.stdout and "1 rule" in r.stdout
     assert "rule: allow" in r.stdout and "Bash(git commit*)" in r.stdout
     assert ".twinloop.toml" in r.stdout  # rules from + always-ask row

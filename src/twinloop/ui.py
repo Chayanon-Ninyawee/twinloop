@@ -15,7 +15,7 @@ from twinloop.engines.base import Engine, ModelInfo, describe_model
 from twinloop.events import ApprovalNeeded, Done, Error, Event, Text, TextDelta, ToolRequest, ToolResult, Usage
 from twinloop.inputs import ALIASES, COMMANDS, INTERRUPT, PREFIX, Cmd, Kind, LineInput, parse_approval, parse_command
 from twinloop.log import EventLog
-from twinloop.render import Renderer, has_control, safe_event, summarize_input
+from twinloop.render import Renderer, clean, has_control, safe_event, summarize_input
 from twinloop.session import run_task
 from twinloop.transcript import Turn
 
@@ -174,6 +174,10 @@ class Repl:
                 choice = parse_approval(ans)
                 if choice == "view":
                     self.r.approval(safe_event(ev), hidden_chars=has_control(ev.input), full=True)
+                    if ev.changes:
+                        self._print_diff(ev._diff, 400)
+                        if len(ev._diff) < len(ev.changes):
+                            self.r.dim("  some changed files have no diff to show (build output, or too much to compare)")
                     continue
                 if choice == "sandbox" and not ev.can_sandbox:
                     self.r.warn("  s isn't available for this action")
@@ -216,11 +220,13 @@ class Repl:
     def _approval_prompt(ev: ApprovalNeeded) -> str:
         keys = ["y yes"]
         if ev.can_sandbox:
-            keys.append("s run in sandbox")
+            keys.append("s run in sandbox" + (" (likely fails there)" if ev.needs_outside else ""))
         if ev.can_remember and ev.risk != "high":
             keys.append("a this session")
         keys += ["n no", "e no + why"]
-        if ev.long:
+        if ev.changes:
+            keys.append("v view changes")
+        elif ev.long:
             keys.append("v view all")
         wait = f" · auto-no in {_short_time(ev.timeout)}" if ev.timeout else ""
         return " · ".join(keys) + wait + "  "
@@ -343,6 +349,8 @@ class Repl:
             await self.cmd_trust()
         elif cmd == f"{PREFIX}perms":
             self.show_perms()
+        elif cmd == f"{PREFIX}diff":
+            self.diff()
         elif cmd == f"{PREFIX}undo":
             self.undo()
         elif cmd in (f"{PREFIX}memory", f"{PREFIX}remember", f"{PREFIX}forget"):
@@ -658,25 +666,63 @@ class Repl:
         self._show_memory_changes([(s.name, m, r) for m, r in changes])
 
     def undo(self) -> None:
-        """Put back what the last sandboxed command changed (twinloop's own
-        backups; engine-independent)."""
-        from twinloop.undo import undo_last
+        """Put back what the last task changed: the agent's edits and its
+        sandboxed commands (twinloop's own backups; engine-independent)."""
+        from twinloop.undo import undo_task
 
         if self.gate is None:
             self.r.warn("nothing to undo")
             return
-        res = undo_last(self.gate.project_root)
+        res = undo_task(self.gate.project_root)
         if res.nothing:
-            self.r.dim("nothing to undo: no sandboxed command has changed this project recently")
+            self.r.dim("nothing to undo: no recent edits or sandboxed commands changed this project")
             return
-        cmd = res.command.splitlines()[0][:80] if res.command else "?"
+        cmd = clean(res.command)[:80] or "?"
         self.r.line(f"  ↺ undid {len(res.restored)} change{'s' * (len(res.restored) != 1)} from: {cmd}", "green")
         for item in res.skipped[:10]:
-            self.r.warn(f"  not undone: {item}")
+            self.r.warn(f"  not undone: {clean(item)}")
+        if len(res.skipped) > 10:
+            self.r.warn(f"  (+{len(res.skipped) - 10} more not undone)")
         if res.kept:
             self.r.dim("  the backup is kept: fix what's in the way and run :undo again")
         if res.restored:
             self.r.dim("  the agent doesn't know about this; tell it if it matters")
+
+    def diff(self, max_lines: int = 400) -> None:
+        """What the last task changed, from twinloop's own backups."""
+        from twinloop.undo import task_diff
+
+        files = task_diff(self.gate.project_root) if self.gate is not None else []
+        if not files:
+            self.r.dim("no changes to show from the last task that edited files")
+            return
+        self._print_diff(files, max_lines)
+        self.r.dim(f"  {PREFIX}undo reverts this · commands you approved outside the sandbox aren't covered (git diff)")
+
+    def _print_diff(self, files: list[tuple[str, list[str]]], left: int) -> None:
+        from twinloop.undo import summarize_diff
+
+        for path, lines in files:
+            self.r.line(f"{clean(path)}  {clean(summarize_diff(lines))}", "bold")
+            for line in lines[:left]:
+                style = "green" if line.startswith("+") else "red" if line.startswith("-") else ""
+                self.r.line("  " + clean(line)[:300], style)
+            if len(lines) > left:
+                self.r.dim(f"  ... {len(lines) - left} more lines")
+            left = max(0, left - len(lines))
+
+    def _show_changes(self) -> None:
+        """One line after a task: which files it changed."""
+        from twinloop.undo import changed_by_task
+
+        try:
+            paths = changed_by_task(self.gate.project_root, self.gate.task_ns)
+        except OSError:
+            return
+        if paths:
+            more = f" (+{len(paths) - 6} more)" if len(paths) > 6 else ""
+            self.r.dim(f"changed: {', '.join(clean(p) for p in paths[:6])}{more} · {PREFIX}diff shows it · "
+                       f"{PREFIX}undo reverts it")
 
     def show_perms(self) -> None:
         from twinloop.rules import overview
@@ -730,6 +776,10 @@ class Repl:
             self.r.stop_activity()
             self.running = False
             self._interrupt.clear()
+            if self.gate is not None:
+                self.gate.end_run()
+                if kind == "task":
+                    self._show_changes()
             if self.memory is not None:
                 try:
                     changes = self.memory.after_task(task, agent_paths)

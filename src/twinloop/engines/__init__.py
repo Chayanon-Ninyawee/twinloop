@@ -15,7 +15,7 @@ ENGINES = ("claude", "fake")
 
 
 def make_engine(name: str, gate: PermissionGate, project: Path, *, cli_path: Path | None = None,
-                max_turns: int = 30, model: str | None = None, compact_window: int | None = None) -> Engine:
+                max_turns: int | None = None, model: str | None = None, compact_window: int | None = None) -> Engine:
     """compact_window: where the engine's own mid-task auto-compaction may
     start at the latest (twinloop compacts earlier, between tasks)."""
     if name == "claude":
