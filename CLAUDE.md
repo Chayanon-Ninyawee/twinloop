@@ -141,6 +141,17 @@ cli.py ──> ui.Repl ──> session.run_task ──> Engine.run(task) -> asyn
      always asks. Reads outside, risky edits, other shell commands, network
      use and unknown tools ask. A sandbox-first decision must never become an
      unsandboxed allow: if the sandbox is unusable the gate asks.
+   - Commits: `githooks.is_plain_commit()` (the text: only `git add <paths>`
+     and `git commit -m`) plus `why_commit_asks()` (the repository: no hooks,
+     programs, signing, submodules, or git data elsewhere) allow a commit
+     with `Decision.unboxed`, the ONLY case that runs outside the sandbox
+     without asking. Never set `unboxed` for anything else. Any doubt asks.
+   - Web (`web = "docs"`, the default): exact hosts in `rules.DOC_SITES`
+     over https don't ask. Never add a site where strangers can post pages.
+     The model's own judgement of a page never replaces an approval.
+   - `gate.results_dir`: set by the engine from the CLI's own hook fields
+     (never from tool or model text); plain files directly in it are readable.
+   - Tests for these three: `test_fewer_prompts.py`.
    - Edits (`edits = "auto"`, the default): an ordinary edit inside the
      project is allowed with `Decision.undoable`; `policy._why_edit_asks()`
      lists what still asks (files that run code, tool/hook folders, hard
@@ -163,7 +174,8 @@ cli.py ──> ui.Repl ──> session.run_task ──> Engine.run(task) -> asyn
    - A project `.twinloop.toml` applies only once the user trusts its exact
      content (sha256 stored outside the repo).
    - "Allow for session" keys come from `Decision.remember` and live in the
-     gate, never on disk.
+     gate, never on disk. Allowing one also answers waiting requests with the
+     same key (`gate._allow_for_session`), never high-risk ones.
    - A timeout denies, and the reason tells the agent to carry on without the
      action. Never make a timeout or error allow.
    - Approval fatigue: the gate attaches `risk.assess()` (twinloop's own
@@ -259,7 +271,8 @@ written by twinloop only). The index:
 When twinloop develops itself, it runs from an installed copy
 (`uv tool install --from . twinloop`): the repo's code is not what's
 running. Shell commands run in the sandbox: `uv run pytest -q` works there.
-Commands needing the network, your login or git writes ask. The live tests
+Commands needing the network or your login ask, and so do git writes other
+than plain commits. The live tests
 need `TWINLOOP_OUTSIDE=1 uv run pytest -q -m live`. Don't install or
 reinstall twinloop yourself; the user does it after reviewing.
 CLAUDE.md/AGENTS.md reach the agent only as text the user trusted

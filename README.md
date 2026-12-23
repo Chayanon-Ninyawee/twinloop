@@ -78,11 +78,13 @@ What asks and what doesn't, with no rules set:
 | Read / Glob / Grep inside project              | allowed |
 | Read-only shell command inside project         | allowed (sandboxed) |
 | Shell command that needs nothing outside the project (build, test, `mkdir`, `cp`, `sed -i`, deleting build output ...) | allowed, in the sandbox |
-| Shell command that needs more: network, `git commit`/`push`, files outside the project, deleting your own folders, `sudo`, containers ... | asks |
-| Read outside project                           | asks |
+| `git add <paths>` and `git commit -m "..."`, if they can't run hooks or other programs (see Commits below) | allowed |
+| Shell command that needs more: network, `git push`, other git changes, files outside the project, deleting your own folders, `sudo`, containers ... | asks |
+| Read outside project                           | asks (except the rest of a long tool result the engine saved to a file) |
 | Ordinary edit inside the project               | allowed, `:undo` reverts it |
 | Edit outside the project, of a file that runs code (`Makefile`, `pyproject.toml`, `*.sh`, CI workflows ...), in a tool or hook folder (`.venv`, `node_modules`, `.husky` ...), or one that can't be backed up | asks |
-| Web fetch / search                             | asks |
+| Web fetch from a known documentation site      | allowed |
+| Other web fetch, web search                    | asks (`a` allows the site for the session) |
 | Unknown tool                                   | asks |
 | Edit of `.twinloop.toml`, `.git/`, `.claude/`, `.envrc` | asks every time, whatever the rules say |
 | Claude credential files                        | denied, whatever the rules say |
@@ -179,6 +181,26 @@ every edit if the project is your home folder or holds twinloop's own running
 code. `edits = "ask"` asks about every edit; `edits = "allow"` never asks
 inside the project, except for protected files.
 
+**Commits.** The agent can build, test, fix and commit on its own: plain
+`git add` and `git commit -m "..."` run without asking, because they only
+write the project's own `.git` and you can take them back
+(`git reset --soft HEAD~1`; `:undo` reverts files, not commits). They still
+ask when a commit could do more:
+- the repository has git hooks, or its config runs other programs or signs
+  commits;
+- it has submodules, or its git data is outside the project;
+- any other option is used (`--amend`, `--no-verify`, `-F`, ...).
+
+Pushing always asks. To be asked about commits too, set
+`ask = ["Bash(git commit*)"]`.
+
+**Web pages.** A page can contain text written to trick the agent, and no
+model catches all of it. A tricked agent could then leak your code just by
+opening an address with the code in it. So only a fixed list of
+documentation sites (`DOC_SITES` in `rules.py`), where strangers can't post,
+is fetched without asking. Add your own with
+`allow = ["WebFetch(example.org)"]`; `web = "ask"` asks for every site.
+
 **Undo.** Before an edit, or before a sandboxed command's changes are copied
 into the project, twinloop keeps the old versions (outside the project,
 sparse, up to 8 GiB per project; runs from your current session are never
@@ -233,7 +255,8 @@ The keys:
   script you don't want to read, knowing it can't reach the network, your
   home folder or protected files.
 - `a` allows the same thing for the rest of this twinloop session: the same
-  exact command, the same file, or the same web host. Protected files and
+  exact command, the same file, or the same web host. Identical requests
+  that are already waiting are allowed with it. Protected files and
   high-risk actions don't offer this.
 - `n` (or Enter) denies it.
 - `e` denies it and asks you for a reason, which is sent to the agent, for
@@ -255,7 +278,7 @@ and/or in a project's `.twinloop.toml`:
 ```toml
 [permissions]
 edits = "auto"             # "auto" = ordinary ones don't ask | "ask" | "allow" (see Edits above)
-web   = "ask"              # "ask" | "allow" | "deny"
+web   = "docs"             # "docs" = known documentation sites don't ask | "ask" | "allow" | "deny"
 approval_timeout = 300     # seconds; then deny and carry on
 notify = true              # bell + desktop notification
 allow = ["Bash(python3 -m unittest*)", "Bash(npm test)", "WebFetch(docs.python.org)"]
@@ -468,7 +491,7 @@ twinloop -C ~/git/twinloop
   suite passes there, including the sandbox's own tests.
 - The live tests need your login and the network, so they ask:
   `TWINLOOP_OUTSIDE=1 uv run pytest -q -m live`.
-- Commits ask (git writes run outside the sandbox).
+- Plain commits don't ask; pushing and other git changes do.
 - At first start, trust `CLAUDE.md`: it holds the architecture and the
   rules the agent must follow.
 

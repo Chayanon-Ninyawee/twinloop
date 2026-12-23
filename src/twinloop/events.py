@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, ClassVar, Literal
 
@@ -68,9 +69,22 @@ class ApprovalNeeded:
     # Their diffs, for "view". Raw text, and never logged.
     _diff: list[tuple[str, list[str]]] = field(default_factory=list, repr=False)
     _future: asyncio.Future[Answer] | None = field(default=None, repr=False)
+    # Set by the gate: called when this is allowed for the session, so
+    # requests for the same thing that are already waiting are answered too.
+    _on_remember: Callable[[], None] | None = field(default=None, repr=False)
 
     def approve(self, remember: bool = False, sandbox: bool = False) -> None:
-        self._answer(Answer(True, remember=remember and self.can_remember, sandbox=sandbox and self.can_sandbox))
+        remember = remember and self.can_remember
+        open_ = self._future is not None and not self._future.done()
+        self._answer(Answer(True, remember=remember, sandbox=sandbox and self.can_sandbox))
+        if remember and open_ and self._on_remember is not None:
+            self._on_remember()
+
+    @property
+    def already_allowed(self) -> bool:
+        """Answered with yes before it was shown (same as one you allowed for the session)."""
+        f = self._future
+        return f is not None and f.done() and not f.cancelled() and f.exception() is None and f.result().ok is True
 
     def deny(self, reason: str = "") -> None:
         self._answer(Answer(False, reason=reason.strip()))

@@ -109,7 +109,21 @@ def _result_text(content: Any) -> str:
     return str(content)
 
 
-MAX_LISTED_UUIDS = 64  # a result names at most this many of the messages it covers (SDK docs)
+def _results_dir(hook_input: dict[str, Any]) -> str | None:
+    """Where the CLI saves this conversation's results that are too long to
+    show: <session id>/tool-results next to <session id>.jsonl (seen with the
+    real CLI, not documented; if it moves, reading them just asks again).
+    Built from the CLI's own hook fields, never from the model's text."""
+    sid, transcript = hook_input.get("session_id"), hook_input.get("transcript_path")
+    if not isinstance(sid, str) or not isinstance(transcript, str):
+        return None
+    path = Path(transcript)
+    if not sid or not path.is_absolute() or ".." in path.parts or path.name != f"{sid}.jsonl":
+        return None
+    return str(path.parent / sid / "tool-results")
+
+
+MAX_LISTED_UUIDS = 64 # a result names at most this many of the messages it covers (SDK docs)
 
 
 async def _as_message(text: str, msg_id: str) -> AsyncIterator[dict[str, Any]]:
@@ -199,6 +213,7 @@ class ClaudeSDKEngine:
                 with contextlib.suppress(TimeoutError):
                     await asyncio.wait_for(self._streamed_flag(tid).wait(), self.order_wait)
                 await announce(tid, tool, inp if isinstance(inp, dict) else {"raw": inp})
+                self.gate.results_dir = _results_dir(input_data)
                 res = await self.gate.check(tid, tool, inp if isinstance(inp, dict) else {"raw": inp}, emit)
                 if self.gate.limit_hit or self._cancelled:
                     asyncio.get_running_loop().create_task(self._interrupt())

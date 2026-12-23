@@ -8,7 +8,8 @@ Sources (merged, project after user):
     edits = "auto"           # "auto": ordinary edits inside the project run without asking,
                              #   and :undo reverts them; risky ones (Makefile, *.sh, ...) ask
                              # "ask": every edit asks; "allow": no edit inside the project asks
-    web   = "ask"            # "ask" | "allow" | "deny"
+    web   = "docs"           # "docs": known documentation sites (DOC_SITES) don't ask, the
+                             #   rest does; "ask": every site asks; "allow" | "deny"
     sandbox = "auto"         # "auto": shell commands that run without asking are
                              #   sandboxed; ones you approve run normally
                              # "all": every shell command is sandboxed
@@ -49,6 +50,16 @@ from typing import Any
 from urllib.parse import urlparse
 
 PROJECT_FILE = ".twinloop.toml"
+# web = "docs": pages here are fetched without asking. Exact hosts, and only
+# sites whose pages their owners write: no user content (GitHub, docs.rs,
+# Stack Overflow, wikis) that could carry instructions for the agent.
+DOC_SITES = frozenset({
+    "code.claude.com", "docs.claude.com", "platform.claude.com", "docs.anthropic.com",
+    "docs.python.org", "packaging.python.org", "docs.pytest.org", "docs.astral.sh", "docs.djangoproject.com",
+    "fastapi.tiangolo.com", "developer.mozilla.org", "nodejs.org", "react.dev", "www.typescriptlang.org",
+    "doc.rust-lang.org", "docs.docker.com", "kubernetes.io", "docs.github.com", "git-scm.com",
+    "www.postgresql.org", "sqlite.org", "www.sqlite.org", "www.gnu.org", "man7.org",
+})
 EDIT_FAMILY = ("Edit", "Write", "MultiEdit", "NotebookEdit")
 _RULE = re.compile(r"^([A-Za-z_][\w-]*)(?:\((.*)\))?$", re.S)
 
@@ -140,7 +151,7 @@ class Rule:
 @dataclass(frozen=True)
 class Rules:
     edits: str = "auto"
-    web: str = "ask"
+    web: str = "docs"
     approval_timeout: float = 300.0
     notify: bool = True
     sandbox: str = "auto"
@@ -150,6 +161,9 @@ class Rules:
     # .md writes there need no approval when memory_auto (memory.write_problem).
     memory: tuple[str, ...] = ()
     memory_auto: bool = True
+    # Where the engine saves results too long to show the model (set by the
+    # gate for each check, never from a config file): files there are readable.
+    results: str | None = None
     allow: tuple[Rule, ...] = ()
     deny: tuple[Rule, ...] = ()
     ask: tuple[Rule, ...] = ()
@@ -190,8 +204,8 @@ def parse_rules(data: Any, source: str, base: Rules | None = None) -> Rules:
     web = data.get("web", base.web)
     if edits not in ("auto", "ask", "allow"):
         raise RulesError(f'{source}: edits must be "auto", "ask" or "allow"')
-    if web not in ("ask", "allow", "deny"):
-        raise RulesError(f'{source}: web must be "ask", "allow" or "deny"')
+    if web not in ("docs", "ask", "allow", "deny"):
+        raise RulesError(f'{source}: web must be "docs", "ask", "allow" or "deny"')
     timeout = data.get("approval_timeout", base.approval_timeout)
     if not isinstance(timeout, (int, float)) or isinstance(timeout, bool) or timeout <= 0:
         raise RulesError(f"{source}: approval_timeout must be a positive number of seconds")
@@ -310,12 +324,16 @@ def overview(rules: Rules, project: Path) -> list[tuple[str, str]]:
     edits = {"auto": "ordinary files inside the project, without asking (:diff shows it, :undo reverts it); "
                      "files that run code (Makefile, *.sh ...) ask",
              "allow": "inside the project, without asking", "ask": "asks every time"}[rules.edits]
-    web = {"ask": "asks", "allow": "allowed", "deny": "blocked"}[rules.web]
+    web = {"docs": "known documentation sites, without asking; other sites and searches ask", "ask": "asks", "allow": "allowed", "deny": "blocked"}[rules.web]
     rows = [
         ("project", _home(project)),
         ("read", "anything inside the project; outside it asks"),
         ("edit", edits),
-        ("shell", "read-only commands (ls, cat, grep, git status ...) run; others ask"),
+        ("shell", "read-only commands (ls, cat, grep, git status ...) run" + (
+            "; so does what needs nothing outside the project (build, test ...), in the sandbox; others ask"
+            if rules.shell == "sandbox" and rules.sandbox != "off" else "; others ask")),
+        ("commit", "git add and git commit -m run without asking if they can't run hooks or other programs"
+                   if rules.shell == "sandbox" and rules.sandbox == "auto" else "asks"),
         ("sandbox", {"auto": "commands that run without asking are sandboxed (no network, writes only "
                              "inside the project); ones you approve run normally",
                      "all": "every shell command is sandboxed (no network, writes only inside the project)",

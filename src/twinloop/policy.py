@@ -6,8 +6,10 @@ Rules (v0.1):
 - ordinary edit inside the project   -> allow, if the gate can back it up
 - edit outside it, of a file that runs code, or otherwise risky -> ask
 - read-only shell command in project -> allow (see bashsafe.py)
+- shell command that needs nothing outside the project -> allow, sandboxed
+- plain `git add` / `git commit -m`  -> allow, if it can't run other programs (githooks.py)
 - any other shell command            -> ask
-- any network tool                   -> ask
+- web fetch from a known docs site   -> allow; any other network tool -> ask
 - anything that names Claude login credential files -> deny
 - unknown tool                       -> ask
 Errors are not handled here; the gate turns any exception into deny.
@@ -46,6 +48,9 @@ class Decision:
     # Allowed only because it can be undone: the gate must back the files up
     # first, and ask if it can't.
     undoable: bool = False
+    # Allowed to run outside the sandbox although nobody was asked. Only for
+    # plain git commits (githooks.is_plain_commit + why_commit_asks).
+    unboxed: bool = False
 
 
 # tool name -> input field holding the path it reads ("" = optional, defaults to cwd)
@@ -154,7 +159,7 @@ def decide(tool: str, tool_input: dict[str, Any], project_root: Path, rules: Any
     if tool != "Bash" or d.verdict is Verdict.DENY:
         return d
     mode = getattr(rules, "sandbox", "auto") if rules is not None else "auto"
-    box = mode == "all" or (mode == "auto" and d.verdict is Verdict.ALLOW)
+    box = mode == "all" or (mode == "auto" and d.verdict is Verdict.ALLOW and not d.unboxed)
     return dataclasses.replace(d, sandbox=box) if box else d
 
 
@@ -182,6 +187,17 @@ def _memory_edit(tool: str, tool_input: dict[str, Any], root: Path, rules: Any) 
     if not getattr(rules, "memory_auto", True):
         return Decision(Verdict.ASK, f"memory update (memory.auto = false): {', '.join(raws)}")
     return Decision(Verdict.ALLOW, "memory note (needs no approval; :memory undo reverts it)")
+
+
+def _own_result(raw: str, folder: str | None) -> bool:
+    """Is `raw` a plain file directly in the folder where the engine saves
+    results too long for the conversation? The call that made it was already
+    allowed, so reading the rest needs no second yes."""
+    if not folder:
+        return False
+    p, top = Path(raw), Path(folder)
+    return (p.is_absolute() and p.parent == top and p.name not in ("", ".", "..") and not p.is_symlink()
+            and p.is_file() and p.stat().st_nlink == 1 and p.resolve().parent == top.resolve())
 
 
 def _why_edit_asks(tool: str, tool_input: dict[str, Any], raws: list[str], root: Path) -> str | None:
@@ -231,7 +247,8 @@ def _why_edit_asks(tool: str, tool_input: dict[str, Any], raws: list[str], root:
 
 def _decide(tool: str, tool_input: dict[str, Any], project_root: Path, rules: Any = None) -> Decision:
     from twinloop.bashsafe import analyze
-    from twinloop.rules import Rules
+    from twinloop.githooks import is_plain_commit, why_commit_asks
+    from twinloop.rules import DOC_SITES, Rules
 
     if not isinstance(tool_input, dict):
         raise TypeError(f"tool input must be a dict, got {type(tool_input).__name__}")
@@ -242,6 +259,7 @@ def _decide(tool: str, tool_input: dict[str, Any], project_root: Path, rules: An
         return Decision(Verdict.DENY, "touches Claude login credentials")
 
     analysis = None
+    commit = False
     pieces: list[str] = []
     if tool == "Bash":
         cmd = tool_input.get("command")
@@ -250,6 +268,10 @@ def _decide(tool: str, tool_input: dict[str, Any], project_root: Path, rules: An
         analysis = analyze(cmd, root)
         pieces = list(analysis.pieces) if analysis.plain else _rough_pieces(cmd)
         pieces.append(cmd.strip())
+        # A rule for `git commit*` also covers it with our prefix in front.
+        pieces += [p[len(OUTSIDE_PREFIX):].strip() for p in pieces if p.startswith(OUTSIDE_PREFIX + " ")]
+        # Only add/commit: the message is text, whatever file names it mentions.
+        commit = rules.shell == "sandbox" and rules.sandbox == "auto" and is_plain_commit(cmd, root)
 
     if r := _match(rules.deny, tool, tool_input, root, pieces):
         return Decision(Verdict.DENY, f"denied by rule {r}")
@@ -261,7 +283,7 @@ def _decide(tool: str, tool_input: dict[str, Any], project_root: Path, rules: An
         for raw in _edit_paths(tool_input):
             if _is_protected(resolve_path(raw, root), root):
                 return Decision(Verdict.ASK, f"protected file: {raw}")
-    if tool == "Bash" and analysis is not None and not analysis.safe:
+    if tool == "Bash" and analysis is not None and not analysis.safe and not commit:
         if any(m in tool_input["command"] for m in PROTECTED_MARKERS):
             return Decision(Verdict.ASK, "command touches a protected file")
 
@@ -291,6 +313,8 @@ def _decide(tool: str, tool_input: dict[str, Any], project_root: Path, rules: An
         if ".." not in Path(raw).parts and (top := memory_root_of(p, mroots)) is not None and no_symlinks(
                 p, anchor_for(top, root)):
             return Decision(Verdict.ALLOW, "read memory")
+        if tool in ("Read", "Grep") and _own_result(raw, getattr(rules, "results", None)):
+            return Decision(Verdict.ALLOW, "rest of a tool result from this conversation")
         if r := _match(rules.allow, tool, tool_input, root, pieces, every=True):
             return Decision(Verdict.ALLOW, f"allowed by rule {r}")
         return Decision(Verdict.ASK, f"read outside project: {raw}", f"Read:{resolve_path(raw, root)}")
@@ -319,6 +343,9 @@ def _decide(tool: str, tool_input: dict[str, Any], project_root: Path, rules: An
         cmd = tool_input["command"].strip()
         if analysis.safe:
             return Decision(Verdict.ALLOW, "read-only command inside the project")
+        why = why_commit_asks(root) if commit else None
+        if commit and why is None:
+            return Decision(Verdict.ALLOW, "local git commit (only writes the project's own .git)", unboxed=True)
         whole = next((r for r in rules.allow if r.tool == "Bash" and r.pattern is None), None)
         if whole is not None:
             return Decision(Verdict.ALLOW, f"allowed by rule {whole}")
@@ -340,7 +367,8 @@ def _decide(tool: str, tool_input: dict[str, Any], project_root: Path, rules: An
             a = assess("Bash", tool_input, root)
             if a.sandboxable:
                 return Decision(Verdict.ALLOW, f"{SANDBOX_FIRST} ({analysis.reason})")
-        return Decision(Verdict.ASK, f"shell command ({analysis.reason})", f"Bash:{cmd}")
+        return Decision(Verdict.ASK, f"git commit: {why}" if why else f"shell command ({analysis.reason})",
+                        f"Bash:{cmd}")
 
     if tool in NETWORK_TOOLS:
         if rules.web == "deny":
@@ -358,6 +386,10 @@ def _decide(tool: str, tool_input: dict[str, Any], project_root: Path, rules: An
             host = parsed.hostname or "?"
             if tricky:  # clients disagree on where this goes: ask every time
                 return Decision(Verdict.ASK, f"web fetch of an unusual URL: {url[:200]}")
+            # Exact hosts only, and the default port: nobody else can put a
+            # page there or read what a URL sends.
+            if rules.web == "docs" and (parsed.netloc or "").lower() in DOC_SITES and parsed.scheme == "https":
+                return Decision(Verdict.ALLOW, f"known documentation site: {host} (web = docs)")
             return Decision(Verdict.ASK, f"web fetch: {host}", f"WebFetch:{host}")
         return Decision(Verdict.ASK, "web search", "WebSearch")
 

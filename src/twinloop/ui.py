@@ -276,6 +276,10 @@ class Repl:
         """Ask about one action. How deliberate the answer must be depends on
         the risk twinloop found (risk.py): against approval fatigue, the
         dangerous ones can't be waved through with a reflex keypress."""
+        if ev.already_allowed:
+            self._record_approval(ev.id, True)
+            self.r.line("  ✓ allowed for this session (same as the one before)", "green")
+            return
         self.r.pause_activity()
         self.r.approval(safe_event(ev), hidden_chars=has_control(ev.input))
         alert = asyncio.ensure_future(self._alert(ev)) if self.notify else None

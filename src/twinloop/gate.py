@@ -5,6 +5,7 @@ runs. Policy -> (maybe) human approval -> final allow/deny. Fails closed.
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -60,8 +61,12 @@ AGENT_GUIDANCE = (
     "the next call. Long or nested commands that need approval are sent back to you to split. "
     "Commands that need nothing outside the project run in a sandbox without approval: no network, "
     "an empty home folder, and changes to .git are not kept. If a command needs more than that "
-    "(network, git commit, files outside the project), start it with TWINLOOP_OUTSIDE=1 and the user "
-    "will be asked."
+    "(network, files outside the project), start it with TWINLOOP_OUTSIDE=1 and the user "
+    "will be asked. Work in a loop on your own: change, build, test, fix, until it works, and only then "
+    "run what needs an approval, once. To commit, use one call: git add <paths> && git commit -m \"one "
+    "line\" (no TWINLOOP_OUTSIDE=1, no other options); it runs without approval unless the repository has "
+    "hooks or signing. Commit only if the user or the project's instructions want commits; never push "
+    "unless asked."
 )
 
 class PermissionGate:
@@ -90,6 +95,9 @@ class PermissionGate:
         # Extra system-prompt sections (memory), read when an engine opens a
         # conversation; every engine puts system_prompt() into its prompt.
         self.prompt_sections: list[Any] = []
+        # Set by engines that save results too long for the conversation to
+        # files: that conversation's folder. The agent may read what's in it.
+        self.results_dir: str | None = None
         self.start_run()
 
     def start_run(self) -> None:
@@ -101,6 +109,7 @@ class PermissionGate:
         self._sandboxed: set[str] = set()
         self._runnable: dict[str, dict[str, Any]] = {}
         self._pending: dict[str, asyncio.Future[Answer]] = {}
+        self._keys: dict[str, str] = {}  # waiting requests that "this session" may answer: id -> key
         self.task_ns = time.time_ns()  # id of this task's undo records
         # Backups of edits that are running. Leftovers of a run that never
         # ended stay as they were first written (:undo then skips the file).
@@ -170,6 +179,16 @@ class PermissionGate:
         for fut in list(self._pending.values()):
             if not fut.done():
                 fut.set_result(Answer(False))
+
+    def _allow_for_session(self, key: str) -> None:
+        """You allowed `key` for the session: answer the other requests for
+        exactly the same thing that are already waiting (parallel calls).
+        High-risk ones never have a key here, so they still ask."""
+        self.session_allowed.add(key)
+        for tool_id, k in list(self._keys.items()):
+            fut = self._pending.get(tool_id)
+            if k == key and fut is not None and not fut.done():
+                fut.set_result(Answer(True, remember=True))
 
     async def check(self, tool_id: str, tool: str, tool_input: dict[str, Any], emit: Emit) -> GateResult:
         first = tool_id not in self._approved
@@ -292,8 +311,11 @@ class PermissionGate:
             return GateResult(False, f"step limit reached ({self._step_limit}); the task was stopped here")
 
         try:
-            decision = (self.policy(tool, tool_input, self.project_root, self.rules)
-                        if self.rules is not None else self.policy(tool, tool_input, self.project_root))
+            rules = self.rules
+            if self.results_dir and rules is not None:
+                rules = dataclasses.replace(rules, results=self.results_dir)
+            decision = (self.policy(tool, tool_input, self.project_root, rules)
+                        if rules is not None else self.policy(tool, tool_input, self.project_root))
         except Exception as exc:  # policy bug -> deny
             return GateResult(False, f"policy error: {exc!r}")
 
@@ -351,10 +373,14 @@ class PermissionGate:
                        and self._why_no_sandbox() is None)
         fut: asyncio.Future[Answer] = asyncio.get_running_loop().create_future()
         self._pending[tool_id] = fut
+        # high risk: decide every time, never "for the session"
+        key = decision.remember if risk.level != "high" else None
+        if key is not None:
+            self._keys[tool_id] = key
         try:
             await emit(ApprovalNeeded(tool_id, tool, dict(tool_input), decision.reason,
-                                      # high risk: decide every time, never "for the session"
-                                      can_remember=decision.remember is not None and risk.level != "high",
+                                      can_remember=key is not None,
+                                      _on_remember=(lambda: self._allow_for_session(key)) if key is not None else None,
                                       timeout=self.approval_timeout, risk=risk.level, notes=risk.ranked(),
                                       long=risk.long, can_sandbox=can_sandbox, sandboxed=box,
                                       needs_outside=bool(risk.needs_host) or str(
@@ -369,6 +395,7 @@ class PermissionGate:
             return GateResult(False, f"approval error: {exc!r}")
         finally:
             self._pending.pop(tool_id, None)
+            self._keys.pop(tool_id, None)
         if not isinstance(ans, Answer):
             return GateResult(False, f"approval error: bad answer {ans!r}")
         if ans.ok:
