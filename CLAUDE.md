@@ -143,6 +143,9 @@ cli.py ──> ui.Repl ──> session.run_task ──> Engine.run(task) -> asyn
      answers with `Answer(sandbox=True)`, and the gate returns a sandboxed
      result.
      Tests: `test_risk.py`; add a case for every new risk pattern.
+     Access grants (`risk.ACCESS_PATHS` / `ACCESS_COMMANDS`: SSH keys and
+     config, sudoers, accounts, firewall, tunnels, remote desktop) are
+     always high + host, named first; never weaken that.
    - Sandbox: `Decision.sandbox` (policy) → `GateResult.sandbox` (gate,
      falls back to ask/deny when bwrap is unusable) → engines run ONLY
      `gate.runnable_input(tool, input, result, tool_id)`, the command line

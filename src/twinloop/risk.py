@@ -139,11 +139,54 @@ def _paths_in(argv: list[str]) -> list[str]:
     return [a for a in argv[1:] if not a.startswith("-")]
 
 
+# Things that let someone (or something) into this computer or your accounts
+# from outside: always high risk, never sandboxed, never "allow for session",
+# and named plainly at the top of the approval.
+ACCESS_PATHS = re.compile(
+    r"\.ssh/(authorized_keys2?|config|rc|environment)\b|/etc/ssh/|/etc/sudoers|/etc/(passwd|shadow|group|gshadow)\b"
+    r"|/etc/pam\.d/|/etc/security/|/etc/polkit-1/|/etc/hosts\.(allow|deny)|/etc/systemd/system/[^ ]*ssh"
+    r"|/etc/firewalld/|/etc/tailscale|\.config/autostart/|/etc/xdg/autostart/|\.gnupg/|\.config/systemd/user/",
+    re.I,
+)
+ACCESS_COMMANDS: list[tuple[str, str]] = [
+    (r"\btailscale\s+(up|set|serve|funnel)\b", "changes Tailscale (SSH, serve or funnel can open this computer)"),
+    (r"\b(zerotier-cli\s+join|ngrok|cloudflared|frpc|frps|bore\s+local|localtunnel|\blt\s+--port|playit)\b",
+     "opens a tunnel that can reach this computer from the internet"),
+    (r"\bssh\b[^|;&]*\s-[A-Za-z]*R\b", "opens a reverse SSH tunnel back into this computer"),
+    (r"\b(x11vnc|wayvnc|krfb|vncserver|x0vncserver|xrdp|rustdesk|anydesk|teamviewer|sunshine)\b",
+     "starts or sets up remote desktop access"),
+    (r"\bsystemctl\b[^|;&]*\b(enable|start|restart|reload|unmask)\b[^|;&]*\b(sshd?|xrdp|vnc\S*|tailscaled|cockpit\S*)",
+     "starts or enables a remote-login service"),
+    (r"\b(firewall-cmd|ufw|iptables|ip6tables|nft)\b", "changes the firewall"),
+    (r"\b(useradd|usermod|userdel|adduser|passwd|chpasswd|gpasswd|groupadd|visudo)\b", "changes user accounts or passwords"),
+    (r"\bloginctl\s+enable-linger\b", "lets your services keep running after you log out"),
+    (r"\bgh\s+(ssh-key|gpg-key)\s+add\b|\bgh\s+auth\b", "changes access to your GitHub account"),
+    (r"\bssh-keygen\b[^|;&]*\s-f\s*~?/?[^ ]*\.ssh/", "creates or replaces SSH keys"),
+]
+
+
+def _access(tool: str, inp: dict[str, Any], a: "Assessment") -> None:
+    if tool == "Bash":
+        text = " ".join(str(inp.get("command", "")).split())
+    elif tool in ("Write", "Edit", "MultiEdit", "NotebookEdit"):
+        text = " ".join(str(inp.get(k, "")) for k in ("file_path", "notebook_path", "path"))
+    else:
+        return
+    hits = []
+    if m := ACCESS_PATHS.search(text):
+        hits.append(f"changes who can log in or act as you ({m.group(0).strip('/')})")
+    if tool == "Bash":
+        hits += [why for pat, why in ACCESS_COMMANDS if re.search(pat, text, re.I)]
+    for why in dict.fromkeys(hits):
+        a.add("high", f"GRANTS ACCESS to this computer or your accounts: {why}", host=True)
+
+
 def assess(tool: str, inp: dict[str, Any], project: Path,
            recent: list[tuple[str, int]] | None = None) -> Assessment:
     """`recent`: (path, when) changed by sandboxed commands this session."""
     a = Assessment()
     root = project.resolve()
+    _access(tool, inp, a)
     if tool == "Bash" and recent:
         _recently_changed(str(inp.get("command", "")), recent, a)
     if _has_hidden(inp):

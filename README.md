@@ -182,6 +182,17 @@ agent's own edits aren't covered: use git for those.
 25 of your files (build output and caches don't count), none of its
 changes are kept, and the agent is told to ask you.
 
+**Access to this computer.** Anything that would let someone in from outside
+is flagged at the top of the approval as `GRANTS ACCESS`. That covers:
+- SSH keys or config (`authorized_keys`, `sshd_config`) and sudoers;
+- user accounts and passwords, firewall changes, remote-login services;
+- Tailscale SSH/serve/funnel, tunnels (`ssh -R`, ngrok, cloudflared, ...)
+  and remote desktops;
+- autostart entries, and GitHub keys or logins.
+
+These are always high risk, never run in the sandbox, and never allowed
+"for the session", so you decide each one.
+
 **Planted code.** If an approval would run code (tests, builds, scripts,
 `git commit` hooks) after a sandboxed command changed files this session,
 the approval box says so at the top, as high risk, and lists the changed

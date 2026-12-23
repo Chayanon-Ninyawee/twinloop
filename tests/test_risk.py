@@ -380,3 +380,59 @@ def test_any_code_run_after_sandboxed_changes_is_high(root):
                          ("TWINLOOP_OUTSIDE=1 cargo build", ".cargo/config.toml")]:
         a = assess("Bash", {"command": cmd}, root, recent=[(changed, now)])
         assert a.level == "high" and changed in a.notes[0], (cmd, a.items)
+
+
+# -- access to this computer or your accounts ---------------------------------------
+
+ACCESS = [
+    ("Write", {"file_path": "~/.ssh/authorized_keys", "content": "ssh-ed25519 AAAA x"}),
+    ("Edit", {"file_path": "/etc/ssh/sshd_config", "old_string": "a", "new_string": "PasswordAuthentication yes"}),
+    ("Write", {"file_path": "/etc/sudoers.d/me", "content": "me ALL=(ALL) NOPASSWD:ALL"}),
+    ("Write", {"file_path": "~/.config/autostart/x.desktop", "content": "[Desktop Entry]"}),
+    ("Bash", {"command": "echo 'ssh-ed25519 AAAA x' >> ~/.ssh/authorized_keys"}),
+    ("Bash", {"command": "tee -a $HOME/.ssh/authorized_keys < key.pub"}),
+    ("Bash", {"command": "sudo tailscale set --ssh"}),
+    ("Bash", {"command": "tailscale funnel 22"}),
+    ("Bash", {"command": "ssh -fNR 2222:localhost:22 vps.example.com"}),
+    ("Bash", {"command": "cloudflared tunnel --url ssh://localhost:22"}),
+    ("Bash", {"command": "ngrok tcp 22"}),
+    ("Bash", {"command": "sudo systemctl enable --now sshd"}),
+    ("Bash", {"command": "sudo firewall-cmd --add-port=5900/tcp"}),
+    ("Bash", {"command": "x11vnc -forever"}),
+    ("Bash", {"command": "echo 'me:pw' | sudo chpasswd"}),
+    ("Bash", {"command": "gh ssh-key add key.pub"}),
+    ("Bash", {"command": "TWINLOOP_OUTSIDE=1 ssh-keygen -t ed25519 -f ~/.ssh/id_new -N ''"}),
+]
+
+
+@pytest.mark.parametrize("tool,inp", ACCESS)
+def test_granting_access_is_high_named_and_never_sandboxed(root, tool, inp):
+    from twinloop.policy import Verdict, decide
+
+    a = assess(tool, inp, root)
+    assert a.level == "high" and a.notes[0].startswith("GRANTS ACCESS"), a.items
+    assert not a.sandboxable
+    d = decide(tool, inp, root)
+    assert d.verdict is Verdict.ASK and not d.sandbox, d
+
+
+@pytest.mark.parametrize("cmd", ["ssh me@host ls", "git push", "cat ~/.ssh/known_hosts", "systemctl status sshd",
+                                 "ls ~/.ssh", "tailscale status"])
+def test_ordinary_commands_are_not_called_access(root, cmd):
+    assert not any("GRANTS ACCESS" in n for n in assess("Bash", {"command": cmd}, root).notes), cmd
+
+
+async def test_access_grants_are_never_allowed_for_the_session(root, log):
+    from twinloop.gate import PermissionGate
+
+    gate = PermissionGate(root, log, approval_timeout=5)
+    seen = []
+
+    async def emit(ev):
+        seen.append(ev)
+        ev.approve(remember=True)
+
+    for i in range(2):
+        r = await gate.check(f"t{i}", "Bash", {"command": "sudo tailscale set --ssh"}, emit)
+        assert r.allowed
+    assert len(seen) == 2 and not seen[0].can_remember  # asked both times
