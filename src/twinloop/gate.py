@@ -37,6 +37,24 @@ def _sandbox_available() -> bool:
     return sandbox.available()
 
 
+# Shown to the agent (not the user) when a long command is sent back.
+SPLIT_MESSAGE = (
+    "Not run, and the user was not asked: this command needs approval and {why}, which is too long to "
+    "review at a glance. Run it again as separate short commands, one step per call (each one line, "
+    "about 100 characters at most). Read-only steps then run without approval. Don't move the same "
+    "logic into a script file to run it in one go."
+)
+
+# For every engine's system prompt: fewer, shorter approvals.
+AGENT_GUIDANCE = (
+    "You are running inside twinloop, a harness where a human approves edits, shell commands and "
+    "network calls that aren't known to be safe. Keep shell commands short and simple: one step per "
+    "call, one line, no long chains with && or ;, no heredocs or multi-line scripts. Read-only commands "
+    "(ls, cat, grep, rg, find, git status/diff/log, ...) run without approval, so prefer them, and "
+    "use separate calls instead of combining them with commands that change things. Long commands that "
+    "need approval are sent back to you to split."
+)
+
 class PermissionGate:
     def __init__(
         self,
@@ -71,6 +89,9 @@ class PermissionGate:
 
     def _sandbox_mode(self) -> str:
         return getattr(self.rules, "sandbox", "off") if self.rules is not None else "off"
+
+    def _long_commands(self) -> str:
+        return getattr(self.rules, "long_commands", "split") if self.rules is not None else "split"
 
     def _why_no_sandbox(self) -> str | None:
         """None if commands can be sandboxed here, else the reason."""
@@ -163,6 +184,12 @@ class PermissionGate:
         if decision.remember and decision.remember in self.session_allowed:
             return GateResult(True, f"allowed earlier this session ({decision.reason})", sandbox=box)
 
+        if tool == "Bash" and self._long_commands() == "split":
+            from twinloop.risk import too_long
+
+            why_long = too_long(str(tool_input.get("command", "")))
+            if why_long:
+                return GateResult(False, SPLIT_MESSAGE.format(why=why_long))
         try:
             from twinloop.risk import assess
 

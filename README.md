@@ -152,18 +152,17 @@ when you build". The riskiest points come first, so a danger buried on line
 40 of a long script is the first thing you read. Long commands, files and
 diffs are cut to a few lines; `v` shows all of it.
 
-The answer gets more deliberate as the risk rises, so a reflex keypress
-can't wave a dangerous action through:
-
-| Risk | Example | To allow it |
-|---|---|---|
-| low | `chmod +x run.sh`, editing a source file | `y`, one key |
-| medium | `make test`, `npm install`, `git push` | `y`, but keys pressed in the first 0.6 s are ignored |
-| high | `rm -rf ~/x`, `curl … \| sh`, `git push --force`, `sudo`, hidden control characters | type `yes` and Enter (keys in the first 1.2 s are ignored); never "for this session" |
+Long commands are avoided rather than reviewed. The agent is told to run
+shell commands as short, one-line steps. If it still sends a long one
+(several lines, over 200 characters, or more than 4 chained commands) that
+would need your approval, twinloop sends it back to the agent to split,
+without asking you. The read-only steps then run on their own, and what's
+left to approve is one short line. Set `long_commands = "ask"` in
+`[permissions]` to be asked about long commands instead.
 
 The keys:
 
-- `y` allows it once (`yes` + Enter for high risk).
+- `y` allows it once.
 - `s` runs it in the sandbox instead (shell commands only): you can allow a
   script you don't want to read, knowing it can't reach the network, your
   home folder or protected files.

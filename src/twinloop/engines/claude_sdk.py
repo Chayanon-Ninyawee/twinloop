@@ -51,11 +51,9 @@ from twinloop.gate import Emit, PermissionGate
 # The built-in tools twinloop exposes. Everything else is unavailable.
 TOOLS = ["Read", "Glob", "Grep", "Write", "Edit", "NotebookEdit", "Bash", "WebFetch", "WebSearch"]
 
-SYSTEM_APPEND = (
-    "You are running inside twinloop, a harness where a human approves every edit, "
-    "shell command and network call. Keep tool calls purposeful and explain briefly "
-    "what you are about to do before risky actions."
-)
+from twinloop.gate import AGENT_GUIDANCE
+
+SYSTEM_APPEND = AGENT_GUIDANCE
 
 
 def harden(opts: ClaudeAgentOptions, *, gate_hook, can_use_tool, project_root: Path, cli_path: Path | None,

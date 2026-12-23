@@ -13,6 +13,9 @@ Sources (merged, project after user):
                              # "off": nothing is sandboxed
     approval_timeout = 300   # seconds before an unanswered approval is denied
     notify = true            # bell + desktop notification when approval is needed
+    long_commands = "split"  # "split": a long shell command that would need your
+                             #   approval goes back to the agent, to be run as short
+                             #   steps; "ask": ask about it as it is
     allow = ["Bash(python3 -m unittest*)", "WebFetch(docs.python.org)"]
     deny  = ["Bash(git push*)"]
     ask   = ["Bash(git commit*)"]
@@ -136,6 +139,7 @@ class Rules:
     approval_timeout: float = 300.0
     notify: bool = True
     sandbox: str = "auto"
+    long_commands: str = "split"
     allow: tuple[Rule, ...] = ()
     deny: tuple[Rule, ...] = ()
     ask: tuple[Rule, ...] = ()
@@ -146,7 +150,7 @@ class Rules:
         override."""
         return Rules(
             edits=other.edits, web=other.web, approval_timeout=other.approval_timeout, notify=other.notify,
-            sandbox=other.sandbox,
+            sandbox=other.sandbox, long_commands=other.long_commands,
             allow=self.allow + other.allow, deny=self.deny + other.deny, ask=self.ask + other.ask,
             sources=self.sources + other.sources,
         )
@@ -164,10 +168,11 @@ def parse_rules(data: Any, source: str, base: Rules | None = None) -> Rules:
     base = base or Rules()
     if data is None:
         return Rules(edits=base.edits, web=base.web, approval_timeout=base.approval_timeout,
-                     notify=base.notify, sandbox=base.sandbox, sources=(source,))
+                     notify=base.notify, sandbox=base.sandbox, long_commands=base.long_commands,
+                     sources=(source,))
     if not isinstance(data, dict):
         raise RulesError(f"{source}: [permissions] must be a table")
-    unknown = set(data) - {"edits", "web", "approval_timeout", "notify", "sandbox", "allow", "deny", "ask"}
+    unknown = set(data) - {"edits", "web", "approval_timeout", "notify", "sandbox", "long_commands", "allow", "deny", "ask"}
     if unknown:
         raise RulesError(f"{source}: unknown permission setting(s): {', '.join(sorted(unknown))}")
     edits = data.get("edits", base.edits)
@@ -182,6 +187,9 @@ def parse_rules(data: Any, source: str, base: Rules | None = None) -> Rules:
     box = data.get("sandbox", base.sandbox)
     if box not in ("auto", "all", "off"):
         raise RulesError(f'{source}: sandbox must be "auto", "all" or "off"')
+    long_commands = data.get("long_commands", base.long_commands)
+    if long_commands not in ("split", "ask"):
+        raise RulesError(f'{source}: long_commands must be "split" or "ask"')
     notify = data.get("notify", base.notify)
     if not isinstance(notify, bool):
         raise RulesError(f"{source}: notify must be true or false")
@@ -196,6 +204,7 @@ def parse_rules(data: Any, source: str, base: Rules | None = None) -> Rules:
             raise RulesError(f"{source}: {exc}") from None
 
     return Rules(edits=edits, web=web, approval_timeout=float(timeout), notify=notify, sandbox=box,
+                 long_commands=long_commands,
                  allow=rules("allow"), deny=rules("deny"), ask=rules("ask"), sources=(source,))
 
 

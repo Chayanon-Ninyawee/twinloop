@@ -24,29 +24,19 @@ from typing import Literal, Protocol, TextIO
 from prompt_toolkit.completion import Completer, Completion
 from prompt_toolkit.lexers import Lexer
 
-Kind = Literal["task", "approval", "approval_medium", "approval_high", "reason"]
+Kind = Literal["task", "approval", "reason"]
 
-# Approval answers. In a terminal they are single keys (no Enter needed),
-# except that a high-risk action needs the word "yes".
+# Approval answers: single keys in a terminal (no Enter needed).
 APPROVAL_KEYS = {"y": "once", "a": "session", "s": "sandbox", "n": "deny", "e": "explain", "v": "view"}
 APPROVAL_WORDS = {"yes": "once", "always": "session", "sandbox": "sandbox", "no": "deny", "": "deny"}
-# Keys pressed this soon after the prompt appears are ignored: a keypress
-# meant for something else must not answer a medium/high-risk approval.
-ARM_DELAY = {"approval": 0.0, "approval_medium": 0.6, "approval_high": 1.2}
 
 
-def parse_approval(text: str | None, high: bool = False) -> str:
-    """'once' | 'session' | 'sandbox' | 'deny' | 'explain' | 'view', or
-    'need_yes' when a high-risk action got a bare y/a. Anything else unclear
-    is 'deny'."""
+def parse_approval(text: str | None) -> str:
+    """'once' | 'session' | 'sandbox' | 'deny' | 'explain' | 'view'.
+    Anything unclear is 'deny'."""
     if text is None:
         return "deny"
     t = text.strip().lower()
-    if high:
-        if t == "yes":
-            return "once"
-        if t in ("y", "a", "always", "ye"):
-            return "need_yes"
     return APPROVAL_KEYS.get(t) or APPROVAL_WORDS.get(t) or "deny"
 INTERRUPT = object()
 
@@ -321,30 +311,10 @@ class PromptInput:  # pragma: no cover - needs a real terminal
         self.tasks.app.ttimeoutlen = 0.05
         self.tasks.app.timeoutlen = 0.4
 
-        import time as _time
-
-        from prompt_toolkit.keys import Keys
-
-        self._approval_kind = "approval"
-        self._armed_at = 0.0
-        armed = Condition(lambda: _time.monotonic() >= self._armed_at)
-        high = Condition(lambda: self._approval_kind == "approval_high")
-        empty = Condition(lambda: not self.approvals.default_buffer.text)
-
         akb = KeyBindings()
-
-        @akb.add(Keys.Any, filter=~armed, eager=True)
-        @akb.add("enter", filter=~armed, eager=True)
-        def _(event):  # too soon after the prompt appeared: ignore
-            pass
-
         for key in APPROVAL_KEYS:
-            # One keypress answers. For a high-risk action, y and a just type
-            # (the answer is the word "yes" + Enter); the others still answer,
-            # but only as the first key, so typing "yes" works.
-            only = armed & empty & (~high if key in ("y", "a") else Condition(lambda: True))
-
-            @akb.add(key, filter=only)
+            # One keypress answers; Enter on an empty box denies.
+            @akb.add(key)
             def _(event, key=key):
                 event.current_buffer.text = key
                 event.current_buffer.validate_and_handle()
@@ -510,16 +480,10 @@ class PromptInput:  # pragma: no cover - needs a real terminal
         from prompt_toolkit.formatted_text import FormattedText
 
         try:
-            if kind in ARM_DELAY:
-                import time as _time
-
-                self._approval_kind = kind
-                self._armed_at = _time.monotonic() + ARM_DELAY[kind]
-                high = kind == "approval_high"
+            if kind == "approval":
                 answer = await self.approvals.prompt_async(
-                    FormattedText([("bold ansired" if high else "bold ansiyellow", " " + prompt)]),
-                    placeholder=FormattedText([("class:placeholder", "yes + Enter")] if high else []),
-                    style=_style(approval=True, high=high),
+                    FormattedText([("bold ansiyellow", " " + prompt)]),
+                    style=_style(approval=True),
                     show_frame=True,  # prompt_async defaults this to False, not None
                 )
                 return answer

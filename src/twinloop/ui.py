@@ -139,20 +139,15 @@ class Repl:
         self.r.pause_activity()
         self.r.approval(safe_event(ev), hidden_chars=has_control(ev.input))
         alert = asyncio.ensure_future(self._alert(ev)) if self.notify else None
-        high = ev.risk == "high"
-        kind = {"high": "approval_high", "medium": "approval_medium"}.get(ev.risk, "approval")
         ans: str | None = None
         reason = ""
         choice = "deny"
         try:
             for _ in range(6):
-                ans = await self.read_line(self._approval_prompt(ev), kind, abort=ev._future)
-                choice = parse_approval(ans, high=high)
+                ans = await self.read_line(self._approval_prompt(ev), "approval", abort=ev._future)
+                choice = parse_approval(ans)
                 if choice == "view":
                     self.r.approval(safe_event(ev), hidden_chars=has_control(ev.input), full=True)
-                    continue
-                if choice == "need_yes":
-                    self.r.warn("  high risk: type yes and Enter to allow it, or s (sandbox) / n / e")
                     continue
                 if choice == "sandbox" and not ev.can_sandbox:
                     self.r.warn("  s isn't available for this action")
@@ -193,7 +188,7 @@ class Repl:
 
     @staticmethod
     def _approval_prompt(ev: ApprovalNeeded) -> str:
-        keys = ["type yes to allow" if ev.risk == "high" else "y yes"]
+        keys = ["y yes"]
         if ev.can_sandbox:
             keys.append("s run in sandbox")
         if ev.can_remember and ev.risk != "high":
