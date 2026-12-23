@@ -241,6 +241,28 @@ cli.py ──> ui.Repl ──> session.run_task ──> Engine.run(task) -> asyn
      `gate.preview()`. Never write by hand what asks and what doesn't; add an
      example when a new kind of action gets a rule. `preview()` must match
      `gate.check()` and never decide anything. Tests: `test_abilities.py`.
+   - The box (`--box`, off by default; `gate.box`): `box.py` keeps a copy of
+     the project (`tree/`), `boxed.py` routes tool paths to it and decides,
+     `box_git.py` brings commits out. Inside, nothing asks; everything that
+     leaves is a door. Never loosen:
+     - The box's `.git` is never inside `tree/`, and the engine's CLI gets
+       `GIT_DIR=/dev/null`: git on the host must not find a config the agent
+       wrote.
+     - Commands never write to `tree/` directly (overlay + `IntoTree`), and no
+       link in it may lead out: the edit tools write there from the host.
+     - Secret files and files under `deny Read(...)` never go in.
+     - `runnable_input()` returns the input that was judged (`gate._routed`),
+       and raises for a call that wasn't.
+     - `bring_out()` holds what runs by itself, with the exact content for the
+       yes; your version wins a conflict; your git reads only the box's
+       object files. Commits only move forward.
+     - No sandbox: no command and no box, never a fallback to the project.
+     Tests: `test_box.py`, `test_box_git.py`, `test_box_gate.py`,
+     `test_box_break_in.py`; add a case for every new door.
+   - File names, notes and the agent's own words are printed with
+     `policy_paths.shown()`, on one line: `clean()` keeps newlines, and a
+     newline could draw a fake line next to a question.
+   - `:approvals` (`approvals.py`) only reads twinloop's own logs.
    - `gate.user_command()` (`:run`) skips the approval: only ui.py may call
      it, with what the user typed, and it only ever runs in the sandbox.
      `gate.set_away()` (`:away`) only turns "ask" into "deny".

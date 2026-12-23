@@ -120,9 +120,51 @@ sandbox if it needs nothing outside the project, and asks if it does.
 The line under the banner sums this up at startup. `:perms` also lists your
 rules, where they came from, and what you allowed for this session.
 
+### The box (`--box`, new)
+
+```sh
+twinloop -C ~/code/myproject --box
+```
+
+The agent works in a private copy of your project, without a network, as if in
+a virtual machine that isn't connected to anything. **Inside it nothing asks**:
+editing any file, deleting, building, testing, scripts, every git command. After each task
+twinloop brings the work to your project by itself:
+
+- Ordinary files are copied to your project, and `:diff` and `:undo` work as usual. A file you changed too
+  keeps your version.
+- New commits come with them, as long as they only add to yours. Rewritten
+  history, tags and stashes stay in the box.
+- Files that run by themselves (`.envrc`, `.vscode`, `.claude`, git hooks ...),
+  files named like secrets, links that lead out of the project, whatever your `deny` and `ask` rules for
+  `Edit(...)` cover, and more than 25 deletions **wait**, and so do commits
+  holding them. Nothing stops for it: one line says so, and `:waiting` shows
+  each change when you want: `y` puts it in the project, `n` drops it, Enter
+  leaves it for later. A `y` is for exactly what you saw.
+- Build output (`dist`, `target` ...) stays in the box.
+
+Your `.env`, keys and files under a `deny = ["Read(...)"]` rule are never
+copied in, so no command in the box can read them. Passwords in git configs are left out too.
+
+Everything else is a door out of the box, each with its own risk:
+
+| Door | Asks? | What it changes for your safety |
+|---|---|---|
+| Work comes out after a task | no | the code is in your project: read `:diff` before you run it yourself |
+| Files that run by themselves | they wait | a yes lets them run on your computer |
+| PyPI and npm packages | no | strangers' code runs, in the box only. Your next `uv sync` or `npm install` runs it for real |
+| Known documentation sites | no | a page could try to trick the agent |
+| Other web pages, web search | yes | the same, from anyone, and the address or search can carry your code out |
+| Reading secrets or files outside the project | yes | they go to the model. Together with the web door they could leak |
+| `TWINLOOP_OUTSIDE=1 <command>` (`git push` ...) | yes (`a` allows the same command for the session, until code it could run changes) | full access to your computer and logins. The work comes out first, so you're shown what the command would run |
+
+`:perms` lists this for your project. The box is off unless you
+pass `--box`. It needs bubblewrap, and twinloop stops if it can't be used. Not
+covered yet: git in worktrees and nested repositories.
+
 ### Sandbox
 
-Shell commands that run without asking, both the built-in read-only ones
+This is how it works without `--box`. Shell commands that run without asking, both the built-in read-only ones
 and ones your rules allow, run inside a bubblewrap sandbox (`bwrap`,
 preinstalled on Fedora). Inside it:
 
