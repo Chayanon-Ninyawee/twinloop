@@ -80,6 +80,15 @@ class Done:
 
 
 @dataclass(frozen=True)
+class TextDelta:
+    """A piece of reply text as it is generated. Only for live display: the
+    full text always follows as a Text event (and only Text is logged)."""
+
+    kind: ClassVar[str] = "text_delta"
+    text: str
+
+
+@dataclass(frozen=True)
 class Usage:
     """Token use so far in the current task (running totals), sent whenever
     the engine learns more. Engines that can't count tokens never send it."""
@@ -104,7 +113,7 @@ class Error:
     message: str
 
 
-Event = Text | ToolRequest | ToolResult | ApprovalNeeded | Usage | Done | Error
+Event = Text | TextDelta | ToolRequest | ToolResult | ApprovalNeeded | Usage | Done | Error
 
 
 def event_to_dict(ev: Event) -> dict[str, Any]:
@@ -113,7 +122,7 @@ def event_to_dict(ev: Event) -> dict[str, Any]:
     return {"kind": ev.kind, **data}
 
 
-_KINDS: dict[str, type] = {c.kind: c for c in (Text, ToolRequest, ToolResult, ApprovalNeeded, Usage, Done, Error)}
+_KINDS: dict[str, type] = {c.kind: c for c in (Text, TextDelta, ToolRequest, ToolResult, ApprovalNeeded, Usage, Done, Error)}
 
 
 def event_from_dict(data: dict[str, Any]) -> Event | None:

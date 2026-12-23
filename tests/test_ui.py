@@ -247,3 +247,23 @@ async def test_done_line_shows_tokens_and_status_shows_context(tmp_path):
 
     eng, gate, out = await _run_scripted(tmp_path, ["go"], [Say("hello there, world")])
     assert "1.2k in · 4 out" in out
+
+
+def test_keep_line_breaks():
+    from twinloop.render import keep_line_breaks
+
+    assert keep_line_breaks("a\nb\n\nc") == "a  \nb\n\nc"
+    assert keep_line_breaks("```\nx\ny\n```") == "```\nx\ny\n```"
+    t = "| a | b |\n|---|---|\n| 1 | 2 |"
+    assert keep_line_breaks(t) == t
+
+
+def test_reply_lines_stay_separate():
+    import io
+
+    from twinloop.render import Renderer
+
+    out = io.StringIO()
+    Renderer(out).text("roses are red\nviolets are blue\n\n- one\n- two")
+    lines = [l.strip() for l in out.getvalue().splitlines() if l.strip()]
+    assert lines[:2] == ["roses are red", "violets are blue"]

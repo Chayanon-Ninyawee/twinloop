@@ -12,7 +12,7 @@ from typing import Any
 
 from twinloop.engines._stream import stream
 from twinloop.engines.base import ModelInfo
-from twinloop.events import Done, Event, Text, ToolRequest, ToolResult, Usage
+from twinloop.events import Done, Event, Text, TextDelta, ToolRequest, ToolResult, Usage
 
 FAKE_CONTEXT_WINDOW = 200_000
 from twinloop.gate import PermissionGate
@@ -107,6 +107,8 @@ class FakeEngine:
                 return
             match step:
                 case Say(text):
+                    for i in range(0, len(text), 12):  # stream it, like a real model
+                        await emit(TextDelta(text[i:i + 12]))
                     await emit(Text(text))
                     # pretend token counts, so the UI's usage display can be seen
                     out_tokens += max(1, len(text) // 4)

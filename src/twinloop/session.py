@@ -13,7 +13,8 @@ async def run_task(engine: Engine, task: str, log: EventLog) -> AsyncIterator[Ev
     log.write("task", {"engine": engine.name, "requested_model": engine.model, "task": task})
     try:
         async for ev in engine.run(task):
-            log.event(ev)
+            if ev.kind != "text_delta":  # the full Text follows; keep logs small
+                log.event(ev)
             yield ev
     finally:
         # Lets a later `twinloop -c` find and replay this conversation.

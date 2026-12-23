@@ -34,6 +34,7 @@ from claude_agent_sdk import (
     PermissionResultAllow,
     PermissionResultDeny,
     ResultMessage,
+    StreamEvent,
     SystemMessage,
     TextBlock,
     ToolPermissionContext,
@@ -44,7 +45,7 @@ from claude_agent_sdk import (
 
 from twinloop.engines._stream import stream
 from twinloop.engines.base import ModelInfo
-from twinloop.events import Done, Error, Event, Text, ToolRequest, ToolResult, Usage
+from twinloop.events import Done, Error, Event, Text, TextDelta, ToolRequest, ToolResult, Usage
 from twinloop.gate import Emit, PermissionGate
 
 # The built-in tools twinloop exposes. Everything else is unavailable.
@@ -211,6 +212,7 @@ class ClaudeSDKEngine:
             model=self.model,
             resume=self.conversation_id,
             system_prompt={"type": "preset", "preset": "claude_code", "append": SYSTEM_APPEND},
+            include_partial_messages=True,  # reply text as it's written (TextDelta)
         )
         for k, val in self.extra.items():
             base = dataclasses.replace(base, **{k: val})
@@ -384,6 +386,13 @@ class ClaudeSDKEngine:
                 await self._interrupt()
 
     async def _translate(self, msg: Any, emit: Emit) -> Done | None:
+        if isinstance(msg, StreamEvent):
+            ev = msg.event if isinstance(msg.event, dict) else {}
+            delta = ev.get("delta") if ev.get("type") == "content_block_delta" else None
+            if (isinstance(delta, dict) and delta.get("type") == "text_delta" and not msg.parent_tool_use_id
+                    and isinstance(delta.get("text"), str) and delta["text"]):
+                await emit(TextDelta(delta["text"]))
+            return None
         if isinstance(msg, SystemMessage) and msg.subtype == "init":
             model = (msg.data or {}).get("model")
             if model:

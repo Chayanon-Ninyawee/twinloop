@@ -184,7 +184,7 @@ terminal. Your
 answers to approvals are not saved to history. When stdin is a pipe or file,
 twinloop falls back to plain line reading.
 
-While a task runs, a live line shows elapsed time, tokens sent and received,
+Replies appear as they're written. While a task runs, a live line shows elapsed time, tokens sent and received,
 and how full the context is. The finish line shows the task's totals, and the
 status line under the input box shows context use.
 

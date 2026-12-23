@@ -79,7 +79,14 @@ class Renderer:
     # -- events ------------------------------------------------------------------
 
     def text(self, text: str) -> None:
-        self.console.print(Markdown(text))
+        self._partial = ""  # the finished text replaces the live preview
+        self.console.print(Markdown(keep_line_breaks(text)))
+
+    def text_delta(self, piece: str) -> None:
+        """Reply text as it's written: shown live above the activity line,
+        then replaced by the formatted text when it's complete."""
+        if getattr(self, "_status", None) is not None:
+            self._partial = getattr(self, "_partial", "") + piece
 
     def tool_request(self, ev: ToolRequest) -> None:
         t = Text("⏺ ", style="cyan")
@@ -142,14 +149,18 @@ class Renderer:
     def start_activity(self) -> None:
         import time
 
-        from rich.status import Status
+        from rich.live import Live
+        from rich.spinner import Spinner
 
         self._started = time.monotonic()
         self._usage: Usage | None = None
+        self._partial = ""
         if not self.console.is_terminal:
             self._status = None
             return
-        self._status = Status(_Activity(self), console=self.console, spinner="dots", spinner_style="ansicyan")
+        self._spinner = Spinner("dots", style="ansicyan")
+        self._status = Live(_Activity(self), console=self.console, transient=True, refresh_per_second=12.5,
+                            vertical_overflow="crop")
         self._status.start()
 
     def usage(self, ev: Usage) -> None:
@@ -256,13 +267,22 @@ class Renderer:
 
 
 class _Activity:
-    """Re-rendered on every refresh, so the timer and counts stay current."""
+    """Re-rendered on every refresh, so the timer, counts and streaming text
+    stay current."""
 
     def __init__(self, r: "Renderer"):
         self.r = r
 
-    def __rich__(self) -> Text:
-        return self.r.activity_text()
+    def __rich__(self):
+        r = self.r
+        r._spinner.update(text=r.activity_text())
+        partial = getattr(r, "_partial", "")
+        if not partial:
+            return r._spinner
+        # Only the tail fits on screen; the full reply is printed when done.
+        room = max(3, r.console.size.height - 4)
+        lines = partial.splitlines()[-room:]
+        return Group(Text("\n".join(lines)), Text(""), r._spinner)
 
 
 def tokens(n: int) -> str:
@@ -281,3 +301,23 @@ def context_percent(u: Usage) -> int | None:
 
 def _elapsed(secs: int) -> str:
     return f"{secs}s" if secs < 60 else f"{secs // 60}m{secs % 60:02d}s"
+
+
+def keep_line_breaks(md: str) -> str:
+    """Markdown joins consecutive lines into one paragraph; models mean them
+    as separate lines (poems, short lists without bullets, addresses). Turn
+    single newlines into hard breaks, except inside fenced code and tables."""
+    out: list[str] = []
+    fence = False
+    lines = md.split("\n")
+    for i, line in enumerate(lines):
+        stripped = line.strip()
+        if stripped.startswith(("```", "~~~")):
+            fence = not fence
+            out.append(line)
+            continue
+        nxt = lines[i + 1].strip() if i + 1 < len(lines) else ""
+        soft = (not fence and stripped and nxt and not stripped.startswith("|") and not nxt.startswith("|")
+                and not nxt.startswith(("```", "~~~")) and not line.endswith("  "))
+        out.append(line + "  " if soft else line)
+    return "\n".join(out)

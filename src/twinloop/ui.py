@@ -11,7 +11,7 @@ import os
 from typing import TextIO
 
 from twinloop.engines.base import Engine, ModelInfo, describe_model
-from twinloop.events import ApprovalNeeded, Done, Error, Event, Text, ToolRequest, ToolResult, Usage
+from twinloop.events import ApprovalNeeded, Done, Error, Event, Text, TextDelta, ToolRequest, ToolResult, Usage
 from twinloop.inputs import ALIASES, COMMANDS, INTERRUPT, PREFIX, Kind, LineInput, parse_approval, parse_command
 from twinloop.log import EventLog
 from twinloop.render import Renderer, summarize_input
@@ -107,6 +107,8 @@ class Repl:
         match ev:
             case Text(text):
                 self.r.text(text)
+            case TextDelta(text):
+                self.r.text_delta(text)
             case ToolRequest():
                 self.r.tool_request(ev)
             case ToolResult():
@@ -313,7 +315,7 @@ class Repl:
         self.r.start_activity()
         try:
             async for ev in run_task(self.engine, task, self.log):
-                if not isinstance(ev, Usage):
+                if not isinstance(ev, (Usage, TextDelta)):
                     turn.events.append(ev)
                 await self.handle(ev)
                 if isinstance(ev, Done):

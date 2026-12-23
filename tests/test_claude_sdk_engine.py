@@ -346,3 +346,29 @@ async def test_usage_survives_clients_without_context_usage(project, log):
             ev.deny()
     assert evs[-1].kind == "done" and not any(e.kind == "usage" for e in evs)
     await eng.close()
+
+
+class StreamingClient(FakeClient):
+    async def query(self, prompt):
+        from claude_agent_sdk import StreamEvent
+
+        def se(event, parent=None):
+            return StreamEvent(uuid="u", session_id="s", event=event, parent_tool_use_id=parent)
+        for m in (se({"type": "message_start", "message": {}}),
+                  se({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "Hel"}}),
+                  se({"type": "content_block_delta", "index": 0, "delta": {"type": "input_json_delta", "partial_json": "{"}}),
+                  se({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "sub"}}, parent="tu_x"),
+                  se({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "lo"}}),
+                  AssistantMessage(content=[TextBlock("Hello")], model="m"),
+                  ResultMessage(subtype="success", duration_ms=1, duration_api_ms=1, is_error=False, num_turns=1,
+                                session_id="s", total_cost_usd=0.0)):
+            await self._q.put(m)
+
+
+async def test_streams_text_deltas_then_full_text(project, log):
+    gate, eng = make(project, log, client_factory=StreamingClient)
+    assert eng.build_options().include_partial_messages is True
+    evs = [ev async for ev in run_task(eng, "hi", log)]
+    assert [(e.kind, e.text) for e in evs if e.kind in ("text", "text_delta")] == [
+        ("text_delta", "Hel"), ("text_delta", "lo"), ("text", "Hello")]  # subagent + tool-json deltas skipped
+    await eng.close()
