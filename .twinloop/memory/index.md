@@ -1,2 +1,2 @@
-- [[build-and-test]]: running the tests in parallel parts, installed copy vs repo, SDK facts (hooks, mid-task messages, thinking)
-- [[current-work]]: break-in rounds 1-4 committed, round 5 unfinished; what still needs the user; known limits; decisions on approvals
+- [[build-and-test]]: test suites and how to run them in parallel, installed copy vs repo, SDK facts (hooks, mid-task messages, thinking, Ctrl+C)
+- [[current-work]]: break-in rounds 1-6 and review help committed; reinstall and live tests next; known limits; decisions on approvals, memory and typed input
