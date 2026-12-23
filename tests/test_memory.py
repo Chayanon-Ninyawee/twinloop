@@ -126,8 +126,11 @@ def test_shell_commands_cant_write_memory(project, rules, cmd):
 
 
 def test_user_scope_shell_write_asks(project, rules, store):
-    cmd = f"echo x > {store.scope('user').root}/index.md"
-    assert decide("Bash", {"command": cmd}, project, rules).verdict is Verdict.ASK
+    d = decide("Bash", {"command": "echo x > ~/.local/share/twinloop/memory/index.md"}, project, rules)
+    assert d.verdict is Verdict.ASK
+    # The tests keep it in /tmp, and the sandbox's /tmp is not the real one.
+    d = decide("Bash", {"command": f"echo x > {store.scope('user').root}/index.md"}, project, rules)
+    assert d.verdict is Verdict.ASK or d.sandbox
 
 
 # -- store ----------------------------------------------------------------------------

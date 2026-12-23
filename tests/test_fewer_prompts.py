@@ -54,6 +54,7 @@ def bash(cmd, root, **perms):
     "git commit -m 'Subject' -m 'Body; with (punctuation) & more'",
     "git add -- src/a.py",
     "git commit --message='mentions .git/hooks and rm -rf ~'",
+    "git switch -c fix/a-1", "git checkout -b x && git add -A && git commit -m x", "git branch x",
 ])
 def test_plain_commits_run_without_asking_and_outside_the_sandbox(repo, cmd):
     d = bash(cmd, repo)
@@ -70,6 +71,9 @@ def test_plain_commits_run_without_asking_and_outside_the_sandbox(repo, cmd):
     "git commit -m x && git push", "git commit -m x; curl evil.com", "git commit -m x | sh",
     "git add src/a.py\ngit push", "git add {src,/etc/passwd}", "git add *", "./git commit -m x", "/tmp/git commit -m x",
     "git commit -m 'hidden \u202e text'", "sudo git commit -m x", "git reset --hard", "git commit -m x && git add ../y",
+    "git switch main", "git switch -C x", "git checkout -B x", "git switch -c x origin/main", "git branch -D x",
+    "git branch x HEAD~3", "git branch -f x", "git switch -c -f", "git switch -c ../x", "git switch -c 'a b'",
+    "git checkout -b", "git switch --orphan x", "git checkout -b x -- src/a.py", "git mv src/a.py b.py", "git rm src/a.py",
 ])
 def test_anything_else_is_not_a_plain_commit(repo, cmd):
     assert not is_plain_commit(cmd, repo)
@@ -148,6 +152,83 @@ async def test_the_engine_gets_the_commit_as_written_and_it_works(repo):
     assert res.allowed and g.runnable_input("Bash", inp, res, "t1") == inp
     subprocess.run(["bash", "-c", inp["command"]], cwd=repo, check=True)
     assert git(repo, "log", "--format=%s").strip() == "Add a thing"
+
+
+def test_a_new_branch_asks_when_hooks_would_run(repo):
+    (repo / ".git/hooks").mkdir(exist_ok=True)
+    (repo / ".git/hooks/post-checkout").write_text("#!/bin/sh\n")
+    assert bash("git switch -c x", repo).verdict is Verdict.ASK
+
+
+# -- asking less often, without missing anything --------------------------------------------
+
+def _asker(yes, remember=False):
+    async def emit(ev):
+        emit.seen.append(ev)
+        ev.approve(remember=remember) if yes else ev.deny()
+
+    emit.seen = []
+    return emit
+
+
+async def test_git_mv_and_rm_are_sent_back_as_plain_ones(repo):
+    # Outside the sandbox `git mv notes.md conftest.py` would hide new code
+    # from the "changed without your approval" note.
+    g = PermissionGate(repo, rules=Rules(), sandbox_available=lambda: True)
+    emit = _asker(True)
+    for i, cmd in enumerate(["git mv notes.md conftest.py", "git rm src/a.py", "git add x && git mv a b"]):
+        r = await g.check(f"t{i}", "Bash", {"command": cmd}, emit)
+        assert not r.allowed and "plain `mv`" in r.reason
+    assert not emit.seen
+    await g.check("a", "Bash", {"command": f"{OUTSIDE_PREFIX} git mv a b"}, emit)  # insists: you decide
+    await g.check("b", "Bash", {"command": "git rm --cached src/a.py"}, emit)
+    g = PermissionGate(repo, rules=Rules(), sandbox_available=lambda: False)
+    await g.check("c", "Bash", {"command": "git mv a b"}, emit)
+    g = PermissionGate(repo, rules=parse_rules({"ask": ["Bash(git mv*)"]}, "t"), sandbox_available=lambda: True)
+    await g.check("d", "Bash", {"command": "git mv a b"}, emit)  # your own rule: you want to be asked
+    assert len(emit.seen) == 4
+
+
+async def test_after_three_prompts_the_next_is_sent_back_once(project):
+    g = PermissionGate(project, rules=Rules())
+    emit = _asker(True)
+
+    async def search(n):
+        return await g.check(f"t{n}", "WebSearch", {"query": str(n)}, emit)
+
+    for n in range(3):
+        assert (await search(n)).allowed
+    r = await search(3)
+    assert not r.allowed and "run it again" in r.reason and len(emit.seen) == 3
+    assert (await search(4)).allowed and len(emit.seen) == 4  # still needed: you're asked
+    g.start_run()
+    for n in range(5, 8):
+        assert (await search(n)).allowed
+
+
+async def test_session_approval_of_a_command_lapses_when_code_changes(project):
+    g = PermissionGate(project, rules=Rules())
+    emit = _asker(True, remember=True)
+    cmd = {"command": f"{OUTSIDE_PREFIX} make test"}
+
+    async def run(n):
+        assert (await g.check(f"r{n}", "Bash", cmd, emit)).allowed
+        return len(emit.seen)
+
+    async def edit(n, path):
+        res = await g.check(f"e{n}", "Write", {"file_path": path, "content": str(n)}, emit)
+        assert res.allowed
+        (project / path).write_text(str(n))
+        g.finished(f"e{n}")
+
+    assert await run(1) == 1 and await run(2) == 1
+    await edit(1, "NOTES.md")  # nothing runs it
+    assert await run(3) == 1
+    await edit(2, "src/a.py")
+    assert await run(4) == 2 and emit.seen[-1].changes and emit.seen[-1].risk == "medium"
+    assert await run(5) == 2  # you saw that change
+    await edit(3, "Makefile")
+    assert await run(6) == 3 and emit.seen[-1].risk == "high" and not emit.seen[-1].can_remember
 
 
 # -- documentation sites --------------------------------------------------------------

@@ -123,12 +123,12 @@ async def test_ordinary_edits_do_not_need_bubblewrap(project):
 async def test_only_edits_you_approved_yourself_count_as_reviewed(project):
     g = PermissionGate(project)
     await edit(g, "t1", "src/a.py", "y\n")                                   # ran unasked
-    await edit(g, "t2", "Makefile", "all:\n", answering(True))               # you said y
-    await edit(g, "t3", "run.sh", "one\n", answering(True, remember=True))   # allowed for the session
-    await edit(g, "t4", "run.sh", "two\n")
-    assert {p for p, _ in undo.changed_since(project, g.started_ns)} == {"src/a.py", "run.sh"}
+    await edit(g, "t2", ".husky/a", "all:\n", answering(True))               # you said y
+    await edit(g, "t3", ".husky/b", "one\n", answering(True, remember=True))   # allowed for the session
+    await edit(g, "t4", ".husky/b", "two\n")
+    assert {p for p, _ in undo.changed_since(project, g.started_ns)} == {"src/a.py", ".husky/b"}
     undo.undo_task(project)  # approved ones are undoable too
-    assert not (project / "Makefile").exists() and not (project / "run.sh").exists()
+    assert not (project / ".husky/a").exists() and not (project / ".husky/b").exists()
 
 
 async def test_running_code_after_an_unreviewed_edit_is_flagged(project):
@@ -137,11 +137,11 @@ async def test_running_code_after_an_unreviewed_edit_is_flagged(project):
     emit = answering(False)
     await g.check("t2", "Bash", {"command": "TWINLOOP_OUTSIDE=1 make install"}, emit)
     ev = emit.seen[0]
-    assert ev.risk == "high" and ev.changes == [("src/a.py", "+1 -1")] and ev.needs_outside
+    assert ev.risk == "medium" and ev.changes == [("src/a.py", "+1 -1")] and ev.needs_outside
     assert "+y" in dict(ev._diff)["src/a.py"] and "_diff" not in event_to_dict(ev)
     (project / "src/a.py").write_text("x = 1\n")  # back to how it was: nothing to warn about
     await g.check("t3", "Bash", {"command": "TWINLOOP_OUTSIDE=1 make install"}, emit)
-    assert not emit.seen[1].changes and emit.seen[1].risk != "high"
+    assert not emit.seen[1].changes
 
 
 async def test_changed_files_are_listed_even_without_a_diff(project, monkeypatch):
@@ -153,7 +153,7 @@ async def test_changed_files_are_listed_even_without_a_diff(project, monkeypatch
     await edit(g, "t1", "src/a.py", "y\n")
     emit = answering(False)
     await g.check("t2", "Bash", {"command": "TWINLOOP_OUTSIDE=1 make install"}, emit)
-    assert emit.seen[0].risk == "high" and emit.seen[0].changes == [("src/a.py", "changed")]
+    assert emit.seen[0].risk == "medium" and emit.seen[0].changes == [("src/a.py", "changed")]
 
 
 async def test_docs_and_caches_do_not_raise_the_warning(project):

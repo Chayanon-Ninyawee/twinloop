@@ -77,12 +77,12 @@ What asks and what doesn't, with no rules set:
 |------------------------------------------------|--------|
 | Read / Glob / Grep inside project              | allowed |
 | Read-only shell command inside project         | allowed (sandboxed) |
-| Shell command that needs nothing outside the project (build, test, `mkdir`, `cp`, `sed -i`, deleting build output ...) | allowed, in the sandbox |
-| `git add <paths>` and `git commit -m "..."`, if they can't run hooks or other programs (see Commits below) | allowed |
-| Shell command that needs more: network, `git push`, other git changes, files outside the project, deleting your own folders, `sudo`, containers ... | asks |
+| Shell command that needs nothing outside the project (build, test, `mkdir`, `cp`, `sed -i`, deleting files or folders, its own `/tmp` and localhost ...) | allowed, in the sandbox |
+| `git add <paths>`, `git commit -m "..."` and a new branch (`git switch -c name`), if they can't run hooks or other programs (see Commits below) | allowed |
+| Shell command that needs more: network, `git push`, other git changes, files outside the project, `sudo`, containers ... | asks |
 | Read outside project                           | asks (except the rest of a long tool result the engine saved to a file) |
 | Ordinary edit inside the project               | allowed, `:undo` reverts it |
-| Edit outside the project, of a file that runs code (`Makefile`, `pyproject.toml`, `*.sh`, CI workflows ...), in a tool or hook folder (`.venv`, `node_modules`, `.husky` ...), or one that can't be backed up | asks |
+| Edit outside the project, of a file that runs by itself (`*.pth`, `sitecustomize.py`), in a tool or hook folder (`.venv`, `node_modules`, `.husky` ...), or one that can't be backed up | asks |
 | Web fetch from a known documentation site      | allowed |
 | Other web fetch, web search                    | asks (`a` allows the site for the session) |
 | Unknown tool                                   | asks |
@@ -133,6 +133,11 @@ preinstalled on Fedora). Inside it:
 - Changes inside tool and hook folders (`.venv`, `node_modules`, `.husky`,
   `.githooks`, `.cargo`, `.direnv`, ...) are never copied back: code there
   runs later outside the sandbox, and nobody reviews it.
+- `/tmp` is the sandbox's own, kept between the commands of one twinloop
+  session and deleted once unused for two days. The real `/tmp` is never
+  touched.
+- Localhost is the sandbox's own too: a command can start a server and test
+  it, but can't reach servers running on your computer.
 - There's no network, no D-Bus or ssh-agent, a cleared environment, and no
   way to type into your terminal.
 - Package managers get throwaway caches and run offline (`uv run pytest`
@@ -157,8 +162,7 @@ approval or write your clipboard.
 Each approval box starts with what the action does, worked out by
 twinloop from the action itself (`risk.py`), never from the agent's own
 description of it: "deletes outside the project: ~/x", "pipes something
-downloaded into a shell", "force-pushes", "changes Makefile, which runs code
-when you build". The riskiest points come first, so a danger buried on line
+downloaded into a shell", "force-pushes". The riskiest points come first, so a danger buried on line
 40 of a long script is the first thing you read. Long commands, files and
 diffs are cut to a few lines; `v` shows all of it.
 
@@ -181,6 +185,10 @@ every edit if the project is your home folder or holds twinloop's own running
 code. `edits = "ask"` asks about every edit; `edits = "allow"` never asks
 inside the project, except for protected files.
 
+Build and test files (`Makefile`, `conftest.py`, `package.json`, CI files
+...) are edited like any other. What they run is sandboxed too; running them
+outside the sandbox, or pushing changed CI files, asks with a red note.
+
 **Commits.** The agent can build, test, fix and commit on its own: plain
 `git add` and `git commit -m "..."` run without asking, because they only
 write the project's own `.git` and you can take them back
@@ -190,6 +198,10 @@ ask when a commit could do more:
   commits;
 - it has submodules, or its git data is outside the project;
 - any other option is used (`--amend`, `--no-verify`, `-F`, ...).
+
+A new branch from where you are follows the same rules. Switching to an
+existing branch asks. `git mv` and `git rm` are sent back to the agent to do
+as plain `mv` and `rm` in the sandbox, which `:undo` covers.
 
 Pushing always asks. To be asked about commits too, set
 `ask = ["Bash(git commit*)"]`.
@@ -231,12 +243,19 @@ These are always high risk, never run in the sandbox, and never allowed
 **Planted code.** If an approval would run code (tests, builds, scripts,
 `git commit` hooks) after files changed this session without your approval
 (by a sandboxed command or an edit that didn't ask), the approval box says
-so at the top, as high risk, and lists the changed files with how much
-changed in each. `v` shows the exact changes. `s` runs it in the sandbox
+so at the top and lists the changed files with how much changed in each. It's
+red only if a file that decides what gets run changed (build and test setup,
+scripts, hooks, installed tools): red after every normal edit would teach
+you to ignore it. `v` shows the exact changes. `s` runs it in the sandbox
 instead; the prompt says when it likely fails there (no network, no login).
 Documentation and test caches don't count, files that are back to how they
 were don't either, and `git commit` counts only if it runs hooks or other
 programs.
+
+**Fewer prompts.** After three prompts in one task, the next one is sent back
+to the agent once: do everything else first, and check it's really needed.
+If it is, the agent runs it again and you're asked. Nothing is ever allowed
+or blocked for good because of the count.
 
 Long commands are avoided rather than reviewed. The agent is told to run
 shell commands as short, one-line steps. If it still sends a long one
@@ -256,7 +275,8 @@ The keys:
   home folder or protected files.
 - `a` allows the same thing for the rest of this twinloop session: the same
   exact command, the same file, or the same web host. Identical requests
-  that are already waiting are allowed with it. Protected files and
+  that are already waiting are allowed with it. A command that runs outside
+  the sandbox asks again once the agent changes code it could run. Protected files and
   high-risk actions don't offer this.
 - `n` (or Enter) denies it.
 - `e` denies it and asks you for a reason, which is sent to the agent, for

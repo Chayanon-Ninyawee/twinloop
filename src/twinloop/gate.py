@@ -49,6 +49,21 @@ SPLIT_MESSAGE = (
     "logic into a script file to run it in one go."
 )
 
+# Sent back instead of asking about `git mv` / `git rm` (risk.instead_of_git).
+USE_PLAIN_MV = (
+    "Not run, and the user was not asked: use plain `mv` or `rm` instead, which run in the sandbox without "
+    "approval and can be undone, and then `git add` the old and new paths. Git records it the same way."
+)
+
+# After this many approval prompts in one task, the next one is sent back
+# once. It never blocks an action for good: what's still needed asks.
+PROMPTS_BEFORE_NUDGE = 3
+NUDGE = (
+    "Not run yet, and the user was not asked: this task has asked for approval {n} times since the last "
+    "reminder, and people stop reading prompts that come too often. First do everything that needs no approval, and "
+    "check whether this action is really needed. If it is, run it again and the user will be asked."
+)
+
 # For every engine's system prompt: fewer, shorter approvals.
 AGENT_GUIDANCE = (
     "You are running inside twinloop, a harness where a human approves shell commands, network calls "
@@ -60,12 +75,15 @@ AGENT_GUIDANCE = (
     "($(...), backticks, sh -c, xargs, find -exec): run the inner command first and use its output in "
     "the next call. Long or nested commands that need approval are sent back to you to split. "
     "Commands that need nothing outside the project run in a sandbox without approval: no network, "
-    "an empty home folder, and changes to .git are not kept. If a command needs more than that "
+    "an empty home folder, and changes to .git are not kept. That includes deleting and renaming project "
+    "files (use mv and rm, not git mv and git rm). The sandbox has its own /tmp, kept between your commands "
+    "but not visible to your file tools, and its own localhost: to test a server, start it and call it in "
+    "the same command. If a command needs more than that "
     "(network, files outside the project), start it with TWINLOOP_OUTSIDE=1 and the user "
     "will be asked. Work in a loop on your own: change, build, test, fix, until it works, and only then "
     "run what needs an approval, once. To commit, use one call: git add <paths> && git commit -m \"one "
     "line\" (no TWINLOOP_OUTSIDE=1, no other options); it runs without approval unless the repository has "
-    "hooks or signing. Commit only if the user or the project's instructions want commits; never push "
+    "hooks or signing, and so does a new branch (git switch -c <name>). Commit only if the user or the project's instructions want commits; never push "
     "unless asked."
 )
 
@@ -91,6 +109,9 @@ class PermissionGate:
         # "Allow for this session" answers; kept across tasks, not across runs
         # of twinloop. Keys come from policy.Decision.remember.
         self.session_allowed: set[str] = set()
+        # When the request you allowed was shown: a command lapses once code
+        # it could run changes after that (see _lapsed).
+        self._allowed_at: dict[str, int] = {}
         self.started_ns = time.time_ns()  # sandboxed changes after this are "this session"
         # Extra system-prompt sections (memory), read when an engine opens a
         # conversation; every engine puts system_prompt() into its prompt.
@@ -102,6 +123,7 @@ class PermissionGate:
 
     def start_run(self) -> None:
         self.steps = 0
+        self._asked = 0  # approval prompts since the task began or the last nudge
         self.limit_hit = False
         self._step_limit = self.max_steps  # goes up each time you say "keep going"
         self._limit_lock = asyncio.Lock()  # parallel calls: ask once
@@ -180,11 +202,27 @@ class PermissionGate:
             if not fut.done():
                 fut.set_result(Answer(False))
 
-    def _allow_for_session(self, key: str) -> None:
+    def _lapsed(self, key: str, tool: str, tool_input: dict[str, Any]) -> bool:
+        """You allowed this command for the session, but the agent has since
+        changed code it could run, so it's no longer what you allowed. Only
+        for commands that run outside the sandbox. In doubt: ask again."""
+        if tool != "Bash":
+            return False
+        from twinloop.risk import assess
+        from twinloop.undo import changed_since
+
+        try:
+            recent = changed_since(self.project_root, self._allowed_at.get(key, self.started_ns))
+            return bool(assess(tool, tool_input, self.project_root, recent=recent).changed)
+        except Exception:
+            return True
+
+    def _allow_for_session(self, key: str, shown_ns: int) -> None:
         """You allowed `key` for the session: answer the other requests for
         exactly the same thing that are already waiting (parallel calls).
         High-risk ones never have a key here, so they still ask."""
         self.session_allowed.add(key)
+        self._allowed_at[key] = shown_ns
         for tool_id, k in list(self._keys.items()):
             fut = self._pending.get(tool_id)
             if k == key and fut is not None and not fut.done():
@@ -342,7 +380,8 @@ class PermissionGate:
         if decision.verdict is not Verdict.ASK:
             return GateResult(False, f"unexpected verdict {decision.verdict!r}")
 
-        if decision.remember and decision.remember in self.session_allowed:
+        if (decision.remember and decision.remember in self.session_allowed
+                and (box or not self._lapsed(decision.remember, tool, tool_input))):
             return GateResult(True, f"allowed earlier this session ({decision.reason})", sandbox=box)
 
         if tool == "Bash" and self._long_commands() == "split":
@@ -351,6 +390,18 @@ class PermissionGate:
             why_long = too_long(str(tool_input.get("command", "")))
             if why_long:
                 return GateResult(False, SPLIT_MESSAGE.format(why=why_long))
+        if tool == "Bash" and decision.remember and getattr(self.rules, "shell", None) == "sandbox" \
+                and self._sandbox_mode() != "off" and self._why_no_sandbox() is None:
+            from twinloop.risk import instead_of_git
+
+            if instead_of_git(str(tool_input.get("command", ""))):
+                return GateResult(False, USE_PLAIN_MV)
+        if self.rules is not None:
+            if self._asked >= PROMPTS_BEFORE_NUDGE:
+                asked, self._asked = self._asked, 0
+                return GateResult(False, NUDGE.format(n=asked))
+            self._asked += 1
+        shown_ns = time.time_ns()
         changes: list[tuple[str, str]] = []
         diff: list[tuple[str, list[str]]] = []
         try:
@@ -380,7 +431,7 @@ class PermissionGate:
         try:
             await emit(ApprovalNeeded(tool_id, tool, dict(tool_input), decision.reason,
                                       can_remember=key is not None,
-                                      _on_remember=(lambda: self._allow_for_session(key)) if key is not None else None,
+                                      _on_remember=(lambda: self._allow_for_session(key, shown_ns)) if key is not None else None,
                                       timeout=self.approval_timeout, risk=risk.level, notes=risk.ranked(),
                                       long=risk.long, can_sandbox=can_sandbox, sandboxed=box,
                                       needs_outside=bool(risk.needs_host) or str(
@@ -403,6 +454,7 @@ class PermissionGate:
                 return GateResult(True, f"approved by user, sandboxed ({decision.reason})", sandbox=True)
             if ans.remember and decision.remember and risk.level != "high":
                 self.session_allowed.add(decision.remember)
+                self._allowed_at[decision.remember] = shown_ns
                 return GateResult(True, f"approved by user for this session ({decision.reason})", sandbox=box)
             return GateResult(True, f"approved by user ({decision.reason})", sandbox=box, reviewed=True)
         if ans.reason:

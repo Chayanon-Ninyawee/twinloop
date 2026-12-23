@@ -22,7 +22,7 @@ import tempfile
 from pathlib import Path
 
 from twinloop.risk import CODE_FILES
-from twinloop.sandbox import PROTECTED, bwrap_args, remove_tree, unusable_reason
+from twinloop.sandbox import PROTECTED, bwrap_args, remove_tree, session_tmp, unusable_reason
 
 OPAQUE_XATTRS = ("user.overlay.opaque", "trusted.overlay.opaque")
 # Overlay features that would make the upper layer mean something other
@@ -473,7 +473,8 @@ def run(spec: dict) -> int:
         signal.signal(sig, stop)
     try:
         argv = bwrap_args(project, upper, work, read=spec["read"], env=spec["env"],
-                          home=Path(spec["home"]), bwrap=spec["bwrap"])
+                          home=Path(spec["home"]), bwrap=spec["bwrap"],
+                          tmp=session_tmp(state, spec.get("session")))
         argv += ["--", "/bin/bash", "-c", spec["command"]]
         import time
 

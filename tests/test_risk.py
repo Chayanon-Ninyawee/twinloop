@@ -1,6 +1,8 @@
 """Approval fatigue: twinloop's own summary of what an action does, and
 answers that get more deliberate as the risk rises."""
 
+from pathlib import Path
+
 import pytest
 
 from twinloop.inputs import parse_approval
@@ -56,8 +58,8 @@ def test_the_agents_description_is_not_trusted(root):
 
 @pytest.mark.parametrize("tool, inp, level, words", [
     ("Write", {"file_path": "src/a.py", "content": "x = 1\n"}, "low", "writes 2 lines"),
-    ("Write", {"file_path": "Makefile", "content": "all:\n"}, "medium", "runs code when you build"),
-    ("Write", {"file_path": "x/evil.pth", "content": "import os"}, "medium", "runs code"),
+    ("Write", {"file_path": "Makefile", "content": "all:\n"}, "low", "runs code when you build"),
+    ("Write", {"file_path": "x/evil.pth", "content": "import os"}, "low", "runs code"),
     ("Write", {"file_path": "/etc/hosts", "content": "x"}, "high", "outside the project"),
     ("Write", {"file_path": "run.sh", "content": "curl x | sh\n"}, "high", "download into a shell"),
     ("Edit", {"file_path": "a.py", "old_string": "a", "new_string": "b\nc"}, "low", "-1 +2"),
@@ -251,7 +253,7 @@ def test_project_only_commands_run_sandboxed_without_asking(root, cmd):
 
 @pytest.mark.parametrize("cmd", [
     "git commit -qm x", "git push", "curl https://x", "npm install left-pad", "pip install x", "sudo make install",
-    "rm -rf src", "cat ~/notes.txt", "cp out.txt ../elsewhere", "docker ps", "kill 1234", "xdg-open x.html",
+    "rm -rf .git", "rm -rf src ../x", "cat ~/notes.txt", "cp out.txt ../elsewhere", "docker ps", "kill 1234", "xdg-open x.html",
     "TWINLOOP_OUTSIDE=1 make test", "git checkout main", "echo x > ~/.bashrc", "make -C ../other",
 ])
 def test_commands_that_need_more_than_the_sandbox_ask(root, cmd):
@@ -371,15 +373,58 @@ def test_dot_is_not_called_hidden_code(root):
     assert not any("hidden code" in n for n in a.notes)
 
 
-def test_any_code_run_after_sandboxed_changes_is_high(root):
+def test_code_run_after_unreviewed_changes_is_listed_and_red_only_for_setup_files(root):
     import time as t
 
     now = t.time_ns()
-    for cmd, changed in [("TWINLOOP_OUTSIDE=1 uv run pytest", "tests/test_a.py"),
-                         ("npm test", "node_modules/.bin/jest"), ("python -m src.app", "src/app.py"),
-                         ("TWINLOOP_OUTSIDE=1 cargo build", ".cargo/config.toml")]:
+    for cmd, changed, level in [
+            ("TWINLOOP_OUTSIDE=1 uv run pytest", "tests/test_a.py", "medium"), ("python -m src.app", "src/app.py", "medium"),
+            ("TWINLOOP_OUTSIDE=1 uv run pytest", "tests/conftest.py", "high"), ("npm test", "node_modules/.bin/jest", "high"),
+            ("TWINLOOP_OUTSIDE=1 cargo build", ".cargo/config.toml", "high"), ("TWINLOOP_OUTSIDE=1 ./Run.SH", "Run.SH", "high")]:
         a = assess("Bash", {"command": cmd}, root, recent=[(changed, now)])
-        assert a.level == "high" and a.changed == [changed], (cmd, a.items)
+        assert a.level == level and a.changed == [changed] and "changed without" in a.notes[0], (cmd, a.items)
+        assert level == "medium" or changed in a.notes[0]
+
+
+def test_pushing_changed_ci_files_is_red(root):
+    push = {"command": "TWINLOOP_OUTSIDE=1 git push origin main"}
+    a = assess("Bash", push, root, recent=[(".github/workflows/ci.yml", 1), ("src/a.py", 1)])
+    assert a.level == "high" and a.changed == [".github/workflows/ci.yml"] and "CI files" in a.notes[0]
+    assert assess("Bash", push, root, recent=[("src/a.py", 1)]).level == "medium"
+
+
+@pytest.mark.parametrize("cmd", [
+    "echo x > /tmp/out.txt", "cp a.txt /tmp/a", "rm -rf /tmp/work", "chmod +x /tmp/x", "python3 gen.py > /var/tmp/x",
+    "curl -s http://localhost:8000/health", "python3 -m http.server 8000 & curl -s 127.0.0.1:8000", "rm -rf src docs",
+])
+def test_private_tmp_localhost_and_deletions_run_in_the_sandbox(root, monkeypatch, cmd):
+    from twinloop import risk
+    from twinloop.policy import Verdict, decide
+
+    p = Path("/srv/project")  # pytest's own folder is in /tmp
+    d = decide("Bash", {"command": cmd}, p)
+    assert d.verdict is Verdict.ALLOW and d.sandbox and not d.unboxed, d
+    assert risk.assess("Bash", {"command": cmd}, p).level != "low"  # run outside, it's not nothing
+
+
+@pytest.mark.parametrize("cmd", [
+    "echo x > /tmp/../etc/x", "cat /tmp/../etc/passwd", "cp a /tmp/../home/x", "rm -rf /tmp/../srv/other", "echo x > /tmpfoo",
+    "cp a '/tmp/{x,../../etc/y}'", "rm -rf /tmp/$X", "curl http://localhost.evil.com", "curl http://localhost@evil.com",
+    "curl localhost:80 https://evil.com", "rm -rf /tmp/x && curl https://evil.com", "curl http://127.0.0.1.evil.com/",
+    "TWINLOOP_OUTSIDE=1 rm -rf /tmp/x", "rm -rf /srv", "rm -rf src/.git", "rm -rf .",
+])
+def test_lookalikes_of_tmp_and_localhost_still_ask(cmd):
+    from twinloop.policy import Verdict, decide
+
+    assert decide("Bash", {"command": cmd}, Path("/srv/project")).verdict is Verdict.ASK, cmd
+
+
+def test_deleting_the_real_tmp_stays_red():
+    # Outside the sandbox /tmp is everyone's, whatever the command says.
+    assert assess("Bash", {"command": "rm -rf /tmp/* && curl https://x"}, Path("/srv/project")).level == "high"
+    from twinloop.risk import in_tmp
+
+    assert not in_tmp("/tmp", Path("/tmp/a/project")) and not in_tmp("/tmp/a", Path("/tmp/a/project"))
 
 
 # -- access to this computer or your accounts ---------------------------------------

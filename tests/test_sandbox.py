@@ -350,6 +350,29 @@ def test_mass_emptying_keeps_nothing(proj):
     assert "none of its changes were kept" in out and (proj / "src" / "m3.py").read_text() == "x"
 
 
+def test_tmp_is_kept_for_the_session_and_never_the_real_one(proj, tmp_path):
+    import uuid
+
+    name = f"twinloop-{uuid.uuid4().hex}"
+    run(f"echo hi > /tmp/{name}; chmod 0 /tmp", proj, session=1)
+    assert not Path("/tmp", name).exists()
+    assert run(f"cat /tmp/{name}", proj, session=1) == (0, "hi")
+    assert run(f"cat /tmp/{name}", proj, session=2)[0] != 0  # another session's
+    assert run(f"cat /tmp/{name}", proj)[0] != 0
+    state = sandbox.state_dir()
+    os.symlink(proj / "src", state / "tmp-1" / "link")
+    os.utime(state / "tmp-1", (1, 1))
+    run("true", proj, session=2)
+    assert not (state / "tmp-1").exists() and (state / "tmp-2").is_dir()
+    assert (proj / "src" / "a.py").exists()  # cleaning up doesn't follow links
+
+
+def test_a_server_can_be_tested_on_the_sandboxs_own_localhost(proj):
+    rc, out = run("python3 -m http.server 8123 >/dev/null 2>&1 & for i in 1 2 3 4 5 6 7 8 9; do sleep 0.3; "
+                  "curl -sf http://localhost:8123/src/a.py && break; done", proj)
+    assert out == "x = 1"
+
+
 def test_deleting_build_output_is_fine(proj):
     (proj / "build").mkdir()
     for i in range(100):

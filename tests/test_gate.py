@@ -43,7 +43,7 @@ async def test_ask_uses_answer_and_errors_deny(project, log, answer, allowed):
 
 async def test_no_answer_times_out_to_deny(project, log):
     g = PermissionGate(project, log, approval_timeout=0.05)
-    r = await g.check("t1", "Edit", {"file_path": "Makefile"}, answering(None))
+    r = await g.check("t1", "Edit", {"file_path": ".husky/pre-commit"}, answering(None))
     assert not r.allowed and "no answer" in r.reason
 
 

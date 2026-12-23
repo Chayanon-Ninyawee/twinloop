@@ -13,6 +13,7 @@ be (see ui.Repl.ask).
 
 from __future__ import annotations
 
+import os
 import re
 import shlex
 from dataclasses import dataclass, field
@@ -63,9 +64,6 @@ RUNS_CODE = {"python", "python3", "node", "npm", "npx", "pnpm", "yarn", "make", 
              "tox", "nox", "just", "cmake", "ninja", "docker", "podman", "java", "php", "perl", "bash", "sh", "zsh"}
 INSTALLERS = re.compile(r"^(?:pip3?|uv pip|npm|pnpm|yarn|bun|cargo|gem|go)\s+(?:install|i|add|get)\b")
 DELETE = {"rm", "rmdir", "unlink", "shred", "truncate"}
-REBUILDABLE = {"build", "dist", "target", "out", "node_modules", "__pycache__", ".pytest_cache", ".mypy_cache",
-               ".ruff_cache", ".tox", ".nox", "htmlcov", ".coverage", "coverage", ".cache", ".next", ".parcel-cache",
-               ".turbo", "tmp", ".eggs", "_build", "site", "public/build"}
 CONTAINERS = {"docker", "podman", "kubectl", "minikube", "kind", "vagrant", "virsh", "lxc", "incus", "toolbox",
               "distrobox"}
 HOST_ONLY = {"xdg-open", "open", "notify-send", "gio", "wl-copy", "xclip", "xsel", "code", "gh", "glab", "ssh-add",
@@ -73,9 +71,14 @@ HOST_ONLY = {"xdg-open", "open", "notify-send", "gio", "wl-copy", "xclip", "xsel
 GIT_READ_ONLY = {"status", "diff", "log", "show", "branch", "rev-parse", "ls-files", "blame", "shortlog", "describe",
                  "grep", "cat-file", "ls-tree", "rev-list", "name-rev", "for-each-ref", "show-ref", "help",
                  "version", "--version", "check-ignore", "var", "count-objects", "whatchanged", "reflog"}
-# Paths outside the project that are private inside the sandbox (or empty):
-# using them needs nothing from you. Anything else outside asks, as reads do.
-SYSTEM_DIRS = ("/dev/null", "/dev/stdin", "/dev/stdout", "/dev/stderr", "/tmp/", "/var/tmp/")
+# Outside the project, but using them needs nothing from you (the sandbox has
+# its own). Anything else outside asks, as reads do.
+SYSTEM_FILES = ("/dev/null", "/dev/stdin", "/dev/stdout", "/dev/stderr")
+TMP_DIRS = ("/tmp", "/var/tmp")
+# Files a git host runs by itself after a push, with the repository's secrets.
+CI_FILES = re.compile(r"^(\.github/|\.circleci/|\.buildkite/|\.gitlab-ci\.ya?ml$|azure-pipelines\.ya?ml$|"
+                      r"bitbucket-pipelines\.ya?ml$|\.travis\.ya?ml$|Jenkinsfile$)", re.I)
+LOCAL_URL = re.compile(r"(?:https?://)?(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?(?:[/?#].*)?", re.I)
 MOVE = {"mv", "cp", "ln", "install", "rsync"}
 PERMS = {"chmod", "chown", "chgrp", "setfacl"}
 ENCODED = re.compile(r"base64\s+(?:-d|--decode)|xxd\s+-r|(?:^|[;&|]\s*)(?:eval|exec|source|\.)\s")
@@ -184,9 +187,38 @@ def _access(tool: str, inp: dict[str, Any], a: "Assessment") -> None:
         a.add("high", f"GRANTS ACCESS to this computer or your accounts: {why}", host=True)
 
 
+def in_tmp(path: str, root: Path) -> bool:
+    """A temp file as written, with no `..`, variable or brace that could
+    make it something else. Not a folder that holds the project."""
+    if not path.startswith("/") or any(c in path for c in "$~`{}\\\"'"):
+        return False
+    p = Path(os.path.normpath(path))
+    return any(p == Path(t) or p.is_relative_to(t) for t in TMP_DIRS) and not root.is_relative_to(p)
+
+
+def only_localhost(args: list[str]) -> bool:
+    """Every address in a curl/wget call is this computer."""
+    urls = [x for x in args if "://" in x or LOCAL_URL.fullmatch(x)]
+    return bool(urls) and all(LOCAL_URL.fullmatch(x) for x in urls)
+
+
+def instead_of_git(cmd: str) -> bool:
+    """`git mv` / `git rm`: plain mv and rm do the same in the sandbox, where
+    the change is tracked and undoable. (Run outside it, git mv could rename
+    a harmless-looking file to conftest.py without anyone being told.)"""
+    for piece in scan(cmd)[0]:
+        argv = argv_of(piece)
+        if argv[:2] in (["git", "mv"], ["git", "rm"]) and "--cached" not in argv:
+            return True
+    return False
+
+
 def assess(tool: str, inp: dict[str, Any], project: Path,
-           recent: list[tuple[str, int]] | None = None) -> Assessment:
-    """`recent`: (path, when) changed this session without your approval."""
+           recent: list[tuple[str, int]] | None = None, boxed: bool = False) -> Assessment:
+    """`recent`: (path, when) changed this session without your approval.
+    `boxed`: judge it as run in the sandbox, where /tmp is private and
+    localhost is the sandbox's own. Use only to decide whether it can run
+    there: a command that runs outside must be judged without it."""
     a = Assessment()
     root = project.resolve()
     _access(tool, inp, a)
@@ -195,7 +227,7 @@ def assess(tool: str, inp: dict[str, Any], project: Path,
     if _has_hidden(inp):
         a.add("high", "contains hidden control characters (shown as \\x.. in the box)")
     if tool == "Bash":
-        _bash(str(inp.get("command", "")), root, a)
+        _bash(str(inp.get("command", "")), root, a, boxed=boxed)
     elif tool in ("Write", "Edit", "MultiEdit", "NotebookEdit"):
         _edit(tool, inp, root, a)
     elif tool == "WebFetch":
@@ -229,7 +261,7 @@ def _hidden_outside(arg: str, root: Path) -> str | None:
         return "uses a ~ path that isn't your home"
     escapes = value.startswith(("/", "~")) or ".." in value.replace("\\", "/").split("/")
     if escapes and not is_inside(value.replace("*", "x"), root) \
-            and not (value.startswith(SYSTEM_DIRS) or value in ("/tmp", "/var/tmp")):
+            and not (value in SYSTEM_FILES or in_tmp(value, root)):
         return "uses files outside the project"
     return None
 
@@ -252,6 +284,12 @@ def _recently_changed(cmd: str, recent: list[tuple[str, int]], root: Path, a: As
                 progs.add("<script>")
             if Path(argv[0]).name == "git" and "commit" in argv and (argv[1] != "commit" or commit_runs_code(root)):
                 progs.add("<script>")  # its hooks
+            if Path(argv[0]).name == "git" and "push" in argv:
+                ci = sorted(p for p in latest if CI_FILES.search(p))
+                if ci:
+                    a.changed = ci
+                    a.add("high", f"pushes CI files changed without your approval ({_short(', '.join(ci))}): the git "
+                                  "host runs them with your repository's secrets")
     runs_code = bool(progs & (RUNS_CODE | {"<script>"})) or any(INTERP_RE.match(p) for p in progs)
     # `git add x` or `cat x` only names a file. Programs we don't know may run it.
     only_names = not runs_code and progs <= NAMES_ONLY and not nested_commands(mask(cmd))
@@ -260,12 +298,25 @@ def _recently_changed(cmd: str, recent: list[tuple[str, int]], root: Path, a: As
     # tests, hooks, build files, the venv. List what changed.
     code = sorted((p for p in latest if not _never_code(p)),
                   key=lambda p: (not CODE_FILES.search(p), p)) if runs_code else []
-    a.changed = list(dict.fromkeys(named + code))
-    if a.changed:
-        n = len(a.changed)
-        when = _time.strftime("%H:%M", _time.localtime(max(latest[p] for p in a.changed) / 1e9))
-        a.add("high", f"can run code from {n} file{'s' * (n != 1)} changed without your approval this session "
-                      f"(last at {when})")
+    found = list(dict.fromkeys(named + code))
+    a.changed = list(dict.fromkeys(a.changed + found))
+    if found:
+        # Red on every run after a normal edit would teach you to ignore red:
+        # it's for files that decide what gets run, which tests rarely need.
+        setup = [p for p in found if _decides_what_runs(p)]
+        n = len(found)
+        when = _time.strftime("%H:%M", _time.localtime(max(latest[p] for p in found) / 1e9))
+        a.add("high" if setup else "medium",
+              f"can run code from {n} file{'s' * (n != 1)} changed without your approval this session "
+              f"(last at {when})" + (f", including {_short(', '.join(setup[:3]))}" if setup else ""))
+
+
+def _decides_what_runs(path: str) -> bool:
+    """Build and test setup, scripts, hooks and installed tools."""
+    from twinloop.sandbox_run import CopyBack
+
+    return any(CODE_FILES.search(p) or CopyBack.tool_dir(p) or CopyBack.auto_runs(p) or CopyBack.protected(p)
+               for p in (path, path.casefold()))
 
 
 # Programs that don't run the files they are given (awk and sed can: -f).
@@ -286,7 +337,7 @@ def _edit(tool: str, inp: dict[str, Any], root: Path, a: Assessment) -> None:
         if not is_inside(p, root):
             a.add("high", f"writes outside the project: {_short(p)}")
         if CODE_FILES.search(p.replace("\\", "/")):
-            a.add("medium", f"changes {Path(p).name}, which runs code when you build, test or install")
+            a.add("low", f"changes {Path(p).name}, which runs code when you build, test or install")
     body = str(inp.get("content", "")) + str(inp.get("new_string", "")) + str(inp.get("new_source", ""))
     if tool == "Write":
         n = body.count("\n") + 1 if body else 0
@@ -325,7 +376,9 @@ def _clean_argv(argv: list[str]) -> list[str]:
     return argv
 
 
-def _bash(cmd: str, root: Path, a: Assessment, depth: int = 0) -> None:
+def _bash(cmd: str, root: Path, a: Assessment, depth: int = 0, boxed: bool = False) -> None:
+    from twinloop.sandbox_run import CopyBack
+
     lines = cmd.count("\n") + 1
     if depth == 0:
         a.long = lines > LONG_LINES or len(cmd) > LONG_CHARS
@@ -342,12 +395,14 @@ def _bash(cmd: str, root: Path, a: Assessment, depth: int = 0) -> None:
         for inner in re.findall(r"\$\(([^()]*)\)|`([^`]*)`|[<>]\(([^()]*)\)", cmd):
             text = next((x for x in inner if x), "")
             if text.strip():
-                _bash(text, root, a, depth + 1)
+                _bash(text, root, a, depth + 1, boxed)
     for target in re.findall(r"(?<![<>&\d])>{1,2}\s*([^\s;&|]+)", cmd):
         if target.startswith("&") or target in ("/dev/null", "/dev/stderr", "/dev/stdout"):
             continue
         if not is_inside(target, root):
-            a.add("high", f"writes outside the project: {_short(target)}", host=True)
+            tmp = in_tmp(target, root)
+            a.add("medium" if tmp else "high", f"writes outside the project: {_short(target)}",
+                  host=not (tmp and boxed))
         elif any(part in (".git", ".claude", ".envrc", ".twinloop.toml", ".vscode") for part in Path(target).parts):
             a.add("high", f"writes a protected file: {_short(target)}", host=True)
         else:
@@ -387,7 +442,8 @@ def _bash(cmd: str, root: Path, a: Assessment, depth: int = 0) -> None:
         if prog in SYSTEM:
             a.add("high", f"changes the system ({prog})", host=True)
         if prog in NETWORK:
-            a.add("medium", f"uses the network ({prog})", host=True)
+            local = boxed and prog in ("curl", "wget", "http", "https") and only_localhost(args)
+            a.add("medium", f"uses the network ({prog})", host=not local)
         if prog in CONTAINERS:
             a.add("medium", f"talks to {prog}, which the sandbox can't reach", host=True)
         if prog in HOST_ONLY:
@@ -440,7 +496,7 @@ def _bash(cmd: str, root: Path, a: Assessment, depth: int = 0) -> None:
         if prog == "rsync" and any(x.startswith("--delete") or x.startswith("--remove-source") for x in args):
             a.add("high", "deletes files that aren't in the source (rsync --delete)", host=True)
         if prog in DELETE:
-            targets = _paths_in(argv)
+            targets = [t for t in _paths_in(argv) if not (boxed and in_tmp(t, root))]
             recursive = any(x.startswith("-") and ("r" in x.lower() or x == "--recursive") for x in args)
             outside = [t for t in targets if not is_inside(t, root)]
             wide = [t for t in targets if t in ("/", "~", "*", ".", "..", "$HOME", "/*", "~/*") or t.endswith("/*")]
@@ -448,19 +504,19 @@ def _bash(cmd: str, root: Path, a: Assessment, depth: int = 0) -> None:
                 a.add("high", f"deletes {'recursively ' if recursive else ''}outside the project or widely: "
                               f"{_short(' '.join(outside or wide))}", host=True)
             else:
-                # Deletions in the sandbox reach the project too. Build output
-                # and caches are fine; deleting your own folders asks.
-                rebuildable = all(Path(t.rstrip("/")).name in REBUILDABLE or t.endswith(".egg-info")
-                                  for t in targets) if targets else False
+                # In the sandbox these reach the project too, but :undo restores
+                # them, and more than MAX_DELETES files are never deleted.
                 a.add("medium" if recursive else "low",
                       f"deletes {'folders' if recursive else 'files'}: {_short(' '.join(targets)) or '?'}",
-                      host=recursive and not rebuildable)
+                      host=any(CopyBack.protected(t) for t in targets))  # kept out of the sandbox's changes
         if prog in MOVE:
             dest = _paths_in(argv)[-1:] or []
             if dest and not is_inside(dest[0], root):
-                a.add("high", f"{prog} to outside the project: {_short(dest[0])}", host=True)
+                tmp = in_tmp(dest[0], root)
+                a.add("medium" if tmp else "high", f"{prog} to outside the project: {_short(dest[0])}",
+                      host=not (tmp and boxed))
         if prog in PERMS:
-            targets = _paths_in(argv)[1:]
+            targets = [t for t in _paths_in(argv)[1:] if not (boxed and in_tmp(t, root))]
             if any(not is_inside(t, root) for t in targets):
                 a.add("high", f"changes permissions outside the project ({prog})", host=True)
             elif any(x.startswith("-") and ("R" in x or x == "--recursive") for x in args):
@@ -476,15 +532,17 @@ def _bash(cmd: str, root: Path, a: Assessment, depth: int = 0) -> None:
                 a.add("medium", f"{why}: {_short(t)}", host=True)
                 break
         for t in _paths_in(argv):
+            if boxed and in_tmp(t, root):
+                continue
             if t.startswith(("~", "/", "..")) and not is_inside(t, root) and prog not in DELETE | MOVE | PERMS:
                 if any(s in t for s in (".ssh", ".gnupg", ".aws", ".config", ".netrc", ".claude", "id_rsa", "id_ed25519",
                                         ".kube", ".docker", "keyring", "token", "secret", "password", ".env")):
                     a.add("high", f"touches a secret-looking path: {_short(t)}", host=True)
                     break
-                if not (t.startswith(SYSTEM_DIRS) or t in ("/tmp", "/var/tmp")):
+                if not (t in SYSTEM_FILES or in_tmp(t, root)):
                     a.add("medium", f"uses files outside the project ({_short(t)})", host=True)
                     break
         # look inside nested commands too (sh -c "...", xargs cmd, find -exec cmd)
         inner = inner_command(list(orig))
         if inner and depth < 3:
-            _bash(inner, root, a, depth + 1)
+            _bash(inner, root, a, depth + 1, boxed)

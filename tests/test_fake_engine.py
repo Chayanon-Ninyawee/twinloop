@@ -30,7 +30,7 @@ async def test_read_and_ordinary_edit_run_without_approval_and_code_file_asks(pr
         Say("looking"),
         UseTool("Read", {"file_path": "src/a.py"}),
         UseTool("Edit", {"file_path": "src/a.py"}),
-        UseTool("Edit", {"file_path": "Makefile"}),
+        UseTool("Edit", {"file_path": ".husky/pre-commit"}),
     ])
     evs = await collect(eng, log, answer=True)
     assert kinds(evs) == ["text", "tool_request", "tool_result", "tool_request", "tool_result",

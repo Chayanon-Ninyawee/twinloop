@@ -141,16 +141,21 @@ cli.py ──> ui.Repl ──> session.run_task ──> Engine.run(task) -> asyn
      can't reason about asks). Other shell commands run in the sandbox
      without asking when `risk.assess(...).sandboxable` (nothing high risk,
      nothing in `needs_host`: network, git writes, paths outside the
-     project, recursive deletes of non-build folders, ...); `shell = "ask"`
+     project, deleting protected files, ...). `assess(boxed=True)` (private
+     /tmp, own localhost) is ONLY for that question; a command that will run
+     outside is judged with `boxed=False`. `shell = "ask"`
      or `sandbox = "off"` turns that off, and `TWINLOOP_OUTSIDE=1 ...`
      always asks. Reads outside, risky edits, other shell commands, network
      use and unknown tools ask. A sandbox-first decision must never become an
      unsandboxed allow: if the sandbox is unusable the gate asks.
    - Commits: `githooks.is_plain_commit()` (the text: only `git add <paths>`
-     and `git commit -m`) plus `why_commit_asks()` (the repository: no hooks,
+     and `git commit -m`, and a new branch without a start point) plus `why_commit_asks()` (the repository: no hooks,
      programs, signing, submodules, or git data elsewhere) allow a commit
      with `Decision.unboxed`, the ONLY case that runs outside the sandbox
      without asking. Never set `unboxed` for anything else. Any doubt asks.
+     `git mv`/`git rm` must stay out: outside the sandbox they could rename
+     a harmless-looking file to conftest.py without an undo record or a
+     planted-code warning. The gate sends them back as plain `mv`/`rm`.
    - Web (`web = "docs"`, the default): exact hosts in `rules.DOC_SITES`
      over https don't ask. Never add a site where strangers can post pages.
      The model's own judgement of a page never replaces an approval.
@@ -159,8 +164,8 @@ cli.py ──> ui.Repl ──> session.run_task ──> Engine.run(task) -> asyn
    - Tests for these three: `test_fewer_prompts.py`.
    - Edits (`edits = "auto"`, the default): an ordinary edit inside the
      project is allowed with `Decision.undoable`; `policy._why_edit_asks()`
-     lists what still asks (files that run code, tool/hook folders, hard
-     links, disguised git folders, anything not low risk; raw and resolved
+     lists what still asks (files that run by themselves, tool/hook folders,
+     hard links, disguised git folders, anything not low risk; raw and resolved
      paths). The gate makes an `undo.EditBackup` BEFORE allowing it, and
      asks if that fails or `sandbox.unusable_reason()` is set: never allow
      an undoable edit without its backup. Other allowed edits are backed up
@@ -180,7 +185,13 @@ cli.py ──> ui.Repl ──> session.run_task ──> Engine.run(task) -> asyn
      content (sha256 stored outside the repo).
    - "Allow for session" keys come from `Decision.remember` and live in the
      gate, never on disk. Allowing one also answers waiting requests with the
-     same key (`gate._allow_for_session`), never high-risk ones.
+     same key (`gate._allow_for_session`), never high-risk ones. One for a
+     command that runs outside the sandbox lapses when code it could run
+     changes after the approval was shown (`gate._lapsed`).
+   - Red (high) must stay rare: planted code is red only for files that
+     decide what runs (`risk._decides_what_runs`), else medium, and always
+     listed. After `PROMPTS_BEFORE_NUDGE` prompts in a task the next one is
+     sent back once; the count never allows or permanently blocks anything.
    - A timeout denies, and the reason tells the agent to carry on without the
      action. Never make a timeout or error allow.
    - Approval fatigue: the gate attaches `risk.assess()` (twinloop's own

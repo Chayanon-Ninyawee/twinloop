@@ -40,7 +40,7 @@ def test_bad_settings_rejected(data):
 
 def test_default_verdicts(root):
     r = Rules()
-    assert v("Edit", {"file_path": "Makefile"}, root, r).verdict is Verdict.ASK
+    assert v("Edit", {"file_path": ".husky/pre-commit"}, root, r).verdict is Verdict.ASK
     assert v("WebFetch", {"url": "https://x.org"}, root, r).verdict is Verdict.ASK
     assert v("Bash", {"command": "git commit -qm x"}, root, r).verdict is Verdict.ASK
     d = v("Bash", {"command": "make"}, root, r)  # needs nothing outside: sandboxed, no prompt

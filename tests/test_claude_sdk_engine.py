@@ -118,7 +118,7 @@ def answering(answer):
         ("Bash", {"command": "git commit -qm hi"}, False, "deny"),
         ("Bash", {"command": "git commit -qm hi"}, True, "allow"),
         ("Edit", {"file_path": "src/a.py"}, False, "allow"),  # ordinary edit: undoable, no prompt
-        ("Edit", {"file_path": "Makefile"}, False, "deny"),
+        ("Edit", {"file_path": ".husky/pre-commit"}, False, "deny"),
         ("mcp__x__y", {}, False, "deny"),
         ("Read", {"file_path": "~/.claude/.credentials.json"}, True, "deny"),
     ],
@@ -166,7 +166,7 @@ async def test_can_use_tool_reuses_hook_approval_without_reprompt(project, log):
 async def test_can_use_tool_alone_still_gates(project, log):
     gate, eng = make(project, log)
     o = eng.build_options(answering(False))
-    r = await o.can_use_tool("Write", {"file_path": "x.sh"}, _ctx("tu_2"))
+    r = await o.can_use_tool("Write", {"file_path": ".husky/x.sh"}, _ctx("tu_2"))
     assert isinstance(r, PermissionResultDeny)
 
 

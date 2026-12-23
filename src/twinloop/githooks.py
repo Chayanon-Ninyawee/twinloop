@@ -64,11 +64,12 @@ ALSO_ASKS = r"^(commit\.gpgsign|extensions\.partialclone|remote\..*\.promisor)$"
 HARMLESS_ENV = re.compile(r"GIT_(AUTHOR|COMMITTER)_(NAME|EMAIL|DATE)|GIT_(PAGER|EDITOR|TERMINAL_PROMPT|ASKPASS)")
 ADD_FLAGS = {"-A", "--all", "-u", "--update", "-v", "--verbose"}
 COMMIT_FLAGS = {"-q", "--quiet", "-a", "--all", "-qa", "-aq"}
+BRANCH_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]*")
 
 
 def is_plain_commit(command: str, root: Path) -> bool:
-    """Only `git add <paths in the project>` and `git commit -m "..."`, alone
-    or chained. Everything else (--amend, --no-verify, -F, -C, -c, paths
+    """Only `git add <paths in the project>`, `git commit -m "..."` and a new
+    branch (`git switch -c name`), alone or chained. Everything else (--amend, --no-verify, -F, -C, -c, paths
     outside, shell expansion ...) is not plain. Looks only at the text; see
     why_commit_asks() for the repository."""
     from twinloop.bashsafe import split_pieces, unquoted_expansions
@@ -88,6 +89,10 @@ def _plain_piece(argv: list[str], root: Path) -> bool:
         return False
     if argv[1] == "add":
         return _plain_add(argv[2:], root)
+    if argv[1:-1] in (["branch"], ["switch", "-c"], ["checkout", "-b"]):
+        # A new branch from where you are: no file changes, and git refuses
+        # if the name exists. No start point, or it would check out files.
+        return BRANCH_NAME.fullmatch(argv[-1]) is not None and ".." not in argv[-1]
     return argv[1] == "commit" and _plain_message(argv[2:])
 
 

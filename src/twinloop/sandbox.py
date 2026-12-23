@@ -23,8 +23,9 @@ Inside the sandbox:
 - the rest of the filesystem is read-only
 - your home folder is replaced by an empty one; only toolchain folders
   (READ_DIRS) are visible, read-only
-- /tmp, /var/tmp and /run are private and empty: no D-Bus, no ssh-agent,
-  no systemd --user, no Wayland/X11 sockets
+- /tmp, /var/tmp and /run are private: no D-Bus, no ssh-agent, no
+  systemd --user, no Wayland/X11 sockets. /tmp is kept between the commands
+  of one twinloop session (session_tmp), never shared with the real /tmp
 - no network; new PID/IPC/UTS/user namespaces; environment cleared
 - ``--new-session``, so the command can't type into your terminal (TIOCSTI)
 """
@@ -39,6 +40,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 # Never copied back from the sandbox, at any depth. Code that runs later
@@ -152,13 +154,34 @@ def state_dir(create: bool = False) -> Path:
     return d
 
 
+TMP_KEPT_SECONDS = 2 * 24 * 3600
+
+
+def session_tmp(state: Path, session: int | None) -> Path | None:
+    """The sandbox's /tmp for this twinloop session. Only sandboxed commands
+    ever read it. Also deletes those of sessions unused for two days."""
+    if session is None:
+        return None
+    mine = state / f"tmp-{int(session)}"
+    mine.mkdir(mode=0o700, exist_ok=True)
+    mine.chmod(0o700)  # a command may have changed it
+    os.utime(mine)
+    for other in state.glob("tmp-*"):
+        try:
+            if other != mine and time.time() - other.lstat().st_mtime > TMP_KEPT_SECONDS:
+                remove_tree(other)
+        except OSError:
+            continue
+    return mine
+
+
 def _expand(p: str, home: Path) -> Path:
     return Path(str(home) + p[1:]) if p == "~" or p.startswith("~/") else Path(p)
 
 
 def bwrap_args(project: Path, upper: Path, work: Path, *, read: tuple[str, ...] | list[str] = READ_DIRS,
                env: dict[str, str] | None = None, home: Path | None = None,
-               bwrap: str | None = None) -> list[str]:
+               bwrap: str | None = None, tmp: Path | None = None) -> list[str]:
     """The bwrap argv (without the command). Order matters: later mounts
     cover earlier ones."""
     exe = bwrap or bwrap_path() or "/usr/bin/bwrap"
@@ -171,7 +194,8 @@ def bwrap_args(project: Path, upper: Path, work: Path, *, read: tuple[str, ...] 
     for d in HIDDEN_ROOTS:
         if os.path.isdir(d):
             a += ["--tmpfs", d]
-    a += ["--tmpfs", "/tmp", "--dir", "/var/tmp", "--tmpfs", "/var/tmp", "--tmpfs", "/run",
+    a += ["--bind", str(tmp), "/tmp"] if tmp else ["--tmpfs", "/tmp"]
+    a += ["--dir", "/var/tmp", "--tmpfs", "/var/tmp", "--tmpfs", "/run",
           "--symlink", "../run", "/var/run"]
     around = _around_project(project, home)
     if around:

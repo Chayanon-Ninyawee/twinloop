@@ -4,10 +4,10 @@ Rules (v0.1):
 - read inside the project            -> allow
 - read outside the project           -> ask
 - ordinary edit inside the project   -> allow, if the gate can back it up
-- edit outside it, of a file that runs code, or otherwise risky -> ask
+- edit outside it, in a tool or hook folder, or otherwise risky -> ask
 - read-only shell command in project -> allow (see bashsafe.py)
 - shell command that needs nothing outside the project -> allow, sandboxed
-- plain `git add` / `git commit -m`  -> allow, if it can't run other programs (githooks.py)
+- plain `git add` / `git commit -m` / new branch -> allow, if it can't run other programs (githooks.py)
 - any other shell command            -> ask
 - web fetch from a known docs site   -> allow; any other network tool -> ask
 - anything that names Claude login credential files -> deny
@@ -202,10 +202,12 @@ def _own_result(raw: str, folder: str | None) -> bool:
 
 def _why_edit_asks(tool: str, tool_input: dict[str, Any], raws: list[str], root: Path) -> str | None:
     """edits = "auto": why this edit inside the project still asks, or None
-    for an ordinary one. Held to what the sandbox would copy back, and
-    stricter: files that run code when you build or test ask too. Every path
-    is checked as written and with symlinks resolved."""
-    from twinloop.risk import CODE_FILES, assess
+    for an ordinary one. Held to what the sandbox would copy back. Build and
+    test files (Makefile, conftest.py ...) are ordinary: a sandboxed `sed -i`
+    can change them anyway, what they run is sandboxed too, and running them
+    outside asks with a red note. Every path is checked as written and with
+    symlinks resolved."""
+    from twinloop.risk import assess
     from twinloop.sandbox_run import GITDIR_MARKERS, CopyBack
 
     real = {k: str(resolve_path(v, root)) if "path" in k.lower() and isinstance(v, str) and v else v
@@ -226,8 +228,8 @@ def _why_edit_asks(tool: str, tool_input: dict[str, Any], raws: list[str], root:
                     return "protected file"
                 if CopyBack.tool_dir(name):
                     return "in a tool or hook folder, whose code runs later"
-                if CopyBack.auto_runs(name) or CODE_FILES.search(name):
-                    return "this kind of file runs code by itself or when you build or test"
+                if CopyBack.auto_runs(name):
+                    return "this kind of file runs code by itself"
         if full == root:
             return "not a file"
         try:
@@ -345,7 +347,8 @@ def _decide(tool: str, tool_input: dict[str, Any], project_root: Path, rules: An
             return Decision(Verdict.ALLOW, "read-only command inside the project")
         why = why_commit_asks(root) if commit else None
         if commit and why is None:
-            return Decision(Verdict.ALLOW, "local git commit (only writes the project's own .git)", unboxed=True)
+            return Decision(Verdict.ALLOW, "local git commit or new branch (only writes the project's own .git)",
+                            unboxed=True)
         whole = next((r for r in rules.allow if r.tool == "Bash" and r.pattern is None), None)
         if whole is not None:
             return Decision(Verdict.ALLOW, f"allowed by rule {whole}")
@@ -364,7 +367,7 @@ def _decide(tool: str, tool_input: dict[str, Any], project_root: Path, rules: An
                 and not re.match(rf"\s*{OUTSIDE_PREFIX}(?:\s|$)", cmd)):
             from twinloop.risk import assess
 
-            a = assess("Bash", tool_input, root)
+            a = assess("Bash", tool_input, root, boxed=True)
             if a.sandboxable:
                 return Decision(Verdict.ALLOW, f"{SANDBOX_FIRST} ({analysis.reason})")
         return Decision(Verdict.ASK, f"git commit: {why}" if why else f"shell command ({analysis.reason})",

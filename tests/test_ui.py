@@ -32,7 +32,7 @@ async def test_repl_approve_then_deny_then_eof(project, log):
 
 
 async def test_eof_at_approval_denies(project, log):
-    eng = FakeEngine(PermissionGate(project, log), [UseTool("Edit", {"file_path": "Makefile", "old_string": "x", "new_string": "y"})])
+    eng = FakeEngine(PermissionGate(project, log), [UseTool("Edit", {"file_path": ".husky/pre-commit", "old_string": "x", "new_string": "y"})])
     out = io.StringIO()
     await Repl(eng, log, PlainInput(scripted(["go"])), out).loop()
     assert eng.executed == []
