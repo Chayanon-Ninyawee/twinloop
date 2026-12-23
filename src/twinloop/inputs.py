@@ -55,6 +55,7 @@ COMMANDS = {
     f"{PREFIX}model": "show or switch model",
     f"{PREFIX}new": "start a fresh conversation",
     f"{PREFIX}perms": "what twinloop may read, edit and run",
+    f"{PREFIX}undo": "undo the last sandboxed command's changes",
     f"{PREFIX}help": "list commands",
     f"{PREFIX}exit": "quit",
 }

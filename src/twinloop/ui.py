@@ -310,6 +310,8 @@ class Repl:
             self.r.line("new conversation: previous context cleared", "bold")
         elif cmd == f"{PREFIX}perms":
             self.show_perms()
+        elif cmd == f"{PREFIX}undo":
+            self.undo()
         elif cmd == f"{PREFIX}help":
             for name, meta in COMMANDS.items():
                 self.r.line(f"  {name:<10} {meta}")
@@ -328,6 +330,25 @@ class Repl:
         if self.gate is None:
             return Rules(), None
         return (self.gate.rules or Rules()), self.gate.project_root
+
+    def undo(self) -> None:
+        """Put back what the last sandboxed command changed (twinloop's own
+        backups; engine-independent)."""
+        from twinloop.undo import undo_last
+
+        if self.gate is None:
+            self.r.warn("nothing to undo")
+            return
+        res = undo_last(self.gate.project_root)
+        if res.nothing:
+            self.r.dim("nothing to undo: no sandboxed command has changed this project recently")
+            return
+        cmd = res.command.splitlines()[0][:80] if res.command else "?"
+        self.r.line(f"  ↺ undid {len(res.restored)} change{'s' * (len(res.restored) != 1)} from: {cmd}", "green")
+        for item in res.skipped[:10]:
+            self.r.warn(f"  not undone: {item}")
+        if res.restored:
+            self.r.dim("  the agent doesn't know about this; tell it if it matters")
 
     def show_perms(self) -> None:
         from twinloop.rules import overview

@@ -34,6 +34,9 @@ TRICK_XATTRS = ("user.overlay.metacopy", "user.overlay.redirect", "trusted.overl
 MAX_DEPTH = 200
 MAX_ENTRIES = 200_000
 MAX_BYTES = 4 << 30  # apparent size, so a sparse 800G file counts as 800G
+# Deleting or emptying more of your files than this (build output and caches
+# don't count) keeps nothing: that's a job to approve, not to run unasked.
+MAX_DELETES = 25
 
 # Files that run code automatically and that nobody reviews: Python runs
 # every *.pth in site-packages at startup, and stale-looking .pyc files run
@@ -91,7 +94,8 @@ class CopyBack:
     write through a symlink, or the project changed there during the run.
     """
 
-    def __init__(self, upper: Path, project: Path, started_ns: int | None = None):
+    def __init__(self, upper: Path, project: Path, started_ns: int | None = None, backup=None):
+        self.backup = backup  # undo.Backup: saves each path before its first change
         self.upper = upper
         self.project = project.resolve()
         self.started_ns = started_ns  # project paths changed after this are yours: kept
@@ -203,9 +207,11 @@ class CopyBack:
             self.conflicts.append(rel)
             return
         if not stat.S_ISDIR(st.st_mode):
+            self._save(rel)
             os.unlink(target)
             self.changed.append(rel + " (deleted)")
             return
+        self._save(rel)
         self.changed.append(rel + "/ (deleted)")
         stack = [rel]
         order = []
@@ -219,10 +225,12 @@ class CopyBack:
                     continue
                 cst = os.lstat(self.project / child)
                 if stat.S_ISDIR(cst.st_mode):
+                    self._save(child)
                     stack.append(child)
                 elif self.changed_during_run(child):
                     self.conflicts.append(child)
                 else:
+                    self._save(child)
                     os.unlink(self.project / child)
         for cur in reversed(order):
             try:
@@ -230,8 +238,75 @@ class CopyBack:
             except OSError:
                 pass  # something was kept inside
 
+    def _save(self, rel: str) -> None:
+        if self.backup is not None:
+            self.backup.save(rel)
+
+    def count_deletions(self) -> tuple[int, list[str]]:
+        """How many of your files this would delete or empty."""
+        from twinloop.undo import NOT_KEPT
+
+        hits: list[str] = []
+
+        def mine(rel: str) -> bool:
+            parts = Path(rel).parts
+            return not self.protected(rel) and not any(p in NOT_KEPT or p.endswith(".egg-info") for p in parts)
+
+        def under(rel: str) -> None:  # every file at or below a project path
+            stack = [rel]
+            while stack and len(hits) <= MAX_DELETES:
+                cur = stack.pop()
+                try:
+                    st = os.lstat(self.project / cur)
+                except OSError:
+                    continue
+                if stat.S_ISDIR(st.st_mode):
+                    try:
+                        stack += [f"{cur}/{n}" for n in os.listdir(self.project / cur)]
+                    except OSError:
+                        pass
+                elif mine(cur):
+                    hits.append(cur)
+
+        stack = [""]
+        while stack and len(hits) <= MAX_DELETES:
+            rel = stack.pop()
+            src_dir = self.upper / rel if rel else self.upper
+            try:
+                names = os.listdir(src_dir)
+            except OSError:
+                continue
+            if rel and is_opaque(str(src_dir)) and os.path.isdir(self.project / rel) \
+                    and not os.path.islink(self.project / rel):
+                for n in os.listdir(self.project / rel):
+                    if n not in names:
+                        under(f"{rel}/{n}")
+            for n in names:
+                child = f"{rel}/{n}" if rel else n
+                try:
+                    st = os.lstat(src_dir / n)
+                except OSError:
+                    continue
+                if is_whiteout(st):
+                    under(child)
+                elif stat.S_ISDIR(st.st_mode):
+                    stack.append(child)
+                elif stat.S_ISREG(st.st_mode) and st.st_size == 0 and mine(child):
+                    try:
+                        old = os.lstat(self.project / child)
+                    except OSError:
+                        continue
+                    if stat.S_ISREG(old.st_mode) and old.st_size > 0:
+                        hits.append(child + " (emptied)")
+        return len(hits), hits
+
     def apply(self) -> None:
         self.check()
+        n, hits = self.count_deletions()
+        if n > MAX_DELETES:
+            raise Refused(f"it would delete or empty more than {MAX_DELETES} of your files "
+                          f"({', '.join(shown(h) for h in hits[:5])} ...). If that's intended, run it again "
+                          "starting with TWINLOOP_OUTSIDE=1 to ask the user")
         stack = [""]
         while stack:  # iterative walk; check() bounded its size
             self._dir(stack.pop(), stack)
@@ -280,8 +355,10 @@ class CopyBack:
                 if self.changed_during_run(child):
                     self.conflicts.append(child)
                     return
+                self._save(child)
                 os.unlink(dst)  # a folder replaced a file or a symlink (never followed)
             if not os.path.lexists(dst):
+                self._save(child)
                 os.mkdir(dst, 0o777 & self.mode_mask | 0o700)
             stack.append(child)
         elif stat.S_ISREG(st.st_mode) or stat.S_ISLNK(st.st_mode):
@@ -303,6 +380,7 @@ class CopyBack:
         parent = dst.parent
         if os.path.isdir(dst) and not os.path.islink(dst):
             self.remove(rel)  # a file replaced a folder
+        self._save(rel)
         fd, tmp = tempfile.mkstemp(dir=parent, prefix=".twinloop-tmp-")
         os.close(fd)
         try:
@@ -388,12 +466,20 @@ def run(spec: dict) -> int:
             return 143
         for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
             signal.signal(sig, signal.SIG_IGN)  # don't leave a half-applied copy
-        cb = CopyBack(upper, project, started_ns=started)
+        from twinloop.undo import Backup
+
+        backup = Backup(project, state, spec["command"])
+        cb = CopyBack(upper, project, started_ns=started, backup=backup)
         try:
             cb.apply()
         except Refused as exc:
             say(f"none of its changes were kept: {exc}")
             return rc or 1
+        finally:
+            try:
+                backup.finish()
+            except OSError as exc:
+                say(f"couldn't save the undo record: {exc}")
 
         def listed(items):
             items = sorted(set(items))
@@ -407,7 +493,7 @@ def run(spec: dict) -> int:
         if cb.conflicts:
             say(f"not copied back, changed in the project while it ran: {listed(cb.conflicts)}")
         if cb.changed:
-            say(f"changed in the project: {listed(cb.changed)}")
+            say(f"changed in the project: {listed(cb.changed)} (the user can undo this with :undo)")
             runs = [c for c in cb.changed if CODE_FILES.search(c)]
             if runs:
                 say(f"note: these run code when you build, test or install: {listed(runs)}")

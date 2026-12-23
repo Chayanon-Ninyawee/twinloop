@@ -5,6 +5,7 @@ runs. Policy -> (maybe) human approval -> final allow/deny. Fails closed.
 from __future__ import annotations
 
 import asyncio
+import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -82,6 +83,7 @@ class PermissionGate:
         # "Allow for this session" answers; kept across tasks, not across runs
         # of twinloop. Keys come from policy.Decision.remember.
         self.session_allowed: set[str] = set()
+        self.started_ns = time.time_ns()  # sandboxed changes after this are "this session"
         self.start_run()
 
     def start_run(self) -> None:
@@ -201,7 +203,10 @@ class PermissionGate:
         try:
             from twinloop.risk import assess
 
-            risk = assess(tool, tool_input, self.project_root)
+            from twinloop.undo import changed_since
+
+            recent = changed_since(self.project_root, self.started_ns) if tool == "Bash" else None
+            risk = assess(tool, tool_input, self.project_root, recent=recent)
         except Exception as exc:  # never let the analysis hide an action: treat as high
             from twinloop.risk import Assessment
 

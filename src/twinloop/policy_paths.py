@@ -15,5 +15,8 @@ def resolve_path(raw: str, root: Path) -> Path:
 
 def is_inside(raw: str, root: Path) -> bool:
     root = root.resolve(strict=False)
-    p = resolve_path(raw, root)
+    try:
+        p = resolve_path(raw, root)
+    except (RuntimeError, OSError, ValueError):  # ~nosuchuser, odd paths: not provably inside
+        return False
     return p == root or root in p.parents

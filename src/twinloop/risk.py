@@ -191,9 +191,13 @@ def _paths_in(argv: list[str]) -> list[str]:
     return [a for a in argv[1:] if not a.startswith("-")]
 
 
-def assess(tool: str, inp: dict[str, Any], project: Path) -> Assessment:
+def assess(tool: str, inp: dict[str, Any], project: Path,
+           recent: list[tuple[str, int]] | None = None) -> Assessment:
+    """`recent`: (path, when) changed by sandboxed commands this session."""
     a = Assessment()
     root = project.resolve()
+    if tool == "Bash" and recent:
+        _recently_changed(str(inp.get("command", "")), recent, a)
     if _has_hidden(inp):
         a.add("high", "contains hidden control characters (shown as \\x.. in the box)")
     if tool == "Bash":
@@ -212,6 +216,46 @@ def assess(tool: str, inp: dict[str, Any], project: Path) -> Assessment:
     if not a.items:
         a.add("low", "nothing risky found")
     return a
+
+
+def _hidden_outside(arg: str, root: Path) -> str | None:
+    """Paths the shell builds at run time ({a,b}, ~user, $VAR) can point
+    outside the project without looking like it. Option values count too
+    (--file=/etc/x)."""
+    value = arg.split("=", 1)[1] if arg.startswith("-") and "=" in arg else arg
+    if arg.startswith("-") and "=" not in arg:
+        return None
+    if "$" in value:
+        return "uses a variable in a path, which could point anywhere"
+    if "{" in value and ("," in value or ".." in value):
+        for seg in re.split(r"[{},]", value):
+            if seg.startswith(("/", "~")) or ".." in seg:
+                return "uses brace expansion that reaches outside the project"
+    if re.match(r"~[^/]", value):
+        return "uses a ~ path that isn't your home"
+    if value.startswith(("/", "~", "..")) and not is_inside(value.replace("*", "x"), root) \
+            and not (value.startswith(SYSTEM_DIRS) or value in ("/tmp", "/var/tmp")):
+        return "uses files outside the project"
+    return None
+
+
+def _recently_changed(cmd: str, recent: list[tuple[str, int]], a: Assessment) -> None:
+    """A sandboxed command may have planted code that this (unsandboxed)
+    command would run: say so in the approval box."""
+    import time as _time
+
+    latest: dict[str, int] = {}
+    for path, when in recent:
+        path = path.removesuffix(" (deleted)")
+        latest[path] = max(when, latest.get(path, 0))
+    runs_code = bool(re.search(r"(?:^|[\s;&|(])(?:" + "|".join(sorted(map(re.escape, RUNS_CODE))) + r")\b|\./", cmd))
+    named = [p for p in latest if p in cmd or Path(p).name in re.findall(r"[\w.\-/]+", cmd)]
+    code = [p for p in latest if CODE_FILES.search(p)] if runs_code else []
+    hits = list(dict.fromkeys(named + code))
+    if hits:
+        when = _time.strftime("%H:%M", _time.localtime(max(latest[p] for p in hits) / 1e9))
+        a.add("high", f"runs or uses files a sandboxed command changed this session (last at {when}): "
+                      f"{_short(', '.join(hits), 80)}. Check them first (git diff)")
 
 
 def _edit(tool: str, inp: dict[str, Any], root: Path, a: Assessment) -> None:
@@ -366,6 +410,11 @@ def _bash(cmd: str, root: Path, a: Assessment, depth: int = 0) -> None:
                 a.add("low", f"changes permissions ({prog})")
         if prog in ("kill", "pkill", "killall"):
             a.add("medium", f"stops processes ({prog})", host=True)
+        for t in argv[1:]:
+            why = _hidden_outside(t, root)
+            if why and prog not in ("echo", "printf"):
+                a.add("medium", f"{why}: {_short(t)}", host=True)
+                break
         for t in _paths_in(argv):
             if t.startswith(("~", "/", "..")) and not is_inside(t, root) and prog not in DELETE | MOVE | PERMS:
                 if any(s in t for s in (".ssh", ".gnupg", ".aws", ".config", ".netrc", ".claude", "id_rsa", "id_ed25519",

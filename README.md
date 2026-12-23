@@ -163,6 +163,22 @@ the sandbox, the agent is told to run it again starting with
 commands can change project files without asking, even with `edits =
 "ask"`; use `git diff` to review, or set `shell = "ask"`.
 
+**Undo.** Before a sandboxed command's changes are copied into the
+project, twinloop keeps the old versions (outside the project, last 20
+runs, build output and caches excepted). `:undo` puts back what the last
+sandboxed command changed; run it again to go further back. Files you
+changed since are left alone. Commands run outside the sandbox and the
+agent's own edits aren't covered: use git for those.
+
+**Mass deletions.** If a sandboxed command would delete or empty more than
+25 of your files (build output and caches don't count), none of its
+changes are kept, and the agent is told to ask you.
+
+**Planted code.** If an approval would run or use a file that a sandboxed
+command changed this session (`make` after the `Makefile` changed, `bash
+deploy.sh` after `deploy.sh` changed), the approval box says so at the
+top, as high risk.
+
 Long commands are avoided rather than reviewed. The agent is told to run
 shell commands as short, one-line steps. If it still sends a long one
 (several lines, more than 4 chained commands, or commands nested in other

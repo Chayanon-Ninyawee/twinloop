@@ -276,3 +276,76 @@ def test_case_variants_of_protected_names(tmp_path):
     from twinloop.sandbox_run import CopyBack
 
     assert CopyBack.protected("sub/.GIT/config") and CopyBack.protected(".EnvRc")
+
+
+# -- undo, deletion guard ---------------------------------------------------------
+
+def test_undo_restores_edits_deletes_and_creations(proj):
+    from twinloop.undo import undo_last
+
+    (proj / "notes.txt").write_text("keep me")
+    rc, _ = run("echo changed > src/a.py && rm notes.txt && mkdir -p newdir && echo n > newdir/f && ln -s src/a.py l",
+                proj)
+    assert rc == 0 and not (proj / "notes.txt").exists()
+    res = undo_last(proj)
+    assert (proj / "src" / "a.py").read_text() == "x = 1\n"
+    assert (proj / "notes.txt").read_text() == "keep me"
+    assert not (proj / "newdir").exists() and not os.path.lexists(proj / "l")
+    assert not res.skipped and res.restored
+    assert undo_last(proj).nothing
+
+
+def test_undo_goes_back_one_run_at_a_time(proj):
+    from twinloop.undo import undo_last
+
+    run("echo one > src/a.py", proj)
+    run("echo two > src/a.py", proj)
+    undo_last(proj)
+    assert (proj / "src" / "a.py").read_text() == "one\n"
+    undo_last(proj)
+    assert (proj / "src" / "a.py").read_text() == "x = 1\n"
+
+
+def test_undo_keeps_your_later_edits(proj):
+    from twinloop.undo import undo_last
+
+    run("echo agent > src/a.py", proj)
+    time.sleep(0.05)
+    (proj / "src" / "a.py").write_text("mine\n")
+    res = undo_last(proj)
+    assert (proj / "src" / "a.py").read_text() == "mine\n" and any("changed since" in s for s in res.skipped)
+
+
+def test_undo_restores_a_deleted_folder(proj):
+    from twinloop.undo import undo_last
+
+    (proj / "docs" / "deep").mkdir(parents=True)
+    (proj / "docs" / "deep" / "x.md").write_text("x")
+    (proj / "docs" / "y.md").write_text("y")
+    run("rm -rf docs", proj)
+    assert not (proj / "docs").exists()
+    undo_last(proj)
+    assert (proj / "docs" / "deep" / "x.md").read_text() == "x" and (proj / "docs" / "y.md").read_text() == "y"
+
+
+def test_mass_deletion_keeps_nothing(proj):
+    for i in range(40):
+        (proj / "src" / f"m{i}.py").write_text("x")
+    rc, out = run("find . -name '*.py' -delete; echo hi > new.txt", proj)
+    assert "none of its changes were kept" in out and "TWINLOOP_OUTSIDE=1" in out
+    assert len(list((proj / "src").glob("*.py"))) == 41 and not (proj / "new.txt").exists()
+
+
+def test_mass_emptying_keeps_nothing(proj):
+    for i in range(30):
+        (proj / "src" / f"m{i}.py").write_text("x")
+    rc, out = run("for f in src/m*.py; do : > $f; done", proj)
+    assert "none of its changes were kept" in out and (proj / "src" / "m3.py").read_text() == "x"
+
+
+def test_deleting_build_output_is_fine(proj):
+    (proj / "build").mkdir()
+    for i in range(100):
+        (proj / "build" / f"o{i}.o").write_text("x")
+    rc, out = run("rm -rf build", proj)
+    assert rc == 0 and not (proj / "build").exists()

@@ -133,7 +133,11 @@ cli.py ──> ui.Repl ──> session.run_task ──> Engine.run(task) -> asyn
      is an overlay; the runner copies changes back in Python, without
      `sandbox.PROTECTED` names at any depth (keep it equal to
      `policy.PROTECTED_PARTS`), and copies nothing if the command was
-     killed. The SDK engine passes it as the hook's
+     killed. Before each change, copy-back saves the old path with
+     `undo.Backup` (`:undo` → `undo.undo_last()`), and it keeps nothing if
+     more than `sandbox_run.MAX_DELETES` of the user's files would be
+     deleted or emptied. The gate passes `undo.changed_since()` to
+     `risk.assess(recent=...)` so approvals warn about planted code. The SDK engine passes it as the hook's
      `updatedInput`. `-m live` `test_live_cli_runs_the_sandboxed_command`
      proves the CLI really runs the wrapped command; keep it passing.
    - Tests: `test_bashsafe.py` (adversarial), `test_rules.py`,
