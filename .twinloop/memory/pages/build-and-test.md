@@ -1,6 +1,7 @@
 # Build and test
 
-- The offline suite (1002 tests) takes about 14 s as parallel parts: test_fewer_prompts, test_busy_terminal (split by `-k "progress or typing"` / `-k ctrl_c`), sandbox tests, policy/rules/memory/risk tests, engine tests, UI/conversation tests. <!-- src: tool · seen: 2026-12-23 -->
+- The offline suite (1108 tests) takes about 14 s as four parallel parts in one command (`& ... & wait`, no approval needed): test_busy_terminal; test_sandbox + test_sandbox_gate; policy/risk/rules/memory/sites/fewer_prompts/engine/gate/ui; the rest by `--ignore`. <!-- src: tool · seen: 2026-12-23 -->
+- Tests that need an edit that still asks use `.husky/pre-commit` (setup files like Makefile no longer ask). pytest's folders are in `/tmp`, which the sandbox treats as private, so tests about paths outside the project use `/srv/project`. <!-- src: tests/test_risk.py, tests/test_policy.py · seen: 2026-12-23 -->
 - Decision: test against the real Claude with the live tests (5 tests, about 54 s, one approval), not with recorded replies. The user turned down record-and-replay. Avoid extra probe scripts: each one needs an approval. <!-- src: user · seen: 2026-12-23 -->
 - The session runs the installed twinloop, so repo fixes apply only after the user reinstalls and restarts. <!-- src: README.md · seen: 2026-12-23 · checked: 2026-12-23 -->
 - SDK docs: PostToolUse and PostToolUseFailure hooks exist in the Python SDK, fire after a tool succeeds or fails, and a timeout there keeps the tool result. https://code.claude.com/docs/en/agent-sdk/hooks <!-- src: web · seen: 2026-12-23 -->
