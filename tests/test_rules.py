@@ -204,3 +204,9 @@ def test_tricky_urls_never_match_rules(root, url):
 def test_tricky_url_never_offers_session_allow(root):
     d = v("WebFetch", {"url": "https://evil.com\\@docs.python.org/x"}, root, Rules())
     assert d.verdict is Verdict.ASK and d.remember is None and "unusual URL" in d.reason
+
+
+@pytest.mark.parametrize("path", ["sub/.git/config", "a/b/.envrc", ".vscode/tasks.json", ".mcp.json", "x/.claude/s.json"])
+def test_nested_and_ide_protected_paths_always_ask(root, path):
+    d = v("Write", {"file_path": path, "content": "x"}, root, R(edits="allow", allow=["Edit"]))
+    assert d.verdict is Verdict.ASK and d.remember is None
