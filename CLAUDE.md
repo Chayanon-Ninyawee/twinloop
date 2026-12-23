@@ -137,7 +137,12 @@ cli.py ──> ui.Repl ──> session.run_task ──> Engine.run(task) -> asyn
      `undo.Backup` (`:undo` → `undo.undo_last()`), and it keeps nothing if
      more than `sandbox_run.MAX_DELETES` of the user's files would be
      deleted or emptied. The gate passes `undo.changed_since()` to
-     `risk.assess(recent=...)` so approvals warn about planted code. The SDK engine passes it as the hook's
+     `risk.assess(recent=...)` so approvals warn about planted code.
+     Copy-back never applies changes under `sandbox_run.KEPT_OUT_DIRS`
+     (.venv, node_modules, hook folders). The sandbox hides
+     `sandbox.HIDDEN_ROOTS` and the project's neighbours. Shell parsing
+     for nesting lives in `shellscan.py` (quote-aware); add a case to
+     `test_risk.py` for every new wrapper or nesting form. The SDK engine passes it as the hook's
      `updatedInput`. `-m live` `test_live_cli_runs_the_sandboxed_command`
      proves the CLI really runs the wrapped command; keep it passing.
    - Tests: `test_bashsafe.py` (adversarial), `test_rules.py`,

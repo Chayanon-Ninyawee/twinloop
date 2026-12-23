@@ -120,10 +120,15 @@ preinstalled on Fedora). Inside it:
 - The runner that does this is started by absolute path with an empty
   environment, so nothing a command plants (a fake `rm` in `.venv/bin`, ...)
   ever runs outside the sandbox.
-- Everything outside the project is read-only. Your home folder is replaced
-  by an empty one, with just toolchain folders (`~/.local/bin`,
-  `~/.cargo/bin`, uv's Pythons ...) visible read-only. That means no
-  `~/.ssh`, `~/.claude`, `~/.config`, keyrings or registry tokens.
+- Everything outside the project is read-only, and user data is hidden:
+  every home folder (yours is replaced by an empty one with just toolchain
+  folders like `~/.local/bin`, `~/.cargo/bin` and uv's Pythons), `/root`,
+  `/var` (logs, the journal), `/mnt`, `/media`, `/srv`, and the folders
+  next to the project. The OS (`/usr`, `/etc`, `/opt`) stays visible, so a
+  command can read system files like `/etc/os-release`.
+- Changes inside tool and hook folders (`.venv`, `node_modules`, `.husky`,
+  `.githooks`, `.cargo`, `.direnv`, ...) are never copied back: code there
+  runs later outside the sandbox, and nobody reviews it.
 - There's no network, no D-Bus or ssh-agent, a cleared environment, and no
   way to type into your terminal.
 - Package managers get throwaway caches and run offline (`uv run pytest`
@@ -164,8 +169,11 @@ commands can change project files without asking, even with `edits =
 "ask"`; use `git diff` to review, or set `shell = "ask"`.
 
 **Undo.** Before a sandboxed command's changes are copied into the
-project, twinloop keeps the old versions (outside the project, last 20
-runs, build output and caches excepted). `:undo` puts back what the last
+project, twinloop keeps the old versions (outside the project, sparse,
+up to 8 GiB per project; runs from your current session are never dropped,
+older ones after 7 days). Build output and caches at the top of the
+project aren't kept. A change that can't be backed up (a huge file) isn't
+made. `:undo` puts back what the last
 sandboxed command changed; run it again to go further back. Files you
 changed since are left alone. Commands run outside the sandbox and the
 agent's own edits aren't covered: use git for those.
@@ -174,10 +182,10 @@ agent's own edits aren't covered: use git for those.
 25 of your files (build output and caches don't count), none of its
 changes are kept, and the agent is told to ask you.
 
-**Planted code.** If an approval would run or use a file that a sandboxed
-command changed this session (`make` after the `Makefile` changed, `bash
-deploy.sh` after `deploy.sh` changed), the approval box says so at the
-top, as high risk.
+**Planted code.** If an approval would run code (tests, builds, scripts,
+`git commit` hooks) after a sandboxed command changed files this session,
+the approval box says so at the top, as high risk, and lists the changed
+files. `s` runs it in the sandbox instead.
 
 Long commands are avoided rather than reviewed. The agent is told to run
 shell commands as short, one-line steps. If it still sends a long one

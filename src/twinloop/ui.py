@@ -347,6 +347,8 @@ class Repl:
         self.r.line(f"  ↺ undid {len(res.restored)} change{'s' * (len(res.restored) != 1)} from: {cmd}", "green")
         for item in res.skipped[:10]:
             self.r.warn(f"  not undone: {item}")
+        if res.kept:
+            self.r.dim("  the backup is kept: fix what's in the way and run :undo again")
         if res.restored:
             self.r.dim("  the agent doesn't know about this; tell it if it matters")
 

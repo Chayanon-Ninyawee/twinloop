@@ -155,7 +155,8 @@ class PermissionGate:
             from twinloop.policy import SANDBOX_FIRST
 
             run = {**tool_input, "command": sandbox.wrap(cmd, self.project_root,
-                                                         hint=SANDBOX_FIRST in (result.reason or ""))}
+                                                         hint=SANDBOX_FIRST in (result.reason or ""),
+                                                         session=self.started_ns)}
         if tool_id is not None:
             self._runnable[tool_id] = run
         return run

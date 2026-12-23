@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
-from twinloop.bashsafe import split_pieces
+from twinloop.shellscan import SHELL_C, argv_of, inner_command, nested_commands, nested_in, scan, unwrap
 from twinloop.policy_paths import is_inside
 
 LEVELS = ("low", "medium", "high")
@@ -37,80 +37,19 @@ def too_long(cmd: str) -> str | None:
     body = cmd.strip()
     if "\n" in body:
         return "it has several lines"
-    pieces, why = split_pieces(body)
-    count = len(pieces) if why is None else len(re.split(r";|&&|\|\||\|", body))
-    if count > SPLIT_PIECES:
-        return f"it chains {count} commands"
+    pieces, _ = scan(body)
+    if len(pieces) > SPLIT_PIECES:
+        return f"it chains {len(pieces)} commands"
     inner = nested_commands(body)
     if inner:
         return f"it runs commands inside other commands ({', '.join(inner[:3])})"
     return None
 
 
-WRAPPERS = {"env", "timeout", "nice", "nohup", "stdbuf", "time", "command", "builtin", "exec", "ionice", "chrt",
-            "taskset", "setsid", "unbuffer", "caffeinate", "flock", "doas", "sudo", "run0", "pkexec", "su"}
-RUNS_A_COMMAND = {"xargs", "parallel", "watch", "eval", "source", ".", "find", "fd", "entr", "ssh", "script",
-                  "su", "flatpak-spawn", "systemd-run", "unshare", "chroot", "nsenter", "bwrap", "firejail",
-                  "dbus-launch", "gdb", "strace", "ltrace", "valgrind", "perf"}
-SHELL_C = {"sh", "bash", "zsh", "dash", "ksh", "fish", "busybox"}
-
-
-def nested_commands(cmd: str) -> list[str]:
-    """How `cmd` runs commands inside other commands: $(...), backticks,
-    <(...), ( subshells ), { groups }, sh -c "...", eval, xargs, find -exec
-    and the like. Single-quoted text is plain text, except as an argument
-    to something that runs it (sh -c '...')."""
-    found: list[str] = []
-    # outside single quotes: substitutions and subshells
-    unquoted = re.sub(r"'[^']*'", "''", cmd)
-    if "$(" in unquoted:
-        found.append("$(...)")
-    if "`" in unquoted:
-        found.append("backticks")
-    if re.search(r"[<>]\(", unquoted):
-        found.append("<(...)")
-    if re.search(r"(?:^|[;&|]\s*|\s)\((?!\))", re.sub(r"\$\(|[<>]\(", "", unquoted)):
-        found.append("( subshell )")
-    if re.search(r"(?:^|[;&|]\s*)\{\s", unquoted):
-        found.append("{ group }")
-    pieces, why = split_pieces(cmd)
-    if why is not None:  # quote-aware split failed: split the original roughly
-        pieces = []
-        for part in re.split(r"\n|;|&&|\|\||\||&", cmd):
-            try:
-                pieces.append(shlex.split(part))
-            except ValueError:
-                pieces.append(part.split())
-    for argv in pieces:
-        argv = list(argv)
-        while argv and "=" in argv[0] and not argv[0].startswith("="):
-            argv = argv[1:]
-        # wrappers that just run the next word (timeout 5 make) are fine, but
-        # look through them for what they run
-        while argv and Path(argv[0]).name in WRAPPERS - {"sudo", "doas", "run0", "pkexec", "su"}:
-            argv = argv[1:]
-            while argv and re.fullmatch(r"-\S*|\d+(?:\.\d+)?[smhd]?|\w+=\S*", argv[0]):
-                argv = argv[1:]
-        if not argv:
-            continue
-        prog = Path(argv[0]).name
-        if prog in SHELL_C and any(x == "-c" or (x.startswith("-") and "c" in x[1:] and not x.startswith("--"))
-                                   for x in argv[1:]):
-            found.append(f"{prog} -c")
-        elif prog in ("python", "python3", "perl", "ruby", "node", "php") and any(
-                re.search(r"\b(?:os\.system|subprocess|system\(|exec\(|spawn|popen|`)", x) for x in argv[1:]):
-            found.append(f"{prog} running commands")
-        elif prog in RUNS_A_COMMAND:
-            if prog in ("find", "fd"):
-                if any(x in ("-exec", "-execdir", "-ok", "-okdir", "-x", "--exec", "-X", "--exec-batch")
-                       for x in argv[1:]):
-                    found.append(f"{prog} -exec")
-            else:
-                found.append(prog)
-    return list(dict.fromkeys(found))
-
 NETWORK = {"curl", "wget", "ssh", "scp", "rsync", "sftp", "ftp", "nc", "ncat", "netcat", "telnet", "socat",
            "http", "https", "aria2c"}
+INTERP_RE = re.compile(r"^(?:python[\d.]*|pypy[\d.]*|perl[\d.]*|ruby[\d.]*|node|nodejs|php[\d.]*|lua[\d.]*|"
+                       r"deno|bun|Rscript|julia|java)$")
 SHELLS = {"sh", "bash", "zsh", "dash", "fish", "ksh", "python", "python3", "perl", "ruby", "node", "deno", "bun",
           "php", "lua", "osascript", "pwsh"}
 ROOT = {"sudo", "su", "doas", "pkexec", "run0"}
@@ -137,7 +76,16 @@ GIT_READ_ONLY = {"status", "diff", "log", "show", "branch", "rev-parse", "ls-fil
 SYSTEM_DIRS = ("/dev/null", "/dev/stdin", "/dev/stdout", "/dev/stderr", "/tmp/", "/var/tmp/")
 MOVE = {"mv", "cp", "ln", "install", "rsync"}
 PERMS = {"chmod", "chown", "chgrp", "setfacl"}
-ENCODED = re.compile(r"base64\s+(?:-d|--decode)|xxd\s+-r|\beval\b|\bexec\b|\bsource\b|(?:^|\s)\.\s")
+ENCODED = re.compile(r"base64\s+(?:-d|--decode)|xxd\s+-r|(?:^|[;&|]\s*)(?:eval|exec|source|\.)\s")
+# Programs twinloop knows; anything else is "runs <prog>" (medium) rather
+# than "nothing risky found".
+KNOWN = {"ls", "pwd", "cat", "head", "tail", "wc", "grep", "egrep", "fgrep", "rg", "find", "file", "stat", "du",
+         "tree", "which", "echo", "printf", "basename", "dirname", "realpath", "diff", "cut", "sort", "true", "false",
+         "mkdir", "touch", "cp", "mv", "ln", "rm", "rmdir", "chmod", "tee", "uniq", "tr", "sed", "awk", "date",
+         "sleep", "test", "[", "cd", "env", "jq", "xxd", "od", "hexdump", "less", "more", "column", "nl", "paste",
+         "join", "comm", "cmp", "md5sum", "sha256sum", "sha1sum", "base64", "tar", "gzip", "gunzip", "zip", "unzip",
+         "xz", "zstd", "seq", "yes", "expr", "id", "whoami", "uname", "hostname", "df", "free", "ps", "top", "type",
+         "command", "readlink", "mktemp", "patch", "git", "fd", "bat", "exa", "eza", "time", "timeout"}
 # Files that run code when you build, test, install or open the project.
 CODE_FILES = re.compile(
     r"(^|/)(Makefile|makefile|GNUmakefile|setup\.py|setup\.cfg|pyproject\.toml|conftest\.py|noxfile\.py|"
@@ -233,7 +181,8 @@ def _hidden_outside(arg: str, root: Path) -> str | None:
                 return "uses brace expansion that reaches outside the project"
     if re.match(r"~[^/]", value):
         return "uses a ~ path that isn't your home"
-    if value.startswith(("/", "~", "..")) and not is_inside(value.replace("*", "x"), root) \
+    escapes = value.startswith(("/", "~")) or ".." in value.replace("\\", "/").split("/")
+    if escapes and not is_inside(value.replace("*", "x"), root) \
             and not (value.startswith(SYSTEM_DIRS) or value in ("/tmp", "/var/tmp")):
         return "uses files outside the project"
     return None
@@ -248,14 +197,24 @@ def _recently_changed(cmd: str, recent: list[tuple[str, int]], a: Assessment) ->
     for path, when in recent:
         path = path.removesuffix(" (deleted)")
         latest[path] = max(when, latest.get(path, 0))
-    runs_code = bool(re.search(r"(?:^|[\s;&|(])(?:" + "|".join(sorted(map(re.escape, RUNS_CODE))) + r")\b|\./", cmd))
+    progs = set()
+    for piece in scan(cmd)[0]:
+        argv = unwrap(argv_of(piece))
+        if argv:
+            progs.add(Path(argv[0]).name)
+            if argv[0].startswith(("./", "/")) or (argv[0] == "git" and "commit" in argv):
+                progs.add("<script>")
+    runs_code = bool(progs & (RUNS_CODE | {"<script>"})) or any(INTERP_RE.match(p) for p in progs)
     named = [p for p in latest if p in cmd or Path(p).name in re.findall(r"[\w.\-/]+", cmd)]
-    code = [p for p in latest if CODE_FILES.search(p)] if runs_code else []
+    # Running code after a sandboxed change can run whatever it planted:
+    # tests, hooks, build files, the venv. List what changed.
+    code = sorted(latest, key=lambda p: (not CODE_FILES.search(p), p)) if runs_code else []
     hits = list(dict.fromkeys(named + code))
     if hits:
         when = _time.strftime("%H:%M", _time.localtime(max(latest[p] for p in hits) / 1e9))
-        a.add("high", f"runs or uses files a sandboxed command changed this session (last at {when}): "
-                      f"{_short(', '.join(hits), 80)}. Check them first (git diff)")
+        a.add("high", f"runs code after a sandboxed command changed files this session (last at {when}): "
+                      f"{_short(', '.join(hits), 80)}. Check them first (git diff), or press s to run it "
+                      "in the sandbox")
 
 
 def _edit(tool: str, inp: dict[str, Any], root: Path, a: Assessment) -> None:
@@ -278,24 +237,29 @@ def _edit(tool: str, inp: dict[str, Any], root: Path, a: Assessment) -> None:
     a.long = body.count("\n") >= 40
 
 
-def _inner_command(prog: str, args: list[str]) -> str | None:
-    if prog in SHELL_C:
-        for i, x in enumerate(args):
-            if x == "-c" or (x.startswith("-") and not x.startswith("--") and "c" in x[1:]):
-                return args[i + 1] if i + 1 < len(args) else None
-    if prog in ("xargs", "parallel", "watch", "timeout", "nice", "nohup", "env", "eval", "stdbuf", "setsid"):
-        rest = [x for x in args if not x.startswith("-") and not re.fullmatch(r"\d+[smhd]?|\w+=\S*", x)]
-        return " ".join(shlex.quote(x) for x in rest) if rest else None
-    if prog in ("find", "fd"):
-        for i, x in enumerate(args):
-            if x in ("-exec", "-execdir", "-ok", "-okdir", "-x", "--exec", "-X", "--exec-batch"):
-                rest = []
-                for y in args[i + 1:]:
-                    if y in (";", "+", "\\;"):
-                        break
-                    rest.append(y)
-                return " ".join(shlex.quote(x) for x in rest) if rest else None
-    return None
+def _clean_argv(argv: list[str]) -> list[str]:
+    """Drop shell syntax around a command (if/then/do, { }, ( ), f() {)
+    and expand a brace-built command word ({rm,-rf,src} -> rm -rf src)."""
+    from twinloop.shellscan import RESERVED
+
+    argv = list(argv)
+    for _ in range(6):
+        if not argv:
+            break
+        w = argv[0]
+        if w in RESERVED or w in ("{", "(", "}", ")", "!"):
+            argv.pop(0)
+        elif re.fullmatch(r"[\w.-]+\(\)\{?", w):
+            argv.pop(0)
+        elif w.startswith(("(", "{")) and len(w) > 1 and not re.fullmatch(r"\{[^{}]*,[^{}]*\}", w):
+            argv[0] = w[1:]
+        else:
+            break
+    while argv and argv[-1] in ("}", ")", "fi", "done", "esac"):
+        argv.pop()
+    if argv and re.fullmatch(r"\{[^{}]*,[^{}]*\}", argv[0]):
+        argv = argv[0][1:-1].split(",") + argv[1:]
+    return argv
 
 
 def _bash(cmd: str, root: Path, a: Assessment, depth: int = 0) -> None:
@@ -306,21 +270,15 @@ def _bash(cmd: str, root: Path, a: Assessment, depth: int = 0) -> None:
         a.long = lines > LONG_LINES or len(cmd) > LONG_CHARS
     if a.long and depth == 0:
         a.add("medium", f"long command ({lines} lines, {len(cmd)} characters): twinloop checked all of it for the points listed here, press v to read it")
-    pieces, why = split_pieces(cmd)
-    if why is not None:
-        # Can't split it cleanly (newlines, $(...), redirects...): fall back to
-        # a rough split so we still find the commands it runs.
-        rough = re.split(r"\n|;|&&|\|\||\||`|\$\(|\(|\)", cmd)
-        pieces = []
-        for part in rough:
-            try:
-                argv = shlex.split(part, comments=True)
-            except ValueError:
-                argv = part.split()
-            if argv:
-                pieces.append(argv)
-        if re.search(r"\$\(|`", cmd):
-            a.add("medium", "runs commands inside the command ($(...) or backticks)")
+    texts, nesting = scan(cmd)
+    pieces = [_clean_argv(argv_of(t)) for t in texts]
+    if nesting:
+        a.add("medium", f"runs commands inside other commands ({', '.join(nesting[:3])})")
+    if depth < 3:  # look inside substitutions too
+        for inner in re.findall(r"\$\(([^()]*)\)|`([^`]*)`|[<>]\(([^()]*)\)", cmd):
+            text = next((x for x in inner if x), "")
+            if text.strip():
+                _bash(text, root, a, depth + 1)
     for target in re.findall(r"(?<![<>&\d])>{1,2}\s*([^\s;&|]+)", cmd):
         if target.startswith("&") or target in ("/dev/null", "/dev/stderr", "/dev/stdout"):
             continue
@@ -339,18 +297,29 @@ def _bash(cmd: str, root: Path, a: Assessment, depth: int = 0) -> None:
     if ENCODED.search(cmd):
         a.add("high" if re.search(r"base64|xxd", cmd) else "medium",
               "decodes or evaluates hidden code (base64 -d, eval, source ...)")
-    for argv in pieces:
-        while argv and ("=" in argv[0] and not argv[0].startswith("=")):
-            argv = argv[1:]  # FOO=1 cmd
+    for orig in pieces:
+        found: list[str] = []
+        argv = unwrap(list(orig), found)
+        prefix = orig[:len(orig) - len(argv)] if argv else orig
+        if any(Path(x).name in ROOT for x in prefix) or (orig and Path(orig[0]).name in ROOT):
+            a.add("high", f"runs as root ({' '.join(prefix[:2]) or orig[0]})", host=True)
+        for f in found:
+            if f.startswith("sets "):
+                a.add("high", f"{f}, which can make programs load other code", host=True)
         if not argv:
             continue
+        nest = [f for f in nested_in(list(orig)) if not f.startswith("sets ")]
+        if nest:
+            a.add("medium", f"runs commands inside other commands ({', '.join(nest[:3])})")
         prog = Path(argv[0]).name
         args = argv[1:]
         line = " ".join(argv)
-        if prog in ROOT:
+        if prog in ROOT:  # bare `sudo` etc.
             a.add("high", f"runs as root ({prog})", host=True)
-            argv, prog, args = argv[1:] or [prog], Path((argv[1:] or [prog])[0]).name, argv[2:]
-            line = " ".join(argv)
+        if not (prog in KNOWN or prog in SYSTEM or prog in NETWORK or prog in CONTAINERS or prog in HOST_ONLY
+                or prog in RUNS_CODE or prog in DELETE or prog in MOVE or prog in PERMS or INTERP_RE.match(prog)
+                or prog in ("kill", "pkill", "killall") or prog in SHELL_C):
+            a.add("medium", f"runs {_short(prog, 30)}, which twinloop doesn't recognise")
         if prog in SYSTEM:
             a.add("high", f"changes the system ({prog})", host=True)
         if prog in NETWORK:
@@ -360,7 +329,26 @@ def _bash(cmd: str, root: Path, a: Assessment, depth: int = 0) -> None:
         if prog in HOST_ONLY:
             a.add("medium", f"needs your desktop session ({prog})", host=True)
         if prog == "git" and args:
+            gargs = list(args)
+            while gargs and gargs[0].startswith("-"):
+                opt = gargs.pop(0)
+                if opt == "-c" or opt.startswith("--config-env"):
+                    a.add("high", "git -c can make git run programs", host=True)
+                if opt in ("-c", "-C", "--git-dir", "--work-tree", "--namespace", "--exec-path") and gargs:
+                    gargs.pop(0)
+            args = gargs or [""]
             sub = args[0]
+            flags = [x for x in args[1:] if x.startswith("-")]
+            destructive = (
+                (sub == "clean" and any("f" in x.lstrip("-") or x == "--force" for x in flags))
+                or (sub == "reflog" and args[1:2] in (["expire"], ["delete"]))
+                or (sub == "branch" and any(x in ("-D", "--delete", "-d", "-M", "-C", "--force", "-f") for x in flags))
+                or (sub == "update-ref" and "-d" in flags) or sub in ("filter-branch", "filter-repo", "prune", "gc")
+                or (sub == "stash" and args[1:2] in (["drop"], ["clear"]))
+                or (sub in ("checkout", "switch") and any(x in ("-f", "--force", "--discard-changes") for x in flags))
+            )
+            if destructive:
+                a.add("high", f"can destroy work or history (git {' '.join(args[:3])})", host=True)
             if sub == "push":
                 force = any(x in ("-f", "--force", "--force-with-lease", "--mirror", "--delete", "-d") or x.startswith("+")
                             for x in args[1:])
@@ -382,6 +370,11 @@ def _bash(cmd: str, root: Path, a: Assessment, depth: int = 0) -> None:
             a.add("medium", "installs packages (downloads and runs their install code)", host=True)
         elif prog in RUNS_CODE:
             a.add("medium", f"runs code ({_short(line, 40)})")
+        if prog in ("find", "fd", "fdfind") and any(x in ("-delete", "--delete") for x in args):
+            roots = [x for x in args if not x.startswith("-")][:1] or ["."]
+            a.add("medium", f"deletes everything it finds ({prog} -delete) under {_short(roots[0])}", host=True)
+        if prog == "rsync" and any(x.startswith("--delete") or x.startswith("--remove-source") for x in args):
+            a.add("high", "deletes files that aren't in the source (rsync --delete)", host=True)
         if prog in DELETE:
             targets = _paths_in(argv)
             recursive = any(x.startswith("-") and ("r" in x.lower() or x == "--recursive") for x in args)
@@ -406,6 +399,9 @@ def _bash(cmd: str, root: Path, a: Assessment, depth: int = 0) -> None:
             targets = _paths_in(argv)[1:]
             if any(not is_inside(t, root) for t in targets):
                 a.add("high", f"changes permissions outside the project ({prog})", host=True)
+            elif any(x.startswith("-") and ("R" in x or x == "--recursive") for x in args):
+                wide = any(t in (".", "*", "./", "..") for t in targets)
+                a.add("high" if wide else "medium", f"changes permissions recursively ({prog} -R)", host=wide)
             else:
                 a.add("low", f"changes permissions ({prog})")
         if prog in ("kill", "pkill", "killall"):
@@ -425,6 +421,6 @@ def _bash(cmd: str, root: Path, a: Assessment, depth: int = 0) -> None:
                     a.add("medium", f"uses files outside the project ({_short(t)})", host=True)
                     break
         # look inside nested commands too (sh -c "...", xargs cmd, find -exec cmd)
-        inner = _inner_command(prog, args)
+        inner = inner_command(list(orig))
         if inner and depth < 3:
             _bash(inner, root, a, depth + 1)

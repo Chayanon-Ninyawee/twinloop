@@ -47,6 +47,11 @@ AUTO_RUN_SUFFIXES = (".pyc", ".pyo", ".pth")
 # A folder holding all of these is a git repository to git (even if it isn't
 # called .git), and its config can make git run programs.
 GITDIR_MARKERS = {"HEAD", "objects", "refs"}
+# Tool environments and hook folders: what's in them runs outside the
+# sandbox later (your `uv run`, `git commit`, `cargo build`), and nobody
+# reviews them (often git-ignored). Changes there are never copied back.
+KEPT_OUT_DIRS = (".venv", "venv", "node_modules", ".husky", ".githooks", ".cargo", ".direnv", ".tox", ".nox",
+                 ".bundle", ".yarn", ".pnpm-store")
 
 
 def shown(name: str) -> str:
@@ -123,6 +128,10 @@ class CopyBack:
         name = parts[-1]
         return (name in AUTO_RUN_NAMES or name.endswith(AUTO_RUN_SUFFIXES)
                 or any(part in AUTO_RUN_DIRS for part in parts))
+
+    @staticmethod
+    def tool_dir(rel: str) -> bool:
+        return any(part in KEPT_OUT_DIRS for part in Path(rel).parts)
 
     def target_dir_ok(self, rel_dir: str) -> bool:
         """The folder we're about to write into is a real folder inside the
@@ -207,7 +216,8 @@ class CopyBack:
             self.conflicts.append(rel)
             return
         if not stat.S_ISDIR(st.st_mode):
-            self._save(rel)
+            if not self._save(rel):
+                return
             os.unlink(target)
             self.changed.append(rel + " (deleted)")
             return
@@ -229,8 +239,7 @@ class CopyBack:
                     stack.append(child)
                 elif self.changed_during_run(child):
                     self.conflicts.append(child)
-                else:
-                    self._save(child)
+                elif self._save(child):
                     os.unlink(self.project / child)
         for cur in reversed(order):
             try:
@@ -238,19 +247,22 @@ class CopyBack:
             except OSError:
                 pass  # something was kept inside
 
-    def _save(self, rel: str) -> None:
-        if self.backup is not None:
-            self.backup.save(rel)
+    def _save(self, rel: str) -> bool:
+        if self.backup is None:
+            return True
+        if self.backup.save(rel):
+            return True
+        self.skipped.append(f"{rel} (too big to back up for :undo; run it outside the sandbox to change it)")
+        return False
 
     def count_deletions(self) -> tuple[int, list[str]]:
         """How many of your files this would delete or empty."""
-        from twinloop.undo import NOT_KEPT
+        from twinloop.undo import rebuildable
 
         hits: list[str] = []
 
         def mine(rel: str) -> bool:
-            parts = Path(rel).parts
-            return not self.protected(rel) and not any(p in NOT_KEPT or p.endswith(".egg-info") for p in parts)
+            return not self.protected(rel) and not self.tool_dir(rel) and not rebuildable(rel)
 
         def under(rel: str) -> None:  # every file at or below a project path
             stack = [rel]
@@ -291,6 +303,8 @@ class CopyBack:
                     under(child)
                 elif stat.S_ISDIR(st.st_mode):
                     stack.append(child)
+                elif os.path.isdir(self.project / child) and not os.path.islink(self.project / child):
+                    under(child)  # a folder of yours replaced by a file or a symlink
                 elif stat.S_ISREG(st.st_mode) and st.st_size == 0 and mine(child):
                     try:
                         old = os.lstat(self.project / child)
@@ -332,6 +346,9 @@ class CopyBack:
             if self.protected(child):
                 self.kept_out.append(child)
                 continue
+            if self.tool_dir(child):
+                self.kept_out.append(f"{child} (tool or hook folder)")
+                continue
             try:
                 self._entry(src_dir / name, rel, child, stack)
             except Exception as exc:  # e.g. a read-only folder of yours: skip it, go on
@@ -355,7 +372,8 @@ class CopyBack:
                 if self.changed_during_run(child):
                     self.conflicts.append(child)
                     return
-                self._save(child)
+                if not self._save(child):
+                    return
                 os.unlink(dst)  # a folder replaced a file or a symlink (never followed)
             if not os.path.lexists(dst):
                 self._save(child)
@@ -380,7 +398,8 @@ class CopyBack:
         parent = dst.parent
         if os.path.isdir(dst) and not os.path.islink(dst):
             self.remove(rel)  # a file replaced a folder
-        self._save(rel)
+        if not self._save(rel):
+            return
         fd, tmp = tempfile.mkstemp(dir=parent, prefix=".twinloop-tmp-")
         os.close(fd)
         try:
@@ -468,7 +487,7 @@ def run(spec: dict) -> int:
             signal.signal(sig, signal.SIG_IGN)  # don't leave a half-applied copy
         from twinloop.undo import Backup
 
-        backup = Backup(project, state, spec["command"])
+        backup = Backup(project, state, spec["command"], session=spec.get("session"))
         cb = CopyBack(upper, project, started_ns=started, backup=backup)
         try:
             cb.apply()
@@ -493,7 +512,7 @@ def run(spec: dict) -> int:
         if cb.conflicts:
             say(f"not copied back, changed in the project while it ran: {listed(cb.conflicts)}")
         if cb.changed:
-            say(f"changed in the project: {listed(cb.changed)} (the user can undo this with :undo)")
+            say(f"changed in the project: {listed(cb.changed)} (:undo restores it)")
             runs = [c for c in cb.changed if CODE_FILES.search(c)]
             if runs:
                 say(f"note: these run code when you build, test or install: {listed(runs)}")

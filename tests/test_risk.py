@@ -33,7 +33,7 @@ def root(tmp_path):
     ("cat ~/.ssh/id_rsa", "high", "secret"),
     ("cp a ../b", "high", "outside the project"),
     ("npm install left-pad", "medium", "installs packages"),
-    ("echo $(whoami)", "medium", "inside the command"),
+    ("echo $(whoami)", "medium", "inside other commands"),
     ("echo hi\x1b[2K\rrm -rf ~", "high", "hidden control characters"),
 ])
 def test_bash_assessment(root, cmd, level, words):
@@ -215,7 +215,7 @@ def test_long_commands_rule_is_validated(tmp_path):
     ("ls | xargs rm", "xargs"),
     ("eval make", "eval"),
     ("timeout 5 bash -c 'make'", "bash -c"),
-    ("python3 -c 'import os; os.system(\"make\")'", "python3 running commands"),
+    ("python3 -c 'import os; os.system(\"make\")'", "python3 code that runs commands"),
 ])
 def test_nested_commands_are_found(cmd, kind):
     from twinloop.risk import nested_commands, too_long
@@ -284,7 +284,9 @@ def test_approval_warns_about_files_a_sandboxed_command_changed(root):
     assert a.level == "high" and "Makefile" in a.notes[0]
     a = assess("Bash", {"command": "bash scripts/deploy.sh"}, root, recent=[("scripts/deploy.sh", now)])
     assert a.level == "high"
-    a = assess("Bash", {"command": "git commit -qm x"}, root, recent=[("Makefile", now)])
+    a = assess("Bash", {"command": "git commit -qm x"}, root, recent=[(".husky/pre-commit", now)])
+    assert a.level == "high"  # commit hooks are code
+    a = assess("Bash", {"command": "curl -sO https://x"}, root, recent=[("Makefile", now)])
     assert not any("sandboxed command changed" in n for n in a.notes)
 
 
@@ -329,3 +331,52 @@ def test_harmless_expansion_still_runs(root, cmd):
     from twinloop.policy import Verdict, decide
 
     assert decide("Bash", {"command": cmd}, root).verdict is Verdict.ALLOW, cmd
+
+
+@pytest.mark.parametrize("cmd", [
+    "env -S 'sh -c \"rm -rf ~\"'", "timeout -s KILL 5 sh -c 'rm -rf ~'", "env -u FOO sh -c 'x'", "flock lk sh -c 'x'",
+    "python3.12 -c 'import os;os.system(\"x\")'", "awk 'BEGIN{system(\"x\")}'", "sed -n '1e x' README",
+    "tar -cf x.tar --to-command='x' .", "at now < x", "git -c alias.x='!x' x", "uv run sh -c 'x'", "npx -y sh -c 'x'",
+    "git rebase --exec 'x' main", "echo \"it's\" $(id) 'y'", "echo \\' $(id) \\'", "a & b & c & d & e & f",
+    "if true; then rm -rf src; fi", "f(){ rm -rf src; }; f", "{rm,-rf,src}", "BASH_ENV=x bash s", "LD_PRELOAD=./x.so ls",
+])
+def test_review4_nesting_and_obfuscation_is_split(cmd):
+    from twinloop.risk import too_long
+
+    assert too_long(cmd), cmd
+
+
+@pytest.mark.parametrize("cmd", [
+    "git reflog expire --expire=now --all", "git clean -dfx", "git branch -D main", "chmod -R 000 .",
+    "git -c core.hooksPath=x commit", "rsync -a --delete empty/ ./",
+])
+def test_review4_destructive_one_liners_are_high(root, cmd):
+    assert assess("Bash", {"command": cmd}, root).level == "high", cmd
+
+
+@pytest.mark.parametrize("cmd", ["find . -delete", "find src -delete", "cat ./../../etc/hosts", "cat p/../../x"])
+def test_review4_these_ask(root, cmd):
+    from twinloop.policy import Verdict, decide
+
+    assert decide("Bash", {"command": cmd}, root).verdict is Verdict.ASK, cmd
+
+
+def test_unknown_programs_are_not_called_harmless(root):
+    a = assess("Bash", {"command": "TWINLOOP_OUTSIDE=1 frobnicate --all"}, root)
+    assert a.level == "medium" and any("doesn't recognise" in n for n in a.notes)
+
+
+def test_dot_is_not_called_hidden_code(root):
+    a = assess("Bash", {"command": "git -C . status"}, root)
+    assert not any("hidden code" in n for n in a.notes)
+
+
+def test_any_code_run_after_sandboxed_changes_is_high(root):
+    import time as t
+
+    now = t.time_ns()
+    for cmd, changed in [("TWINLOOP_OUTSIDE=1 uv run pytest", "tests/test_a.py"),
+                         ("npm test", "node_modules/.bin/jest"), ("python -m src.app", "src/app.py"),
+                         ("TWINLOOP_OUTSIDE=1 cargo build", ".cargo/config.toml")]:
+        a = assess("Bash", {"command": cmd}, root, recent=[(changed, now)])
+        assert a.level == "high" and changed in a.notes[0], (cmd, a.items)

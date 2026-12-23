@@ -50,6 +50,12 @@ READ_DIRS = (
     "~/.local/bin", "~/.local/lib", "~/.local/share/uv/python", "~/.local/share/uv/tools",
     "~/.cargo/bin", "~/.cargo/registry", "~/.rustup", "~/.nvm", "~/.pyenv", "~/go/bin", "~/go/pkg/mod",
 )
+# Hidden inside the sandbox (empty), then the project and READ_DIRS are
+# put back. What stays visible: the OS (/usr, /etc, /opt, /sys) and the
+# toolchains below.
+HIDDEN_ROOTS = ("/home", "/root", "/mnt", "/media", "/srv", "/var")
+SYSTEM_READ = ("/home/linuxbrew", "/var/lib/alternatives")  # shared toolchains, no user data
+SYSTEM_TOPS = {"/usr", "/etc", "/opt", "/bin", "/sbin", "/lib", "/lib64", "/boot", "/sys", "/proc", "/dev"}
 # Package managers get private, throwaway caches and stay offline.
 TOOL_ENV = {
     "UV_CACHE_DIR": "/tmp/.cache/uv", "UV_OFFLINE": "1", "PIP_CACHE_DIR": "/tmp/.cache/pip",
@@ -159,10 +165,19 @@ def bwrap_args(project: Path, upper: Path, work: Path, *, read: tuple[str, ...] 
     home = (home or Path.home()).resolve()
     project = project.resolve()
     env = os.environ if env is None else env
-    a = [exe, "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc",
-         "--tmpfs", "/tmp", "--tmpfs", "/var/tmp", "--tmpfs", "/run",
-         "--tmpfs", str(home)]
-    for p in read:
+    a = [exe, "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc"]
+    # Hide user data: every home (yours and others'), /root, mounts, /var
+    # (logs, the journal, databases) and the folders around the project.
+    for d in HIDDEN_ROOTS:
+        if os.path.isdir(d):
+            a += ["--tmpfs", d]
+    a += ["--tmpfs", "/tmp", "--dir", "/var/tmp", "--tmpfs", "/var/tmp", "--tmpfs", "/run",
+          "--symlink", "../run", "/var/run"]
+    around = _around_project(project, home)
+    if around:
+        a += ["--tmpfs", str(around)]
+    a += ["--dir", str(home), "--tmpfs", str(home)]
+    for p in (*read, *SYSTEM_READ, *_runtime_dirs()):
         src = _expand(p, home).resolve()
         a += ["--ro-bind-try", str(src), str(src)]
     a += ["--overlay-src", str(project), "--overlay", str(upper), str(work), str(project)]
@@ -177,10 +192,42 @@ def bwrap_args(project: Path, upper: Path, work: Path, *, read: tuple[str, ...] 
     return a
 
 
+def _around_project(project: Path, home: Path) -> Path | None:
+    """A folder to hide around the project, so its neighbours aren't
+    readable: the top-level folder it's in, unless that's already hidden
+    or a system folder (then just its parent)."""
+    if project.is_relative_to(home) or any(project.is_relative_to(t) for t in ("/tmp", "/var/tmp")):
+        return None
+    if any(project.is_relative_to(d) for d in HIDDEN_ROOTS):
+        return None
+    parts = project.parts
+    if len(parts) < 3:
+        return None
+    top = Path(parts[0], parts[1])
+    if str(top) in SYSTEM_TOPS:
+        return project.parent if project.parent != top else None
+    return top
+
+
+def _runtime_dirs() -> list[str]:
+    """Where the Python and tools we were started with really live, when
+    that's somewhere hidden (e.g. /home/linuxbrew)."""
+    out = []
+    for p in {sys.base_prefix}:  # the real install, not a venv
+        try:
+            real = str(Path(p).resolve())
+        except OSError:
+            continue
+        if any(real.startswith(d + "/") for d in HIDDEN_ROOTS):
+            out.append(real)
+    return out
+
+
 def spec(command: str, project: Path, *, home: Path | None = None, env: dict[str, str] | None = None,
-         read: tuple[str, ...] = READ_DIRS, hint: bool = False) -> dict:
+         read: tuple[str, ...] = READ_DIRS, hint: bool = False, session: int | None = None) -> dict:
     env = dict(os.environ if env is None else env)
     return {
+        "session": session,  # undo history from this session is never pruned
         "hint": hint,  # on failure, tell the agent how to ask for a run outside
         "command": command,
         "project": str(project.resolve()),

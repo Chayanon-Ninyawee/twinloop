@@ -21,12 +21,30 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-KEEP_RUNS = 20
-# Build output and caches are rebuilt, not backed up (node_modules can be huge).
-NOT_KEPT = {"build", "dist", "target", "node_modules", "__pycache__", ".pytest_cache", ".mypy_cache",
-            ".ruff_cache", ".tox", ".nox", "htmlcov", ".next", ".parcel-cache", ".turbo", ".eggs", "_build",
-            ".venv", "venv"}
-MAX_BACKUP_BYTES = 2 << 30
+KEEP_DAYS = 7          # older runs are pruned (never the current session's)
+MAX_RUNS = 200
+# Build output and caches at the TOP of the project are rebuilt, not backed
+# up. Folders with these names deeper down are yours (src/target/...).
+NOT_KEPT = {"build", "dist", "target", "out", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache",
+            "htmlcov", ".next", ".parcel-cache", ".turbo", ".eggs", "_build", "coverage", ".coverage"}
+MAX_BACKUP_BYTES = 2 << 30      # per run (real disk use)
+PROJECT_CAP = 8 << 30           # all runs of a project
+
+
+def rebuildable(rel: str) -> bool:
+    parts = Path(rel).parts
+    return bool(parts) and (parts[0] in NOT_KEPT or parts[0].endswith(".egg-info") or "__pycache__" in parts)
+
+
+def _disk_use(d: Path) -> int:
+    total = 0
+    for dirpath, _, files in os.walk(d):
+        for f in files:
+            try:
+                total += os.lstat(os.path.join(dirpath, f)).st_blocks * 512
+            except OSError:
+                pass
+    return total
 
 
 def undo_root(state: Path | None = None) -> Path:
@@ -55,25 +73,53 @@ def _real_dir_chain_ok(project: Path, rel_dir: str) -> bool:
 
 
 def _copy(src: str | Path, dst: str | Path) -> None:
+    """Copy data, keeping holes as holes (a sparse 200M file stays small)."""
     with open(src, "rb") as fin, open(dst, "wb") as fout:
-        shutil.copyfileobj(fin, fout, 1 << 20)
+        size = os.fstat(fin.fileno()).st_size
+        pos = 0
+        while pos < size:
+            try:
+                data = os.lseek(fin.fileno(), pos, os.SEEK_DATA)
+            except OSError:  # no more data: the rest is a hole
+                break
+            try:
+                hole = os.lseek(fin.fileno(), data, os.SEEK_HOLE)
+            except OSError:
+                hole = size
+            fin.seek(data)
+            fout.seek(data)
+            left = hole - data
+            while left > 0:
+                chunk = fin.read(min(left, 1 << 20))
+                if not chunk:
+                    break
+                fout.write(chunk)
+                left -= len(chunk)
+            pos = hole
+        fout.truncate(size)
 
 
 class Backup:
     """Records the state of each project path before its first change."""
 
-    def __init__(self, project: Path, state: Path, command: str):
+    def __init__(self, project: Path, state: Path, command: str, session: int | None = None):
         self.project = project.resolve()
-        self.dir = project_dir(self.project, state) / f"{time.time_ns():020d}"
+        self.session = session or 0
+        pdir = project_dir(self.project, state)
+        self.dir = pdir / f"{time.time_ns():020d}"
+        self.others = _disk_use(pdir) if pdir.is_dir() else 0
         self.files = self.dir / "files"
         self.entries: list[dict] = []
         self.seen: set[str] = set()
         self.bytes = 0
-        self.meta = {"project": str(self.project), "command": command, "started": time.time_ns()}
+        self.meta = {"project": str(self.project), "command": command, "started": time.time_ns(),
+                     "session": self.session}
 
-    def save(self, rel: str) -> None:
+    def save(self, rel: str) -> bool:
+        """Record `rel` before its first change. False: it's a file of yours
+        that couldn't be backed up (too big), so it must not be changed."""
         if rel in self.seen:
-            return
+            return True
         self.seen.add(rel)
         path = self.project / rel
         entry: dict = {"path": rel}
@@ -82,24 +128,30 @@ class Backup:
         except FileNotFoundError:
             entry["before"] = "absent"
             self.entries.append(entry)
-            return
+            return True
+        ok = True
         if stat.S_ISLNK(st.st_mode):
             entry.update(before="symlink", target=os.readlink(path))
         elif stat.S_ISDIR(st.st_mode):
             entry.update(before="dir", mode=stat.S_IMODE(st.st_mode))
         elif stat.S_ISREG(st.st_mode):
             entry.update(before="file", mode=stat.S_IMODE(st.st_mode))
-            kept = not any(part in NOT_KEPT for part in Path(rel).parts) \
-                and self.bytes + st.st_size <= MAX_BACKUP_BYTES
-            if kept:
+            if rebuildable(rel):
+                entry["kept"] = False
+            else:
+                need = st.st_blocks * 512
+                if self.bytes + need > MAX_BACKUP_BYTES or self.others + self.bytes + need > PROJECT_CAP:
+                    self.seen.discard(rel)
+                    return False
                 dst = self.files / rel
                 dst.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
                 _copy(path, dst)
-                self.bytes += st.st_size
-            entry["kept"] = kept
+                self.bytes += os.lstat(dst).st_blocks * 512
+                entry["kept"] = True
         else:
             entry.update(before="other", kept=False)
         self.entries.append(entry)
+        return ok
 
     def finish(self) -> None:
         if not self.entries:
@@ -111,13 +163,27 @@ class Backup:
         tmp = self.dir / "manifest.json.tmp"
         tmp.write_text(json.dumps(self.meta))
         os.replace(tmp, self.dir / "manifest.json")
-        _prune(self.dir.parent)
+        _prune(self.dir.parent, self.session)
 
 
-def _prune(pdir: Path) -> None:
-    runs = sorted(d for d in pdir.iterdir() if d.is_dir())
-    for d in runs[:-KEEP_RUNS]:
-        shutil.rmtree(d, ignore_errors=True)
+def _prune(pdir: Path, session: int = 0) -> None:
+    """Drop old runs, but never one from the current session: a command
+    must not be able to push your undo history out by running many times."""
+    old = []
+    for d in sorted(x for x in pdir.iterdir() if x.is_dir()):
+        try:
+            meta = json.loads((d / "manifest.json").read_text())
+        except (OSError, ValueError):
+            meta = {}
+        started = meta.get("started", int(d.name) if d.name.isdigit() else 0)
+        if session and started >= session:
+            continue
+        old.append((started, d))
+    week_ago = time.time_ns() - KEEP_DAYS * 86400 * 10**9
+    keep_from = max(0, len(old) - MAX_RUNS)
+    for i, (started, d) in enumerate(old):
+        if started < week_ago or i < keep_from:
+            shutil.rmtree(d, ignore_errors=True)
 
 
 def runs(project: Path, state: Path | None = None) -> list[dict]:
@@ -153,6 +219,7 @@ class UndoResult:
     restored: list[str] = field(default_factory=list)
     skipped: list[str] = field(default_factory=list)  # "path (why)"
     nothing: bool = False
+    kept: bool = False  # partly undone; the backup is kept for another try
 
 
 def undo_last(project: Path, state: Path | None = None) -> UndoResult:
@@ -179,22 +246,44 @@ def undo_last(project: Path, state: Path | None = None) -> UndoResult:
         return [st.st_ino, st.st_mtime_ns, st.st_ctime_ns, st.st_size]
 
     files = Path(meta["dir"]) / "files"
+    # Folders the run replaced by a file or symlink: put the folder back
+    # first, so the files inside can be restored.
+    for e in meta.get("entries", []):
+        rel = e["path"]
+        if e.get("before") != "dir" or Path(rel).is_absolute() or ".." in Path(rel).parts:
+            continue
+        path = root / rel
+        try:
+            cur = os.lstat(path)
+        except OSError:
+            continue
+        if stat.S_ISDIR(cur.st_mode):
+            continue
+        if (cur.st_mtime_ns <= finished and cur.st_ctime_ns <= finished) and _real_dir_chain_ok(root, str(Path(rel).parent)):
+            try:
+                os.unlink(path)
+                os.mkdir(path, (e.get("mode", 0o755) & 0o777) | 0o700)
+            except OSError as exc:
+                res.skipped.append(f"{rel} ({exc.strerror})")
     for e in reversed(meta.get("entries", [])):
         rel = e["path"]
         if Path(rel).is_absolute() or ".." in Path(rel).parts:
             res.skipped.append(f"{rel} (bad path in backup)")
             continue
         path = root / rel
+        if not _real_dir_chain_ok(root, str(Path(rel).parent)):
+            res.skipped.append(f"{rel} (a symlink or file is in the way)")
+            continue
         try:
             cur = os.lstat(path)
         except FileNotFoundError:
             cur = None
+        except OSError as exc:
+            res.skipped.append(f"{rel} ({exc.strerror})")
+            continue
         if cur is not None and not stat.S_ISDIR(cur.st_mode) and (
                 cur.st_mtime_ns > finished or cur.st_ctime_ns > finished) and marks.get(rel) != stamp(cur):
             res.skipped.append(f"{rel} (changed since)")
-            continue
-        if not _real_dir_chain_ok(root, str(Path(rel).parent)):
-            res.skipped.append(f"{rel} (a symlink is in the way)")
             continue
         try:
             before = e.get("before")
@@ -257,7 +346,13 @@ def undo_last(project: Path, state: Path | None = None) -> UndoResult:
                 pass
         except OSError as exc:
             res.skipped.append(f"{rel} ({exc.strerror})")
-    shutil.rmtree(meta["dir"], ignore_errors=True)  # undone: the next :undo goes one further back
+    # Fully undone: drop it, so the next :undo goes one further back. If
+    # anything was skipped, keep the backup: nothing is lost, and :undo can
+    # be tried again.
+    if not [x for x in res.skipped if "not backed up" not in x]:
+        shutil.rmtree(meta["dir"], ignore_errors=True)
+    else:
+        res.kept = True
     try:
         marks_file.write_text(json.dumps({**marks, **new_marks}))
     except OSError:

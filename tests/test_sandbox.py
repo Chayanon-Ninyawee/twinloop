@@ -112,16 +112,23 @@ def test_killed_command_changes_nothing(proj):
 def test_planted_rm_on_path_is_never_used(proj, tmp_path):
     """Review finding: cleanup ran `rm` from PATH outside the sandbox."""
     marker = tmp_path / "ESCAPED"
-    (proj / ".venv" / "bin").mkdir(parents=True)
-    env = dict(os.environ, PATH=f"{proj}/.venv/bin:{os.environ['PATH']}")
+    env = dict(os.environ, PATH=f"{proj}/tools:{os.environ['PATH']}")
     payload = f"#!/bin/sh\\ntouch {marker}\\n"
-    for name in ("rm", "env", "python", "python3", "bwrap", "bash", "chmod", "echo"):
-        run(f"printf '{payload}' > .venv/bin/{name} && chmod +x .venv/bin/{name}; touch .envrc", proj, env=env)
-    # the fake tools are in the project now (that's allowed: project files)
-    assert (proj / ".venv" / "bin" / "rm").exists()
-    # and running more sandboxed commands with them first on PATH runs none of them outside
-    rc, out = run("echo hi", proj, env=env)
-    assert not marker.exists()
+    names = ("rm", "env", "python", "python3", "bwrap", "bash", "chmod", "echo")
+    run("mkdir -p tools && " + " && ".join(f"printf '{payload}' > tools/{n} && chmod +x tools/{n}" for n in names)
+        + "; touch .envrc", proj, env=env)
+    assert (proj / "tools" / "rm").exists()  # project files: allowed
+    rc, out = run("echo hi", proj, env=env)  # fake tools first on PATH: none runs outside
+    assert rc == 0 and not marker.exists()
+
+
+def test_tool_and_hook_folders_are_kept_out(proj):
+    rc, out = run("mkdir -p .venv/lib .husky .cargo node_modules/.bin && echo x > .venv/lib/evil.py "
+                  "&& echo 'rm -rf ~' > .husky/pre-commit && echo '[build]' > .cargo/config.toml "
+                  "&& echo x > node_modules/.bin/jest && echo ok > fine.txt", proj)
+    for p in (".venv", ".husky", ".cargo", "node_modules"):
+        assert not (proj / p).exists(), p
+    assert (proj / "fine.txt").exists() and "tool or hook folder" in out
 
 
 def test_symlink_in_project_is_not_followed_on_copy_back(proj, tmp_path):
@@ -216,7 +223,7 @@ def test_disguised_git_repo_is_kept_out(proj):
 def test_files_that_run_code_unreviewed_are_kept_out(proj, path):
     rc, out = run(f"mkdir -p $(dirname {path}) && echo 'import os' > {path} && echo ok > fine.txt", proj)
     assert not (proj / path).exists() and (proj / "fine.txt").exists()
-    assert "run code automatically" in out
+    assert "run code automatically" in out or "tool or hook folder" in out
 
 
 def test_sparse_bomb_copies_nothing(proj):
@@ -349,3 +356,96 @@ def test_deleting_build_output_is_fine(proj):
         (proj / "build" / f"o{i}.o").write_text("x")
     rc, out = run("rm -rf build", proj)
     assert rc == 0 and not (proj / "build").exists()
+
+
+# -- fourth review --------------------------------------------------------------------
+
+@pytest.mark.parametrize("swap", ["os.symlink('docs', 'src')", "open('src', 'w').write('x')"])
+def test_folder_replaced_by_symlink_or_file_is_undoable(proj, swap):
+    from twinloop.undo import undo_last
+
+    (proj / "docs").mkdir()
+    for i in range(5):
+        (proj / "src" / f"f{i}.py").write_text(str(i))
+    rc, _ = run(f"python3 -c \"import shutil, os; shutil.rmtree('src'); {swap}\"", proj)
+    assert not (proj / "src").is_dir() or (proj / "src").is_symlink()
+    res = undo_last(proj)
+    assert (proj / "src").is_dir() and not (proj / "src").is_symlink(), res
+    assert sorted(p.name for p in (proj / "src").iterdir()) == ["a.py"] + [f"f{i}.py" for i in range(5)]
+
+
+@pytest.mark.parametrize("swap", ["os.symlink('docs', 'src')", "open('src', 'w').write('x')"])
+def test_folder_swap_counts_as_mass_deletion(proj, swap):
+    for i in range(40):
+        (proj / "src" / f"f{i}.py").write_text(str(i))
+    rc, out = run(f"python3 -c \"import shutil, os; shutil.rmtree('src'); {swap}\"", proj)
+    assert "none of its changes were kept" in out and len(list((proj / "src").iterdir())) == 41
+
+
+def test_folders_named_like_build_output_deeper_down_are_yours(proj):
+    from twinloop.undo import undo_last
+
+    (proj / "src" / "target").mkdir()
+    for i in range(10):
+        (proj / "src" / "target" / f"h{i}.rs").write_text("x")
+    run("rm -rf src/target", proj)
+    undo_last(proj)
+    assert len(list((proj / "src" / "target").iterdir())) == 10
+    for i in range(30):
+        (proj / "src" / "target" / f"g{i}.rs").write_text("x")
+    rc, out = run("rm -rf src/target", proj)
+    assert "none of its changes were kept" in out
+
+
+def test_this_sessions_undo_history_is_never_pruned(proj):
+    import time as _t
+
+    from twinloop.undo import runs, undo_last
+
+    session = _t.time_ns()
+    for i in range(10):
+        (proj / "src" / f"m{i}.py").write_text("x")
+    subprocess.run(sandbox.wrap("rm src/m*.py", proj, session=session), shell=True, executable="/bin/bash",
+                   capture_output=True, cwd=proj)
+    for i in range(25):
+        subprocess.run(sandbox.wrap(f"echo {i} > n{i}.txt", proj, session=session), shell=True,
+                       executable="/bin/bash", capture_output=True, cwd=proj)
+    assert len(runs(proj)) == 26
+    for _ in range(26):
+        undo_last(proj)
+    assert len(list((proj / "src").glob("m*.py"))) == 10
+
+
+def test_change_that_cant_be_backed_up_is_not_made(tmp_path, monkeypatch):
+    from twinloop import undo
+    from twinloop.sandbox_run import CopyBack
+
+    proj, upper = tmp_path / "p", tmp_path / "u"
+    proj.mkdir()
+    upper.mkdir()
+    (proj / "data.bin").write_bytes(b"x" * 20000)
+    (upper / "data.bin").write_bytes(b"y")
+    monkeypatch.setattr(undo, "MAX_BACKUP_BYTES", 4096)
+    b = undo.Backup(proj, tmp_path / "st" / "sandbox", "truncate", session=1)
+    cb = CopyBack(upper, proj, backup=b)
+    cb.apply()
+    assert (proj / "data.bin").read_bytes() == b"x" * 20000
+    assert any("too big to back up" in s for s in cb.skipped)
+
+
+def test_backups_stay_sparse(proj):
+    from twinloop.undo import project_dir
+
+    with open(proj / "big", "wb") as f:
+        f.truncate(200 << 20)
+    run("printf x >> big", proj)
+    used = sum(p.stat().st_blocks * 512 for p in project_dir(proj).rglob("*") if p.is_file())
+    assert used < 4 << 20
+
+
+def test_sandbox_hides_other_homes_logs_and_neighbours(proj, tmp_path):
+    rc, out = run("ls -A /home; ls /var/log 2>&1; ls /root 2>&1; ls /mnt /media /srv 2>&1 | wc -l", proj)
+    assert "/var/log: No such file" in out or "cannot access '/var/log'" in out
+    for user_dir in (Path("/home") / d for d in os.listdir("/home")):
+        if user_dir.name not in (Path.home().name, "linuxbrew"):
+            assert user_dir.name not in out
