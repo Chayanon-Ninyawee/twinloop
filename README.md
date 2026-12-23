@@ -109,6 +109,13 @@ preinstalled on Fedora). Inside it:
   under `.git`, `.claude`, `.envrc`, `.twinloop.toml`, `.vscode`, `.idea` or
   `.mcp.json` at any depth, and never following symlinks out of the project.
   If the command is killed or times out, nothing is copied.
+- Also left out: anything that would run code without anyone reading it
+  (`*.pth`, `sitecustomize.py`, `__pycache__`/`*.pyc`), folders that git
+  would treat as a repository even under another name, and symlinks that
+  point out of the project. Files you change in the project while the
+  command runs keep your version. If the changes are huge (over 4 GiB,
+  200,000 files or 200 folders deep), nothing is copied. What was left out
+  is listed in the command's output.
 - The runner that does this is started by absolute path with an empty
   environment, so nothing a command plants (a fake `rm` in `.venv/bin`, ...)
   ever runs outside the sandbox.
@@ -129,7 +136,9 @@ sandboxed ask you instead.
 
 The sandbox is refused, so those commands ask you instead, when the project
 is `/` or your home folder (or contains it), or sits inside `~/.ssh`,
-`~/.config` and similar. All tool and engine output is shown with control
+`~/.config` and similar, or contains twinloop's own code or Python (so
+working on twinloop's own repo means commands ask: the sandbox runner
+would be loading code the command could change). All tool and engine output is shown with control
 characters made visible, so command output can't clear the screen, fake an
 approval or write your clipboard.
 

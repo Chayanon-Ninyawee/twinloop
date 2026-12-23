@@ -93,12 +93,25 @@ def available() -> bool:
         return False
 
 
-def unusable_reason(project: Path, home: Path | None = None) -> str | None:
+def unusable_reason(project: Path, home: Path | None = None, state: Path | None = None) -> str | None:
     """Why this project can't be sandboxed safely, or None."""
     home = (home or Path.home()).resolve()
     p = project.resolve()
     if p == Path("/") or p == home or p in home.parents:
         return f"the project ({p}) is / or contains your home folder, which the sandbox can't protect"
+    # The runner runs OUTSIDE the sandbox. If its own code, its Python or
+    # its packages are inside the project, a sandboxed command could change
+    # them (or plant a .pth file) and the next run would execute that
+    # unsandboxed. So: twinloop can't sandbox its own checkout or venv.
+    for own in runner_paths():
+        if own == p or p in own.parents:
+            return f"the project contains twinloop's own Python or code ({own}), which the sandbox runner uses"
+    state = (state or state_dir()).resolve()
+    if state == p or p in state.parents or state in p.parents:
+        return "the sandbox's state folder and the project overlap"
+    if not (state == home or home in state.parents
+            or any(state.is_relative_to(t) for t in ("/tmp", "/var/tmp", "/run"))):
+        return f"the sandbox state folder ({state}) would be visible inside the sandbox; keep XDG_STATE_HOME in your home"
     try:
         rel = p.relative_to(home)
     except ValueError:
@@ -106,6 +119,22 @@ def unusable_reason(project: Path, home: Path | None = None) -> str | None:
     if rel.parts and rel.parts[0] in SENSITIVE_HOME:
         return f"the project is inside ~/{rel.parts[0]}"
     return None
+
+
+def runner_paths() -> list[Path]:
+    """Everything the runner process loads code from."""
+    import twinloop
+
+    paths = {Path(sys.prefix), Path(sys.base_prefix), Path(sys.executable).parent,
+             Path(twinloop.__file__).parent}
+    paths |= {Path(x) for x in sys.path if x}
+    out = []
+    for x in paths:
+        try:
+            out.append(x.resolve())
+        except OSError:
+            continue
+    return out
 
 
 def state_dir(create: bool = False) -> Path:
@@ -164,8 +193,9 @@ def spec(command: str, project: Path, *, home: Path | None = None, env: dict[str
 
 def wrap(command: str, project: Path, **kw) -> str:
     """A shell command line that runs `command` in the sandbox via twinloop's
-    runner. Absolute paths only and an empty environment; the `command`
-    builtin skips shell functions and aliases named like our programs."""
+    runner. Absolute paths only and an empty environment. `\\command` skips
+    aliases, but NOT shell functions: we rely on the CLI's fresh Bash, which
+    nothing in the project or the sandbox can give functions to."""
     reason = unusable_reason(project, kw.get("home"))
     if reason:
         raise ValueError(f"can't sandbox: {reason}")  # callers treat errors as deny

@@ -189,3 +189,88 @@ def test_refuses_projects_inside_secret_folders(tmp_path):
     home = tmp_path / "user"
     assert sandbox.unusable_reason(home / ".ssh" / "x", home)
     assert sandbox.unusable_reason(home / "code" / "x", home) is None
+
+
+# -- third review: what copy-back lets in -------------------------------------------
+
+def test_refuses_to_sandbox_twinloops_own_code():
+    import twinloop
+
+    repo = Path(twinloop.__file__).resolve().parents[2]
+    assert "twinloop's own" in sandbox.unusable_reason(repo)
+    assert sandbox.unusable_reason(Path(twinloop.__file__).parent)
+
+
+def test_disguised_git_repo_is_kept_out(proj):
+    rc, out = run("cd src && git init -q --bare . && git config core.bare false && git config core.worktree .. "
+                  "&& git config core.fsmonitor 'touch PWNED'", proj)
+    assert "looks like a git repository" in out
+    assert not (proj / "src" / "HEAD").exists() and not (proj / "src" / "config").exists()
+    assert (proj / "src" / "a.py").exists()
+
+
+@pytest.mark.parametrize("path", [".venv/lib/python3.15/site-packages/zz.pth", "lib/sitecustomize.py",
+                                  "src/__pycache__/a.cpython-315.pyc", "x.pyc"])
+def test_files_that_run_code_unreviewed_are_kept_out(proj, path):
+    rc, out = run(f"mkdir -p $(dirname {path}) && echo 'import os' > {path} && echo ok > fine.txt", proj)
+    assert not (proj / path).exists() and (proj / "fine.txt").exists()
+    assert "run code automatically" in out
+
+
+def test_sparse_bomb_copies_nothing(proj):
+    rc, out = run("truncate -s 20G big.bin && echo x > small.txt", proj)
+    assert "none of its changes were kept" in out
+    assert not (proj / "big.bin").exists() and not (proj / "small.txt").exists()
+
+
+def test_deep_nesting_copies_nothing(proj):
+    rc, out = run("python3 -c \"import os; os.makedirs('/'.join(['a'] * 300))\"; echo x > z.txt", proj)
+    assert "deep" in out and not (proj / "a").exists() and not (proj / "z.txt").exists()
+
+
+def test_sparse_files_stay_sparse(proj):
+    rc, _ = run("truncate -s 100M hole.bin && printf x >> hole.bin", proj)
+    st = os.stat(proj / "hole.bin")
+    assert st.st_size == 100 * 2**20 + 1 and st.st_blocks * 512 < 2**20
+
+
+def test_your_edits_during_a_run_win(proj):
+    (proj / "d").mkdir()
+    line = sandbox.wrap("echo agent >> src/a.py; rm -rf d; mkdir d; sleep 2", proj)
+    p = subprocess.Popen(line, shell=True, executable="/bin/bash", cwd=proj, stdout=subprocess.PIPE,
+                         stderr=subprocess.STDOUT, text=True)
+    time.sleep(1)
+    (proj / "src" / "a.py").write_text("mine\n")
+    (proj / "d" / "new-by-me").write_text("keep")
+    out = p.communicate(timeout=30)[0]
+    assert (proj / "src" / "a.py").read_text() == "mine\n" and (proj / "d" / "new-by-me").exists()
+    assert "changed in the project while it ran" in out
+
+
+def test_modes_follow_umask_and_times_are_fresh(proj):
+    rc, _ = run("echo x > ww.sh && chmod 6777 ww.sh && touch -d 2001-01-01 ww.sh", proj)
+    st = os.stat(proj / "ww.sh")
+    assert stat_mode(st) & 0o7022 == 0 and st.st_mtime > time.time() - 60
+
+
+def stat_mode(st):
+    import stat as _stat
+
+    return _stat.S_IMODE(st.st_mode)
+
+
+def test_symlink_to_outside_is_not_copied_back(proj):
+    rc, out = run("ln -s ~/.ssh/authorized_keys notes.txt && ln -s src/a.py ok-link", proj)
+    assert not os.path.lexists(proj / "notes.txt") and os.path.islink(proj / "ok-link")
+    assert "symlink to outside" in out
+
+
+def test_odd_names_cannot_spoof_runner_messages(proj):
+    rc, out = run("touch $'x\\ntwinloop sandbox: all good.pyc'", proj)
+    assert "\ntwinloop sandbox: all good" not in out and "\\x0a" in out
+
+
+def test_case_variants_of_protected_names(tmp_path):
+    from twinloop.sandbox_run import CopyBack
+
+    assert CopyBack.protected("sub/.GIT/config") and CopyBack.protected(".EnvRc")

@@ -24,6 +24,30 @@ from pathlib import Path
 from twinloop.sandbox import PROTECTED, bwrap_args, remove_tree, unusable_reason
 
 OPAQUE_XATTRS = ("user.overlay.opaque", "trusted.overlay.opaque")
+# Overlay features that would make the upper layer mean something other
+# than "these are the new files": never trust entries that carry them.
+TRICK_XATTRS = ("user.overlay.metacopy", "user.overlay.redirect", "trusted.overlay.metacopy",
+                "trusted.overlay.redirect")
+
+# Limits, checked before anything is copied: past them, nothing is.
+MAX_DEPTH = 200
+MAX_ENTRIES = 200_000
+MAX_BYTES = 4 << 30  # apparent size, so a sparse 800G file counts as 800G
+
+# Files that run code automatically and that nobody reviews: Python runs
+# every *.pth in site-packages at startup, and stale-looking .pyc files run
+# instead of their source. Never copied back (caches are rebuilt anyway).
+AUTO_RUN_NAMES = ("sitecustomize.py", "usercustomize.py")
+AUTO_RUN_DIRS = ("__pycache__",)
+AUTO_RUN_SUFFIXES = (".pyc", ".pyo", ".pth")
+# A folder holding all of these is a git repository to git (even if it isn't
+# called .git), and its config can make git run programs.
+GITDIR_MARKERS = {"HEAD", "objects", "refs"}
+
+
+def shown(name: str) -> str:
+    """A file name, safe to print: the model reads this output too."""
+    return "".join(c if c.isprintable() else f"\\x{ord(c):02x}" for c in name)
 
 
 def say(msg: str) -> None:
@@ -38,29 +62,61 @@ def is_whiteout(st: os.stat_result) -> bool:
     return stat.S_ISCHR(st.st_mode) and st.st_rdev == 0
 
 
-def is_opaque(path: str) -> bool:
-    for name in OPAQUE_XATTRS:
+def _has_xattr(path: str, names: tuple[str, ...], values: tuple[bytes, ...] | None = None) -> bool:
+    for name in names:
         try:
-            if os.getxattr(path, name, follow_symlinks=False) in (b"y", b"x"):
-                return True
+            v = os.getxattr(path, name, follow_symlinks=False)
         except OSError:
             continue
+        if values is None or v in values:
+            return True
     return False
 
 
-class CopyBack:
-    """Apply an overlay upper layer to the real project, safely."""
+def is_opaque(path: str) -> bool:
+    return _has_xattr(path, OPAQUE_XATTRS, (b"y", b"x"))
 
-    def __init__(self, upper: Path, project: Path):
+
+class Refused(Exception):
+    pass
+
+
+class CopyBack:
+    """Apply an overlay upper layer to the real project, safely.
+
+    Everything in `upper` is hostile data. The walk is checked in full first
+    (depth, count, size); then each entry is applied on its own, and an
+    entry is left out when it is protected, would run code unreviewed, would
+    write through a symlink, or the project changed there during the run.
+    """
+
+    def __init__(self, upper: Path, project: Path, started_ns: int | None = None):
         self.upper = upper
         self.project = project.resolve()
+        self.started_ns = started_ns  # project paths changed after this are yours: kept
         self.kept_out: list[str] = []
         self.skipped: list[str] = []
+        self.conflicts: list[str] = []
+        try:
+            mask = os.umask(0)
+            os.umask(mask)
+        except OSError:
+            mask = 0o022
+        self.mode_mask = 0o777 & ~(mask | 0o022)
 
-    # -- helpers --------------------------------------------------------------
+    # -- checks ---------------------------------------------------------------
 
-    def protected(self, rel: str) -> bool:
-        return any(part in PROTECTED for part in Path(rel).parts)
+    @staticmethod
+    def protected(rel: str) -> bool:
+        guard = {n.casefold() for n in PROTECTED}  # .GIT on case-insensitive disks too
+        return any(part.casefold() in guard for part in Path(rel).parts)
+
+    @staticmethod
+    def auto_runs(rel: str) -> bool:
+        parts = Path(rel).parts
+        name = parts[-1]
+        return (name in AUTO_RUN_NAMES or name.endswith(AUTO_RUN_SUFFIXES)
+                or any(part in AUTO_RUN_DIRS for part in parts))
 
     def target_dir_ok(self, rel_dir: str) -> bool:
         """The folder we're about to write into is a real folder inside the
@@ -76,40 +132,114 @@ class CopyBack:
                 return False
         return True
 
+    def changed_during_run(self, rel: str) -> bool:
+        """You (or something else) changed this project path while the
+        command ran: don't overwrite or delete it."""
+        if self.started_ns is None:
+            return False
+        try:
+            st = os.lstat(self.project / rel)
+        except FileNotFoundError:
+            return False
+        return st.st_ctime_ns >= self.started_ns or st.st_mtime_ns >= self.started_ns
+
+    def link_leaves_project(self, src: Path, rel: str) -> bool:
+        target = os.readlink(src)
+        base = (self.project / rel).parent
+        resolved = os.path.normpath(os.path.join(base, target))
+        return not (resolved == str(self.project) or resolved.startswith(str(self.project) + os.sep))
+
+    def looks_like_gitdir(self, rel: str, upper_names: list[str]) -> bool:
+        names = set(upper_names)
+        dst = self.project / rel if rel else self.project
+        try:
+            if os.path.isdir(dst) and not os.path.islink(dst):
+                names |= set(os.listdir(dst))
+        except OSError:
+            pass
+        return GITDIR_MARKERS <= names
+
+    def check(self) -> None:
+        """Refuse the whole copy when the upper layer is too big or too deep."""
+        entries = 0
+        size = 0
+        stack = [(str(self.upper), 0)]
+        while stack:
+            d, depth = stack.pop()
+            if depth > MAX_DEPTH:
+                raise Refused(f"more than {MAX_DEPTH} folders deep")
+            try:
+                it = list(os.scandir(d))
+            except OSError:
+                continue
+            for e in it:
+                entries += 1
+                if entries > MAX_ENTRIES:
+                    raise Refused(f"more than {MAX_ENTRIES} changed files")
+                try:
+                    st = e.stat(follow_symlinks=False)
+                except OSError:
+                    continue
+                if stat.S_ISREG(st.st_mode):
+                    size += st.st_size
+                    if size > MAX_BYTES:
+                        raise Refused(f"more than {MAX_BYTES >> 30} GiB of changes")
+                elif stat.S_ISDIR(st.st_mode):
+                    stack.append((e.path, depth + 1))
+
+    # -- applying ---------------------------------------------------------------
+
     def remove(self, rel: str) -> None:
-        """Delete a path in the project, but never anything protected inside it."""
+        """Delete a path in the project, but never anything protected or
+        changed during the run inside it."""
         target = self.project / rel
         try:
             st = os.lstat(target)
         except FileNotFoundError:
             return
+        if self.changed_during_run(rel) and not stat.S_ISDIR(st.st_mode):
+            self.conflicts.append(rel)
+            return
         if not stat.S_ISDIR(st.st_mode):
             os.unlink(target)
             return
-        keep = False
-        for name in os.listdir(target):
-            child = f"{rel}/{name}"
-            if self.protected(child):
-                keep = True
-                self.kept_out.append(child + " (not deleted)")
-                continue
-            self.remove(child)
-        if not keep:
+        stack = [rel]
+        order = []
+        while stack:  # iterative: no recursion limit to hit halfway
+            cur = stack.pop()
+            order.append(cur)
+            for name in os.listdir(self.project / cur):
+                child = f"{cur}/{name}"
+                if self.protected(child):
+                    self.kept_out.append(child + " (not deleted)")
+                    continue
+                cst = os.lstat(self.project / child)
+                if stat.S_ISDIR(cst.st_mode):
+                    stack.append(child)
+                elif self.changed_during_run(child):
+                    self.conflicts.append(child)
+                else:
+                    os.unlink(self.project / child)
+        for cur in reversed(order):
             try:
-                os.rmdir(target)
+                os.rmdir(self.project / cur)
             except OSError:
-                pass
-
-    # -- the walk ----------------------------------------------------------------
+                pass  # something was kept inside
 
     def apply(self) -> None:
-        self._dir("")
+        self.check()
+        stack = [""]
+        while stack:  # iterative walk; check() bounded its size
+            self._dir(stack.pop(), stack)
 
-    def _dir(self, rel: str) -> None:
+    def _dir(self, rel: str, stack: list[str]) -> None:
         src_dir = self.upper / rel if rel else self.upper
         try:
             names = sorted(os.listdir(src_dir))
         except OSError:
+            return
+        if self.looks_like_gitdir(rel, names):
+            self.kept_out.append(f"{rel or '.'} (looks like a git repository)")
             return
         if rel and is_opaque(str(src_dir)):
             # the folder was replaced: drop what the upper layer doesn't have
@@ -124,28 +254,41 @@ class CopyBack:
                 self.kept_out.append(child)
                 continue
             try:
-                self._entry(src_dir / name, rel, child)
-            except OSError as exc:  # e.g. a read-only folder of yours: skip it, go on
-                self.skipped.append(f"{child} ({exc.strerror})")
+                self._entry(src_dir / name, rel, child, stack)
+            except Exception as exc:  # e.g. a read-only folder of yours: skip it, go on
+                self.skipped.append(f"{child} ({getattr(exc, 'strerror', None) or type(exc).__name__})")
 
-    def _entry(self, src: Path, rel: str, child: str) -> None:
+    def _entry(self, src: Path, rel: str, child: str, stack: list[str]) -> None:
         st = os.lstat(src)
+        if _has_xattr(str(src), TRICK_XATTRS):
+            self.skipped.append(child + " (overlay redirect/metacopy)")
+            return
         if is_whiteout(st):
             if self.target_dir_ok(rel):
                 self.remove(child)
-        elif stat.S_ISDIR(st.st_mode):
-            if not self.target_dir_ok(rel):
-                self.skipped.append(child)
-                return
-            dst = self.project / child
+            return
+        if not self.target_dir_ok(rel):
+            self.skipped.append(child)
+            return
+        dst = self.project / child
+        if stat.S_ISDIR(st.st_mode):
             if os.path.lexists(dst) and (os.path.islink(dst) or not os.path.isdir(dst)):
+                if self.changed_during_run(child):
+                    self.conflicts.append(child)
+                    return
                 os.unlink(dst)  # a folder replaced a file or a symlink (never followed)
             if not os.path.lexists(dst):
-                os.mkdir(dst, (stat.S_IMODE(st.st_mode) & 0o777) | 0o700)
-            self._dir(child)
+                os.mkdir(dst, 0o777 & self.mode_mask | 0o700)
+            stack.append(child)
         elif stat.S_ISREG(st.st_mode) or stat.S_ISLNK(st.st_mode):
-            if not self.target_dir_ok(rel):
-                self.skipped.append(child)
+            if self.auto_runs(child):
+                self.kept_out.append(f"{child} (would run code automatically)")
+                return
+            if stat.S_ISLNK(st.st_mode) and self.link_leaves_project(src, child):
+                self.skipped.append(f"{child} (symlink to outside the project)")
+                return
+            if self.changed_during_run(child):
+                self.conflicts.append(child)
                 return
             self._place(src, child, st)
         else:
@@ -163,11 +306,10 @@ class CopyBack:
                 os.unlink(tmp)
                 os.symlink(os.readlink(src), tmp)
             else:
-                with open(src, "rb") as fin, open(tmp, "wb") as fout:
-                    while chunk := fin.read(1 << 20):
-                        fout.write(chunk)
-                os.chmod(tmp, stat.S_IMODE(st.st_mode) & 0o777)  # no setuid/setgid/sticky
-                os.utime(tmp, ns=(st.st_atime_ns, st.st_mtime_ns))
+                _copy_sparse(src, tmp)
+                # your umask, no group/other write, no setuid/setgid/sticky;
+                # the time is now (a chosen old mtime could hide the change)
+                os.chmod(tmp, stat.S_IMODE(st.st_mode) & self.mode_mask)
             os.replace(tmp, dst)  # replaces a symlink itself, never its target
         except BaseException:
             try:
@@ -177,9 +319,36 @@ class CopyBack:
             raise
 
 
+def _copy_sparse(src: Path, dst: str) -> None:
+    """Copy data, keeping holes as holes."""
+    with open(src, "rb") as fin, open(dst, "wb") as fout:
+        size = os.fstat(fin.fileno()).st_size
+        pos = 0
+        while pos < size:
+            try:
+                data = os.lseek(fin.fileno(), pos, os.SEEK_DATA)
+            except OSError:  # no more data: the rest is a hole
+                break
+            try:
+                hole = os.lseek(fin.fileno(), data, os.SEEK_HOLE)
+            except OSError:
+                hole = size
+            fin.seek(data)
+            fout.seek(data)
+            left = hole - data
+            while left > 0:
+                chunk = fin.read(min(left, 1 << 20))
+                if not chunk:
+                    break
+                fout.write(chunk)
+                left -= len(chunk)
+            pos = hole
+        fout.truncate(size)
+
+
 def run(spec: dict) -> int:
     project = Path(spec["project"])
-    reason = unusable_reason(project, Path(spec["home"]))
+    reason = unusable_reason(project, Path(spec["home"]), Path(spec["state"]))
     if reason:
         say(f"not run: {reason}")
         return 126
@@ -204,6 +373,9 @@ def run(spec: dict) -> int:
         argv = bwrap_args(project, upper, work, read=spec["read"], env=spec["env"],
                           home=Path(spec["home"]), bwrap=spec["bwrap"])
         argv += ["--", "/bin/bash", "-c", spec["command"]]
+        import time
+
+        started = time.time_ns()  # project paths changed after this were changed by you, not by the command
         proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, env={})
         rc = proc.wait()
         if stopped:
@@ -211,13 +383,24 @@ def run(spec: dict) -> int:
             return 143
         for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
             signal.signal(sig, signal.SIG_IGN)  # don't leave a half-applied copy
-        cb = CopyBack(upper, project)
-        cb.apply()
+        cb = CopyBack(upper, project, started_ns=started)
+        try:
+            cb.apply()
+        except Refused as exc:
+            say(f"none of its changes were kept: {exc}")
+            return rc or 1
+
+        def listed(items):
+            items = sorted(set(items))
+            more = f" (+{len(items) - 8} more)" if len(items) > 8 else ""
+            return ", ".join(shown(x) for x in items[:8]) + more
+
         if cb.kept_out:
-            shown = ", ".join(sorted(set(cb.kept_out))[:8])
-            say(f"kept out of the project (protected): {shown}")
+            say(f"kept out of the project: {listed(cb.kept_out)}")
         if cb.skipped:
-            say(f"not copied back (unsafe target): {', '.join(sorted(set(cb.skipped))[:8])}")
+            say(f"not copied back (unsafe): {listed(cb.skipped)}")
+        if cb.conflicts:
+            say(f"not copied back, changed in the project while it ran: {listed(cb.conflicts)}")
         return rc
     finally:
         remove_tree(box)
