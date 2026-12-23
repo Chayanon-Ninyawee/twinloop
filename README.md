@@ -154,7 +154,7 @@ diffs are cut to a few lines; `v` shows all of it.
 
 Long commands are avoided rather than reviewed. The agent is told to run
 shell commands as short, one-line steps. If it still sends a long one
-(several lines, over 200 characters, or more than 4 chained commands) that
+(several lines, or more than 4 chained commands; length alone doesn't count) that
 would need your approval, twinloop sends it back to the agent to split,
 without asking you. The read-only steps then run on their own, and what's
 left to approve is one short line. Set `long_commands = "ask"` in

@@ -26,9 +26,9 @@ from twinloop.policy_paths import is_inside
 LEVELS = ("low", "medium", "high")
 LONG_LINES = 12
 LONG_CHARS = 600
-# A command that needs your approval is sent back to be split when it is
-# longer than this: one glance should be enough to approve a command.
-SPLIT_CHARS = 200
+# A command that needs your approval is sent back to be split when it has
+# several lines or chains more commands than this. Length in characters
+# doesn't count: a long file path is still one glance.
 SPLIT_PIECES = 4
 
 
@@ -37,8 +37,6 @@ def too_long(cmd: str) -> str | None:
     body = cmd.strip()
     if "\n" in body:
         return "it has several lines"
-    if len(body) > SPLIT_CHARS:
-        return f"it is {len(body)} characters long"
     pieces, why = split_pieces(body)
     count = len(pieces) if why is None else len(re.split(r";|&&|\|\||\|", body))
     if count > SPLIT_PIECES:

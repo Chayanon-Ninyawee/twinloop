@@ -150,7 +150,7 @@ async def test_s_runs_an_asked_command_in_the_sandbox(tmp_path):
     ("make a && make b && make c && make d && make e", True),
     ("for f in *.py; do\n  python $f\ndone", True),
     ("python - <<'EOF'\nprint(1)\nEOF", True),
-    ("echo " + "x" * 250, True),
+    ("cat " + "/very/long/path" * 30 + "/file.txt", False),
 ])
 def test_too_long(cmd, long):
     from twinloop.risk import too_long

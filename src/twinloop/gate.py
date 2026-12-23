@@ -40,8 +40,8 @@ def _sandbox_available() -> bool:
 # Shown to the agent (not the user) when a long command is sent back.
 SPLIT_MESSAGE = (
     "Not run, and the user was not asked: this command needs approval and {why}, which is too long to "
-    "review at a glance. Run it again as separate short commands, one step per call (each one line, "
-    "about 100 characters at most). Read-only steps then run without approval. Don't move the same "
+    "review at a glance. Run it again as separate short commands, one step per call, each on one line. "
+    "Read-only steps then run without approval. Don't move the same "
     "logic into a script file to run it in one go."
 )
 
