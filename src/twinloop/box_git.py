@@ -1,0 +1,212 @@
+"""Bringing the agent's commits out of the box, into your repository.
+
+The box's .git is hostile: its config, hooks and index could start programs.
+So git never runs *in* it. Your own git, with your own config, only reads its
+object files, packs the new commits, and checks every object (`index-pack
+--strict`) before they are stored. Branch names are read here, as plain text.
+
+A branch only moves forward from where it was when the box last took it in,
+and not while one of its commits holds a file that waits for your yes:
+checking such a commit out later would put that file in place.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import re
+import shutil
+import stat
+import subprocess
+from collections.abc import Callable
+from pathlib import Path
+
+from twinloop.githooks import SYSTEM_PATH
+
+NAME = re.compile(r"refs/heads/[A-Za-z0-9][A-Za-z0-9._/-]{0,199}")
+SHA = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+MAX_REFS = 2000
+MAX_PACK = 1 << 30
+# Extra files next to the objects that git would believe without checking.
+QUIET = ("-c", "core.commitGraph=false", "-c", "core.multiPackIndex=false", "-c", "core.fsmonitor=false",
+         "-c", "gc.auto=0", "-c", "maintenance.auto=false")
+
+
+class GitError(Exception):
+    pass
+
+
+def git(root: Path, *args: str, data: bytes | None = None, objects: Path | None = None, ok: tuple[int, ...] = (0,)) -> bytes:
+    """Your git, in YOUR repository. `objects`: also look in this folder."""
+    exe = shutil.which("git", path=SYSTEM_PATH)
+    if exe is None:
+        raise GitError("git not found")
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env["GIT_NO_LAZY_FETCH"] = "1"
+    if objects is not None:
+        env["GIT_ALTERNATE_OBJECT_DIRECTORIES"] = str(objects)
+    try:
+        r = subprocess.run([exe, "-C", str(root), *QUIET, *args], input=data if data is not None else b"",
+                           capture_output=True, timeout=120, env=env)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise GitError(f"git {args[0]}: {type(exc).__name__}") from None
+    if r.returncode not in ok:
+        raise GitError(f"git {args[0]} failed: {r.stderr.decode(errors='replace').strip()[:200]}")
+    return r.stdout
+
+
+def _text(path: Path, limit: int = 1 << 20) -> str:
+    """A small plain file; never through a link."""
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with open(fd, "rb") as f:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise OSError("not a file")
+        return f.read(limit).decode("utf-8", "replace")
+
+
+def branches(gitdir: Path) -> dict[str, str]:
+    """refs/heads/... -> commit, read as text."""
+    out: dict[str, str] = {}
+    try:
+        for line in _text(gitdir / "packed-refs", 16 << 20).splitlines():
+            sha, _, name = line.partition(" ")
+            if SHA.fullmatch(sha) and NAME.fullmatch(name):
+                out[name] = sha
+    except OSError:
+        pass
+    for folder, _dirs, files in os.walk(gitdir / "refs" / "heads"):
+        for f in files:
+            path = Path(folder, f)
+            name = str(path.relative_to(gitdir))
+            try:
+                sha = _text(path, 100).strip()
+            except OSError:
+                continue
+            if SHA.fullmatch(sha) and NAME.fullmatch(name):
+                out[name] = sha
+        if len(out) > MAX_REFS:
+            break
+    return {n: s for n, s in out.items() if ".." not in n and "//" not in n and not n.endswith((".lock", "/", "."))
+            and "/." not in n}
+
+
+def head(gitdir: Path) -> str | None:
+    """The branch HEAD is on."""
+    try:
+        name = _text(gitdir / "HEAD", 1000).strip().removeprefix("ref: ")
+    except OSError:
+        return None
+    return name if NAME.fullmatch(name) else None
+
+
+def identity(root: Path) -> str:
+    """Config lines that let commits work where your home folder isn't
+    visible: your name, and no signing (your key isn't there either)."""
+    lines = ["[commit]\n\tgpgsign = false\n[tag]\n\tgpgsign = false\n[user]\n"]
+    for key in ("name", "email"):
+        try:
+            value = git(root, "config", f"user.{key}", ok=(0, 1)).decode("utf-8", "replace").strip()
+        except GitError:
+            continue
+        if value and value.isprintable():
+            value = value.replace("\\", "\\\\").replace('"', '\\"')
+            lines.append(f'\t{key} = "{value}"\n')
+    return "".join(lines)
+
+
+def _blob(path: Path, sha_len: int) -> str | None:
+    """The id git gives this file's content (without filters)."""
+    try:
+        st = os.lstat(path)
+        data = os.readlink(path).encode("utf-8", "surrogateescape") if stat.S_ISLNK(st.st_mode) else path.read_bytes()
+    except OSError:
+        return None
+    h = hashlib.sha1 if sha_len == 40 else hashlib.sha256
+    return h(b"blob %d\0" % len(data) + data).hexdigest()
+
+
+def _waiting_file(root: Path, new: str, objects: Path, why_held: Callable[[str], str | None]) -> str | None:
+    """A file in the new commits that you haven't said yes to, if any."""
+    commits = git(root, "rev-list", new, "--not", "--all", objects=objects)
+    raw = git(root, "diff-tree", "--stdin", "-r", "-m", "--root", "--raw", "-z", "--no-renames", "--no-abbrev",
+              "--no-commit-id", data=commits, objects=objects)
+    parts = raw.split(b"\0")
+    i = 0
+    while i < len(parts) - 1:
+        if not parts[i].startswith(b":"):
+            i += 1
+            continue
+        fields = parts[i][1:].decode().split(" ")
+        rel = os.fsdecode(parts[i + 1])
+        i += 2
+        mode, blob = fields[1], fields[3]
+        if mode == "160000" or rel.casefold() == ".gitmodules":
+            return f"{rel} (a submodule)"
+        if not why_held(rel):
+            continue
+        there = _blob(root / rel, len(blob))
+        if (there or "0" * len(blob)) != blob:
+            return rel
+    return None
+
+
+def bring_commits(root: Path, box_git: Path, base: dict[str, str], base_head: str | None,
+                  why_held: Callable[[str], str | None]) -> tuple[list[str], list[str]]:
+    """Move your branches forward to the agent's commits. `base`: your
+    branches when the box last took them in. Returns (moved, waiting), each
+    as text to show."""
+    moved: list[str] = []
+    waiting: list[str] = []
+    real_git = root / ".git"
+    if real_git.is_symlink() or not real_git.is_dir() or not box_git.is_dir():
+        return moved, waiting
+    objects = box_git / "objects"
+    if objects.is_symlink() or any(os.path.lexists(objects / "info" / n) for n in ("alternates", "http-alternates")):
+        return moved, ["its commits point to objects outside the box"]
+    theirs, ours = branches(box_git), branches(real_git)
+    now, wanted = head(real_git), head(box_git)
+    for name, new in sorted(theirs.items()):
+        old = base.get(name)
+        short = name.removeprefix("refs/heads/")
+        if new == old or new == ours.get(name):
+            continue
+        try:
+            if ours.get(name) != old:
+                waiting.append(f"{short}: you changed this branch too")
+                continue
+            on_it = name == now
+            if on_it and old and git(root, "diff-index", "--cached", "--name-only", "HEAD", "--"):
+                waiting.append(f"{short}: you have staged changes")
+                continue
+            if git(root, "cat-file", "-t", new, objects=objects).strip() != b"commit":
+                waiting.append(f"{short}: not a commit")
+                continue
+            if old and git(root, "merge-base", old, new, objects=objects, ok=(0, 1)).decode().strip() != old:
+                waiting.append(f"{short}: it rewrites commits you already have")
+                continue
+            if file := _waiting_file(root, new, objects, why_held):
+                waiting.append(f"{short}: a commit holds {file}, which waits for your yes")
+                continue
+            have = git(root, "for-each-ref", "--format=^%(objectname)")
+            pack = git(root, "pack-objects", "--revs", "--stdout", "-q", data=f"{new}\n".encode() + have, objects=objects)
+            if len(pack) > MAX_PACK:
+                waiting.append(f"{short}: more than {MAX_PACK >> 30} GiB")
+                continue
+            git(root, "index-pack", "--stdin", "--strict", "--fix-thin", data=pack)
+            git(root, "rev-list", "--objects", "--quiet", new, "--not", "--all")  # all there, without the box
+            git(root, "update-ref", "-m", "twinloop: from the box", name, new, old or "0" * len(new))
+            if on_it:
+                git(root, "read-tree", new)
+            moved.append(short)
+        except GitError as exc:
+            waiting.append(f"{short}: {exc}")
+    # The agent started a branch or changed to one: follow, if you didn't move.
+    if wanted and wanted != now and now == base_head and theirs.get(wanted) == branches(real_git).get(wanted) is not None:
+        try:
+            if not git(root, "diff-index", "--cached", "--name-only", "HEAD", "--"):
+                git(root, "symbolic-ref", "-m", "twinloop: from the box", "HEAD", wanted)
+                git(root, "read-tree", wanted)
+                moved.append(f"now on {wanted.removeprefix('refs/heads/')}")
+        except GitError as exc:
+            waiting.append(str(exc))
+    return moved, waiting

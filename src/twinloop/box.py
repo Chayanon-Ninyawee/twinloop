@@ -34,7 +34,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from twinloop import secretfiles
+from twinloop import box_git, secretfiles
 from twinloop.rules import Rule
 from twinloop.sandbox_run import GITDIR_MARKERS, MAX_DELETES, CopyBack, _copy_sparse
 from twinloop.undo import Backup, committed_tops, locked, project_dir, rebuildable
@@ -157,7 +157,7 @@ class Box:
                  kept_folders: list[str] | tuple[str, ...] = (), kept_rules: list[str] | tuple[str, ...] = (),
                  on_path: tuple[list[str], str] = ([], ""), show_secrets: bool = False):
         self.project = project.resolve()
-        self.state = state  # .../twinloop/sandbox: hidden from every command
+        self.state = state = state.resolve()  # .../twinloop/sandbox: hidden from every command
         self.dir = state / "box" / project_dir(self.project, state).name
         self.tree = self.dir / "tree"
         self.git = self.dir / "git"
@@ -166,7 +166,8 @@ class Box:
         self.kept = {"kept_folders": kept_folders, "kept_rules": kept_rules, "on_path": on_path}
         self.base: dict[str, Entry] = {}
         self.cache: dict[str, dict[str, list]] = {"tree": {}, "project": {}}
-        self.git_mark: str | None = None
+        self.git_seen: dict = {}  # both sides' git when they last agreed
+        self.git_behind = False  # you committed, and so did the agent: yours aren't in the box
         self._load()
 
     # -- what is remembered ------------------------------------------------------
@@ -176,15 +177,15 @@ class Box:
             data = json.loads((self.dir / "box.json").read_text())
             self.base = {k: Entry(*v) for k, v in data["base"].items()}
             self.cache = data["cache"]
-            self.git_mark = data["git"]
+            self.git_seen = dict(data["git"])
         except (OSError, ValueError, KeyError, TypeError):
             # Unknown base: every difference is a conflict, nothing is lost.
-            self.base, self.cache, self.git_mark = {}, {"tree": {}, "project": {}}, None
+            self.base, self.cache, self.git_seen = {}, {"tree": {}, "project": {}}, {}
 
     def _save(self) -> None:
         tmp = self.dir / "box.json.tmp"
         tmp.write_text(json.dumps({"base": {k: dataclasses.astuple(v) for k, v in self.base.items()},
-                                   "cache": self.cache, "git": self.git_mark}))
+                                   "cache": self.cache, "git": self.git_seen}))
         os.replace(tmp, self.dir / "box.json")
 
     # -- looking -----------------------------------------------------------------
@@ -311,10 +312,10 @@ class Box:
     # -- git -------------------------------------------------------------------------
 
     @staticmethod
-    def _mark(git: Path) -> str:
+    def _mark(git: Path, names: tuple[str, ...] = ("HEAD", "packed-refs", "index", "config")) -> str:
         """Changes with every commit, branch, fetch and `git add`."""
         h = hashlib.sha256()
-        files = [git / n for n in ("HEAD", "packed-refs", "index", "config")]
+        files = [git / n for n in names]
         for folder, dirs, names in os.walk(git / "refs"):
             dirs.sort()
             files += [Path(folder, n) for n in sorted(names)]
@@ -332,9 +333,12 @@ class Box:
         if real.is_symlink() or not real.is_dir():
             return  # a worktree or no repository: no git in the box
         now = self._mark(real)
+        self.git_behind = False
         if self.git.is_dir():
-            theirs, ours = (self.git_mark or " ").split(" ")
-            if theirs == now or ours != self._mark(self.git):
+            if self.git_seen.get("yours") == now:
+                return
+            if self.git_seen.get("box") != self._own_mark():
+                self.git_behind = True
                 return
         new = self.dir / f"git.new-{time.time_ns()}"
         for folder, dirs, files in os.walk(real):
@@ -352,8 +356,36 @@ class Box:
 
         if self.git.is_dir():
             remove_tree(self.git)
+        with open(new / "config", "a", encoding="utf-8") as f:
+            f.write("\n" + box_git.identity(self.project))
         new.rename(self.git)
-        self.git_mark = f"{now} {self._mark(self.git)}"
+        self.git_seen = {"yours": now, "box": self._own_mark(), "branches": box_git.branches(real), "head": box_git.head(real)}
+
+    def _own_mark(self) -> str:
+        """Without the index and config: `git status` alone writes those."""
+        return self._mark(self.git, ("HEAD", "packed-refs"))
+
+    def bring_commits(self) -> tuple[list[str], list[str]]:
+        """After bring_out(): (branches moved, what waits and why)."""
+        real = self.project / ".git"
+        if not self.git.is_dir() or not self.git_seen:
+            return [], []
+        with locked(self.tree, self.state), locked(self.project, self.state):
+            secret = self._not_for_the_agent()
+            cb = CopyBack(self.tree, self.project, **self.kept)
+            here = Entry("file", "")
+            moved, waiting = box_git.bring_commits(
+                self.project, self.git, self.git_seen["branches"], self.git_seen["head"],
+                lambda rel: self._why_held(cb, rel, here, secret))
+            if moved:
+                yours, own = box_git.branches(real), box_git.branches(self.git)
+                same = {n: s for n, s in yours.items() if own.get(n) == s}
+                self.git_seen["branches"] = {**self.git_seen["branches"], **same}
+                self.git_seen["head"] = box_git.head(real)
+                if not waiting:  # nothing of the agent's is left behind: may be replaced later
+                    self.git_seen.update(yours=self._mark(real), box=self._own_mark())
+            self._save()
+        return moved, waiting
 
     # -- box -> project --------------------------------------------------------------
 
