@@ -327,8 +327,20 @@ What keeps it safe:
 - Shell commands can't change memory: sandboxed ones are never copied back
   into `.twinloop`, and commands that name it ask.
 - Project memory that changed outside twinloop (a `git pull`, someone
-  else's notes) isn't shown to the agent until you trust it: twinloop asks
-  at start, or use `:memory trust`.
+  else's notes, a command the agent ran) isn't shown to the agent and isn't
+  writable until you trust it: twinloop asks at start, or use `:trust`.
+  Your own commands (`:remember`, `:forget`, undo) never trust it for you.
+- Memory reached through a symlink (`.twinloop` or `.twinloop/memory` as a
+  link) is ignored. Every memory write is checked for symlinks from the
+  project root down, and written through a fresh temp file.
+- A note counts as yours only if you wrote it (`:remember`, editing in
+  review) or kept it in review. twinloop keeps that record outside the
+  repo; a `src: user` tag written by the agent means nothing.
+- Notes that read like instructions are listed without their text, both in
+  the agent's prompt and in the cleanup's.
+- Your user memory is shared by all projects and isn't trust-checked (that
+  would ask all the time). When it changed in another project, twinloop
+  says so at start; `:memory review` lists the new notes.
 
 **Stale notes.** Each note ends with a tag saying where it came from:
 `<!-- src: Makefile · seen: 2026-12-23 -->`. twinloop checks notes itself,

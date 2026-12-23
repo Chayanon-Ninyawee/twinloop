@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Any
 
 from twinloop.policy_paths import is_inside, resolve_path  # noqa: F401  (re-exported)
-from twinloop.memory import no_symlinks, memory_root_of, write_problem
+from twinloop.memory import anchor_for, memory_root_of, no_symlinks, write_problem
 
 
 class Verdict(str, Enum):
@@ -164,6 +164,8 @@ def _memory_edit(tool: str, tool_input: dict[str, Any], root: Path, rules: Any) 
     raws = _edit_paths(tool_input)
     if not raws or not all(isinstance(x, str) and x for x in raws):
         return None
+    if any(".." in Path(x).parts for x in raws):
+        return None  # never a memory write: falls through to protected/ask
     paths = [Path(os.path.abspath(Path(x).expanduser() if Path(x).expanduser().is_absolute() else root / x))
              for x in raws]
     tops = [memory_root_of(p, mroots) for p in paths]
@@ -171,7 +173,7 @@ def _memory_edit(tool: str, tool_input: dict[str, Any], root: Path, rules: Any) 
         return None
     for p, t in zip(paths, tops):
         assert t is not None
-        if problem := write_problem(tool, tool_input, p, t):
+        if problem := write_problem(tool, tool_input, p, t, anchor_for(t, root)):
             return Decision(Verdict.DENY, f"memory: {problem}")
     if not getattr(rules, "memory_auto", True):
         return Decision(Verdict.ASK, f"memory update (memory.auto = false): {', '.join(raws)}")
@@ -237,7 +239,8 @@ def _decide(tool: str, tool_input: dict[str, Any], project_root: Path, rules: An
             return Decision(Verdict.ALLOW, "read inside project")
         mroots = tuple(Path(m) for m in getattr(rules, "memory", ()))
         p = Path(os.path.abspath(Path(raw).expanduser() if Path(raw).expanduser().is_absolute() else root / raw))
-        if (top := memory_root_of(p, mroots)) is not None and no_symlinks(p, top):
+        if ".." not in Path(raw).parts and (top := memory_root_of(p, mroots)) is not None and no_symlinks(
+                p, anchor_for(top, root)):
             return Decision(Verdict.ALLOW, "read memory")
         if r := _match(rules.allow, tool, tool_input, root, pieces, every=True):
             return Decision(Verdict.ALLOW, f"allowed by rule {r}")

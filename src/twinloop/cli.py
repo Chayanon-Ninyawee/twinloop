@@ -108,8 +108,14 @@ async def load_memory(project: Path, rules: Rules):
     user_cfg = config_path()
     data = load_toml(user_cfg).get("memory") if user_cfg.exists() else None
     store = Store.for_project(project, MemoryConfig.parse(data, str(user_cfg)))
-    rules = dataclasses.replace(rules, memory=tuple(str(r) for r in store.roots()), memory_auto=store.auto)
     for s in store.scopes:
+        if not s.usable():
+            print(f"twinloop: {s.root} goes through a symlink; that memory is ignored", file=sys.stderr)
+            continue
+        if store.changed_elsewhere(s):
+            print(f"twinloop: your {s.name} memory changed since you last worked here (in another project or by "
+                  "hand); :memory review lists new notes", file=sys.stderr)
+            store.remember_digest(s)
         if not store.changed_outside(s):
             continue
         pages = sorted(store_files(s.root))
@@ -125,6 +131,8 @@ async def load_memory(project: Path, rules: Rules):
             store.trust(s)
         else:
             store.untrusted.add(s.name)
+    # Only usable, trusted memory is writable without asking.
+    rules = dataclasses.replace(rules, memory=tuple(str(r) for r in store.writable_roots()), memory_auto=store.auto)
     return store, rules
 
 

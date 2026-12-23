@@ -15,7 +15,7 @@ from collections.abc import Callable
 from typing import Any
 
 from twinloop import memory as M
-from twinloop.events import ApprovalNeeded, Done, Text
+from twinloop.events import ApprovalNeeded, Done, Text, ToolRequest
 
 STALE_LIMIT = 10
 FULL = 0.8  # share of a size cap that counts as "near full"
@@ -34,7 +34,7 @@ def reasons(store: M.Store) -> list[str]:
     for s in store.scopes:
         if s.name in store.untrusted:
             continue
-        snap = M.snapshot(s.root)
+        snap = s.snap()
         total = sum(len(v) for k, v in snap.items() if k != M.LOG)
         if total > FULL * M.DIR_MAX:
             out.append(f"{s.name} memory is {total // 1024} KiB of {M.DIR_MAX // 1024}")
@@ -50,8 +50,7 @@ def prompt(store: M.Store, why: list[str]) -> str:
     stale = store.stale(trusted_only=True)
     skip = ", ".join(f"{s.name} memory ({s.root})" for s in store.scopes if s.name in store.untrusted)
     why = why + ([f"don't read or change {skip}: the user hasn't trusted it"] if skip else [])
-    listed = "\n".join(f"- {x.fact.scope}:{x.fact.page} line {x.fact.line_no + 1}: {x.fact.text[:160]} ({x.why})"
-                       for x in stale[:60]) or "(none)"
+    listed = "\n".join(M.stale_line(x) for x in stale[:60]) or "(none)"
     return f"""twinloop memory cleanup. You are tidying the memory notes described in your instructions; the user isn't watching, nothing will be approved for you.
 
 Why now: {'; '.join(why)}.
@@ -95,8 +94,13 @@ async def run(make_engine: Callable[[], Any], store: M.Store, log: Any, why: lis
         except Exception:
             pass
         store.before_task()
+        written: set[str] = set()
         try:
             async for ev in run_task(eng, prompt(store, why), log, kind="memory_lint"):
+                if isinstance(ev, ToolRequest):
+                    from twinloop.ui import memory_write_paths
+
+                    written |= memory_write_paths(ev.name, ev.input, getattr(eng, "gate", None))
                 if isinstance(ev, ApprovalNeeded):
                     ev.deny("memory cleanup can't ask for approval; leave it")
                 elif isinstance(ev, Text):
@@ -104,7 +108,7 @@ async def run(make_engine: Callable[[], Any], store: M.Store, log: Any, why: lis
                 elif isinstance(ev, Done) and ev.reason != "completed":
                     summary = summary or f"stopped ({ev.reason})"
         finally:
-            changes = store.after_task("memory cleanup")
+            changes = store.after_task("memory cleanup", written)
     finally:
         await eng.close()
     return changes, summary

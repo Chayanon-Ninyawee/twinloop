@@ -7,6 +7,7 @@ Ctrl+C: during a run -> cancel it (pending approval = deny), back to prompt.
 from __future__ import annotations
 
 import asyncio
+from pathlib import Path
 import os
 from typing import TextIO
 
@@ -43,6 +44,22 @@ async def desktop_notify(title: str, body: str) -> None:
         await asyncio.wait_for(proc.wait(), 5)
     except TimeoutError:
         proc.kill()
+
+
+def memory_write_paths(tool: str, inp, gate) -> set[str]:
+    """Paths an agent file-tool call writes (to tell its memory changes from
+    a git pull's). Relative paths are taken from the project root."""
+    from twinloop.policy import EDIT_TOOLS, _edit_paths
+
+    if tool not in EDIT_TOOLS or not isinstance(inp, dict):
+        return set()
+    root = gate.project_root if gate is not None else Path(".")
+    out = set()
+    for raw in _edit_paths(inp):
+        if isinstance(raw, str) and raw:
+            p = Path(raw).expanduser()
+            out.add(os.path.abspath(p if p.is_absolute() else root / p))
+    return out
 
 
 class Repl:
@@ -347,6 +364,18 @@ class Repl:
             return Rules(), None
         return (self.gate.rules or Rules()), self.gate.project_root
 
+    def _sync_memory_rules(self) -> None:
+        """Untrusted memory isn't writable without asking (the gate's rules)."""
+        if self.memory is None or self.gate is None:
+            return
+        import dataclasses
+
+        roots = tuple(str(r) for r in self.memory.writable_roots())
+        if not dataclasses.is_dataclass(self.gate.rules):
+            return
+        if tuple(getattr(self.gate.rules, "memory", ())) != roots:
+            self.gate.rules = dataclasses.replace(self.gate.rules, memory=roots)
+
     async def cmd_trust(self) -> None:
         """Show what changed in CLAUDE.md / AGENTS.md (and untrusted memory)
         and trust it with one key. Applies from the next conversation (:new)."""
@@ -371,7 +400,12 @@ class Repl:
             self.r.line(f"{s.name} memory changed outside twinloop: {s.root}", "bold")
             ans = await self.read_line("  y trust it · n not now (read the files first) ", "approval")
             if (ans or "").strip().lower()[:1] == "y":
-                self.memory.trust(s)
+                try:
+                    self.memory.trust(s)
+                except ValueError as exc:
+                    self.r.warn(f"  {exc}")
+                    continue
+                self._sync_memory_rules()
                 self.r.line(f"  trusted; used from {PREFIX}new on", "green")
 
     # -- memory cleanup --------------------------------------------------------------
@@ -507,10 +541,7 @@ class Repl:
                     self.r.line(f"  ↺ memory restored ({len(res)} file{'s' * (len(res) != 1)})", "green")
                     self.r.dim("  the agent doesn't know about this; tell it if it matters")
             elif arg == "trust":
-                for s in mem.scopes:
-                    if s.name in mem.untrusted:
-                        mem.trust(s)
-                        self.r.line(f"  trusted {s.name} memory; it's shown to the agent from {PREFIX}new on", "green")
+                await self.cmd_trust()
             elif arg.split()[0] == "edit":
                 await self._memory_edit(arg.split(None, 1)[1] if " " in arg else "")
             else:
@@ -593,10 +624,10 @@ class Repl:
             s, page = mem.scope("user") or s, page[2:].strip()
         rel = INDEX if not page else f"{PAGES}/{page.removesuffix('.md')}.md"
         path = s.root / rel
-        if "/" in page or ".." in page or not no_symlinks(path, s.root):
+        if "/" in page or ".." in page or page.startswith(".") or not s.usable() or not no_symlinks(path, s.anchor):
             self.r.warn("page names are plain words, like build-and-test")
             return
-        before = snapshot(s.root)
+        before = s.snap()
         path.parent.mkdir(parents=True, exist_ok=True)
         editor = shlex.split(os.environ.get("VISUAL") or os.environ.get("EDITOR") or "vi")
         await asyncio.to_thread(subprocess.run, [*editor, str(path)])
@@ -656,14 +687,19 @@ class Repl:
         for note in self._notes:
             self.r.dim(note)
         self._notes.clear()
+        agent_paths: set[str] = set()
         if self.memory is not None:
             for scope in self.memory.before_task():
-                self.r.warn(f"{scope} memory changed outside twinloop since the last task")
+                self.r.warn(f"{scope} memory changed outside twinloop since the last task: not used until "
+                            f"{PREFIX}trust")
+            self._sync_memory_rules()
         self.r.start_activity()
         try:
             async for ev in run_task(self.engine, task, self.log, send=send, kind=kind):
                 if not isinstance(ev, (Usage, TextDelta)):
                     turn.events.append(ev)
+                if isinstance(ev, ToolRequest):
+                    agent_paths |= memory_write_paths(ev.name, ev.input, self.gate)
                 await self.handle(ev)
                 if isinstance(ev, Done):
                     last = ev
@@ -673,10 +709,14 @@ class Repl:
             self._interrupt.clear()
             if self.memory is not None:
                 try:
-                    changes = self.memory.after_task(task)
-                except OSError as exc:
+                    changes = self.memory.after_task(task, agent_paths)
+                except (OSError, ValueError) as exc:
                     self.r.warn(f"memory: {exc}")
                 else:
+                    for scope, rels in self.memory.outside_changes:
+                        self.r.warn(f"{scope} memory was changed by something other than the agent's file tools "
+                                    f"({', '.join(rels[:4])}): not used until {PREFIX}trust")
+                    self._sync_memory_rules()
                     if changes:
                         self.log.write("memory", {"changes": [f"{s}:{m}{r}" for s, m, r in changes]})
                     self._show_memory_changes(changes)
