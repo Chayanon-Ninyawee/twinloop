@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Any
 
 from twinloop import secretfiles
-from twinloop.homelinks import in_use, is_own
+from twinloop.homelinks import hides_program, in_use, is_own, on_path
 from twinloop.policy_paths import is_inside, resolve_path  # noqa: F401  (re-exported)
 from twinloop.memory import anchor_for, memory_root_of, no_symlinks, write_problem
 
@@ -226,7 +226,10 @@ def _why_edit_asks(tool: str, tool_input: dict[str, Any], raws: list[str], root:
     if any(p.is_relative_to(root / hooks) for hooks in hooks_folder(root) for p in ends):
         return "git runs what is in this folder (core.hooksPath)"
     if any(p.is_relative_to(root / used) for used in in_use(root) for p in ends):
-        return "your home folder links to it, so this changes more than the project"
+        return "used outside the project: your home folder links to it, or direnv loads it"
+    folders, rest = on_path(root)
+    if any(hides_program(str(p.relative_to(root)), folders, rest) for p in ends if p.is_relative_to(root)):
+        return "this folder is on your PATH, and the file would run in place of a program you have"
     real = {k: str(resolve_path(v, root)) if "path" in k.lower() and isinstance(v, str) and v else v
             for k, v in tool_input.items()}
     for inp in (tool_input, real):

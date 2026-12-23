@@ -23,6 +23,7 @@ from pathlib import Path
 
 from twinloop.risk import CODE_FILES
 from twinloop.rules import Rule
+from twinloop.homelinks import hides_program
 from twinloop.sandbox import PROTECTED, bwrap_args, remove_tree, session_tmp, unusable_reason
 
 OPAQUE_XATTRS = ("user.overlay.opaque", "trusted.overlay.opaque")
@@ -102,7 +103,8 @@ class CopyBack:
 
     def __init__(self, upper: Path, project: Path, started_ns: int | None = None, backup=None,
                  hidden: list[str] | tuple[str, ...] = (), kept_folders: list[str] | tuple[str, ...] = (),
-                 kept_rules: list[str] | tuple[str, ...] = ()):
+                 kept_rules: list[str] | tuple[str, ...] = (), on_path: tuple[list[str], str] = ([], "")):
+        self.path_folders, self.path_rest = on_path
         self.kept_folders = tuple(kept_folders)  # never changed: where git finds its hooks
         self.kept_rules = [Rule.parse(r) for r in kept_rules]  # your own deny and ask rules for edits
         self.backup = backup  # undo.Backup: saves each path before its first change
@@ -142,6 +144,8 @@ class CopyBack:
     def why_kept(self, rel: str) -> str | None:
         if any(rel == f or rel.startswith(f + "/") for f in self.kept_folders):
             return "used outside the project: a git hooks folder, or linked from your home folder"
+        if hides_program(rel, self.path_folders, self.path_rest):
+            return "it would run in place of a program on your PATH"
         rule = next((r for r in self.kept_rules if r.matches_path(self.project / rel, self.project)), None)
         return f"your rule {rule} covers it" if rule else None
 
@@ -149,6 +153,7 @@ class CopyBack:
         """Something that must not change is, or could be, below this path:
         a link here would put other files in its place."""
         return (any(f.startswith(rel + "/") for f in self.kept_folders)
+                or any(f == rel or f.startswith(rel + "/") for f in self.path_folders)
                 or any(r.could_be_below(self.project / rel, self.project) for r in self.kept_rules))
 
     def rebuilt(self, rel: str) -> bool:
@@ -193,7 +198,7 @@ class CopyBack:
             if not full.is_relative_to(self.project):
                 return True
             inside = str(full.relative_to(self.project))
-            if self.protected(inside) or self.tool_dir(inside):
+            if self.protected(inside) or self.tool_dir(inside) or self.why_kept(inside) or self.above_kept(inside):
                 return True
         return False
 
@@ -594,7 +599,8 @@ def run(spec: dict) -> int:
             except OSError:
                 pass
         cb = CopyBack(upper, project, started_ns=started, backup=backup, hidden=hide,
-                      kept_folders=spec.get("kept_folders", ()), kept_rules=spec.get("kept_rules", ()))
+                      kept_folders=spec.get("kept_folders", ()), kept_rules=spec.get("kept_rules", ()),
+                      on_path=spec.get("on_path", ([], "")))
         if hide and (rc != 0 or spec.get("hint") or any(Path(h).name in spec["command"] for h in hide)):
             more = f" (+{len(hide) - 3} more)" if len(hide) > 3 else ""
             say(f"these may hold passwords or keys, so they look empty in the sandbox: "

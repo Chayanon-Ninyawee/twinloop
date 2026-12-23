@@ -10,6 +10,7 @@ wherever they are: one line in config.toml would allow everything.
 from __future__ import annotations
 
 import os
+import re
 import time
 from pathlib import Path
 
@@ -79,12 +80,59 @@ def _scan(root: Path, home: Path) -> tuple[tuple[str, ...], str | None]:
     return _seen[key][1:]
 
 
+NIX_FILES = ("flake.nix", "flake.lock", "shell.nix", "default.nix", "devenv.nix", "devenv.yaml", "devenv.lock")
+
+
+def direnv_loads(root: Path) -> list[str]:
+    """Files that .envrc names. direnv asks again when .envrc changes, but
+    not when these do, and runs them when you enter the folder."""
+    try:
+        text = (root / ".envrc").read_text(encoding="utf-8", errors="replace")[:100_000]
+    except OSError:
+        return []
+    out: list[str] = []
+    for line in text.splitlines():
+        if line.lstrip().startswith("#"):
+            continue
+        line = re.sub(r"\$\{?PWD\}?/|\$\(pwd\)/", "", line)
+        if m := re.match(r"\s*use\s+(?:flake|nix|devenv)\b\s*([^\s#;&|]*)", line):
+            out += [os.path.join(m.group(1) or ".", n) for n in NIX_FILES]
+        for word in re.findall(r"[^\s\"'`$(){};&|<>=]+", line):
+            there = os.path.lexists(root / word)
+            if not os.path.isdir(root / word) and (there or "/" in word or "." in word):
+                out.append(word)
+    return [rel for word in dict.fromkeys(out) for rel in route(root / word, root)]
+
+
 def in_use(root: Path, home: Path | None = None) -> list[str]:
-    """Files and folders of the project that your home folder links to, or
-    that are twinloop's own."""
+    """Files and folders of the project that your home folder links to, that
+    direnv loads, or that are twinloop's own."""
     root = root.resolve()
     found = _scan(root, (home or Path.home()).resolve())[0]
-    return list(dict.fromkeys([*found, *(rel for p in own_paths() for rel in route(p, root))]))
+    return list(dict.fromkeys([*found, *direnv_loads(root), *(rel for p in own_paths() for rel in route(p, root))]))
+
+
+def on_path(root: Path) -> tuple[list[str], str]:
+    """The project's folders on your own PATH, and the rest of it."""
+    from twinloop import sandbox
+
+    root = root.resolve()
+    folders, rest = [], []
+    for entry in (sandbox.SANDBOX_PATH or os.environ.get("PATH", "")).split(os.pathsep):
+        end = (root / entry).resolve()  # an absolute entry replaces root
+        if end.is_relative_to(root):
+            folders.append(str(end.relative_to(root)))
+        else:
+            rest.append(entry)
+    return list(dict.fromkeys(folders)), os.pathsep.join(rest)
+
+
+def hides_program(rel: str, folders: list[str] | tuple[str, ...], rest: str) -> bool:
+    """Would this project file run in place of a program you have, when you
+    type its name?"""
+    folder, name = os.path.split(rel)
+    return (folder or ".") in folders and any(
+        os.path.lexists(os.path.join(d, name)) for d in rest.split(os.pathsep) if os.path.isabs(d))
 
 
 def whole_project(root: Path, home: Path | None = None) -> str | None:

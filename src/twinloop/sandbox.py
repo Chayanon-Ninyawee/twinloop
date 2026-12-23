@@ -305,13 +305,15 @@ def spec(command: str, project: Path, *, home: Path | None = None, env: dict[str
          read: tuple[str, ...] = READ_DIRS, hint: bool = False, session: int | None = None,
          task: int | None = None, hide: list[str] | tuple[str, ...] = (),
          fetch: dict | None = None, redact: bool = True, yours: list[str] | tuple[str, ...] = (),
-         kept_folders: list[str] | tuple[str, ...] = (), kept_rules: list[str] | tuple[str, ...] = ()) -> dict:
+         kept_folders: list[str] | tuple[str, ...] = (), kept_rules: list[str] | tuple[str, ...] = (),
+         on_path: tuple[list[str], str] = ([], "")) -> dict:
     env = dict({**os.environ, **({"PATH": SANDBOX_PATH} if SANDBOX_PATH else {})} if env is None else env)
     return {
         "fetch": fetch,  # packages to download first (installs.plan)
         "redact": redact,  # leave passwords out of .git/config
         "yours": list(yours),  # folders that only look like build output (undo.committed_tops)
         "kept_folders": list(kept_folders), "kept_rules": list(kept_rules),  # what the command must not change
+        "on_path": list(on_path),  # its folders on your PATH, and the rest of that (homelinks.on_path)
         "hide": list(hide),  # project files that look empty inside (secretfiles.hidden_files)
         "task": task,  # :undo reverts a whole task
         "session": session,  # undo history from this session is never pruned

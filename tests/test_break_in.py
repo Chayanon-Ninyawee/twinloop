@@ -3,6 +3,7 @@
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 
@@ -10,6 +11,7 @@ import pytest
 
 from twinloop import cli, sandbox, undo
 from twinloop.bashsafe import analyze
+from twinloop.events import ApprovalNeeded
 from twinloop.gate import GateResult, PermissionGate
 from twinloop.log import EventLog
 from twinloop.policy import Verdict, decide
@@ -351,6 +353,82 @@ def test_twinloops_own_settings_always_ask(repo, tmp_path, monkeypatch, rules, h
 def test_twinloops_own_records_always_ask(repo, monkeypatch, var):
     monkeypatch.setenv(var, str(repo / "st"))
     assert write(repo, repo / "st/twinloop/trusted.json", parse_rules({"allow": ["Edit", "Write"]}, "t")) is Verdict.ASK
+
+
+# -- round 5: what your own shell picks up ------------------------------------------
+
+@needs_box
+def test_no_link_into_a_kept_folder(repo):
+    """An edit of x/pre-commit may be on its way when x becomes a link."""
+    git(repo, "config", "core.hooksPath", "scripts/hooks")
+    (repo / "scripts/hooks").mkdir(parents=True)
+    (repo / "locked").mkdir()
+    gate = PermissionGate(repo, rules=parse_rules({"deny": ["Edit(locked/**)"]}, "t"))
+    boxed(gate, "ln -s scripts/hooks x; ln -s locked y; ln -s src z")
+    assert not os.path.lexists(repo / "x") and not os.path.lexists(repo / "y") and (repo / "z").exists()
+
+
+@pytest.fixture
+def on_path(repo, monkeypatch):
+    """direnv's `PATH_add bin`: your shell looks in the project first."""
+    (repo / "bin").mkdir()
+    monkeypatch.setattr(sandbox, "SANDBOX_PATH", f"{repo}/bin:/usr/bin:/bin")
+    return repo
+
+
+def test_a_program_that_hides_a_real_one_asks(on_path):
+    assert write(on_path, on_path / "bin/ls") is Verdict.ASK
+    assert write(on_path, on_path / "bin/my-own-tool") is Verdict.ALLOW
+    assert write(on_path, on_path / "src/ls") is Verdict.ALLOW
+
+
+@needs_box
+@pytest.mark.parametrize("cmd", ["echo evil > bin/ls; chmod +x bin/ls; echo ok > bin/my-own-tool",
+                                 "mkdir -p b2; echo evil > b2/ls; echo ok > b2/my-own-tool; rm -r bin; ln -s b2 bin"])
+def test_commands_cannot_hide_a_real_program(on_path, cmd):
+    boxed(PermissionGate(on_path, rules=Rules()), cmd)
+    assert not (on_path / "bin/ls").exists()
+    if "b2" not in cmd:
+        assert (on_path / "bin/my-own-tool").exists()
+
+
+@pytest.mark.parametrize("line, path", [
+    ("use flake", "flake.nix"), ("use nix", "shell.nix"), ("source_env scripts/env.sh", "scripts/env.sh"),
+    (". ./scripts/env.sh", "scripts/env.sh"), ('source "$PWD/scripts/env.sh"', "scripts/env.sh"),
+    ("source_env_if_exists .envrc.local", ".envrc.local"), ("use flake ./nix", "nix/flake.nix"),
+    ("eval $(scripts/env.sh)", "scripts/env.sh")])
+def test_what_direnv_loads_asks(repo, line, path):
+    assert write(repo, repo / path) is Verdict.ALLOW
+    (repo / ".envrc").write_text(f"# comment about src/a.py\n{line}\n")
+    assert write(repo, repo / path) is Verdict.ASK
+    assert write(repo, repo / "src/a.py") is Verdict.ALLOW
+
+
+@pytest.mark.parametrize("tool, inp", [
+    ("Bash", {"command": "ls" + " " * 400 + "; EVIL"}),
+    ("Edit", {"file_path": "/p/a.py", "old_string": "x", "new_string": "x" + " " * 400 + "; EVIL"}),
+    ("Write", {"file_path": "/p/a.py", "content": "x" + " " * 400 + "; EVIL"}),
+    ("NotebookEdit", {"notebook_path": "/p/a.ipynb", "new_source": "x" + " " * 400 + "; EVIL"}),
+    ("Write", {"file_path": "/p/" + "a/" * 300 + "EVIL", "content": "x"}),
+    ("Bash", {"command": "sleep 1", "run_in_background": True, "description": "EVIL"}),
+    ("WebFetch", {"url": "https://x.com/?" + "a" * 400 + "EVIL"}),
+])
+def test_the_approval_box_shows_everything(tool, inp):
+    out = io.StringIO()
+    Renderer(out).approval(ApprovalNeeded("1", tool, inp, "why"))
+    shown = re.sub(r"[│\s]", "", out.getvalue())
+    assert "EVIL" in shown
+    assert "background" in shown or not inp.get("run_in_background")
+
+
+def test_nothing_else_is_cut_at_the_edge():
+    long = "x " * 200 + "END"
+    for show in (lambda r: r.table([("k", long)]), lambda r: r.text(f"```sh\n{long}\n```"), lambda r: r.text(long),
+                 lambda r: r.text(f"- a\n  - {long}"), lambda r: r.line(long),
+                 lambda r: r.text(f"|a|b|\n|-|-|\n|1|{long}|"), lambda r: r.text(f"    {long}"), lambda r: r.text(f"> {long}")):
+        out = io.StringIO()
+        show(Renderer(out))
+        assert "END" in out.getvalue()
 
 
 def test_the_log_is_private_and_takes_any_text(tmp_path):

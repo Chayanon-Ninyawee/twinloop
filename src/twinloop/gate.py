@@ -372,14 +372,15 @@ class PermissionGate:
         """What every sandboxed command gets: this session's /tmp, and secret
         files hidden. Raises ValueError if they can't be."""
         from twinloop.githooks import hooks_folder
-        from twinloop.homelinks import in_use
+        from twinloop.homelinks import in_use, on_path
         from twinloop.secretfiles import hidden_files
         from twinloop.undo import committed_tops
 
         show = getattr(self.rules, "secrets", "hide") == "show"
         kept = [*hooks_folder(self.project_root), *in_use(self.project_root)]
         return {"session": self.started_ns, "hide": [] if show else hidden_files(self.project_root), "redact": not show,
-                "yours": committed_tops(self.project_root), "kept_folders": kept}
+                "yours": committed_tops(self.project_root), "kept_folders": kept,
+                "on_path": on_path(self.project_root)}
 
     def _edit_rules(self) -> list[str]:
         """Your deny and ask rules for edits: a shell command must not change

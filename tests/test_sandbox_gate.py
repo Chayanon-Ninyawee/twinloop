@@ -9,6 +9,7 @@ from twinloop import sandbox
 from twinloop.engines.claude_sdk import ClaudeSDKEngine
 from twinloop.events import ApprovalNeeded
 from twinloop.gate import GateResult, PermissionGate
+from twinloop.homelinks import on_path
 from twinloop.rules import parse_rules
 from twinloop.session import run_task
 
@@ -91,7 +92,7 @@ async def test_sdk_hook_returns_wrapped_command(tmp_path):
                 "tool_use_id": tid, "session_id": "s", "cwd": "/", "transcript_path": "/x", "permission_mode": "default"}
     out = (await hook(hin("ls", "a"), "a", None))["hookSpecificOutput"]
     assert out["permissionDecision"] == "allow"
-    assert out["updatedInput"]["command"] == sandbox.wrap("ls", tmp_path, session=gate.started_ns, task=gate.task_ns)
+    assert out["updatedInput"]["command"] == sandbox.wrap("ls", tmp_path, session=gate.started_ns, task=gate.task_ns, on_path=on_path(tmp_path))
     eng._emit = None
 
 

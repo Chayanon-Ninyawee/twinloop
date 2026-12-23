@@ -16,6 +16,7 @@ from typing import Any, TextIO
 from rich.console import Console, Group
 from rich.markdown import Markdown
 from rich.panel import Panel
+from rich.segment import Segment
 from rich.syntax import Syntax
 from rich.table import Table
 from rich.text import Text
@@ -63,6 +64,28 @@ def _lexer_for(path: str) -> str:
         return Syntax.guess_lexer(path, code="") or "text"
     except Exception:
         return "text"
+
+
+def _wrapped(element: Any) -> Any:
+    """This markdown element with its long lines wrapped. The console leaves
+    wrapping to the terminal (so text copies well), but blocks with a width
+    of their own would be cut at the edge."""
+
+    class Wrapped(element):
+        def __rich_console__(self, console: Console, options: Any) -> Any:
+            opts = options.update(no_wrap=False, overflow="fold")
+            for part in super().__rich_console__(console, opts):
+                if isinstance(part, Segment):  # already rendered, such as a list's bullets
+                    yield part
+                else:
+                    yield from console.render(part, opts)
+
+    return Wrapped
+
+
+class _Markdown(Markdown):
+    elements = {**Markdown.elements,
+                **{k: _wrapped(Markdown.elements[k]) for k in Markdown.elements if k != "paragraph_open"}}
 
 
 class _Screen:
@@ -170,7 +193,7 @@ class Renderer:
         self._partial = ""  # the finished text replaces the live preview
         self._thinking_over()
         self.flush()
-        self.console.print(Markdown(keep_line_breaks(clean(text))))
+        self.console.print(_Markdown(keep_line_breaks(clean(text))))
 
     def user_message(self, text: str) -> None:
         self.line("❯ " + clean(text), "bold cyan")
@@ -273,16 +296,18 @@ class Renderer:
             new = str(inp.get("new_string", "")).splitlines(keepends=True)
             diff = "".join(difflib.unified_diff(old, new, "before", "after", n=2))
             diff, more = _clip(diff.rstrip("\n") or "(no change)", limit)
-            parts: list[Any] = [Text(str(inp.get("file_path", "")), style="bold"), Syntax(diff, "diff", theme=THEME)]
+            parts: list[Any] = [Text(str(inp.get("file_path", "")), style="bold"), Syntax(diff, "diff", theme=THEME, word_wrap=True)]
             if inp.get("replace_all"):
                 parts.insert(1, Text("replace all occurrences", style="yellow"))
         elif ev.tool == "Write":
             path = str(inp.get("file_path", ""))
             content, more = _clip(str(inp.get("content", "")), limit)
-            parts = [Text(path, style="bold"), Syntax(content, _lexer_for(path), theme=THEME, line_numbers=True)]
+            parts = [Text(path, style="bold"), Syntax(content, _lexer_for(path), theme=THEME, line_numbers=True, word_wrap=True)]
         elif ev.tool == "Bash" and "command" in inp:
             cmd, more = _clip(str(inp["command"]), limit)
             parts = [Syntax(cmd, "bash", theme=THEME, word_wrap=True)]
+            if inp.get("run_in_background"):
+                parts.append(Text("keeps running in the background after this step", style="yellow"))
             if inp.get("description"):
                 parts.append(Text("the agent says: " + str(inp["description"]), style="dim italic"))
         else:
@@ -328,7 +353,7 @@ class Renderer:
             border_style=color,
             title_align="left",
             subtitle_align="left",
-        ))
+        ), soft_wrap=False)  # the console's own setting would cut long lines at the edge, unseen
 
     def error(self, ev: Error) -> None:
         self.line(f"✗ error: {ev.message}", "bold red")
@@ -525,7 +550,7 @@ class Renderer:
                 Text(m.resolved if m.resolved and m.resolved != m.id else ""),
                 Text(m.description),
             )
-        self.console.print(table)
+        self.console.print(table, soft_wrap=False)
         self.dim(":model <name> to switch (applies to the next task) · Tab completes names")
 
 
