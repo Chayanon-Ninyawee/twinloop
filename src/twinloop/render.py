@@ -24,12 +24,15 @@ from rich.text import Text
 from twinloop.engines.base import ModelInfo
 from twinloop.events import (ApprovalNeeded, Done, Error, Event, MessageRead, Text as TextEv, ToolRequest, ToolResult,
                              Usage)
+from twinloop.review import HIDDEN as HIDES_TEXT
 
 THEME = "ansi_dark"
 MAX_PREVIEW_LINES = 8
 MAX_APPROVAL_LINES = 40
 COLLAPSED_LINES = 8  # long actions: show this much; the summary covers the rest
 MAX_CHANGED_FILES = 10  # in the approval box; v lists all
+MAX_CHECKS = 6  # "lines worth checking" in the approval box
+MAX_ALL_CHECKS = 60  # ... and after v; the diff marks every one of them
 RISK_STYLE = {"high": ("✗", "bold red"), "medium": ("!", "yellow"), "low": ("·", "dim")}
 
 DONE_STYLE = {
@@ -335,8 +338,13 @@ class Renderer:
                     t.append(f"\n  {path}", style="bold").append(f"  {what}", style="dim")
                 if len(ev.changes) > len(shown):
                     t.append(f"\n  … and {len(ev.changes) - len(shown)} more", style="dim")
+                t.append("\n")
+                t.append_text(self._worth_checking(ev._checks, MAX_ALL_CHECKS if full else MAX_CHECKS))
+                if not ev.sandboxed:
+                    t.append("\nIt runs with full access to your computer and your logins. Say yes only if these "
+                             "changes look right to you.", style="bold")
                 if not full:
-                    t.append("\nPress v to see exactly what changed.", style="bold")
+                    t.append("\nPress v to read the changes (you get more time), n if you're not sure.", style="bold")
             head += [t, Text("")]
         if ev.sandboxed:
             head.append(Text("runs in the sandbox (sandbox = all)", style="green"))
@@ -354,6 +362,35 @@ class Renderer:
             title_align="left",
             subtitle_align="left",
         ), soft_wrap=False)  # the console's own setting would cut long lines at the edge, unseen
+
+    @staticmethod
+    def _worth_checking(checks: "list[Any] | None", room: int) -> Text:
+        """The changed lines that could do harm (review.py). Always says that
+        finding nothing proves nothing."""
+        from twinloop.review import count_kinds, pick
+
+        t = Text()
+        if checks is None:
+            return t.append("twinloop couldn't look through these changes for you: read them all.", style="yellow")
+        if not checks:
+            return t.append("No changed line looks like it uses the network, other programs, your home folder or "
+                            "hidden text. That's only a search for known patterns, not proof that it's safe.", style="dim")
+        t.append("Lines worth checking", style="bold")
+        t.append(" (a search for known patterns: it can miss things)", style="dim")
+        shown = pick(checks, room)
+        for c in shown:
+            t.append(f"\n  {clean(c.path)}" + (f":{c.line}" if c.line else ""), style="bold")
+            t.append(f"  {c.why}", style="red" if c.why == HIDES_TEXT else "yellow")
+            if c.text:
+                t.append(f"\n      {cut(c.text.strip(), 160)}")
+        if len(checks) > len(shown):
+            rest = [c for c in checks if c not in shown]
+            t.append(f"\n  … and {len(checks) - len(shown)} more: {count_kinds(rest)}", style="dim")
+        return t
+
+    def worth_checking(self, checks: "list[Any]") -> None:
+        self.flush()
+        self.console.print(self._worth_checking(checks, MAX_ALL_CHECKS), soft_wrap=False)
 
     def error(self, ev: Error) -> None:
         self.line(f"✗ error: {ev.message}", "bold red")

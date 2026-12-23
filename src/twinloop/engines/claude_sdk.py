@@ -48,7 +48,7 @@ from twinloop.engines._stream import stream
 from twinloop.engines.base import ModelInfo
 from twinloop.events import (Done, Error, Event, MessageRead, MessageUnread, Text, TextDelta, ThinkingDelta, ToolRequest, ToolResult,
                              Usage)
-from twinloop.gate import Emit, PermissionGate
+from twinloop.gate import MAX_READING, Emit, PermissionGate
 
 # The built-in tools twinloop exposes. Everything else is unavailable.
 TOOLS = ["Read", "Glob", "Grep", "Write", "Edit", "NotebookEdit", "Bash", "WebFetch", "WebSearch"]
@@ -279,8 +279,9 @@ class ClaudeSDKEngine:
             can_use_tool=can_use_tool,
             project_root=self.project_root,
             cli_path=self.cli_path,
-            # one call can wait for two answers: "keep going?", then its own
-            hook_timeout=2 * self.gate.approval_timeout + 30,
+            # one call can wait for two answers: "keep going?", then its own,
+            # and longer while you read the changes. Too late still blocks.
+            hook_timeout=2 * self.gate.approval_timeout + MAX_READING + 30,
             compact_window=self.compact_window,
         )
 

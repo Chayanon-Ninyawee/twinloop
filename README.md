@@ -302,9 +302,11 @@ These are always high risk, never run in the sandbox, and never allowed
 "for the session", so you decide each one.
 
 **Planted code.** If an approval would run code (tests, builds, scripts,
-`git commit` hooks) after files changed this session without your approval
+`git commit` hooks) after files changed without your approval
 (by a sandboxed command or an edit that didn't ask), the approval box says
-so at the top and lists the changed files with how much changed in each. It's
+so at the top and lists the changed files with how much changed in each. That
+includes changes from before a restart, for as long as `:undo` keeps them.
+Once you've said yes to a run, the next box lists only what changed since. It's
 red only if a file that decides what gets run changed (build and test setup,
 scripts, hooks, installed tools): red after every normal edit would teach
 you to ignore it. `v` shows the exact changes. `s` runs it in the sandbox
@@ -312,6 +314,22 @@ instead; the prompt says when it likely fails there (no network, no login).
 Documentation and test caches don't count, files that are back to how they
 were don't either, and `git commit` counts only if it runs hooks or other
 programs.
+
+**Checking the code before you say yes.** Such a run has full access to your
+computer, so the box helps you check what changed:
+- *Lines worth checking*: the changed lines that use the network, start other
+  programs, touch your home folder, logins or keys, delete files, build code
+  at run time or hide text, with file and line number. twinloop finds them
+  itself by searching for known patterns; the agent has no say in it. **It can
+  miss things**, so finding nothing doesn't mean the code is safe, and it
+  never lowers the risk shown.
+- `v` shows the changes in parts, files with such lines first and the lines
+  marked `▶`. Press `v` again for the next part. Each `v` gives you at least
+  5 more minutes (30 extra in all); no answer still means no.
+- If the code changes while you're reading, your yes doesn't count: nothing
+  runs, and you're asked again with the new changes.
+
+`:diff` marks the same lines in what the last task changed.
 
 **Fewer prompts.** After three prompts in one task, the next one is sent back
 to the agent once: do everything else first, and check it's really needed.

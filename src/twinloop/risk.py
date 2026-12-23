@@ -216,7 +216,7 @@ def instead_of_git(cmd: str) -> bool:
 
 def assess(tool: str, inp: dict[str, Any], project: Path,
            recent: list[tuple[str, int]] | None = None, boxed: bool = False) -> Assessment:
-    """`recent`: (path, when) changed this session without your approval.
+    """`recent`: (path, when) changed without your approval, not shown to you yet.
     `boxed`: judge it as run in the sandbox, where /tmp is private and
     localhost is the sandbox's own. Use only to decide whether it can run
     there: a command that runs outside must be judged without it."""
@@ -312,10 +312,11 @@ def _recently_changed(cmd: str, recent: list[tuple[str, int]], root: Path, a: As
         # it's for files that decide what gets run, which tests rarely need.
         setup = [p for p in found if _decides_what_runs(p)]
         n = len(found)
-        when = _time.strftime("%H:%M", _time.localtime(max(latest[p] for p in found) / 1e9))
+        last = _time.localtime(max(latest[p] for p in found) / 1e9)
+        when = _time.strftime("%H:%M" if last[:3] == _time.localtime()[:3] else "%d %b %H:%M", last)
         a.add("high" if setup else "medium",
-              f"can run code from {n} file{'s' * (n != 1)} changed without your approval this session "
-              f"(last at {when})" + (f", including {_short(', '.join(setup[:3]))}" if setup else ""))
+              f"can run code from {n} file{'s' * (n != 1)} changed without your approval, which you haven't been "
+              f"shown yet (last at {when})" + (f", including {_short(', '.join(setup[:3]))}" if setup else ""))
 
 
 def _decides_what_runs(path: str) -> bool:

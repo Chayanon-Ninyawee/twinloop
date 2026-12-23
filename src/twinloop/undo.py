@@ -344,15 +344,49 @@ def changed_by_task(project: Path, task: int, state: Path | None = None) -> list
                   and (before != "absent" or os.path.lexists(root / p)))  # not made and deleted again
 
 
-def changed_since(project: Path, since_ns: int, state: Path | None = None) -> list[tuple[str, int]]:
+def _seen_file(project: Path, state: Path | None) -> Path:
+    return project_dir(project, state) / "seen.json"
+
+
+def load_seen(project: Path, state: Path | None = None) -> dict[str, int]:
+    """path -> when you were last shown its changes and let code run after
+    that. Kept across restarts; unreadable means you've seen nothing."""
+    try:
+        data = json.loads(_seen_file(project, state).read_text())
+        now = time.time_ns()
+        return {k: v for k, v in data.items() if isinstance(v, int) and v <= now}
+    except (OSError, ValueError, AttributeError):
+        return {}
+
+
+def mark_seen(project: Path, paths: list[str], when_ns: int, state: Path | None = None) -> None:
+    """You were shown the changes to `paths` as they were at `when_ns`."""
+    if not paths:
+        return
+    with locked(project, state):
+        seen = load_seen(project, state)
+        seen.update({p: max(when_ns, seen.get(p, 0)) for p in paths})
+        file = _seen_file(project, state)
+        file.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        tmp = file.with_suffix(".tmp")
+        tmp.write_text(json.dumps(seen))
+        os.replace(tmp, file)
+
+
+def changed_since(project: Path, since_ns: int, state: Path | None = None,
+                  seen: dict[str, int] | None = None) -> list[tuple[str, int]]:
     """(path, when) for paths changed since `since_ns` without you approving
-    that change: by sandboxed commands and by edits that didn't ask."""
+    that change: by sandboxed commands and by edits that didn't ask. Leaves
+    out what you've `seen` (load_seen)."""
     out = []
+    seen = seen or {}
     for meta in runs(project, state):
-        if meta.get("finished", 0) < since_ns or meta.get("reviewed"):
+        when = meta.get("finished", 0)
+        if when < since_ns or meta.get("reviewed"):
             continue
-        out += [(e["path"], meta["finished"]) for e in meta.get("entries", [])
-                if not _is_folder(project / e["path"])]  # the files in it are listed themselves
+        out += [(e["path"], when) for e in meta.get("entries", [])
+                if when > seen.get(e["path"], 0)
+                and not _is_folder(project / e["path"])]  # the files in it are listed themselves
     return out
 
 
@@ -361,11 +395,11 @@ def _is_folder(path: Path) -> bool:
 
 
 def session_diff(project: Path, since_ns: int, only: set[str],
-                 state: Path | None = None) -> list[tuple[str, list[str]]]:
+                 state: Path | None = None, seen: dict[str, int] | None = None) -> list[tuple[str, list[str]]]:
     """Like task_diff, for the files in `only`: from before the first change
-    since `since_ns` that you didn't approve, to now."""
+    since `since_ns` that you didn't approve or see, to now."""
     found = [m for m in runs(project, state) if m.get("finished", 0) >= since_ns and not m.get("reviewed")]
-    return _diff(found, project, only)
+    return _diff(found, project, only, seen)
 
 
 def summarize_diff(lines: list[str]) -> str:
@@ -427,13 +461,15 @@ def task_diff(project: Path, state: Path | None = None) -> list[tuple[str, list[
     return _diff(groups[0], project) if groups else []
 
 
-def _diff(found: list[dict], project: Path, only: set[str] | None = None) -> list[tuple[str, list[str]]]:
+def _diff(found: list[dict], project: Path, only: set[str] | None = None,
+          seen: dict[str, int] | None = None) -> list[tuple[str, list[str]]]:
     """Diffs over these runs (newest first)."""
     root = project.resolve()
+    seen = seen or {}
     first: dict[str, tuple[dict, Path]] = {}
     for meta in reversed(found):  # oldest first: its backup is the "before"
         for e in meta.get("entries", []):
-            if only is None or e["path"] in only:
+            if (only is None or e["path"] in only) and meta.get("finished", 0) > seen.get(e["path"], -1):
                 first.setdefault(e["path"], (e, Path(meta["dir"]) / "files"))
     out: list[tuple[str, list[str]]] = []
     for rel, (e, files) in sorted(first.items()):

@@ -11,7 +11,7 @@ import re
 import uuid
 from pathlib import Path
 import os
-from typing import TextIO
+from typing import Any, TextIO
 
 from twinloop.engines.base import Engine, ModelInfo, describe_model
 from twinloop.events import (LIVE_ONLY, ApprovalNeeded, Done, Error, Event, MessageRead, MessageUnread, Text, TextDelta,
@@ -34,6 +34,36 @@ def _short_time(seconds: float) -> str:
     if s % 60 == 0 or s >= 600:
         return f"{round(s / 60)}m"
     return f"{s // 60}m{s % 60:02d}s"
+
+
+PAGE_LINES = 150  # of the changes, for each `v` in an approval
+DiffRow = tuple[str, str]  # (text, style)
+
+
+def _diff_rows(files: list[tuple[str, list[str]]], checks: list[Any]) -> list[list[DiffRow]]:
+    """Each file's diff, ready to print: its name first, and ▶ at the lines
+    worth checking (review.py)."""
+    from twinloop.review import line_numbers
+    from twinloop.undo import summarize_diff
+
+    marked = {(c.path, c.line) for c in checks}
+    out = []
+    for path, lines in files:
+        rows = [(f"{clean(path)}  {clean(summarize_diff(lines))}", "bold")]
+        for line, number in zip(lines, line_numbers(lines), strict=True):
+            hit = number is not None and (path, number) in marked
+            style = "green" if line.startswith("+") else "red" if line.startswith("-") else ""
+            rows.append((("▶ " if hit else "  ") + cut(line, 1000), f"bold {style}" if hit else style))
+        out.append(rows)
+    return out
+
+
+def _pages(files: list[tuple[str, list[str]]], checks: list[Any]) -> list[list[DiffRow]]:
+    """All the changes in parts you can read, files with something to check first."""
+    order = {path: i for i, path in reversed(list(enumerate(c.path for c in checks)))}
+    files = sorted(files, key=lambda f: order.get(f[0], len(checks)))
+    rows = [row for file in _diff_rows(files, checks) for row in file]
+    return [rows[i:i + PAGE_LINES] for i in range(0, len(rows), PAGE_LINES)]
 
 
 async def desktop_notify(title: str, body: str) -> None:
@@ -305,16 +335,28 @@ class Repl:
         choice = "deny"
         try:
             await self._take_keyboard(ev)
-            for _ in range(6):
-                ans = await self.read_line(self._approval_prompt(ev), "approval", abort=ev._future)
+            pages: list[list[tuple[str, str]]] = []
+            at = 0  # the next page of the changes
+            left = ev.timeout
+            tries = 0
+            while tries < 6:
+                ans = await self.read_line(self._approval_prompt(ev, left, at, len(pages)), "approval", abort=ev._future)
                 choice = parse_approval(ans)
-                if choice == "view":
-                    self.r.approval(safe_event(ev), hidden_chars=has_control(ev.input), full=True)
-                    if ev.changes:
-                        self._print_diff(ev._diff, 400)
-                        if len(ev._diff) < len(ev.changes):
+                if choice == "view":  # as often as you like: reading is the point
+                    left = ev.reading()
+                    if at == 0:
+                        self.r.approval(safe_event(ev), hidden_chars=has_control(ev.input), full=True)
+                        pages = _pages(ev._diff, ev._checks or []) if ev.changes else []
+                    if pages:
+                        for text, style in pages[at]:
+                            self.r.line(text, style)
+                        at = (at + 1) % len(pages)
+                        if at == 0 and len(ev._diff) < len(ev.changes):
                             self.r.dim("  some changed files have no diff to show (build output, or too much to compare)")
+                        if len(pages) > 1:
+                            self.r.dim("  that was all of it" if at == 0 else f"  part {at} of {len(pages)}: v shows the next")
                     continue
+                tries += 1
                 if choice == "sandbox" and not ev.can_sandbox:
                     self.r.warn("  s isn't available for this action")
                     continue
@@ -368,7 +410,7 @@ class Repl:
                 self.r.line("  ✗ denied" + (f": {reason}" if reason else "") + (" (no answer)" if ans is None else ""), "red")
 
     @staticmethod
-    def _approval_prompt(ev: ApprovalNeeded) -> str:
+    def _approval_prompt(ev: ApprovalNeeded, left: float | None = None, at: int = 0, pages: int = 0) -> str:
         keys = ["y yes"]
         if ev.can_sandbox:
             keys.append("s run in sandbox" + (" (likely fails there)" if ev.needs_outside else ""))
@@ -378,10 +420,11 @@ class Repl:
             keys.append(f"t always trust {ev.site}")
         keys += ["n no", "e no + why"]
         if ev.changes:
-            keys.append("v view changes")
+            keys.append(f"v next part ({at + 1} of {pages})" if at else "v view changes")
         elif ev.long:
             keys.append("v view all")
-        wait = f" · auto-no in {_short_time(ev.timeout)}" if ev.timeout else ""
+        left = ev.timeout if left is None else left
+        wait = f" · auto-no in {_short_time(left)}" if left else ""
         return " · ".join(keys) + wait + "  "
 
     async def _alert(self, ev: ApprovalNeeded) -> None:
@@ -853,23 +896,22 @@ class Repl:
 
     def diff(self, max_lines: int = 400) -> None:
         """What the last task changed, from twinloop's own backups."""
+        from twinloop.review import worth_checking
         from twinloop.undo import task_diff
 
         files = task_diff(self.gate.project_root) if self.gate is not None else []
         if not files:
             self.r.dim("no changes to show from the last task that edited files")
             return
-        self._print_diff(files, max_lines)
+        checks = worth_checking(files)
+        self._print_diff(files, max_lines, checks)
+        self.r.worth_checking(checks)  # last, so it's what you see first
         self.r.dim(f"  {PREFIX}undo reverts this · commands you approved outside the sandbox aren't covered (git diff)")
 
-    def _print_diff(self, files: list[tuple[str, list[str]]], left: int) -> None:
-        from twinloop.undo import summarize_diff
-
-        for path, lines in files:
-            self.r.line(f"{clean(path)}  {clean(summarize_diff(lines))}", "bold")
-            for line in lines[:left]:
-                style = "green" if line.startswith("+") else "red" if line.startswith("-") else ""
-                self.r.line("  " + clean(line)[:300], style)
+    def _print_diff(self, files: list[tuple[str, list[str]]], left: int, checks: list[Any]) -> None:
+        for (_, lines), rows in zip(files, _diff_rows(files, checks), strict=True):
+            for text, style in rows[:left + 1]:  # the file's name always
+                self.r.line(text, style)
             if len(lines) > left:
                 self.r.dim(f"  ... {len(lines) - left} more lines")
             left = max(0, left - len(lines))

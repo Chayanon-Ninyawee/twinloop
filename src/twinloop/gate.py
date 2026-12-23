@@ -81,6 +81,17 @@ NUDGE = (
     "check whether this action is really needed. If it is, run it again and the user will be asked."
 )
 
+# Each `v` in an approval gives you this long to read, up to MAX_READING in
+# all. No answer still denies. Engines must wait at least that long.
+READING = 300.0
+MAX_READING = 1800.0
+
+# You said yes to code that changed while you were reading it.
+CHANGED_MEANWHILE = (
+    "Not run: the user said yes, but files this command could run changed after they were shown the changes ({files}). "
+    "Wait until your other commands and edits are finished, then run it again: the user will see the new changes."
+)
+
 # For every engine's system prompt: fewer, shorter approvals.
 AGENT_GUIDANCE = (
     "You are running inside twinloop, a harness where a human approves shell commands, network calls "
@@ -443,23 +454,51 @@ class PermissionGate:
                 self.log.write("step_limit", {"step": step, "continued": ok, "limit": self._step_limit})
             return ok
 
-    async def _what_changed(self, paths: list[str]) -> tuple[
-            list[tuple[str, str]], list[tuple[str, list[str]]], set[str]]:
-        """For the approval box: (path, summary) and the diff of each file, and
-        the files that are back to how they were. If the diffs can't be made
-        (or not quickly), the files are still listed."""
+    async def _what_changed(self, paths: list[str], seen: dict[str, int]) -> tuple[
+            list[tuple[str, str]], list[tuple[str, list[str]]], set[str], list[Any] | None]:
+        """For the approval box: (path, summary) and the diff of each file, the
+        files that are back to how they were, and the lines worth checking.
+        If the diffs can't be made (or not quickly), the files are still
+        listed, and the lines are None."""
+        from twinloop.review import worth_checking
         from twinloop.undo import rebuildable, session_diff, summarize_diff
 
+        def look() -> tuple[list[tuple[str, list[str]]], list[Any]]:
+            diff = session_diff(self.project_root, 0, set(paths), seen=seen)
+            return diff, worth_checking(diff)
+
         try:
-            diff = await asyncio.wait_for(
-                asyncio.to_thread(session_diff, self.project_root, self.started_ns, set(paths)), 5)
+            diff, checks = await asyncio.wait_for(asyncio.to_thread(look), 5)
         except Exception:
-            return [(p, "changed") for p in paths], [], set()
+            return [(p, "changed") for p in paths], [], set(), None
         found = dict(diff)
         same = {p for p in paths if p not in found and not rebuildable(p)}
         order = [p for p in paths if p not in same]
         return ([(p, summarize_diff(found[p]) if p in found else "build output") for p in order],
-                [(p, found[p]) for p in order if p in found], same)
+                [(p, found[p]) for p in order if p in found], same, checks)
+
+    def _changed_meanwhile(self, tool_input: dict[str, Any], shown_ns: int) -> list[str]:
+        """Files this command could run that changed after you were shown it:
+        your yes wasn't about those."""
+        from twinloop.risk import assess
+        from twinloop.undo import changed_since
+
+        try:
+            recent = changed_since(self.project_root, shown_ns)
+            return assess("Bash", tool_input, self.project_root, recent=recent).changed if recent else []
+        except Exception:  # in doubt: ask again
+            return ["twinloop couldn't tell which"]
+
+    def _mark_seen(self, diff: list[tuple[str, list[str]]], shown_ns: int) -> None:
+        """Next time, show only what changed after this. A file whose changes
+        couldn't be shown stays on the list."""
+        from twinloop.undo import mark_seen
+
+        try:
+            mark_seen(self.project_root, [p for p, lines in diff if lines and lines[0].startswith("--- ")], shown_ns)
+        except Exception as exc:  # you'll see them again
+            if self.log:
+                self.log.write("seen_error", {"error": repr(exc)})
 
     async def _check(self, tool_id: str, tool: str, tool_input: dict[str, Any], emit: Emit) -> GateResult:
         if tool_id in self._approved:
@@ -525,15 +564,18 @@ class PermissionGate:
         shown_ns = time.time_ns()
         changes: list[tuple[str, str]] = []
         diff: list[tuple[str, list[str]]] = []
+        checks: list[Any] | None = None
         try:
             from twinloop.risk import assess
 
-            from twinloop.undo import changed_since
+            from twinloop.undo import changed_since, load_seen
 
-            recent = changed_since(self.project_root, self.started_ns) if tool == "Bash" else None
+            # Also from before a restart: what counts is whether you saw it.
+            seen = load_seen(self.project_root) if tool == "Bash" else {}
+            recent = changed_since(self.project_root, 0, seen=seen) if tool == "Bash" else None
             risk = assess(tool, tool_input, self.project_root, recent=recent)
             if risk.changed and recent:
-                changes, diff, same = await self._what_changed(risk.changed)
+                changes, diff, same, checks = await self._what_changed(risk.changed, seen)
                 if same:  # back to how they were: nothing left to warn about
                     risk = assess(tool, tool_input, self.project_root, recent=[r for r in recent if r[0] not in same])
         except Exception as exc:  # never let the analysis hide an action: treat as high
@@ -556,17 +598,32 @@ class PermissionGate:
         site = self._site_to_offer(tool, tool_input, decision)
         if tool == "WebFetch":
             self._fetches[tool_id] = dict(tool_input)
+        loop = asyncio.get_running_loop()
+        clock = asyncio.timeout(None)
+
+        def more_time() -> float:
+            until = min(max(clock.when() or 0, loop.time() + READING),
+                        asked_at + self.approval_timeout + MAX_READING)
+            if clock.when() is not None and not clock.expired():
+                clock.reschedule(until)
+            return max(0.0, until - loop.time())
+
         try:
-            await emit(ApprovalNeeded(tool_id, tool, dict(tool_input), decision.reason,
-                                      can_remember=key is not None,
-                                      _on_remember=(lambda: self._allow_for_session(key, shown_ns)) if key is not None else None,
-                                      timeout=self.approval_timeout, risk=risk.level, notes=risk.ranked(),
-                                      long=risk.long, can_sandbox=can_sandbox, sandboxed=box,
-                                      needs_outside=bool(risk.needs_host) or str(
-                                          tool_input.get("command", "")).lstrip().startswith(OUTSIDE_PREFIX),
-                                      changes=changes, _diff=diff, _future=fut, site=site,
-                                      _on_site=(lambda: self.trust_site(site)) if site else None))
-            ans = await asyncio.wait_for(fut, self.approval_timeout)
+            async with clock:
+                asked_at = loop.time()
+                await emit(ApprovalNeeded(tool_id, tool, dict(tool_input), decision.reason,
+                                          can_remember=key is not None,
+                                          _on_remember=(lambda: self._allow_for_session(key, shown_ns)) if key is not None else None,
+                                          timeout=self.approval_timeout, risk=risk.level, notes=risk.ranked(),
+                                          long=risk.long, can_sandbox=can_sandbox, sandboxed=box,
+                                          needs_outside=bool(risk.needs_host) or str(
+                                              tool_input.get("command", "")).lstrip().startswith(OUTSIDE_PREFIX),
+                                          changes=changes, _diff=diff, _checks=checks, _more_time=more_time,
+                                          _future=fut, site=site,
+                                          _on_site=(lambda: self.trust_site(site)) if site else None))
+                asked_at = loop.time()
+                clock.reschedule(asked_at + self.approval_timeout)
+                ans = await fut
         except TimeoutError:
             return GateResult(False, NO_ANSWER.format(seconds=round(self.approval_timeout)))
         except asyncio.CancelledError:
@@ -584,6 +641,13 @@ class PermissionGate:
         if ans.ok:
             if ans.sandbox and can_sandbox:
                 return GateResult(True, f"approved by user, sandboxed ({decision.reason})", sandbox=True)
+            if tool == "Bash" and not box:
+                if late := self._changed_meanwhile(tool_input, shown_ns):
+                    if key is not None:
+                        self.session_allowed.discard(key)
+                    self._asked = max(0, self._asked - 1)
+                    return GateResult(False, CHANGED_MEANWHILE.format(files=", ".join(late[:5])))
+                self._mark_seen(diff, shown_ns)
             if ans.remember and decision.remember and risk.level != "high":
                 self.session_allowed.add(decision.remember)
                 self._allowed_at[decision.remember] = shown_ns

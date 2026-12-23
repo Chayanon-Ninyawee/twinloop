@@ -68,6 +68,12 @@ class ApprovalNeeded:
     changes: list[tuple[str, str]] = field(default_factory=list)
     # Their diffs, for "view". Raw text, and never logged.
     _diff: list[tuple[str, list[str]]] = field(default_factory=list, repr=False)
+    # The changed lines most worth reading (review.Check). Raw text, never
+    # logged. None: twinloop couldn't look through the changes.
+    _checks: list[Any] | None = field(default=None, repr=False)
+    # Set by the gate: you're reading the changes, so wait longer. Returns
+    # the seconds left.
+    _more_time: Callable[[], float] | None = field(default=None, repr=False)
     _future: asyncio.Future[Answer] | None = field(default=None, repr=False)
     # Set by the gate: called when this is allowed for the session, so
     # requests for the same thing that are already waiting are answered too.
@@ -75,6 +81,13 @@ class ApprovalNeeded:
     # The site approve_site() would trust for good, or None: not offered.
     site: str | None = None
     _on_site: Callable[[], None] | None = field(default=None, repr=False)
+
+    def reading(self) -> float | None:
+        """The user is reading the changes: the gate waits longer (up to a
+        limit) before it denies. Returns the seconds left, if known."""
+        if self._more_time is None or self._future is None or self._future.done():
+            return self.timeout
+        return self._more_time()
 
     def approve_site(self) -> None:
         """Allow this fetch and trust its site for good. Raises OSError if
