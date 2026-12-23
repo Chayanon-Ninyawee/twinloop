@@ -14,7 +14,7 @@ from twinloop.engines.base import Engine, ModelInfo, describe_model
 from twinloop.events import ApprovalNeeded, Done, Error, Event, Text, TextDelta, ToolRequest, ToolResult, Usage
 from twinloop.inputs import ALIASES, COMMANDS, INTERRUPT, PREFIX, Cmd, Kind, LineInput, parse_approval, parse_command
 from twinloop.log import EventLog
-from twinloop.render import Renderer, summarize_input
+from twinloop.render import Renderer, has_control, safe_event, summarize_input
 from twinloop.session import run_task
 from twinloop.transcript import Turn
 
@@ -104,6 +104,10 @@ class Repl:
     # -- events ----------------------------------------------------------------------
 
     async def handle(self, ev: Event) -> None:
+        if isinstance(ev, ApprovalNeeded):
+            await self.ask(ev)  # shown via safe_event() inside ask()
+            return
+        ev = safe_event(ev)  # never let engine/tool text drive the terminal
         match ev:
             case Text(text):
                 self.r.text(text)
@@ -130,7 +134,7 @@ class Repl:
 
     async def ask(self, ev: ApprovalNeeded) -> None:
         self.r.pause_activity()
-        self.r.approval(ev)
+        self.r.approval(safe_event(ev), hidden_chars=has_control(ev.input))
         alert = asyncio.ensure_future(self._alert(ev)) if self.notify else None
         try:
             ans = await self.read_line(self._approval_prompt(ev), "approval", abort=ev._future)

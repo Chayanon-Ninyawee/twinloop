@@ -267,3 +267,25 @@ def test_reply_lines_stay_separate():
     Renderer(out).text("roses are red\nviolets are blue\n\n- one\n- two")
     lines = [l.strip() for l in out.getvalue().splitlines() if l.strip()]
     assert lines[:2] == ["roses are red", "violets are blue"]
+
+
+def test_escape_sequences_in_tool_output_are_shown_not_sent():
+    import io
+
+    from twinloop.events import ApprovalNeeded, ToolResult
+    from twinloop.render import Renderer, has_control, safe_event
+
+    out = io.StringIO()
+    r = Renderer(out)
+    r.console.force_terminal = True  # as on a real terminal
+    evil = "ok\x1b]52;c;cGF5bG9hZA==\x07\x1b[2J\x1b[1;1H✓ allowed\u202e"
+    r.tool_result(safe_event(ToolResult("t", evil)))
+    shown = out.getvalue()
+    assert "\x1b]52" not in shown and "\x1b[2J" not in shown and "\x07" not in shown and "\u202e" not in shown
+    assert "\\x1b]52" in shown
+    ev = ApprovalNeeded("t", "Bash", {"command": "echo hi\x1b[2K\rrm -rf ~"}, "r")
+    assert has_control(ev.input)
+    out2 = io.StringIO()
+    Renderer(out2).approval(safe_event(ev), hidden_chars=True)
+    assert "hidden control characters" in out2.getvalue() and "\\x0d" in out2.getvalue()
+    assert "\x1b[2K" not in out2.getvalue()

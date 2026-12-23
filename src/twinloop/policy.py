@@ -74,19 +74,18 @@ def _pattern_escapes(pattern: str) -> bool:
 
 # Files that control code execution or twinloop itself: editing them always
 # asks, every time, whatever the rules say.
-PROTECTED_DIRS = (".git", ".claude")
-PROTECTED_NAMES = (".twinloop.toml", ".envrc")
-PROTECTED_MARKERS = (".twinloop.toml", ".envrc", ".git/", ".claude/")
+# Same list as the sandbox's (twinloop.sandbox.PROTECTED), at any depth:
+# sub/.git/config is as dangerous as .git/config.
+PROTECTED_PARTS = (".git", ".claude", ".twinloop.toml", ".envrc", ".vscode", ".idea", ".mcp.json")
+PROTECTED_MARKERS = (".twinloop.toml", ".envrc", ".git/", ".claude/", ".vscode/", ".idea/", ".mcp.json")
 
 
 def _is_protected(path: Path, root: Path) -> bool:
-    if path.name in PROTECTED_NAMES:
-        return True
     try:
-        rel = path.relative_to(root)
+        parts = path.relative_to(root).parts
     except ValueError:
-        return False
-    return bool(rel.parts) and rel.parts[0] in PROTECTED_DIRS
+        parts = path.parts[-2:]  # outside the project: still catch ~/x/.git/config, ~/.envrc
+    return any(p in PROTECTED_PARTS for p in parts)
 
 
 def _rough_pieces(cmd: str) -> list[str]:

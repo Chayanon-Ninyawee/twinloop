@@ -72,11 +72,16 @@ class PermissionGate:
     def _sandbox_mode(self) -> str:
         return getattr(self.rules, "sandbox", "off") if self.rules is not None else "off"
 
-    def _can_sandbox(self) -> bool:
+    def _why_no_sandbox(self) -> str | None:
+        """None if commands can be sandboxed here, else the reason."""
+        from twinloop import sandbox
+
         try:
-            return bool(self.sandbox_available())
-        except Exception:
-            return False
+            if not self.sandbox_available():
+                return "the sandbox (bubblewrap) can't run here"
+            return sandbox.unusable_reason(self.project_root)
+        except Exception as exc:
+            return f"the sandbox check failed ({exc!r})"
 
     def was_approved(self, tool_id: str) -> bool:
         return tool_id in self._approved
@@ -139,13 +144,14 @@ class PermissionGate:
             return GateResult(False, f"policy error: {exc!r}")
 
         box = bool(getattr(decision, "sandbox", False))
-        if box and not self._can_sandbox():
+        why_not = self._why_no_sandbox() if box else None
+        if why_not:
             if decision.verdict is Verdict.ALLOW:
-                decision = Decision(Verdict.ASK, f"{decision.reason}, but the sandbox isn't available here",
+                decision = Decision(Verdict.ASK, f"{decision.reason}, but {why_not}",
                                     getattr(decision, "remember", None))
             box = False
             if self._sandbox_mode() == "all":
-                return GateResult(False, "sandbox = \"all\" but bubblewrap can't run here, so nothing runs")
+                return GateResult(False, f"sandbox = \"all\" but {why_not}, so nothing runs")
 
         if decision.verdict is Verdict.ALLOW:
             return GateResult(True, decision.reason + (" · sandboxed" if box else ""), sandbox=box)

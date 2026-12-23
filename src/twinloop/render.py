@@ -80,13 +80,13 @@ class Renderer:
 
     def text(self, text: str) -> None:
         self._partial = ""  # the finished text replaces the live preview
-        self.console.print(Markdown(keep_line_breaks(text)))
+        self.console.print(Markdown(keep_line_breaks(clean(text))))
 
     def text_delta(self, piece: str) -> None:
         """Reply text as it's written: shown live above the activity line,
         then replaced by the formatted text when it's complete."""
         if getattr(self, "_status", None) is not None:
-            self._partial = getattr(self, "_partial", "") + piece
+            self._partial = getattr(self, "_partial", "") + clean(piece)
 
     def tool_request(self, ev: ToolRequest) -> None:
         t = Text("⏺ ", style="cyan")
@@ -104,7 +104,7 @@ class Renderer:
             t.append(f"    … {more} more lines\n", style="dim italic")
         self.console.print(t, end="")
 
-    def approval(self, ev: ApprovalNeeded) -> None:
+    def approval(self, ev: ApprovalNeeded, hidden_chars: bool = False) -> None:
         inp = ev.input
         body: Any
         if ev.tool in ("Edit", "MultiEdit") and "old_string" in inp:
@@ -132,6 +132,9 @@ class Renderer:
             body = Group(*parts)
         else:
             body = Syntax(json.dumps(inp, indent=2, ensure_ascii=False), "json", theme=THEME, word_wrap=True)
+        if hidden_chars:
+            body = Group(Text("⚠ contains hidden control characters, shown as \\x.. below. "
+                              "They are part of what will run.", style="bold red"), body)
         self.console.print(Panel(
             body,
             title=Text(f"{ev.tool} needs approval", style="bold yellow"),
@@ -216,8 +219,9 @@ class Renderer:
             self.dim(f"… {hidden} earlier task{'s' if hidden != 1 else ''}")
         for turn in turns[hidden:]:
             self.line()
-            self.line("❯ " + turn.task, "bold cyan")
+            self.line("❯ " + clean(turn.task), "bold cyan")
             for ev in turn.events:
+                ev = safe_event(ev)  # logs hold untrusted text too
                 if isinstance(ev, TextEv):
                     self.text(ev.text)
                 elif isinstance(ev, ToolRequest):
@@ -321,3 +325,53 @@ def keep_line_breaks(md: str) -> str:
                 and not nxt.startswith(("```", "~~~")) and not line.endswith("  "))
         out.append(line + "  " if soft else line)
     return "\n".join(out)
+
+
+# -- terminal safety -----------------------------------------------------------------
+# Engine and tool text is untrusted: a command's output could carry escape
+# sequences that clear the screen, fake an approval box or write the
+# clipboard (OSC 52). Every control character except newline and tab is shown
+# as a visible escape instead, so what you see is what will run.
+
+_CONTROL = {c: f"\\x{c:02x}" for c in [*range(0x00, 0x20), 0x7f, *range(0x80, 0xa0)] if c not in (0x09, 0x0a)}
+# Unicode tricks that reorder or hide text (bidi overrides, zero-width chars).
+_CONTROL.update({c: f"\\u{c:04x}" for c in [0x200b, 0x200c, 0x200d, 0x2060, 0xfeff, *range(0x202a, 0x202f),
+                                             *range(0x2066, 0x206a)]})
+
+
+def clean(s: str) -> str:
+    return s.translate(_CONTROL) if isinstance(s, str) else s
+
+
+def has_control(s: Any) -> bool:
+    if isinstance(s, str):
+        return clean(s) != s
+    if isinstance(s, dict):
+        return any(has_control(v) for v in s.values())
+    if isinstance(s, (list, tuple)):
+        return any(has_control(v) for v in s)
+    return False
+
+
+def clean_value(v: Any) -> Any:
+    if isinstance(v, str):
+        return clean(v)
+    if isinstance(v, dict):
+        return {clean(k) if isinstance(k, str) else k: clean_value(x) for k, x in v.items()}
+    if isinstance(v, list):
+        return [clean_value(x) for x in v]
+    return v
+
+
+def safe_event(ev: Any) -> Any:
+    """A copy of the event that is safe to print."""
+    import dataclasses
+
+    changes = {}
+    for f in dataclasses.fields(ev):
+        if f.name.startswith("_"):
+            continue
+        val = getattr(ev, f.name)
+        if isinstance(val, (str, dict, list)):
+            changes[f.name] = clean_value(val)
+    return dataclasses.replace(ev, **changes) if changes else ev

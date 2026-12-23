@@ -39,8 +39,8 @@ async def test_sandbox_modes(tmp_path, mode, cmd, boxed):
     assert res.allowed and res.sandbox is boxed
     run = gate.runnable_input("Bash", {"command": cmd, "timeout": 5}, res, "t1")
     if boxed:
-        assert run["command"].startswith("( ") or "bwrap" in run["command"].split()[0]
-        assert run["timeout"] == 5 and cmd in run["command"]
+        assert "twinloop.sandbox_run" in run["command"]
+        assert run["timeout"] == 5
     else:
         assert run == {"command": cmd, "timeout": 5}
 
@@ -54,7 +54,7 @@ async def test_without_bubblewrap_auto_allow_becomes_ask(tmp_path):
             asked.append(ev.reason)
             ev.approve()
     res = await gate.check("t1", "Bash", {"command": "ls"}, emit)
-    assert res.allowed and not res.sandbox and "sandbox isn't available" in asked[0]
+    assert res.allowed and not res.sandbox and "can't run here" in asked[0]
 
 
 async def test_without_bubblewrap_all_mode_runs_nothing(tmp_path):

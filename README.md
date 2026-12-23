@@ -103,12 +103,19 @@ Shell commands that run without asking, both the built-in read-only ones
 and ones your rules allow, run inside a bubblewrap sandbox (`bwrap`,
 preinstalled on Fedora). Inside it:
 
-- Only the project is writable. `.git`, `.claude`, `.twinloop.toml` and
-  `.envrc` stay read-only, and if a command creates one of them anyway, it's
-  removed afterwards.
-- Your home folder is replaced by an empty one, with just toolchain folders
-  (`~/.local/bin`, `~/.cargo`, `~/.cache/uv` ...) visible read-only. That
-  means no `~/.ssh`, `~/.claude`, `~/.config` or keyrings.
+- The command works on an overlay of the project: it sees the project and
+  can change it, but its changes go to a private layer first. When it
+  exits, twinloop copies the changes into the project, leaving out anything
+  under `.git`, `.claude`, `.envrc`, `.twinloop.toml`, `.vscode`, `.idea` or
+  `.mcp.json` at any depth, and never following symlinks out of the project.
+  If the command is killed or times out, nothing is copied.
+- The runner that does this is started by absolute path with an empty
+  environment, so nothing a command plants (a fake `rm` in `.venv/bin`, ...)
+  ever runs outside the sandbox.
+- Everything outside the project is read-only. Your home folder is replaced
+  by an empty one, with just toolchain folders (`~/.local/bin`,
+  `~/.cargo/bin`, uv's Pythons ...) visible read-only. That means no
+  `~/.ssh`, `~/.claude`, `~/.config`, keyrings or registry tokens.
 - There's no network, no D-Bus or ssh-agent, a cleared environment, and no
   way to type into your terminal.
 - Package managers get throwaway caches and run offline (`uv run pytest`
@@ -119,6 +126,12 @@ hostile test code still can't leak your keys or plant git hooks. Set
 `sandbox = "all"` to sandbox commands you approve too, or `sandbox = "off"`
 to turn it off. If bubblewrap can't run, commands that would have been
 sandboxed ask you instead.
+
+The sandbox is refused, so those commands ask you instead, when the project
+is `/` or your home folder (or contains it), or sits inside `~/.ssh`,
+`~/.config` and similar. All tool and engine output is shown with control
+characters made visible, so command output can't clear the screen, fake an
+approval or write your clipboard.
 
 ### Answering approvals
 

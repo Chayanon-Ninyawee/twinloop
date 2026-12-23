@@ -2,43 +2,64 @@
 gate says *whether* a command must be sandboxed, the engine runs the string
 returned by ``wrap()`` instead of the original command.
 
+How it works
+------------
+``wrap()`` returns a command line that starts twinloop's own runner
+(``sandbox_run.py``) by absolute path, with an empty environment and Python
+in isolated mode, so nothing from the shell (PATH, aliases, the project's
+.venv/bin) is used outside the sandbox. The runner:
+
+1. starts bwrap with the project mounted as an *overlay*: the command sees
+   the project and can change it, but every change lands in a private layer
+   under ~/.local/state/twinloop/sandbox/, never in the project itself;
+2. after the command exits, copies the changes back into the project in
+   Python, dropping anything under a protected name at ANY depth (.git,
+   .claude, .envrc, .twinloop.toml, .vscode, .idea, .mcp.json), and never
+   following symlinks out of the project;
+3. if the command is killed, times out or the runner dies, nothing is
+   copied back: fail closed.
+
 Inside the sandbox:
-- the whole filesystem is read-only, and the project is the only writable
-  place (plus private, empty /tmp and /var/tmp)
-- protected project paths (.git, .claude, .twinloop.toml, .envrc) stay
-  read-only, so a sandboxed command can't plant git hooks or new rules
-- your home folder is replaced by an empty one; only toolchain folders you
-  list (defaults: see DEFAULT_READ) are visible, read-only. ~/.ssh,
-  ~/.claude, ~/.config, keyrings etc. are not there at all
-- /run is empty: no D-Bus, no ssh-agent, no systemd --user, no Wayland/X11
-- no network at all, and a fresh PID/IPC/UTS namespace; the environment is
-  cleared except a few harmless variables
-- `--new-session` so the command can't type into your terminal (TIOCSTI)
+- the rest of the filesystem is read-only
+- your home folder is replaced by an empty one; only toolchain folders
+  (READ_DIRS) are visible, read-only
+- /tmp, /var/tmp and /run are private and empty: no D-Bus, no ssh-agent,
+  no systemd --user, no Wayland/X11 sockets
+- no network; new PID/IPC/UTS/user namespaces; environment cleared
+- ``--new-session``, so the command can't type into your terminal (TIOCSTI)
 """
 
 from __future__ import annotations
 
+import base64
 import functools
+import json
 import os
 import shlex
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
-PROTECTED = (".git", ".claude", ".twinloop.toml", ".envrc")
-# Visible (read-only) parts of $HOME: where toolchains usually live.
-DEFAULT_READ = (
-    "~/.local/bin", "~/.local/lib", "~/.local/share/uv", "~/.cargo", "~/.rustup",
-    "~/.nvm", "~/.pyenv", "~/go", "~/.cache/uv", "~/.cache/pip", "~/.npm",
+# Never copied back from the sandbox, at any depth. Code that runs later
+# outside the sandbox (git hooks/config, direnv, Claude/IDE settings) lives here.
+PROTECTED = (".git", ".claude", ".twinloop.toml", ".envrc", ".vscode", ".idea", ".mcp.json")
+# Visible (read-only) parts of $HOME: toolchains only, no folders that keep
+# credentials (~/.cargo/credentials.toml, uv's credential store, ~/.npmrc ...).
+READ_DIRS = (
+    "~/.local/bin", "~/.local/lib", "~/.local/share/uv/python", "~/.local/share/uv/tools",
+    "~/.cargo/bin", "~/.cargo/registry", "~/.rustup", "~/.nvm", "~/.pyenv", "~/go/bin", "~/go/pkg/mod",
 )
-# Package managers get private, throwaway caches (the real ones are
-# read-only in here, and must not be poisoned for later unsandboxed runs).
+# Package managers get private, throwaway caches and stay offline.
 TOOL_ENV = {
     "UV_CACHE_DIR": "/tmp/.cache/uv", "UV_OFFLINE": "1", "PIP_CACHE_DIR": "/tmp/.cache/pip",
     "PIP_NO_INDEX": "1", "npm_config_cache": "/tmp/.cache/npm", "npm_config_offline": "true",
     "XDG_CACHE_HOME": "/tmp/.cache",
 }
 KEEP_ENV = ("PATH", "LANG", "LC_ALL", "LC_CTYPE", "TERM", "USER", "LOGNAME", "TZ")
+# Home folders a project must never be (or sit inside): the sandbox would
+# expose or let the command change them.
+SENSITIVE_HOME = (".ssh", ".gnupg", ".config", ".local", ".cache", ".claude", ".mozilla", ".pki", ".aws")
 
 
 @functools.cache
@@ -48,28 +69,64 @@ def bwrap_path() -> str | None:
 
 @functools.cache
 def available() -> bool:
-    """bwrap exists and can actually create the namespaces we need (it can't
-    inside some containers)."""
+    """bwrap exists and can create the namespaces and the overlay we need
+    (it can't inside some containers or on old kernels)."""
     exe = bwrap_path()
     if not exe:
         return False
+    import tempfile
+
     try:
-        r = subprocess.run([exe, "--ro-bind", "/", "/", "--unshare-all", "--die-with-parent", "true"],
-                           stdin=subprocess.DEVNULL, capture_output=True, timeout=10)
-        return r.returncode == 0
+        t = Path(tempfile.mkdtemp(dir=state_dir(create=True), prefix="probe-"))
+        try:
+            low, up, work = (t / n for n in ("low", "up", "work"))
+            for d in (low, up, work):
+                d.mkdir()
+            r = subprocess.run([exe, "--ro-bind", "/", "/", "--overlay-src", str(low),
+                                "--overlay", str(up), str(work), str(low),
+                                "--unshare-all", "--die-with-parent", "true"],
+                               stdin=subprocess.DEVNULL, capture_output=True, timeout=10)
+            return r.returncode == 0
+        finally:
+            remove_tree(t)
     except (OSError, subprocess.SubprocessError):
         return False
+
+
+def unusable_reason(project: Path, home: Path | None = None) -> str | None:
+    """Why this project can't be sandboxed safely, or None."""
+    home = (home or Path.home()).resolve()
+    p = project.resolve()
+    if p == Path("/") or p == home or p in home.parents:
+        return f"the project ({p}) is / or contains your home folder, which the sandbox can't protect"
+    try:
+        rel = p.relative_to(home)
+    except ValueError:
+        return None
+    if rel.parts and rel.parts[0] in SENSITIVE_HOME:
+        return f"the project is inside ~/{rel.parts[0]}"
+    return None
+
+
+def state_dir(create: bool = False) -> Path:
+    state = os.environ.get("XDG_STATE_HOME") or str(Path.home() / ".local" / "state")
+    d = Path(state) / "twinloop" / "sandbox"
+    if create:
+        d.mkdir(parents=True, exist_ok=True)
+        d.chmod(0o700)
+    return d
 
 
 def _expand(p: str, home: Path) -> Path:
     return Path(str(home) + p[1:]) if p == "~" or p.startswith("~/") else Path(p)
 
 
-def bwrap_args(project: Path, *, read: tuple[str, ...] = DEFAULT_READ, write: tuple[str, ...] = (),
-               env: dict[str, str] | None = None, home: Path | None = None) -> list[str]:
+def bwrap_args(project: Path, upper: Path, work: Path, *, read: tuple[str, ...] | list[str] = READ_DIRS,
+               env: dict[str, str] | None = None, home: Path | None = None,
+               bwrap: str | None = None) -> list[str]:
     """The bwrap argv (without the command). Order matters: later mounts
     cover earlier ones."""
-    exe = bwrap_path() or "bwrap"
+    exe = bwrap or bwrap_path() or "/usr/bin/bwrap"
     home = (home or Path.home()).resolve()
     project = project.resolve()
     env = os.environ if env is None else env
@@ -79,13 +136,7 @@ def bwrap_args(project: Path, *, read: tuple[str, ...] = DEFAULT_READ, write: tu
     for p in read:
         src = _expand(p, home).resolve()
         a += ["--ro-bind-try", str(src), str(src)]
-    for p in write:
-        src = _expand(p, home).resolve()
-        a += ["--bind-try", str(src), str(src)]
-    a += ["--bind", str(project), str(project)]
-    for name in PROTECTED:
-        p = project / name
-        a += ["--ro-bind-try", str(p), str(p)]
+    a += ["--overlay-src", str(project), "--overlay", str(upper), str(work), str(project)]
     a += ["--unshare-all", "--die-with-parent", "--new-session", "--clearenv"]
     for k in KEEP_ENV:
         if k in env:
@@ -97,21 +148,41 @@ def bwrap_args(project: Path, *, read: tuple[str, ...] = DEFAULT_READ, write: tu
     return a
 
 
-def wrap(command: str, project: Path, **kw) -> str:
-    """A shell command line that runs `command` with bash inside the sandbox.
+def spec(command: str, project: Path, *, home: Path | None = None, env: dict[str, str] | None = None,
+         read: tuple[str, ...] = READ_DIRS) -> dict:
+    env = dict(os.environ if env is None else env)
+    return {
+        "command": command,
+        "project": str(project.resolve()),
+        "home": str((home or Path.home()).resolve()),
+        "env": {k: env[k] for k in KEEP_ENV if k in env},
+        "read": list(read),
+        "bwrap": bwrap_path() or "/usr/bin/bwrap",
+        "state": str(state_dir()),
+    }
 
-    Protected paths that exist are mounted read-only. One that doesn't exist
-    yet can't be mounted, so if the command creates it (say `git init`, then
-    a hook), it is removed once the sandbox has exited; the PID namespace
-    dies with bwrap, so nothing inside can race this."""
-    project = project.resolve()
-    argv = bwrap_args(project, **kw) + ["--", "/bin/bash", "-c", command]
-    run = " ".join(shlex.quote(x) for x in argv)
-    missing = [str(project / n) for n in PROTECTED if not os.path.lexists(project / n)]
-    if not missing:
-        return run
-    paths = " ".join(shlex.quote(m) for m in missing)
-    return (f"( {run}; __tl_rc=$?; for __tl_p in {paths}; do "
-            f'if [ -e "$__tl_p" ] || [ -L "$__tl_p" ]; then rm -rf -- "$__tl_p"; '
-            f'echo "twinloop sandbox: removed $__tl_p (protected; created inside the sandbox)" >&2; fi; done; '
-            f"exit $__tl_rc )")
+
+def wrap(command: str, project: Path, **kw) -> str:
+    """A shell command line that runs `command` in the sandbox via twinloop's
+    runner. Absolute paths only and an empty environment; the `command`
+    builtin skips shell functions and aliases named like our programs."""
+    reason = unusable_reason(project, kw.get("home"))
+    if reason:
+        raise ValueError(f"can't sandbox: {reason}")  # callers treat errors as deny
+    blob = base64.urlsafe_b64encode(json.dumps(spec(command, project, **kw)).encode()).decode()
+    argv = ["/usr/bin/env", "-i", sys.executable, "-I", "-m", "twinloop.sandbox_run", blob]
+    return "\\command " + " ".join(shlex.quote(x) for x in argv)
+
+
+def remove_tree(path: Path) -> None:
+    """Delete a tree even where the command (or overlayfs's work dir) left
+    folders without permissions."""
+    for root, dirs, _files in os.walk(path, topdown=True):
+        for d in dirs:
+            p = os.path.join(root, d)
+            if not os.path.islink(p):
+                try:
+                    os.chmod(p, 0o700)
+                except OSError:
+                    pass
+    shutil.rmtree(path, ignore_errors=True)

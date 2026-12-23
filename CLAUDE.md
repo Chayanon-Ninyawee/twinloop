@@ -108,8 +108,14 @@ cli.py ──> ui.Repl ──> session.run_task ──> Engine.run(task) -> asyn
      action. Never make a timeout or error allow.
    - Sandbox: `Decision.sandbox` (policy) → `GateResult.sandbox` (gate,
      falls back to ask/deny when bwrap is unusable) → engines run ONLY
-     `gate.runnable_input(tool, input, result, tool_id)`, the bwrap-wrapped
-     command from `sandbox.py`. The SDK engine passes it as the hook's
+     `gate.runnable_input(tool, input, result, tool_id)`, the command line
+     from `sandbox.wrap()`. That starts `sandbox_run.py` by absolute path
+     (`/usr/bin/env -i <python> -I -m twinloop.sandbox_run`): never use PATH,
+     a shell snippet or any other program outside the sandbox. The project
+     is an overlay; the runner copies changes back in Python, without
+     `sandbox.PROTECTED` names at any depth (keep it equal to
+     `policy.PROTECTED_PARTS`), and copies nothing if the command was
+     killed. The SDK engine passes it as the hook's
      `updatedInput`. `-m live` `test_live_cli_runs_the_sandboxed_command`
      proves the CLI really runs the wrapped command; keep it passing.
    - Tests: `test_bashsafe.py` (adversarial), `test_rules.py`,
