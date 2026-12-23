@@ -214,6 +214,10 @@ STYLE = {
     "live.activity": "ansicyan",
     "live.detail": "#8a8a8a",
     "live.queued": "#8a8a8a",
+    "live.toolname": "ansicyan bold",
+    "live.tool": "ansicyan",
+    "live.count": "bold",
+    "live.error": "ansired",
     "status.waiting": "bold ansiyellow",
 }
 

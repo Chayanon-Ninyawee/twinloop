@@ -46,7 +46,7 @@ from claude_agent_sdk import (
 
 from twinloop.engines._stream import stream
 from twinloop.engines.base import ModelInfo
-from twinloop.events import (Done, Error, Event, MessageRead, Text, TextDelta, ThinkingDelta, ToolRequest, ToolResult,
+from twinloop.events import (Done, Error, Event, MessageRead, MessageUnread, Text, TextDelta, ThinkingDelta, ToolRequest, ToolResult,
                              Usage)
 from twinloop.gate import Emit, PermissionGate
 
@@ -184,6 +184,7 @@ class ClaudeSDKEngine:
         # Messages sent while a task runs: held -> sent (to the CLI) -> read.
         self._held: list[tuple[str, str]] = []
         self._sent: dict[str, str] = {}
+        self._shown_read: set[str] = set()  # reported as read, not confirmed by the CLI yet
         self._tools_running: set[str] = set()
         self._reports_uuids = False  # this CLI says which messages a turn covers
         self._ending = False  # the client is closing; the next task opens a new one
@@ -322,6 +323,7 @@ class ClaudeSDKEngine:
         self._streamed = {}
         self._held = []
         self._sent = {}
+        self._shown_read = set()
         self._tools_running = set()
         return stream(lambda emit: self._work(task, emit))
 
@@ -354,7 +356,26 @@ class ClaudeSDKEngine:
             self._reports_uuids = True
         full = len(ids) >= MAX_LISTED_UUIDS and isinstance(msg, ResultMessage)
         for msg_id in [i for i in self._sent if full or i in ids]:
-            await emit(MessageRead(msg_id, self._sent.pop(msg_id)))
+            text = self._sent.pop(msg_id)
+            if msg_id not in self._shown_read:
+                await emit(MessageRead(msg_id, text))
+        # A message taken in partway may be named only on the result, after the
+        # reply to it. They are sent during a tool step, so the model has them
+        # when it starts again after the results: say so now, to keep the order.
+        # They stay in _sent until the CLI confirms them.
+        if (isinstance(msg, StreamEvent) and not msg.parent_tool_use_id and isinstance(msg.event, dict)
+                and msg.event.get("type") == "message_start" and not self._tools_running):
+            for msg_id, text in list(self._sent.items()):
+                if msg_id not in self._shown_read:
+                    self._shown_read.add(msg_id)
+                    await emit(MessageRead(msg_id, text))
+
+    async def _give_back(self, emit: Emit) -> None:
+        """The task ends and the CLI never confirmed these after all."""
+        for msg_id, text in list(self._sent.items()):
+            if msg_id in self._shown_read:
+                self._shown_read.discard(msg_id)
+                await emit(MessageUnread(msg_id, text))
 
     def compact(self, instructions: str = "") -> AsyncIterator[Event]:
         """The CLI's own /compact (a built-in command: dispatched by the CLI,
@@ -452,6 +473,7 @@ class ClaudeSDKEngine:
             # turn for it on its own. Close this client so that can't happen;
             # the next task resumes the conversation in a new one.
             self._ending = True
+            await self._give_back(emit)
         if done is None:
             await emit(Done("cancelled" if self._cancelled else "error", "stream ended without a result"))
             return
@@ -505,6 +527,7 @@ class ClaudeSDKEngine:
                 raise exc
         except ClaudeSDKError as exc:
             await emit(Error(f"Claude SDK error: {exc}"))
+            await self._give_back(emit)
             await emit(Done("error", type(exc).__name__))
         finally:
             if not fut.done():  # consumer went away mid-task: stop the model

@@ -40,6 +40,7 @@ class LoopClient:
     reports = True       # says which messages a turn covers
     miss = False         # the message misses the turn it was sent in
     silent = False       # ... and no other turn ever starts
+    late = False         # names messages taken in partway only on the result
     all: list["LoopClient"] = []
 
     def __init__(self, options):
@@ -97,7 +98,10 @@ class LoopClient:
         if not self.miss:
             ids += [u for _, u in self.inbox]
             self.inbox.clear()
-        await self._q.put(AssistantMessage(content=[TextBlock("ok")], model="m", **self._uuids(ids)))
+        if self.late:
+            await self._q.put(StreamEvent(uuid="u", session_id="s1", event={"type": "message_start"}))
+        await self._q.put(AssistantMessage(content=[TextBlock("ok")], model="m",
+                                           **({} if self.late else self._uuids(ids))))
         await self._q.put(_res(**self._uuids(ids)))
 
     tool_seconds = 0.05
@@ -140,6 +144,31 @@ async def test_message_is_read_with_the_tool_results_and_interrupts_nothing(proj
     assert [e.text for e in evs if isinstance(e, MessageRead)] == ["follow"]
     assert evs[-1].reason == "completed" and client.all[0].got == ["work", "follow"]
     assert not client.all[0].interrupted.is_set()
+    await eng.close()
+
+
+async def test_message_named_only_on_the_result_still_comes_before_the_reply(project, log):
+    eng, client = sdk(project, log, late=True)
+    evs = await go(eng, log)
+    kinds = [e.kind for e in evs if e.kind != "usage"]
+    assert kinds == ["tool_request", "tool_result", "message_read", "text", "done"]
+    assert not eng._sent and not client.all[0].closed
+    await eng.close()
+
+
+async def test_message_shown_as_read_but_never_confirmed_is_given_back(project, log):
+    eng, client = sdk(project, log, late=True, miss=True, silent=True)
+    eng.follow_up_wait = 0.1
+    evs = await asyncio.wait_for(go(eng, log), 5)
+    kinds = [e.kind for e in evs if e.kind != "usage"]
+    assert kinds == ["tool_request", "tool_result", "message_read", "text", "message_unread", "done"]
+    repl = Repl(eng, log, Box([]), io.StringIO())
+    repl._queue = [("id-1", "follow")]
+    for ev in evs:
+        if ev.kind in ("message_read", "message_unread"):
+            await repl.handle(ev)
+    repl._last_done = evs[-1]
+    assert repl.take_queued() == "follow"  # it becomes the next task
     await eng.close()
 
 
@@ -252,7 +281,10 @@ async def test_live_message_reaches_a_running_task(tmp_path):
                 await asyncio.sleep(1)
                 eng.add_message("5b0c3f5e-6a53-4a39-9d0e-2f0a8f1c7d11", "Also put the word PINEAPPLE in your reply.")
         print("\n".join(f"{e.kind}: {e}" for e in evs))
-        assert sent and [e.kind for e in evs].count("message_read") == 1
+        kinds = [e.kind for e in evs]
+        assert sent and kinds.count("message_read") == 1 and "message_unread" not in kinds
+        reply = next(i for i, e in enumerate(evs) if e.kind == "text" and "PINEAPPLE" in e.text)
+        assert kinds.index("tool_result") < kinds.index("message_read") < reply  # your message, then the answer
         assert evs[-1].kind == "done" and evs[-1].reason == "completed"
         assert "PINEAPPLE" in " ".join(getattr(e, "text", "") for e in evs if e.kind == "text")
         after = [e async for e in run_task(eng, "Reply with one word: ok", log)]
@@ -314,11 +346,76 @@ def test_live_rows_show_thinking_tool_and_queue():
     r.text("Hello")
     assert "  new" in rows(r) and "Hello" not in rows(r)
     r.queued = ["first\nline", "b", "c", "d"]
-    assert rows(r)[-1].strip() == "(+1 more)" and "Working…" not in rows(r)[-1]
+    assert [x.strip() for x in rows(r)[-5:]] == ["↳ queued: first", "line", "↳ queued: b", "↳ queued: c", "↳ queued: d"]
     r.text_delta("reply " * 200)
     assert len(rows(r, h=12)) <= 12 and all(len(x) <= 60 for x in rows(r))
     r.stop_activity()
     assert rows(r) == []
+
+
+def test_queued_messages_are_shown_in_full():
+    r = Renderer(io.StringIO())
+    r.start_activity(hosted=True)
+    words = [f"word{i}" for i in range(60)]
+    r.queued = [" ".join(words), "short"]
+    got = rows(r, w=50, h=30)
+    assert " ".join(got).split()[-64:-3] == ["queued:", *words] and all(len(x) <= 50 for x in got)
+    small = rows(r, w=50, h=8)  # doesn't fit: says so, and the activity line stays
+    assert len(small) <= 8 and "more lines (the agent" in small[-1] and any("Working…" in x for x in small)
+
+
+def live(events):
+    out = io.StringIO()
+    r = Renderer(out)
+    r.start_activity(hosted=True)
+    for ev in events:
+        (r.tool_request if isinstance(ev, ToolRequest) else r.tool_result)(ev)
+    return r, out
+
+
+def edit(i, path="a.md"):
+    return ToolRequest(str(i), "Edit", {"file_path": path, "old_string": str(i), "new_string": "x"})
+
+
+@pytest.mark.parametrize("parallel", [True, False])
+def test_repeated_edits_become_one_line_with_a_count(parallel):
+    asks, results = [edit(i) for i in range(3)], [ToolResult(str(i), f"updated, snippet {i}") for i in range(3)]
+    evs = asks + results if parallel else [e for pair in zip(asks, results) for e in pair]
+    r, out = live(evs)
+    assert out.getvalue() == "" and rows(r)[0] == "⏺ Edit  a.md  ×3"
+    r.tool_request(edit(9, "b.md"))  # another file: the first line is final
+    assert out.getvalue() == "⏺ Edit  a.md  ×3\n" and rows(r)[0] == "⏺ Edit  b.md"
+    r.text("Done.")
+    assert out.getvalue().split() == "⏺ Edit a.md ×3 ⏺ Edit b.md Done.".split()
+
+
+def test_a_failed_edit_is_never_hidden_in_a_count():
+    r, out = live([edit(0), ToolResult("0", "ok"), edit(1), ToolResult("1", "no match", is_error=True),
+                   edit(2), ToolResult("2", "fine")])
+    r.stop_activity()
+    assert out.getvalue().splitlines() == ["⏺ Edit  a.md", "  ⎿ ok", "⏺ Edit  a.md", "  ⎿ no match",
+                                           "⏺ Edit  a.md", "  ⎿ fine"]
+
+
+def test_repeated_commands_count_only_with_the_same_output():
+    def sh(i, text):
+        return [ToolRequest(str(i), "Bash", {"command": "make"}), ToolResult(str(i), text)]
+
+    r, out = live(sh(0, "busy") + sh(1, "busy") + sh(2, "ready"))
+    assert out.getvalue() == "⏺ Bash  make  ×2\n  ⎿ busy\n"
+    assert rows(r)[:2] == ["⏺ Bash  make", "  ⎿ ready"]  # its output is on the screen right away
+    r.line("next")
+    assert out.getvalue().endswith("⏺ Bash  make\n  ⎿ ready\nnext\n")
+
+
+def test_repeats_in_a_continued_conversation_are_counted_too():
+    from twinloop.transcript import Turn
+
+    out = io.StringIO()
+    evs = [edit(0), ToolResult("0", "ok"), edit(1), edit(2, "b.md"), edit(3, "b.md")]
+    Renderer(out).transcript([Turn("t", evs, {"3": False})], "abcdefgh")
+    assert [x for x in out.getvalue().splitlines() if "⏺" in x] == [
+        "⏺ Edit  a.md  ×2", "⏺ Edit  b.md", "⏺ Edit  b.md  denied"]
 
 
 # -- the Repl ------------------------------------------------------------------------

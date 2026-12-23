@@ -34,7 +34,9 @@ cli.py ──> ui.Repl ──> session.run_task ──> Engine.run(task) -> asyn
   event loop. Live progress is `Renderer.live_rows()`, drawn by the box;
   without a box, rich `Live` draws the same rows. All output goes through
   `render._Screen`, which prints above an open box (`print_above`): never
-  write to stdout another way during a run. An approval first calls
+  write to stdout another way during a run. The latest tool calls are held in
+  `Renderer._held` (drawn by `live_rows()`) so repeats become one line with a
+  count: every method that prints calls `flush()` first. An approval first calls
   `_take_keyboard()`: exactly one prompt owns the keyboard, and while the user
   is `composing()` only Tab hands it over, so typed text can't approve
   anything. Never weaken that. Every prompt passes `handle_sigint=False`, or
@@ -70,7 +72,10 @@ cli.py ──> ui.Repl ──> session.run_task ──> Engine.run(task) -> asyn
   as it is generated, display only: not logged, not in transcripts; the full
   `text` always follows) and `thinking_delta` (the same for thinking;
   `events.LIVE_ONLY`), and `message_read` (the model has a message sent with
-  `Engine.add_message()` during the run). The SDK engine sends such messages
+  `Engine.add_message()` during the run; it must come before the reply to it).
+  The CLI may confirm that only on the result, so the SDK engine reports it at
+  the first `message_start` after the tool step, and sends `message_unread`
+  before `Done` if the confirmation never came (the UI queues it again). The SDK engine sends such messages
   only at a tool step, with a uuid, and reads until a result covers them; if
   one may still be pending when the task ends (cancel, error), it closes the
   client so the CLI can't start a turn on its own. `usage` carries running token

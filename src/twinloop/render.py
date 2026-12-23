@@ -9,6 +9,7 @@ from __future__ import annotations
 import difflib
 import json
 import sys
+from dataclasses import dataclass
 from pathlib import PurePath
 from typing import Any, TextIO
 
@@ -86,7 +87,57 @@ class _Screen:
         return getattr(self._out, name)
 
 
-LIVE_STYLE = {"reply": "", "thinking": "dim italic", "activity": "cyan", "detail": "dim", "queued": "dim"}
+@dataclass
+class _Call:
+    """A tool call that is shown but not printed yet: the same one may follow."""
+
+    id: str
+    name: str
+    what: str
+    result: ToolResult | None = None
+
+
+EDITS = ("Edit", "Write", "MultiEdit", "NotebookEdit")
+
+
+def _alike(a: _Call, b: _Call) -> bool:
+    """Shown as one line with a count: the same call with the same outcome.
+    For edits of one file, every success counts as the same outcome."""
+    if (a.name, a.what) != (b.name, b.what):
+        return False
+    if a.name in EDITS and not any(c.result and c.result.is_error for c in (a, b)):
+        return True
+    return (a.result is None) == (b.result is None) and (
+        a.result is None or b.result is None
+        or (a.result.output, a.result.is_error) == (b.result.output, b.result.is_error))
+
+
+def _runs(calls: list[_Call]) -> list[list[_Call]]:
+    out: list[list[_Call]] = []
+    for c in calls:
+        if out and _alike(out[-1][-1], c):
+            out[-1].append(c)
+        else:
+            out.append([c])
+    return out
+
+
+def _result_of(run: list[_Call]) -> ToolResult | None:
+    """The output to show under a run. Several edits each have their own, so
+    none is shown (:diff has them all)."""
+    if len(run) > 1 and run[0].name in EDITS and not (run[0].result and run[0].result.is_error):
+        return None
+    return run[0].result
+
+
+def _result_rows(ev: ToolResult) -> tuple[list[str], str]:
+    body, more = _clip(ev.output.rstrip() or "(no output)", MAX_PREVIEW_LINES)
+    rows = [("  ⎿ " if i == 0 else "    ") + row[:200] for i, row in enumerate(body.splitlines() or [""])]
+    return rows, f"    … {more} more lines" if more else ""
+
+
+LIVE_STYLE = {"reply": "", "thinking": "dim italic", "activity": "cyan", "detail": "dim", "queued": "dim",
+              "toolname": "bold cyan", "tool": "cyan", "count": "bold", "error": "red"}
 THINKING_LINES = 5
 SPINNER = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
 LiveRow = list[tuple[str, str]]  # (one of LIVE_STYLE, text) pieces of one screen line
@@ -99,10 +150,12 @@ class Renderer:
         self.screen = _Screen(out or sys.stdout)
         self.console = Console(file=self.screen, highlight=False, soft_wrap=True, emoji=False)  # type: ignore[arg-type]
         self.queued: list[str] = []  # your messages the agent hasn't read yet
+        self._held: list[_Call] = []  # the latest tool calls, while the same one may follow
 
     # -- primitives ------------------------------------------------------------
 
     def line(self, text: str = "", style: str = "") -> None:
+        self.flush()
         self.console.print(Text(text, style=style))
 
     def dim(self, text: str) -> None:
@@ -116,6 +169,7 @@ class Renderer:
     def text(self, text: str) -> None:
         self._partial = ""  # the finished text replaces the live preview
         self._thinking_over()
+        self.flush()
         self.console.print(Markdown(keep_line_breaks(clean(text))))
 
     def user_message(self, text: str) -> None:
@@ -143,30 +197,74 @@ class Renderer:
             self._thinking = (self._thinking + clean(piece))[-4000:]
 
     def tool_request(self, ev: ToolRequest) -> None:
-        if self._live:
-            self._thinking_over()
-            self._doing[ev.id] = f"{ev.name} {summarize_input(ev.name, ev.input, 60)}"
-        t = Text("⏺ ", style="cyan")
-        t.append(ev.name, style="bold cyan")
-        t.append("  " + summarize_input(ev.name, ev.input), style="cyan")
-        self.console.print(t)
+        call = _Call(ev.id, ev.name, summarize_input(ev.name, ev.input))
+        if not self._live:
+            self._print_calls([call])
+            return
+        self._thinking_over()
+        self._doing[ev.id] = f"{ev.name} {summarize_input(ev.name, ev.input, 60)}"
+        if self._held and (self._held[-1].name, self._held[-1].what) != (call.name, call.what):
+            self.flush()
+        self._held.append(call)
 
     def tool_result(self, ev: ToolResult) -> None:
         if self._live:
             self._doing.pop(ev.id, None)
-        body, more = _clip(ev.output.rstrip() or "(no output)", MAX_PREVIEW_LINES)
-        style = "red" if ev.is_error else "dim"
+        call = next((c for c in self._held if c.id == ev.id), None)
+        if call is None:  # its request is printed already
+            self._print_result(ev)
+            return
+        call.result = ev
+        # A different outcome than the calls before it: those are complete.
+        while len(runs := _runs(self._held)) > 1 and all(c.result for c in runs[0]):
+            del self._held[:len(runs[0])]
+            self._print_calls(runs[0])
+
+    def flush(self) -> None:
+        """Print the tool calls that are still held back in the live view.
+        Everything else that prints calls this first, to keep the order."""
+        held, self._held = self._held, []
+        for run in _runs(held):
+            self._print_calls(run)
+
+    def _print_calls(self, run: "list[_Call]") -> None:
+        t = Text("⏺ ", style="cyan")
+        t.append(run[0].name, style="bold cyan")
+        t.append("  " + run[0].what, style="cyan")
+        if len(run) > 1:
+            t.append(f"  ×{len(run)}", style="bold")
+        self.console.print(t)
+        if (result := _result_of(run)) is not None:
+            self._print_result(result)
+
+    def _print_result(self, ev: ToolResult) -> None:
+        rows, more = _result_rows(ev)
         t = Text()
-        for i, row in enumerate(body.splitlines() or [""]):
-            t.append(("  ⎿ " if i == 0 else "    ") + row[:200] + "\n", style=style)
+        for row in rows:
+            t.append(row + "\n", style="red" if ev.is_error else "dim")
         if more:
-            t.append(f"    … {more} more lines\n", style="dim italic")
+            t.append(more + "\n", style="dim italic")
         self.console.print(t, end="")
+
+    def _held_rows(self, width: int, room: int) -> list[LiveRow]:
+        """The held tool calls, looking as they will when they're printed."""
+        out: list[LiveRow] = []
+        for run in _runs(self._held):
+            name, count = f"⏺ {run[0].name}", f"  ×{len(run)}" if len(run) > 1 else ""
+            what = _fit(f"  {run[0].what}", max(0, width - len(name) - len(count) - 1))
+            out.append([("toolname", name), ("tool", what), ("count", count)])
+            if (result := _result_of(run)) is not None:
+                rows, more = _result_rows(result)
+                kind = "error" if result.is_error else "detail"
+                out += [[(kind, _fit(row, width - 1))] for row in rows]
+                out += [[("detail", more)]] if more else []
+        return out[:max(0, room)]
 
     def approval(self, ev: ApprovalNeeded, hidden_chars: bool = False, full: bool = False) -> None:
         """The approval box: first what it does (twinloop's own analysis), then
         the action itself. Long actions are collapsed unless full=True, so the
         summary is what you read."""
+        self.flush()
         inp = ev.input
         limit = 10_000 if full else (COLLAPSED_LINES if ev.long else MAX_APPROVAL_LINES)
         body: Any
@@ -271,29 +369,41 @@ class Renderer:
         if getattr(self, "_status", None) is not None:
             self._status.stop()
             self._status = None
+        self.flush()
 
     def live_rows(self, width: int, height: int) -> list[LiveRow]:
-        """What's going on right now, at most `height` lines: the reply being
-        written or the latest thinking, what's running, and your messages
-        that are still waiting."""
+        """What's going on right now, at most `height` lines: the latest tool
+        call, the reply being written or the latest thinking, what's running,
+        and your messages that are still waiting, in full."""
         if not self._live:
             return []
-        below: list[LiveRow] = [self._activity_row(width)]
-        waiting = self.queued[-3:]
-        for text in waiting:
-            first, *rest = clean(text).strip().split("\n")
-            below.append([("queued", _fit(f"  ↳ queued: {first}" + (" …" if rest else ""), width))])
-        if len(self.queued) > len(waiting):
-            below.append([("queued", f"    (+{len(self.queued) - len(waiting)} more)")])
+        waiting = self._queued_rows(width)
+        fits = max(1, height - 3)  # a blank line, the activity line and one line of the rest
+        if len(waiting) > fits:  # only when the screen is too small for them
+            waiting = waiting[:fits - 1] + [f"    … {len(waiting) - fits + 1} more lines (the agent gets all of it)"]
+        below: list[LiveRow] = [self._activity_row(width), *([("queued", _fit(s, width))] for s in waiting)]
         room = max(1, height - len(below) - 2)
+        held = self._held_rows(width, room)
+        room -= len(held)
         above: list[LiveRow] = []
-        if self._thinking.strip():
+        if self._thinking.strip() and room > 0:
             text = "\n".join(s for s in self._thinking.replace("**", "").splitlines() if s.strip())
             above = [[("thinking", "  " + s)] for s in self._tail(text, width - 2, min(room, THINKING_LINES))]
             room -= len(above)
         if self._partial and room > 0:
             above += [[("reply", s)] for s in self._tail(self._partial, width, room)] + [[("", "")]]
-        return [[("", "")], *above, *below]
+        return [*held, [("", "")], *above, *below]
+
+    def _queued_rows(self, width: int) -> list[str]:
+        """Your waiting messages, complete, wrapped to the width."""
+        out: list[str] = []
+        for text in self.queued:
+            first = True
+            for line in clean(text).strip().expandtabs(4).split("\n"):
+                for w in Text(line).wrap(self.console, max(10, width - 13)) or [Text("")]:
+                    out.append(("  ↳ queued: " if first else " " * 12) + w.plain.rstrip())
+                    first = False
+        return out
 
     def _tail(self, text: str, width: int, lines: int) -> list[str]:
         """The last lines of `text`, wrapped to the width."""
@@ -350,29 +460,46 @@ class Renderer:
         for turn in turns[hidden:]:
             self.line()
             self.line("❯ " + clean(turn.task), "bold cyan")
-            for ev in turn.events:
-                ev = safe_event(ev)  # logs hold untrusted text too
+            last: tuple[Text, int] | None = None  # the latest tool line and how often it came
+            for ev in [*turn.events, None]:
+                ev = safe_event(ev) if ev is not None else None  # logs hold untrusted text too
+                if isinstance(ev, ToolRequest):
+                    t = self._past_call(ev, turn.approvals.get(ev.id))
+                    if last is not None and last[0] == t and last[0].spans == t.spans:
+                        last = (t, last[1] + 1)
+                        continue
+                elif isinstance(ev, (ToolResult, Usage, ApprovalNeeded)):
+                    continue  # not shown here
+                else:
+                    t = None
+                if last is not None:
+                    if last[1] > 1:
+                        last[0].append(f"  ×{last[1]}", style="bold")
+                    self.console.print(last[0])
+                last = (t, 1) if t is not None else None
                 if isinstance(ev, TextEv):
                     self.text(ev.text)
                 elif isinstance(ev, MessageRead):
                     self.user_message(ev.text)
-                elif isinstance(ev, ToolRequest):
-                    ok = turn.approvals.get(ev.id)
-                    t = Text("⏺ ", style="dim cyan")
-                    t.append(ev.name, style="cyan")
-                    t.append("  " + summarize_input(ev.name, ev.input, 120), style="dim cyan")
-                    if ok is False:
-                        t.append("  denied", style="red")
-                    self.console.print(t)
                 elif isinstance(ev, Error):
                     self.error(ev)
                 elif isinstance(ev, Done) and ev.reason != "completed":
                     self.done(ev)
         self.console.rule(Text("now", style="dim"), align="left", style="dim")
 
+    @staticmethod
+    def _past_call(ev: ToolRequest, ok: bool | None) -> Text:
+        t = Text("⏺ ", style="dim cyan")
+        t.append(ev.name, style="cyan")
+        t.append("  " + summarize_input(ev.name, ev.input, 120), style="dim cyan")
+        if ok is False:
+            t.append("  denied", style="red")
+        return t
+
     # -- models ------------------------------------------------------------------
 
     def table(self, rows: list[tuple[str, str]]) -> None:
+        self.flush()
         t = Table(box=None, show_header=False, pad_edge=False)
         t.add_column(style="bold")
         t.add_column()

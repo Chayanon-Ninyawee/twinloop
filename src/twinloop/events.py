@@ -134,6 +134,16 @@ class MessageRead:
     text: str
 
 
+@dataclass(frozen=True)
+class MessageUnread:
+    """A message reported with MessageRead may not have reached the agent
+    after all (sent before Done). The UI treats it as unread again."""
+
+    kind: ClassVar[str] = "message_unread"
+    id: str
+    text: str
+
+
 LIVE_ONLY = ("text_delta", "thinking_delta")  # shown while they arrive, never logged
 
 
@@ -162,8 +172,8 @@ class Error:
     message: str
 
 
-Event = (Text | TextDelta | ThinkingDelta | ToolRequest | ToolResult | ApprovalNeeded | MessageRead | Usage | Done
-         | Error)
+Event = (Text | TextDelta | ThinkingDelta | ToolRequest | ToolResult | ApprovalNeeded | MessageRead
+         | MessageUnread | Usage | Done | Error)
 
 
 def event_to_dict(ev: Event) -> dict[str, Any]:
@@ -173,7 +183,7 @@ def event_to_dict(ev: Event) -> dict[str, Any]:
 
 
 _KINDS: dict[str, type] = {c.kind: c for c in (Text, TextDelta, ThinkingDelta, ToolRequest, ToolResult, ApprovalNeeded,
-                                               MessageRead, Usage, Done, Error)}
+                                               MessageRead, MessageUnread, Usage, Done, Error)}
 
 
 def event_from_dict(data: dict[str, Any]) -> Event | None:

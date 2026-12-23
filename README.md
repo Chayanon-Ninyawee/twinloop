@@ -335,12 +335,18 @@ the task's totals, and the status line under the box shows context use.
 
 The box stays open, so you can type to the agent without stopping it:
 
-- **Ctrl+S (or `:w`) queues a message.** It waits as `↳ queued: ...` until the
-  agent reads it, normally together with the next tool results.
+- **Ctrl+S (or `:w`) queues a message.** It waits as `↳ queued: ...`, shown in
+  full, until the agent reads it, normally together with the next tool results.
+  Then it moves up into the conversation, above the reply to it.
 - If the task finishes first, your queued messages become the next task. If
   you cancel it or it fails, they go back into the box instead.
 - `:help`, `:perms`, `:model` (from the next task) and `:diff` work meanwhile.
   `:q!` cancels the task and quits. Other commands wait until it's done.
+
+The same action several times in a row is one line with a count, such as
+`⏺ Edit  README.md  ×6`. Repeated commands are only counted together if their
+output is the same too, and an action that failed is never hidden in a count.
+`:diff` shows what each edit changed.
 - **Typing never answers an approval.** If one comes while there's text in the
   box or you've just pressed a key, the box says so and Tab hands over the
   keyboard. Your text is still there afterwards.

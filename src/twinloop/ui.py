@@ -13,8 +13,8 @@ import os
 from typing import TextIO
 
 from twinloop.engines.base import Engine, ModelInfo, describe_model
-from twinloop.events import (LIVE_ONLY, ApprovalNeeded, Done, Error, Event, MessageRead, Text, TextDelta, ThinkingDelta,
-                             ToolRequest, ToolResult, Usage)
+from twinloop.events import (LIVE_ONLY, ApprovalNeeded, Done, Error, Event, MessageRead, MessageUnread, Text, TextDelta,
+                             ThinkingDelta, ToolRequest, ToolResult, Usage)
 from twinloop.inputs import ALIASES, COMMANDS, INTERRUPT, PREFIX, Cmd, Kind, LineInput, parse_approval, parse_command
 from twinloop.log import EventLog
 from twinloop.render import Renderer, clean, has_control, safe_event, summarize_input
@@ -253,6 +253,9 @@ class Repl:
                 self._queue = [q for q in self._queue if q[0] != ev.id]
                 self._show_queue()
                 self.r.user_message(ev.text)
+            case MessageUnread():  # take_queued() decides what happens to it
+                self._queue.insert(0, (ev.id, ev.text))
+                self._show_queue()
             case ToolRequest():
                 self.r.tool_request(ev)
             case ToolResult():
