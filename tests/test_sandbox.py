@@ -144,6 +144,24 @@ def test_symlink_in_project_is_not_followed_on_copy_back(proj, tmp_path):
 
 # -- isolation inside -------------------------------------------------------------
 
+def test_other_top_level_folders_are_hidden(proj, tmp_path, monkeypatch):
+    monkeypatch.setattr(sandbox, "_tops", lambda: ["/data", "/etc", "/home", "/nix", "/tmp", "/usr"])
+    assert set(sandbox.hidden_roots()) - set(sandbox.HIDDEN_ROOTS) == {"/data"}
+    monkeypatch.setattr(os.path, "isdir", lambda p: True)
+    args = " ".join(sandbox.bwrap_args(proj, tmp_path / "u", tmp_path / "w"))
+    assert "--tmpfs /data" in args and "--tmpfs /usr" not in args and "--tmpfs /nix" not in args
+
+
+@pytest.mark.parametrize("path", [".cursor/mcp.json", ".zed/tasks.json", ".devcontainer/devcontainer.json",
+                                  "sub/.codex/config.toml", ".gemini/settings.json", "mise.toml", ".mise.toml"])
+def test_config_of_other_tools_is_kept_out(proj, path):
+    run(f"mkdir -p {os.path.dirname(path) or '.'} && echo x > {path}", proj)
+    assert not (proj / path).exists()
+    from twinloop.policy import Verdict, decide
+
+    assert decide("Write", {"file_path": path, "content": "x"}, proj).verdict is Verdict.ASK
+
+
 def test_home_is_empty_and_secrets_hidden(proj, tmp_path):
     home = tmp_path / "home"
     (home / ".ssh").mkdir(parents=True)

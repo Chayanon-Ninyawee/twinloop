@@ -90,8 +90,10 @@ def _pattern_escapes(pattern: str) -> bool:
 # asks, every time, whatever the rules say.
 # Same list as the sandbox's (twinloop.sandbox.PROTECTED), at any depth:
 # sub/.git/config is as dangerous as .git/config.
-PROTECTED_PARTS = (".git", ".claude", ".twinloop.toml", ".twinloop", ".envrc", ".vscode", ".idea", ".mcp.json")
-PROTECTED_MARKERS = (".twinloop.toml", ".twinloop/", ".envrc", ".git/", ".claude/", ".vscode/", ".idea/", ".mcp.json")
+PROTECTED_PARTS = (".git", ".claude", ".twinloop.toml", ".twinloop", ".envrc", ".vscode", ".idea", ".mcp.json",
+                   ".cursor", ".zed", ".devcontainer", ".codex", ".gemini", ".mise.toml", "mise.toml")
+PROTECTED_MARKERS = (".twinloop.toml", ".twinloop/", ".envrc", ".git/", ".claude/", ".vscode/", ".idea/", ".mcp.json",
+                     ".cursor/", ".zed/", ".devcontainer/", ".codex/", ".gemini/", "mise.toml")
 
 
 def _is_protected(path: Path, root: Path) -> bool:

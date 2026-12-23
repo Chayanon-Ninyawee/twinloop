@@ -114,7 +114,8 @@ preinstalled on Fedora). Inside it:
   can change it, but its changes go to a private layer first. When it
   exits, twinloop copies the changes into the project, leaving out anything
   under `.git`, `.claude`, `.envrc`, `.twinloop.toml`, `.vscode`, `.idea` or
-  `.mcp.json` at any depth, and never following symlinks out of the project.
+  `.mcp.json`, or the settings of other tools (`.cursor`, `.zed`,
+  `.devcontainer`, `.codex`, `.gemini`, `mise.toml`), at any depth, and never following symlinks out of the project.
   If the command is killed or times out, nothing is copied.
 - Also left out: anything that would run code without anyone reading it
   (`*.pth`, `sitecustomize.py`, `__pycache__`/`*.pyc`), folders that git
@@ -129,7 +130,8 @@ preinstalled on Fedora). Inside it:
 - Everything outside the project is read-only, and user data is hidden:
   every home folder (yours is replaced by an empty one with just toolchain
   folders like `~/.local/bin`, `~/.cargo/bin` and uv's Pythons), `/root`,
-  `/var` (logs, the journal), `/mnt`, `/media`, `/srv`, and the folders
+  `/var` (logs, the journal), `/mnt`, `/media`, `/srv`, any other folder of
+  yours at the top of the disk (`/data`, `/nas` ...), and the folders
   next to the project. The OS (`/usr`, `/etc`, `/opt`) stays visible, so a
   command can read system files like `/etc/os-release`.
 - Changes inside tool and hook folders (`.venv`, `node_modules`, `.husky`,
@@ -236,7 +238,10 @@ the project that usually hold secrets (`.env`, `.env.local`, `*.pem`,
 - a search that could show one is sent back to the agent, without asking you;
 - a `git add` that would put one into git asks. Add it to `.gitignore`.
 
-It goes by file name, so a password in `config.py` isn't noticed. Files already
+A password or token in `.git/config` (`https://me:TOKEN@host/...`) is kept back
+too: reading the file asks, and sandboxed commands see `***` in its place.
+
+For other files it goes by name, so a password in `config.py` isn't noticed. Files already
 committed to git aren't hidden from searches and sandboxed commands, because
 git's history shows them anyway. `secrets = "show"` turns all of this off, and
 `allow = ["Read(.env)"]` lets the agent read just that file.

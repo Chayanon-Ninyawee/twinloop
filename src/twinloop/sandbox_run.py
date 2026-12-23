@@ -462,6 +462,21 @@ def is_plain_file(project: Path, rel: str) -> bool:
         return False
 
 
+def _clean_git_config(project: Path, box: Path) -> list[tuple[str, str]]:
+    """If .git/config holds a password or token, the command gets a copy
+    without it (an empty one would break git)."""
+    from twinloop.secretfiles import GIT_CONFIG, GIT_PASSWORD
+
+    if not is_plain_file(project, GIT_CONFIG):
+        return []
+    text = (project / GIT_CONFIG).read_bytes()
+    clean = GIT_PASSWORD.sub(rb"\1\2***", text)
+    if clean == text:
+        return []
+    (box / "git-config").write_bytes(clean)
+    return [(str(box / "git-config"), str(project / GIT_CONFIG))]
+
+
 def run(spec: dict) -> int:
     project = Path(spec["project"])
     reason = unusable_reason(project, Path(spec["home"]), Path(spec["state"]))
@@ -521,6 +536,7 @@ def run(spec: dict) -> int:
             return 143
         argv = bwrap_args(project, upper, work, **common,
                           tmp=session_tmp(state, spec.get("session")), hide=hide, empty=empty,
+                          read_only=_clean_git_config(project, box) if spec.get("redact", True) else (),
                           mounts=mounts, throwaway=cache, extra_env=tool_env)
         argv += ["--", "/bin/bash", "-c", spec["command"]]
 

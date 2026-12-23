@@ -14,7 +14,7 @@ in isolated mode, so nothing from the shell (PATH, aliases, the project's
    under ~/.local/state/twinloop/sandbox/, never in the project itself;
 2. after the command exits, copies the changes back into the project in
    Python, dropping anything under a protected name at ANY depth (.git,
-   .claude, .envrc, .twinloop.toml, .vscode, .idea, .mcp.json), and never
+   .claude, .envrc, .twinloop.toml, .vscode, .idea, .mcp.json, .cursor ...), and never
    following symlinks out of the project;
 3. if the command is killed, times out or the runner dies, nothing is
    copied back: fail closed.
@@ -45,7 +45,8 @@ from pathlib import Path
 
 # Never copied back from the sandbox, at any depth. Code that runs later
 # outside the sandbox (git hooks/config, direnv, Claude/IDE settings) lives here.
-PROTECTED = (".git", ".claude", ".twinloop.toml", ".twinloop", ".envrc", ".vscode", ".idea", ".mcp.json")
+PROTECTED = (".git", ".claude", ".twinloop.toml", ".twinloop", ".envrc", ".vscode", ".idea", ".mcp.json",
+             ".cursor", ".zed", ".devcontainer", ".codex", ".gemini", ".mise.toml", "mise.toml")
 # Visible (read-only) parts of $HOME: toolchains only, no folders that keep
 # credentials (~/.cargo/credentials.toml, uv's credential store, ~/.npmrc ...).
 READ_DIRS = (
@@ -58,6 +59,20 @@ READ_DIRS = (
 HIDDEN_ROOTS = ("/home", "/root", "/mnt", "/media", "/srv", "/var")
 SYSTEM_READ = ("/home/linuxbrew", "/var/lib/alternatives")  # shared toolchains, no user data
 SYSTEM_TOPS = {"/usr", "/etc", "/opt", "/bin", "/sbin", "/lib", "/lib64", "/boot", "/sys", "/proc", "/dev"}
+# Top-level folders that stay visible or that the sandbox replaces itself.
+# Any other one (/data, /nas, a second disk) is yours, and hidden.
+KNOWN_TOPS = SYSTEM_TOPS | {"/tmp", "/run", "/nix", "/gnu", "/lib32", "/libx32", "/snap", "/lost+found"}
+
+
+def _tops() -> list[str]:
+    with os.scandir("/") as it:
+        return sorted(e.path for e in it if e.is_dir(follow_symlinks=False))
+
+
+def hidden_roots() -> list[str]:
+    return [*HIDDEN_ROOTS, *(d for d in _tops() if d not in KNOWN_TOPS and d not in HIDDEN_ROOTS)]
+
+
 # Package managers get private, throwaway caches and stay offline.
 TOOL_ENV = {
     "UV_CACHE_DIR": "/tmp/.cache/uv", "UV_OFFLINE": "1", "PIP_CACHE_DIR": "/tmp/.cache/pip",
@@ -195,7 +210,7 @@ def bwrap_args(project: Path, upper: Path, work: Path, *, read: tuple[str, ...] 
     a = [exe, "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc"]
     # Hide user data: every home (yours and others'), /root, mounts, /var
     # (logs, the journal, databases) and the folders around the project.
-    for d in HIDDEN_ROOTS:
+    for d in hidden_roots():
         if os.path.isdir(d):
             a += ["--tmpfs", d]
     a += ["--bind", str(tmp), "/tmp"] if tmp else ["--tmpfs", "/tmp"]
@@ -233,7 +248,7 @@ def _around_project(project: Path, home: Path) -> Path | None:
     or a system folder (then just its parent)."""
     if project.is_relative_to(home) or any(project.is_relative_to(t) for t in ("/tmp", "/var/tmp")):
         return None
-    if any(project.is_relative_to(d) for d in HIDDEN_ROOTS):
+    if any(project.is_relative_to(d) for d in hidden_roots()):
         return None
     parts = project.parts
     if len(parts) < 3:
@@ -253,7 +268,7 @@ def _runtime_dirs() -> list[str]:
             real = str(Path(p).resolve())
         except OSError:
             continue
-        if any(real.startswith(d + "/") for d in HIDDEN_ROOTS):
+        if any(real.startswith(d + "/") for d in hidden_roots()):
             out.append(real)
     return out
 
@@ -261,10 +276,11 @@ def _runtime_dirs() -> list[str]:
 def spec(command: str, project: Path, *, home: Path | None = None, env: dict[str, str] | None = None,
          read: tuple[str, ...] = READ_DIRS, hint: bool = False, session: int | None = None,
          task: int | None = None, hide: list[str] | tuple[str, ...] = (),
-         fetch: dict | None = None) -> dict:
+         fetch: dict | None = None, redact: bool = True) -> dict:
     env = dict(os.environ if env is None else env)
     return {
         "fetch": fetch,  # packages to download first (installs.plan)
+        "redact": redact,  # leave passwords out of .git/config
         "hide": list(hide),  # project files that look empty inside (secretfiles.hidden_files)
         "task": task,  # :undo reverts a whole task
         "session": session,  # undo history from this session is never pruned

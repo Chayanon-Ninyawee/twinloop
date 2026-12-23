@@ -199,6 +199,33 @@ def test_the_sandbox_never_shows_one(proj, cmd):
     assert not any(SECRET.encode() in p.read_bytes() for p in others)
 
 
+@pytest.mark.parametrize("key, value", [
+    ("remote.origin.url", f"https://me:{SECRET}@github.com/me/x.git"),
+    ("remote.origin.url", f"https://{SECRET}@github.com/me/x.git"),
+    ("remote.origin.url", f"https://me:p@{SECRET}@github.com/me/x.git"),
+    ("http.https://github.com/.extraheader", f"AUTHORIZATION: basic {SECRET}"),
+])
+@needs_box
+def test_a_token_in_the_git_config_is_not_shown(proj, key, value):
+    git(proj, "init", "-q")
+    assert d("Read", {"file_path": ".git/config"}, proj).verdict is Verdict.ALLOW
+    git(proj, "config", key, value)
+    assert d("Read", {"file_path": ".git/config"}, proj).verdict is Verdict.ASK
+    assert d("Grep", {"pattern": "url", "path": ".git"}, proj).verdict is Verdict.DENY
+    assert d("Bash", {"command": "cat .git/config"}, proj, sandbox="off").verdict is Verdict.ASK
+    rc, out = run("cat .git/config; git config --list; git remote -v; git status --short", proj)
+    assert rc == 0 and SECRET not in out and "***" in out and "src/" in out  # git still works
+    assert SECRET in (proj / ".git" / "config").read_text()
+
+
+@needs_box
+def test_an_ssh_remote_is_left_alone(proj):
+    git(proj, "init", "-q")
+    git(proj, "remote", "add", "origin", "ssh://git@github.com/me/x.git")
+    assert "ssh://git@github.com/me/x.git" in run("git remote -v", proj)[1]
+    assert d("Read", {"file_path": ".git/config"}, proj).verdict is Verdict.ALLOW
+
+
 @needs_box
 def test_deleting_the_folder_keeps_the_hidden_file(proj):
     (proj / "config" / "a.txt").write_text("a")

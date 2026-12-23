@@ -33,6 +33,18 @@ SAFE_TYPES = {"py", "python", "js", "ts", "rust", "go", "java", "c", "cpp", "css
               "php", "swift", "kotlin"}
 
 
+# Git keeps a password typed into a remote's address (https://me:TOKEN@host).
+GIT_CONFIG = ".git/config"
+GIT_PASSWORD = re.compile(rb"(https?://)[^/\s]+(?=@)|((?:extraheader|password|token)[ \t]*=[ \t]*)[^\r\n]+", re.I)
+
+
+def git_password(root: Path) -> bool:
+    try:
+        return GIT_PASSWORD.search((root / GIT_CONFIG).read_bytes()) is not None
+    except OSError:
+        return False
+
+
 def is_secret_name(name: str) -> bool:
     low = name.casefold()
     if TEMPLATES & set(re.split(r"[._-]", low)):
@@ -44,6 +56,8 @@ def names_secret(raw: str, root: Path) -> bool:
     """Is this path, as written or with symlinks resolved, an existing file
     with such a name?"""
     full = resolve_path(raw, root)
+    if full == root.resolve() / GIT_CONFIG and git_password(root):
+        return True
     return (is_secret_name(Path(raw).name) or is_secret_name(full.name)) and full.exists() and not full.is_dir()
 
 
@@ -108,6 +122,8 @@ def why_not_search(tool_input: dict[str, Any], raw: str, root: Path) -> str | No
     if not top.is_dir():
         return None
     files = hidden_files(root, top)
+    if top == root.resolve() / ".git" and git_password(root):  # a search of the project skips .git
+        files.append(GIT_CONFIG)
     if not files or _cannot_match(tool_input, files):
         return None
     more = f" and {len(files) - 3} more" if len(files) > 3 else ""
@@ -123,7 +139,7 @@ ONLY_NAMES = {"ls", "pwd", "echo", "printf", "find", "stat", "du", "tree", "whic
 def shown_unsandboxed(pieces: list[str] | tuple[str, ...], root: Path) -> bool:
     """Could this read-only command print a secret file if it isn't
     sandboxed? Any that prints file contents, when there is such a file."""
-    return any(p.split(" ")[0] not in ONLY_NAMES for p in pieces) and bool(hidden_files(root))
+    return any(p.split(" ")[0] not in ONLY_NAMES for p in pieces) and (git_password(root) or bool(hidden_files(root)))
 
 
 def why_add_asks(command: str, root: Path) -> str | None:

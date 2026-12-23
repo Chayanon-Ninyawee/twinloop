@@ -323,7 +323,8 @@ class PermissionGate:
             fetch = installs.plan(cmd, self.project_root) if (result.reason or "").startswith(installs.REASON) else None
             run = {**tool_input, "command": sandbox.wrap(cmd, self.project_root, fetch=fetch,
                                                          hint=SANDBOX_FIRST in (result.reason or ""),
-                                                         session=self.started_ns, task=self.task_ns, hide=hide)}
+                                                         session=self.started_ns, task=self.task_ns, hide=hide,
+                                                         redact=getattr(self.rules, "secrets", "hide") != "show")}
         if tool_id is not None:
             self._runnable[tool_id] = run
         return run
