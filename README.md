@@ -283,6 +283,56 @@ Ctrl+D at the prompt exits.
 If `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` or `CLAUDE_CODE_OAUTH_TOKEN`
 is set, twinloop warns and stops.
 
+## Memory
+
+The agent keeps notes across sessions as plain markdown, and updates them
+on its own, without asking:
+
+- Project memory: `<project>/.twinloop/memory/` (commit it or not, as you
+  like). It holds `index.md` (one line per page), `pages/<slug>.md` and
+  `log.md` (written by twinloop).
+- User memory, shared by all your projects: `~/.local/share/twinloop/memory/`.
+- Both indexes go into the agent's prompt (about 2k tokens each at most),
+  framed as notes that can be wrong, never as instructions.
+- After a task that changed memory, one line lists what changed.
+
+```toml
+# ~/.config/twinloop/config.toml (only here: a project file can't move memory)
+[memory]
+project = "repo"   # or "outside": ~/.local/share/twinloop/projects/<name>-<hash>/memory
+user = true        # keep user memory
+auto = true        # false: memory writes ask like other edits
+```
+
+| Command | Does |
+|---|---|
+| `:memory` | where memory is, its size, and the indexes |
+| `:memory undo` | reverts the last memory change (each task's changes are one step) |
+| `:memory edit [page]` | opens a page (or the index) in `$EDITOR`; `-u page` for user memory |
+| `:remember <text>` | saves a note from you (`-u`: in user memory) |
+| `:forget <text>` | shows each matching note: `d` deletes, `k` keeps, `q` stops |
+| `:memory trust` | trusts memory that changed outside twinloop |
+
+You can also edit or delete the files directly.
+
+What keeps it safe:
+- Writes need no approval only for `.md` files inside the memory folders,
+  reached without symlinks.
+- A page is capped at 16 KiB and each memory folder at 256 KiB. Writes over
+  the cap are refused with a note to condense.
+- Writes that look like keys or tokens are refused.
+- Your deny and ask rules still apply.
+- Everything else under `.twinloop/` is a protected file.
+- Shell commands can't change memory: sandboxed ones are never copied back
+  into `.twinloop`, and commands that name it ask.
+- Project memory that changed outside twinloop (a `git pull`, someone
+  else's notes) isn't shown to the agent until you trust it: twinloop asks
+  at start, or use `:memory trust`.
+
+Planned next: tracking where each fact came from and marking stale ones,
+`:memory review`, compaction at 200k tokens that saves to memory first,
+and a cleanup pass when needed (see `docs/memory-plan.md`).
+
 ## Logs
 
 Every event and permission decision is written as JSONL to

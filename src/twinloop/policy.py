@@ -14,6 +14,7 @@ Errors are not handled here; the gate turns any exception into deny.
 
 from __future__ import annotations
 
+import os
 import re
 
 import dataclasses
@@ -23,6 +24,7 @@ from pathlib import Path
 from typing import Any
 
 from twinloop.policy_paths import is_inside, resolve_path  # noqa: F401  (re-exported)
+from twinloop.memory import no_symlinks, memory_root_of, write_problem
 
 
 class Verdict(str, Enum):
@@ -78,8 +80,8 @@ def _pattern_escapes(pattern: str) -> bool:
 # asks, every time, whatever the rules say.
 # Same list as the sandbox's (twinloop.sandbox.PROTECTED), at any depth:
 # sub/.git/config is as dangerous as .git/config.
-PROTECTED_PARTS = (".git", ".claude", ".twinloop.toml", ".envrc", ".vscode", ".idea", ".mcp.json")
-PROTECTED_MARKERS = (".twinloop.toml", ".envrc", ".git/", ".claude/", ".vscode/", ".idea/", ".mcp.json")
+PROTECTED_PARTS = (".git", ".claude", ".twinloop.toml", ".twinloop", ".envrc", ".vscode", ".idea", ".mcp.json")
+PROTECTED_MARKERS = (".twinloop.toml", ".twinloop/", ".envrc", ".git/", ".claude/", ".vscode/", ".idea/", ".mcp.json")
 
 
 def _is_protected(path: Path, root: Path) -> bool:
@@ -152,6 +154,30 @@ def decide(tool: str, tool_input: dict[str, Any], project_root: Path, rules: Any
     return dataclasses.replace(d, sandbox=box) if box else d
 
 
+def _memory_edit(tool: str, tool_input: dict[str, Any], root: Path, rules: Any) -> Decision | None:
+    """None unless every path this edit writes is inside a memory folder.
+    Then: allow (memory needs no approval), or deny with the reason (too big,
+    secret, symlink, not .md), or ask when memory updates are turned off."""
+    mroots = tuple(Path(m) for m in getattr(rules, "memory", ()))
+    if tool not in EDIT_TOOLS or not mroots:
+        return None
+    raws = _edit_paths(tool_input)
+    if not raws or not all(isinstance(x, str) and x for x in raws):
+        return None
+    paths = [Path(os.path.abspath(Path(x).expanduser() if Path(x).expanduser().is_absolute() else root / x))
+             for x in raws]
+    tops = [memory_root_of(p, mroots) for p in paths]
+    if any(t is None for t in tops):
+        return None
+    for p, t in zip(paths, tops):
+        assert t is not None
+        if problem := write_problem(tool, tool_input, p, t):
+            return Decision(Verdict.DENY, f"memory: {problem}")
+    if not getattr(rules, "memory_auto", True):
+        return Decision(Verdict.ASK, f"memory update (memory.auto = false): {', '.join(raws)}")
+    return Decision(Verdict.ALLOW, "memory note (needs no approval; :memory undo reverts it)")
+
+
 def _decide(tool: str, tool_input: dict[str, Any], project_root: Path, rules: Any = None) -> Decision:
     from twinloop.bashsafe import analyze
     from twinloop.rules import Rules
@@ -177,8 +203,10 @@ def _decide(tool: str, tool_input: dict[str, Any], project_root: Path, rules: An
     if r := _match(rules.deny, tool, tool_input, root, pieces):
         return Decision(Verdict.DENY, f"denied by rule {r}")
 
+    memory = _memory_edit(tool, tool_input, root, rules)
     # Protected files: ask every time; rules and session approvals can't skip it.
-    if tool in EDIT_TOOLS:
+    # (Memory pages under .twinloop/memory are the one carve-out: memory.write_problem.)
+    if tool in EDIT_TOOLS and memory is None:
         for raw in _edit_paths(tool_input):
             if _is_protected(resolve_path(raw, root), root):
                 return Decision(Verdict.ASK, f"protected file: {raw}")
@@ -188,6 +216,9 @@ def _decide(tool: str, tool_input: dict[str, Any], project_root: Path, rules: An
 
     if r := _match(rules.ask, tool, tool_input, root, pieces):
         return Decision(Verdict.ASK, f"rule {r} always asks")
+
+    if memory is not None:
+        return memory
 
     if tool in READ_TOOLS:
         field = READ_TOOLS[tool]
@@ -204,6 +235,10 @@ def _decide(tool: str, tool_input: dict[str, Any], project_root: Path, rules: An
                 return Decision(Verdict.ASK, f"{tool} pattern may leave the project: {pat}", f"{tool}:pattern:{pat}")
         if is_inside(raw, root):
             return Decision(Verdict.ALLOW, "read inside project")
+        mroots = tuple(Path(m) for m in getattr(rules, "memory", ()))
+        p = Path(os.path.abspath(Path(raw).expanduser() if Path(raw).expanduser().is_absolute() else root / raw))
+        if (top := memory_root_of(p, mroots)) is not None and no_symlinks(p, top):
+            return Decision(Verdict.ALLOW, "read memory")
         if r := _match(rules.allow, tool, tool_input, root, pieces, every=True):
             return Decision(Verdict.ALLOW, f"allowed by rule {r}")
         return Decision(Verdict.ASK, f"read outside project: {raw}", f"Read:{resolve_path(raw, root)}")

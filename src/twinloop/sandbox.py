@@ -43,7 +43,7 @@ from pathlib import Path
 
 # Never copied back from the sandbox, at any depth. Code that runs later
 # outside the sandbox (git hooks/config, direnv, Claude/IDE settings) lives here.
-PROTECTED = (".git", ".claude", ".twinloop.toml", ".envrc", ".vscode", ".idea", ".mcp.json")
+PROTECTED = (".git", ".claude", ".twinloop.toml", ".twinloop", ".envrc", ".vscode", ".idea", ".mcp.json")
 # Visible (read-only) parts of $HOME: toolchains only, no folders that keep
 # credentials (~/.cargo/credentials.toml, uv's credential store, ~/.npmrc ...).
 READ_DIRS = (

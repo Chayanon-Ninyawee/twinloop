@@ -97,6 +97,43 @@ async def load_permission_rules(project: Path) -> Rules:
     return base
 
 
+async def load_memory(project: Path, rules: Rules):
+    """The memory store from your [memory] settings (user config only: a
+    project file can't move memory). Memory in the repo that changed outside
+    twinloop is shown to the agent only after you trust it."""
+    import dataclasses
+
+    from twinloop.memory import MemoryConfig, Store
+
+    user_cfg = config_path()
+    data = load_toml(user_cfg).get("memory") if user_cfg.exists() else None
+    store = Store.for_project(project, MemoryConfig.parse(data, str(user_cfg)))
+    rules = dataclasses.replace(rules, memory=tuple(str(r) for r in store.roots()), memory_auto=store.auto)
+    for s in store.scopes:
+        if not store.changed_outside(s):
+            continue
+        pages = sorted(store_files(s.root))
+        if not (sys.stdin.isatty() and sys.stdout.isatty()):
+            print(f"twinloop: {s.root} changed outside twinloop; not shown to the agent (:memory trust)",
+                  file=sys.stderr)
+            store.untrusted.add(s.name)
+            continue
+        print(f"\n{s.root} changed outside twinloop (a git pull, or someone else's notes).")
+        print("It goes into the agent's prompt. Files: " + ", ".join(pages[:12]) + (" ..." if len(pages) > 12 else ""))
+        answer = await asyncio.to_thread(input, "Trust it? [y/N] (you can read it first; :memory trust later) ")
+        if answer.strip().lower() in ("y", "yes"):
+            store.trust(s)
+        else:
+            store.untrusted.add(s.name)
+    return store, rules
+
+
+def store_files(root: Path) -> list[str]:
+    from twinloop.memory import snapshot
+
+    return list(snapshot(root))
+
+
 async def amain(args: argparse.Namespace) -> int:
     project = args.project.expanduser().resolve()
     if not project.is_dir():
@@ -125,7 +162,8 @@ async def amain(args: argparse.Namespace) -> int:
     log = EventLog(forbid_inside=project)
     try:
         rules = await load_permission_rules(project)
-    except RulesError as exc:
+        memory, rules = await load_memory(project, rules)
+    except (RulesError, ValueError) as exc:
         print(f"twinloop: {exc}", file=sys.stderr)
         log.close()
         return 2
@@ -133,15 +171,16 @@ async def amain(args: argparse.Namespace) -> int:
     log.write("start", {"project": str(project), "engine": engine_name, "model": model, "max_steps": args.max_steps,
                         "rules": rules.describe(), "rule_sources": list(rules.sources)})
     gate = PermissionGate(project, log, approval_timeout=timeout, max_steps=args.max_steps, rules=rules)
+    gate.prompt_sections.append(memory.prompt_section)
     engine = make_engine(engine_name, gate, project, cli_path=cli_path, max_turns=args.max_turns, model=model)
 
     if sys.stdin.isatty() and sys.stdout.isatty():
         from twinloop.inputs import PromptInput
 
-        repl = Repl(engine, log, None, gate=gate, notify=gate.rules.notify)  # type: ignore[arg-type]
+        repl = Repl(engine, log, None, gate=gate, notify=gate.rules.notify, memory=memory)  # type: ignore[arg-type]
         repl.input = PromptInput(model_names=repl.model_choices, toolbar=repl.toolbar)
     else:
-        repl = Repl(engine, log, PlainInput(await _make_readline()), gate=gate)
+        repl = Repl(engine, log, PlainInput(await _make_readline()), gate=gate, memory=memory)
     loop = asyncio.get_running_loop()
     loop.add_signal_handler(signal.SIGINT, repl.on_sigint)
     cid = None

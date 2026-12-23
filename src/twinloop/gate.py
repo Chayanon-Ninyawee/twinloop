@@ -84,6 +84,9 @@ class PermissionGate:
         # of twinloop. Keys come from policy.Decision.remember.
         self.session_allowed: set[str] = set()
         self.started_ns = time.time_ns()  # sandboxed changes after this are "this session"
+        # Extra system-prompt sections (memory), read when an engine opens a
+        # conversation; every engine puts system_prompt() into its prompt.
+        self.prompt_sections: list[Any] = []
         self.start_run()
 
     def start_run(self) -> None:
@@ -133,6 +136,19 @@ class PermissionGate:
                  "sandbox": result.sandbox, "step": self.steps},
             )
         return result
+
+    def system_prompt(self) -> str:
+        """AGENT_GUIDANCE plus the extra sections. A section that fails is
+        left out (it's only context)."""
+        parts = [AGENT_GUIDANCE]
+        for section in self.prompt_sections:
+            try:
+                text = section()
+            except Exception:
+                continue
+            if text:
+                parts.append(text)
+        return "\n\n".join(parts)
 
     def runnable_input(self, tool: str, tool_input: dict[str, Any], result: GateResult,
                        tool_id: str | None = None) -> dict[str, Any]:

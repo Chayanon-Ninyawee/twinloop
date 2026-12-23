@@ -18,3 +18,11 @@ def log(tmp_path: Path) -> EventLog:
     lg = EventLog(tmp_path / "logs")
     yield lg
     lg.close()
+
+
+@pytest.fixture(autouse=True)
+def _isolated_data(tmp_path_factory, monkeypatch):
+    """Memory (XDG_DATA_HOME) and twinloop state never touch the real ones."""
+    base = tmp_path_factory.mktemp("xdg")
+    monkeypatch.setenv("XDG_DATA_HOME", str(base / "data"))
+    monkeypatch.setenv("XDG_STATE_HOME", str(base / "state"))

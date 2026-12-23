@@ -144,6 +144,10 @@ class Rules:
     sandbox: str = "auto"
     long_commands: str = "split"
     shell: str = "sandbox"
+    # Memory folders (set by the CLI from [memory], never from a project file):
+    # .md writes there need no approval when memory_auto (memory.write_problem).
+    memory: tuple[str, ...] = ()
+    memory_auto: bool = True
     allow: tuple[Rule, ...] = ()
     deny: tuple[Rule, ...] = ()
     ask: tuple[Rule, ...] = ()
@@ -155,6 +159,7 @@ class Rules:
         return Rules(
             edits=other.edits, web=other.web, approval_timeout=other.approval_timeout, notify=other.notify,
             sandbox=other.sandbox, long_commands=other.long_commands, shell=other.shell,
+            memory=self.memory, memory_auto=self.memory_auto,
             allow=self.allow + other.allow, deny=self.deny + other.deny, ask=self.ask + other.ask,
             sources=self.sources + other.sources,
         )

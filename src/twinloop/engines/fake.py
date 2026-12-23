@@ -28,6 +28,7 @@ class UseTool:
     name: str
     input: dict[str, Any] = field(default_factory=dict)
     result: str = "ok"
+    effect: Any = None  # called with the input when the gate allows it (tests: e.g. write the file)
 
 
 @dataclass
@@ -134,6 +135,8 @@ class FakeEngine:
                         run = self.gate.runnable_input(name, inp, verdict, tid)
                         self.executed.append(step if run is inp else UseTool(name, run, result))
                         self.sandboxed.append(verdict.sandbox)
+                        if getattr(step, "effect", None) is not None:
+                            step.effect(run)
                         await emit(ToolResult(tid, result))
                     else:
                         await emit(ToolResult(tid, f"denied: {verdict.reason}", is_error=True))

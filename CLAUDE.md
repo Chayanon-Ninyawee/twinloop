@@ -63,6 +63,13 @@ cli.py ──> ui.Repl ──> session.run_task ──> Engine.run(task) -> asyn
   `claude_agent_sdk`. `fake.py` is scripted and used in tests.
   `engines/_stream.py` turns a worker that emits events into the stream.
   `make_engine()` is the only place that knows engine names.
+- **Memory** (`memory.py`): plain .md files in `<project>/.twinloop/memory`
+  (or outside, from `[memory]` in the user config only) and the user scope.
+  `Store` snapshots memory around each task (`:memory undo`, log.md) and
+  tracks a digest, so repo memory changed outside twinloop is left out of
+  the prompt until trusted. The system prompt comes from
+  `gate.system_prompt()` (AGENT_GUIDANCE + `gate.prompt_sections`, such as
+  the memory indexes); every engine must use it.
 - **Shared, outside engines**: `policy.py` is a pure function returning
   allow, ask or deny. `gate.py` runs policy, then approval, then the final
   verdict, plus the step limit. It fails closed. `log.py` is the JSONL log,
@@ -105,6 +112,10 @@ cli.py ──> ui.Repl ──> session.run_task ──> Engine.run(task) -> asyn
    - `rules.py` holds user and project rules (`[permissions]`). Precedence:
      credentials deny > deny rules > protected files (always ask, with no
      session allow) > ask rules > built-in allows > allow rules > ask.
+     Memory carve-out: edits whose paths are all inside `rules.memory`
+     skip the protected check (`.twinloop` is protected) and, after ask
+     rules, are allowed or denied by `memory.write_problem` (.md only, no
+     symlinks, size caps, no secrets). Tests: `test_memory.py`.
    - Bash allow rules must match EVERY piece of a command.
    - A project `.twinloop.toml` applies only once the user trusts its exact
      content (sha256 stored outside the repo).

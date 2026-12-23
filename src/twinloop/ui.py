@@ -47,8 +47,9 @@ async def desktop_notify(title: str, body: str) -> None:
 
 class Repl:
     def __init__(self, engine: Engine, log: EventLog, input: LineInput, out: TextIO | None = None,
-                 *, gate=None, notify: bool = False, notify_after: float = 10.0):
+                 *, gate=None, notify: bool = False, notify_after: float = 10.0, memory=None):
         self.engine = engine
+        self.memory = memory  # memory.Store, or None (no memory)
         self.gate = gate  # the shared PermissionGate (for :perms); may be None
         self.notify = notify          # bell + desktop notification for approvals
         self.notify_after = notify_after
@@ -312,6 +313,8 @@ class Repl:
             self.show_perms()
         elif cmd == f"{PREFIX}undo":
             self.undo()
+        elif cmd in (f"{PREFIX}memory", f"{PREFIX}remember", f"{PREFIX}forget"):
+            await self.memory_command(cmd[len(PREFIX):], arg.strip())
         elif cmd == f"{PREFIX}help":
             for name, meta in COMMANDS.items():
                 self.r.line(f"  {name:<10} {meta}")
@@ -330,6 +333,107 @@ class Repl:
         if self.gate is None:
             return Rules(), None
         return (self.gate.rules or Rules()), self.gate.project_root
+
+    # -- memory ----------------------------------------------------------------------
+
+    def _show_memory_changes(self, changes) -> None:
+        if not changes:
+            return
+        marks = {"+": "new", "~": "updated", "-": "deleted"}
+        shown = ", ".join(f"{scope}:{rel} ({marks.get(m, m)})" for scope, m, rel in changes[:6])
+        more = f" (+{len(changes) - 6} more)" if len(changes) > 6 else ""
+        self.r.dim(f"memory: {shown}{more} · {PREFIX}memory undo reverts")
+
+    async def memory_command(self, cmd: str, arg: str) -> None:
+        mem = self.memory
+        if mem is None:
+            self.r.warn("memory is off")
+            return
+        try:
+            if cmd == "remember":
+                scope = "project"
+                if arg.startswith("-u ") or arg == "-u":
+                    scope, arg = "user", arg[2:].strip()
+                if not arg:
+                    self.r.warn(f"usage: {PREFIX}remember [-u] <text>")
+                    return
+                page = mem.remember(arg, scope)
+                self.r.line(f"  remembered in {scope} memory ({page.name})", "green")
+            elif cmd == "forget":
+                await self._forget(arg)
+            elif arg in ("", "show"):
+                self.r.table(mem.overview())
+                for s in mem.scopes:
+                    text = mem.index_text(s).strip()
+                    if text and s.name not in mem.untrusted:
+                        self.r.line(f"{s.name} index:", "bold")
+                        for line in text.splitlines()[:40]:
+                            self.r.line(f"  {line}")
+                self.r.dim(f"  {PREFIX}memory undo · {PREFIX}memory edit [page] · {PREFIX}remember · {PREFIX}forget"
+                           " · or edit the files directly")
+            elif arg == "undo":
+                res = mem.undo()
+                if res is None:
+                    self.r.dim("nothing to undo in memory")
+                else:
+                    self.r.line(f"  ↺ memory restored ({len(res)} file{'s' * (len(res) != 1)})", "green")
+                    self.r.dim("  the agent doesn't know about this; tell it if it matters")
+            elif arg == "trust":
+                for s in mem.scopes:
+                    if s.name in mem.untrusted:
+                        mem.trust(s)
+                        self.r.line(f"  trusted {s.name} memory; it's shown to the agent from {PREFIX}new on", "green")
+            elif arg.split()[0] == "edit":
+                await self._memory_edit(arg.split(None, 1)[1] if " " in arg else "")
+            else:
+                self.r.warn(f"unknown: {PREFIX}memory {arg}; try show, undo, edit [page], trust")
+        except (OSError, ValueError) as exc:
+            self.r.warn(f"memory: {exc}")
+
+    async def _forget(self, text: str) -> None:
+        mem = self.memory
+        if not text:
+            self.r.warn(f"usage: {PREFIX}forget <text>")
+            return
+        hits = mem.find(text)
+        if not hits:
+            self.r.dim(f"no notes contain {text!r}")
+            return
+        picks = []
+        for s, rel, i, line in hits[:30]:
+            self.r.line(f"  {s.name}:{rel}: {line.strip()[:200]}")
+            ans = await self.read_line("  d delete · k keep · q stop ", "approval")
+            key = (ans or "q").strip().lower()[:1]
+            if key == "d":
+                picks.append((s, rel, i, line))
+            elif key != "k":
+                break
+        if picks:
+            n = mem.delete_lines(picks, f":forget {text}")
+            self.r.line(f"  forgot {n} note{'s' * (n != 1)}", "green")
+
+    async def _memory_edit(self, page: str) -> None:
+        import os
+        import shlex
+        import subprocess
+
+        from twinloop.memory import INDEX, PAGES, no_symlinks, snapshot
+
+        mem = self.memory
+        s = mem.scope("project") or mem.scopes[0]
+        if page.startswith("-u"):
+            s, page = mem.scope("user") or s, page[2:].strip()
+        rel = INDEX if not page else f"{PAGES}/{page.removesuffix('.md')}.md"
+        path = s.root / rel
+        if "/" in page or ".." in page or not no_symlinks(path, s.root):
+            self.r.warn("page names are plain words, like build-and-test")
+            return
+        before = snapshot(s.root)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        editor = shlex.split(os.environ.get("VISUAL") or os.environ.get("EDITOR") or "vi")
+        await asyncio.to_thread(subprocess.run, [*editor, str(path)])
+        changes = mem.edit_by_user(s, before, f":memory edit {rel}")
+        self._show_memory_changes([(s.name, m, r) for m, r in changes])
 
     def undo(self) -> None:
         """Put back what the last sandboxed command changed (twinloop's own
@@ -372,6 +476,9 @@ class Repl:
         last: Done | None = None
         turn = Turn(task)
         self.turns.append(turn)
+        if self.memory is not None:
+            for scope in self.memory.before_task():
+                self.r.warn(f"{scope} memory changed outside twinloop since the last task")
         self.r.start_activity()
         try:
             async for ev in run_task(self.engine, task, self.log):
@@ -384,6 +491,15 @@ class Repl:
             self.r.stop_activity()
             self.running = False
             self._interrupt.clear()
+            if self.memory is not None:
+                try:
+                    changes = self.memory.after_task(task)
+                except OSError as exc:
+                    self.r.warn(f"memory: {exc}")
+                else:
+                    if changes:
+                        self.log.write("memory", {"changes": [f"{s}:{m}{r}" for s, m, r in changes]})
+                    self._show_memory_changes(changes)
         return last
 
     async def loop(self) -> None:

@@ -209,7 +209,7 @@ class ClaudeSDKEngine:
             max_turns=self.max_turns,
             model=self.model,
             resume=self.conversation_id,
-            system_prompt={"type": "preset", "preset": "claude_code", "append": SYSTEM_APPEND},
+            system_prompt={"type": "preset", "preset": "claude_code", "append": self.gate.system_prompt()},
             include_partial_messages=True,  # reply text as it's written (TextDelta)
         )
         for k, val in self.extra.items():
