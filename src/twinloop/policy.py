@@ -14,6 +14,7 @@ Errors are not handled here; the gate turns any exception into deny.
 
 from __future__ import annotations
 
+import dataclasses
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
@@ -35,6 +36,8 @@ class Decision:
     # For "ask": what an "allow for this session" answer would cover, e.g.
     # "Bash:make test" or "Edit:/abs/path". None = must ask every time.
     remember: str | None = None
+    # Run it in the sandbox (Bash only). See rules.sandbox.
+    sandbox: bool = False
 
 
 # tool name -> input field holding the path it reads ("" = optional, defaults to cwd)
@@ -130,6 +133,19 @@ def _match(rules: tuple[Any, ...], tool: str, tool_input: dict[str, Any], root: 
 
 
 def decide(tool: str, tool_input: dict[str, Any], project_root: Path, rules: Any = None) -> Decision:
+    """allow / ask / deny for one tool call. For Bash it also says whether the
+    command must run sandboxed: with sandbox = "auto" (default) everything
+    that runs without asking is sandboxed and commands you approve are not;
+    "all" sandboxes every command; "off" none."""
+    d = _decide(tool, tool_input, project_root, rules)
+    if tool != "Bash" or d.verdict is Verdict.DENY:
+        return d
+    mode = getattr(rules, "sandbox", "auto") if rules is not None else "auto"
+    box = mode == "all" or (mode == "auto" and d.verdict is Verdict.ALLOW)
+    return dataclasses.replace(d, sandbox=box) if box else d
+
+
+def _decide(tool: str, tool_input: dict[str, Any], project_root: Path, rules: Any = None) -> Decision:
     from twinloop.bashsafe import analyze
     from twinloop.rules import Rules
 

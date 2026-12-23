@@ -97,8 +97,14 @@ cli.py ──> ui.Repl ──> session.run_task ──> Engine.run(task) -> asyn
      gate, never on disk.
    - A timeout denies, and the reason tells the agent to carry on without the
      action. Never make a timeout or error allow.
+   - Sandbox: `Decision.sandbox` (policy) → `GateResult.sandbox` (gate,
+     falls back to ask/deny when bwrap is unusable) → engines run ONLY
+     `gate.runnable_input(tool, input, result, tool_id)`, the bwrap-wrapped
+     command from `sandbox.py`. The SDK engine passes it as the hook's
+     `updatedInput`. `-m live` `test_live_cli_runs_the_sandboxed_command`
+     proves the CLI really runs the wrapped command; keep it passing.
    - Tests: `test_bashsafe.py` (adversarial), `test_rules.py`,
-     `test_rules_cli.py`. Add a case there for every new safe command or
+     `test_rules_cli.py`, `test_sandbox.py`, `test_sandbox_gate.py`. Add a case there for every new safe command or
      rule form.
 4. SDK hardening lives in `claude_sdk.harden()` and is applied LAST:
    - A PreToolUse hook with `matcher=None` and `on_failure="block"`.

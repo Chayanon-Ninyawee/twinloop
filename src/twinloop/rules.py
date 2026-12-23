@@ -291,6 +291,10 @@ def overview(rules: Rules, project: Path) -> list[tuple[str, str]]:
         ("read", "anything inside the project; outside it asks"),
         ("edit", edits),
         ("shell", "read-only commands (ls, cat, grep, git status ...) run; others ask"),
+        ("sandbox", {"auto": "commands that run without asking are sandboxed (no network, writes only "
+                             "inside the project); ones you approve run normally",
+                     "all": "every shell command is sandboxed (no network, writes only inside the project)",
+                     "off": "off: allowed commands run with your full permissions"}[rules.sandbox]),
         ("web", web),
         ("always ask", "edits to .twinloop.toml, .git/, .claude/, .envrc"),
         ("never", "Claude login credentials"),
@@ -307,4 +311,6 @@ def one_line(rules: Rules, project: Path) -> str:
     edits = "edits allowed" if rules.edits == "allow" else "edits ask"
     n = len(rules.allow) + len(rules.ask) + len(rules.deny)
     extra = f" · {n} rule{'s' * (n != 1)}" if n else ""
-    return f"works in {_home(project)} · reads inside it · {edits} · safe shell auto, rest asks · web {rules.web}{extra}"
+    box = {"auto": "sandboxed", "all": "all sandboxed", "off": "no sandbox"}[rules.sandbox]
+    return (f"works in {_home(project)} · reads inside it · {edits} · safe shell auto ({box}), rest asks"
+            f" · web {rules.web}{extra}")

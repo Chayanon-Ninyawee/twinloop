@@ -97,6 +97,29 @@ The line under the banner sums this up at startup, and `:perms` lists the
 details: project folder, what's read, edited and run without asking, active
 rules and where they came from, and what you allowed for this session.
 
+### Sandbox
+
+Shell commands that run without asking, both the built-in read-only ones
+and ones your rules allow, run inside a bubblewrap sandbox (`bwrap`,
+preinstalled on Fedora). Inside it:
+
+- Only the project is writable. `.git`, `.claude`, `.twinloop.toml` and
+  `.envrc` stay read-only, and if a command creates one of them anyway, it's
+  removed afterwards.
+- Your home folder is replaced by an empty one, with just toolchain folders
+  (`~/.local/bin`, `~/.cargo`, `~/.cache/uv` ...) visible read-only. That
+  means no `~/.ssh`, `~/.claude`, `~/.config` or keyrings.
+- There's no network, no D-Bus or ssh-agent, a cleared environment, and no
+  way to type into your terminal.
+- Package managers get throwaway caches and run offline (`uv run pytest`
+  works if the project's `.venv` is already set up).
+
+So `allow = ["Bash(uv run pytest*)"]` lets tests run on their own, and
+hostile test code still can't leak your keys or plant git hooks. Set
+`sandbox = "all"` to sandbox commands you approve too, or `sandbox = "off"`
+to turn it off. If bubblewrap can't run, commands that would have been
+sandboxed ask you instead.
+
 ### Answering approvals
 
 One key, no Enter needed:
