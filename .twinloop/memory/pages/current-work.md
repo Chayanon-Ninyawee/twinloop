@@ -1,7 +1,7 @@
 # Current work
 
 - Committed as 9f39ece (not pushed): queued messages shown in full, repeated tool lines counted (`×3`), a queued message printed above its reply. 1002 offline and 5 live tests passed. <!-- src: src/twinloop/render.py, src/twinloop/engines/claude_sdk.py · seen: 2026-12-23 -->
-- Approved by the user, in this order: (1) prompt fixes: DONE and committed, 1050 offline tests passed; (2) trusted sites, added from the prompt: next; (3) package installs in the sandbox, with attack tests. <!-- src: user · seen: 2026-12-23 -->
+- Approved by the user, in this order: (1) prompt fixes: DONE and committed, 1050 offline tests passed; (2) trusted sites (`t` in the prompt, `:sites`): DONE and committed, 1108 offline tests; (3) package installs in the sandbox, with attack tests: NOT started. <!-- src: user · seen: 2026-12-23 -->
 - Decision: `git mv`/`git rm` never run outside the sandbox unasked (renaming `notes.md` to `conftest.py` would dodge the planted-code warning); the agent is told to use plain `mv`/`rm`. The prompt count only nudges, never blocks. <!-- src: src/twinloop/gate.py, src/twinloop/risk.py · seen: 2026-12-23 -->
 - Decision: web search asks whenever it's needed, not forced to once per session; "allow for session" stays the user's choice. <!-- src: user · seen: 2026-12-23 -->
 - Decision: `.twinloop/memory` goes in git, without `log.md` (it quotes the user's messages). Memory outside the project stays possible with `[memory] project = "outside"`. <!-- src: user · seen: 2026-12-23 -->
