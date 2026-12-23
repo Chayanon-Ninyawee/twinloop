@@ -279,6 +279,8 @@ async def amain(args: argparse.Namespace) -> int:
             if cid:
                 repl.r.line("❯ " + task, "bold cyan")
             done = await repl.run_one(task)
+            while (more := repl.take_queued()) is not None:  # typed while it ran
+                done = await repl.run_one(more)
             return 0 if done and done.reason == "completed" else 1
         await repl.loop()
         return 0

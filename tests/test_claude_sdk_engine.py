@@ -172,6 +172,15 @@ async def test_can_use_tool_alone_still_gates(project, log):
 
 # -- full run with a fake client that behaves like the CLI ---------------------
 
+async def unpack(prompt) -> tuple[str, str | None]:
+    """(text, uuid) of what the engine passed to client.query()."""
+    if isinstance(prompt, str):
+        return prompt, None
+    [msg] = [m async for m in prompt]
+    assert msg["type"] == "user" and msg["message"]["role"] == "user"
+    return msg["message"]["content"], msg.get("uuid")
+
+
 class FakeClient:
     """Mimics ClaudeSDKClient: on query, the 'CLI' wants to run Bash. A
     permissive CLI config would auto-approve it; we still call the hook,
@@ -196,7 +205,7 @@ class FakeClient:
     prompts: list[str] = []
 
     async def query(self, prompt):
-        FakeClient.prompts.append(prompt)
+        FakeClient.prompts.append((await unpack(prompt))[0])
         asyncio.get_running_loop().create_task(self._play())
 
     async def _play(self):

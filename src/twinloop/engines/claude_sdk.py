@@ -21,6 +21,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import dataclasses
+import uuid
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
@@ -45,7 +46,8 @@ from claude_agent_sdk import (
 
 from twinloop.engines._stream import stream
 from twinloop.engines.base import ModelInfo
-from twinloop.events import Done, Error, Event, Text, TextDelta, ToolRequest, ToolResult, Usage
+from twinloop.events import (Done, Error, Event, MessageRead, Text, TextDelta, ThinkingDelta, ToolRequest, ToolResult,
+                             Usage)
 from twinloop.gate import Emit, PermissionGate
 
 # The built-in tools twinloop exposes. Everything else is unavailable.
@@ -107,9 +109,25 @@ def _result_text(content: Any) -> str:
     return str(content)
 
 
+MAX_LISTED_UUIDS = 64  # a result names at most this many of the messages it covers (SDK docs)
+
+
+async def _as_message(text: str, msg_id: str) -> AsyncIterator[dict[str, Any]]:
+    """One user message with our own uuid, so results can say they cover it."""
+    yield {"type": "user", "message": {"role": "user", "content": text}, "parent_tool_use_id": None, "uuid": msg_id}
+
+
 class ClaudeSDKEngine:
+    """Messages sent while a task runs (add_message) go to the CLI only at a
+    tool step: from the PreToolUse hook, or at once while a tool is running.
+    The CLI then hands them to the model together with the tool results. Held
+    ones that never got such a moment are simply not sent. The CLI says which
+    messages a turn covers by uuid; without that (older CLIs) nothing is sent
+    mid-task, because we couldn't tell when the task is over."""
+
     name = "claude-agent-sdk"
     order_wait = 1.0  # max seconds the hook waits for its ToolUseBlock to stream
+    follow_up_wait = 15.0  # max seconds for the extra turn of a message that missed the last one to begin
 
     def __init__(
         self,
@@ -149,6 +167,12 @@ class ClaudeSDKEngine:
         self._emit: Emit | None = None
         self._announced: set[str] = set()
         self._streamed: dict[str, asyncio.Event] = {}
+        # Messages sent while a task runs: held -> sent (to the CLI) -> read.
+        self._held: list[tuple[str, str]] = []
+        self._sent: dict[str, str] = {}
+        self._tools_running: set[str] = set()
+        self._reports_uuids = False  # this CLI says which messages a turn covers
+        self._ending = False  # the client is closing; the next task opens a new one
 
     # -- options -----------------------------------------------------------
 
@@ -187,6 +211,11 @@ class ClaudeSDKEngine:
                 raise
             except Exception as exc:  # anything odd -> deny
                 decision, reason, updated = "deny", f"gate hook error: {exc!r}", None
+            else:
+                # The decision is made. Written before our answer, so the CLI
+                # has the message when this tool step ends.
+                self._tools_running.add(tid)
+                await self._send_held()
             out: dict[str, Any] = {
                 "hookEventName": "PreToolUse",
                 "permissionDecision": decision,
@@ -222,6 +251,8 @@ class ClaudeSDKEngine:
             resume=self.conversation_id,
             system_prompt={"type": "preset", "preset": "claude_code", "append": self.gate.system_prompt()},
             include_partial_messages=True,  # reply text as it's written (TextDelta)
+            # Newer models leave their thinking out unless asked (ThinkingDelta).
+            thinking={"type": "adaptive", "display": "summarized"},
         )
         for k, val in self.extra.items():
             base = dataclasses.replace(base, **{k: val})
@@ -274,7 +305,41 @@ class ClaudeSDKEngine:
         self._interrupted = False
         self._announced = set()
         self._streamed = {}
+        self._held = []
+        self._sent = {}
+        self._tools_running = set()
         return stream(lambda emit: self._work(task, emit))
+
+    def add_message(self, msg_id: str, text: str) -> None:
+        self._held.append((msg_id, text))
+        if self._tools_running:  # its results are still to come, so the model reads this with them
+            asyncio.get_running_loop().create_task(self._send_held())
+
+    async def _send_held(self) -> None:
+        """Hand held messages to the CLI. Never raises: it runs inside the
+        permission hook, after the decision."""
+        client = self._client
+        if client is None or not self._reports_uuids or self._cancelled or self.gate.limit_hit:
+            return
+        while self._held:
+            msg_id, text = self._held.pop(0)
+            self._sent[msg_id] = text
+            try:
+                await client.query(_as_message(text, msg_id))
+            except Exception:  # the task itself will report a dead CLI
+                self._sent.pop(msg_id, None)
+                return
+
+    async def _note_read(self, msg: Any, emit: Emit) -> None:
+        """The CLI names the messages the current turn has taken in."""
+        ids = list(getattr(msg, "user_message_uuids", None) or [])
+        if one := getattr(msg, "user_message_uuid", None):
+            ids.append(one)
+        if ids:
+            self._reports_uuids = True
+        full = len(ids) >= MAX_LISTED_UUIDS and isinstance(msg, ResultMessage)
+        for msg_id in [i for i in self._sent if full or i in ids]:
+            await emit(MessageRead(msg_id, self._sent.pop(msg_id)))
 
     def compact(self, instructions: str = "") -> AsyncIterator[Event]:
         """The CLI's own /compact (a built-in command: dispatched by the CLI,
@@ -298,6 +363,7 @@ class ClaudeSDKEngine:
 
     async def _stop_session(self) -> None:
         session, self._session = self._session, None
+        self._ending = False
         if session is None or session.done():
             if session is not None and not session.cancelled():
                 session.exception()  # mark retrieved
@@ -343,6 +409,8 @@ class ClaudeSDKEngine:
                         raise
                     if not fut.done():
                         fut.set_result(None)
+                    if self._ending:
+                        return
         finally:
             self._client = None
 
@@ -355,21 +423,44 @@ class ClaudeSDKEngine:
             await emit(Done("cancelled"))
             return
         self._msg_usage: dict[Any, dict[str, Any]] = {}
-        await client.query(task)
-        sent_done = False
-        async for msg in client.receive_response():  # ends at ResultMessage; no break (SDK advice)
-            done = await self._translate(msg, emit)
-            if done is not None and not sent_done:
-                sent_done = True
-                window = await self._context_window(client)
-                if window and self._last_usage is not None:
-                    await emit(dataclasses.replace(self._last_usage, context_window=window))
-                done = dataclasses.replace(done, model=self.active_model)
-                if done.reason == "error":
-                    await emit(Error(done.detail))
-                await emit(done)
-        if not sent_done:
+        await client.query(_as_message(task, str(uuid.uuid4())))
+        done = await self._response(client, emit)
+        # A message can miss the turn it was sent in; the CLI then starts
+        # another turn for it. That turn still belongs to this task.
+        while self._sent and done is not None and done.reason == "completed":
+            more = await self._response(client, emit, begin_within=self.follow_up_wait)
+            if more is None:
+                break
+            done = more
+        if self._sent:
+            # Stopped, failed, or never picked up: the CLI may still start a
+            # turn for it on its own. Close this client so that can't happen;
+            # the next task resumes the conversation in a new one.
+            self._ending = True
+        if done is None:
             await emit(Done("cancelled" if self._cancelled else "error", "stream ended without a result"))
+            return
+        window = await self._context_window(client)
+        if window and self._last_usage is not None:
+            await emit(dataclasses.replace(self._last_usage, context_window=window))
+        done = dataclasses.replace(done, model=self.active_model)
+        if done.reason == "error":
+            await emit(Error(done.detail))
+        await emit(done)
+
+    async def _response(self, client: Any, emit: Emit, begin_within: float | None = None) -> Done | None:
+        """Read one response, up to its result. None: there was none (or it
+        didn't begin in time)."""
+        done: Done | None = None
+        msgs = client.receive_response()  # ends at ResultMessage; no break (SDK advice)
+        try:
+            first = await asyncio.wait_for(anext(msgs), begin_within)
+        except (StopAsyncIteration, TimeoutError):
+            return None
+        done = await self._translate(first, emit)
+        async for msg in msgs:
+            done = await self._translate(msg, emit) or done
+        return done
 
     # -- worker --------------------------------------------------------------
 
@@ -378,6 +469,8 @@ class ClaudeSDKEngine:
         loop = asyncio.get_running_loop()
         fut: asyncio.Future[None] = loop.create_future()
         try:
+            if self._ending:  # wait for the old client to close: they share the conversation
+                await self._stop_session()
             if self._session is None or self._session.done():
                 if self._session is not None and not self._session.cancelled():
                     self._session.exception()  # old session died; start a new one
@@ -403,12 +496,17 @@ class ClaudeSDKEngine:
                 await self._interrupt()
 
     async def _translate(self, msg: Any, emit: Emit) -> Done | None:
+        if isinstance(msg, (StreamEvent, AssistantMessage, ResultMessage)):
+            await self._note_read(msg, emit)
         if isinstance(msg, StreamEvent):
             ev = msg.event if isinstance(msg.event, dict) else {}
             delta = ev.get("delta") if ev.get("type") == "content_block_delta" else None
-            if (isinstance(delta, dict) and delta.get("type") == "text_delta" and not msg.parent_tool_use_id
-                    and isinstance(delta.get("text"), str) and delta["text"]):
-                await emit(TextDelta(delta["text"]))
+            if isinstance(delta, dict) and not msg.parent_tool_use_id:
+                if delta.get("type") == "text_delta" and isinstance(delta.get("text"), str) and delta["text"]:
+                    await emit(TextDelta(delta["text"]))
+                # Mostly empty while it thinks; the summary then comes in one or a few pieces.
+                if delta.get("type") == "thinking_delta" and isinstance(delta.get("thinking"), str):
+                    await emit(ThinkingDelta(delta["thinking"]))
             return None
         if isinstance(msg, SystemMessage) and msg.subtype == "init":
             model = (msg.data or {}).get("model")
@@ -435,6 +533,7 @@ class ClaudeSDKEngine:
         elif isinstance(msg, UserMessage) and isinstance(msg.content, list):
             for block in msg.content:
                 if isinstance(block, ToolResultBlock):
+                    self._tools_running.discard(block.tool_use_id)
                     self.gate.finished(block.tool_use_id)  # if the after_edit hook didn't come
                     await emit(ToolResult(block.tool_use_id, _result_text(block.content), bool(block.is_error)))
         elif isinstance(msg, ResultMessage):
@@ -442,7 +541,9 @@ class ClaudeSDKEngine:
                 self.conversation_id = msg.session_id
             if isinstance(getattr(msg, "usage", None), dict):
                 # The result's totals are authoritative for the main loop.
-                self._msg_usage = {"result": msg.usage}
+                # (A task can have several: see _one.)
+                earlier = {k: u for k, u in self._msg_usage.items() if isinstance(k, tuple)}
+                self._msg_usage = {**earlier, ("result", len(earlier)): msg.usage}
                 await self._emit_usage(emit, cost=getattr(msg, "total_cost_usd", None))
             return self._done_for(msg)
         return None

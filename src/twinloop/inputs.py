@@ -13,18 +13,22 @@ start with ":".
 
 from __future__ import annotations
 
+import asyncio
 import os
 import re
 import sys
+import time
 from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, Protocol, TextIO
 
 from prompt_toolkit.completion import Completer, Completion
+from prompt_toolkit.document import Document
 from prompt_toolkit.lexers import Lexer
 
-Kind = Literal["task", "approval", "reason"]
+# "busy": the task box while a task runs (only inputs with busy_box = True).
+Kind = Literal["task", "busy", "approval", "reason"]
 
 # Approval answers: single keys in a terminal (no Enter needed).
 APPROVAL_KEYS = {"y": "once", "a": "session", "s": "sandbox", "n": "deny", "e": "explain", "v": "view"}
@@ -157,6 +161,7 @@ def remember(line: str, history_file: Path | None = None) -> None:
 
 class PlainInput:
     commands_in_text = True  # no separate command line: ":model x" lines are commands
+    busy_box = False         # lines are read one at a time: nothing is read while a task runs
 
     def __init__(self, readline: Callable[[], Awaitable[str | None]], out: TextIO | None = None):
         self._readline = readline
@@ -204,6 +209,12 @@ STYLE = {
     "mode.replace": "bold ansired",
     "mode.command": "bold ansiyellow",
     "auto-suggestion": "#6c6c6c",
+    # what the agent is doing, above the box while a task runs (render.LIVE_STYLE)
+    "live.thinking": "#8a8a8a italic",
+    "live.activity": "ansicyan",
+    "live.detail": "#8a8a8a",
+    "live.queued": "#8a8a8a",
+    "status.waiting": "bold ansiyellow",
 }
 
 HINTS = {
@@ -211,11 +222,17 @@ HINTS = {
     "normal": f":w send · {PREFIX} command · i insert",
     "command": "Enter run · Tab complete · Esc cancel",
 }
+BUSY_HINTS = {
+    "insert": "Ctrl+S queue message · Ctrl+C cancel task",
+    "normal": f":w queue message · {PREFIX} command · i insert",
+    "command": HINTS["command"],
+}
+TYPING_PAUSE = 2.0   # an approval doesn't take the keyboard this soon after a key in the task box
+STRAY_KEYS = 0.3     # keys this soon after it did were meant for the box: ignored, too short to notice
 SEND_COMMANDS = (f"{PREFIX}w", f"{PREFIX}send", f"{PREFIX}wq", f"{PREFIX}x")
 
 
-class PromptInput:  # pragma: no cover - needs a real terminal
-    commands_in_text = False  # commands come from the command line, as Cmd
+class PromptInput:
     """Vim-style task box.
 
     - Insert mode (the start): type; Enter is a newline. Ctrl+S sends.
@@ -224,7 +241,16 @@ class PromptInput:  # pragma: no cover - needs a real terminal
     - `:` in normal mode opens a command line under the box, separate from
       the text: `:w` sends, `:q` quits, `:model`, `:new`, ... run commands
       and keep your unsent text for the next prompt.
+
+    The same box stays open while a task runs (read(kind="busy")), with
+    `live` rows above it and output printed over both (print_above). When an
+    approval comes, the UI asks composing(): typed text must never answer it,
+    so while you're typing it sets `waiting` and only Tab (`answer_now`)
+    hands over the keyboard. Unsent text survives all of this.
     """
+
+    commands_in_text = False  # commands come from the command line, as Cmd
+    busy_box = True
 
     def __init__(
         self,
@@ -237,21 +263,29 @@ class PromptInput:  # pragma: no cover - needs a real terminal
         from prompt_toolkit.auto_suggest import AutoSuggestFromHistory
         from prompt_toolkit.buffer import Buffer
         from prompt_toolkit.enums import EditingMode
-        from prompt_toolkit.filters import Condition, has_focus, vi_insert_mode, vi_navigation_mode
+        from prompt_toolkit.filters import Condition, has_focus, is_done, vi_insert_mode, vi_navigation_mode
         from prompt_toolkit.history import FileHistory, InMemoryHistory
         from prompt_toolkit.key_binding import KeyBindings
         from prompt_toolkit.key_binding.vi_state import InputMode
         from prompt_toolkit.layout import ConditionalContainer, Window
-        from prompt_toolkit.layout.controls import BufferControl
+        from prompt_toolkit.layout.controls import BufferControl, FormattedTextControl
         from prompt_toolkit.styles import Style
 
         _round_frame_corners()
         path = history_file or history_path()
         path.parent.mkdir(parents=True, exist_ok=True)
         self._toolbar = toolbar
-        self._draft = ""            # unsent text kept across a command
+        self._draft = Document()    # unsent text kept across a command or an approval
+        self._draft_mode = None     # vim mode it was left in (None: insert)
+        self._draft_cmd = ""        # half-typed command line
         self._message = ""          # one-off note shown on the status line
         self._cmd_active = False
+        self._busy = False          # a task runs while this box is open
+        self._last_key = 0.0
+        self._stray_until = 0.0
+        self.live: Callable[[int, int], list] | None = None  # (width, height) -> render.LiveRow list
+        self.waiting = False        # an approval waits for Tab
+        self.answer_now = False     # Tab was pressed
 
         self.cmd = Buffer(
             completer=SlashCompleter(model_names),
@@ -301,6 +335,10 @@ class PromptInput:  # pragma: no cover - needs a real terminal
         def _(event):  # vim: backspace over the ":" leaves the command line
             self._close_cmd(event.app)
 
+        @kb.add("tab", filter=Condition(lambda: self.waiting), eager=True)
+        def _(event):
+            self.answer_now = True
+
         style = Style.from_dict(STYLE)
         # reserve_space_for_menu=0: otherwise the framed box grows to fill the
         # rows prompt_toolkit keeps free for the completion menu.
@@ -318,12 +356,15 @@ class PromptInput:  # pragma: no cover - needs a real terminal
         # Esc must switch modes at once, not wait for a possible Alt+key.
         self.tasks.app.ttimeoutlen = 0.05
         self.tasks.app.timeoutlen = 0.4
+        self.tasks.app.key_processor.before_key_press += self._key_pressed
 
         akb = KeyBindings()
         for key in APPROVAL_KEYS:
             # One keypress answers; Enter on an empty box denies.
             @akb.add(key)
             def _(event, key=key):
+                if time.monotonic() < self._stray_until:
+                    return
                 event.current_buffer.text = key
                 event.current_buffer.validate_and_handle()
 
@@ -336,6 +377,9 @@ class PromptInput:  # pragma: no cover - needs a real terminal
                                                           filter=Condition(lambda: self._cmd_active)))
         self._add_status_line(self.tasks)
         self._completions_below_box(self.tasks)
+        container.children.insert(0, ConditionalContainer(  # last: the others count from the box
+            Window(FormattedTextControl(self._live_text), dont_extend_height=True),
+            filter=~is_done & Condition(lambda: self._busy)))
         for session in (self.tasks, self.approvals, self.reasons):
             self._fit_to_content(session)
 
@@ -370,7 +414,7 @@ class PromptInput:  # pragma: no cover - needs a real terminal
             self._send(app)
             return
         # Any other command: return it, and keep the unsent text for later.
-        self._draft = self.tasks.default_buffer.text
+        self._draft = self.tasks.default_buffer.document
         app.exit(result=Cmd(text))
 
     def _send(self, app) -> None:
@@ -379,6 +423,60 @@ class PromptInput:  # pragma: no cover - needs a real terminal
             self._message = "nothing to send"
             return
         buf.validate_and_handle()  # saves history, ends the prompt with the text
+
+    # -- while a task runs ----------------------------------------------------------
+
+    def _key_pressed(self, _processor) -> None:
+        self._last_key = time.monotonic()
+
+    def composing(self) -> bool:
+        """Is the user in the middle of typing? Then a single key could be
+        part of a word, not an answer."""
+        return bool(self.tasks.default_buffer.text.strip() or self._cmd_active
+                    or time.monotonic() - self._last_key < TYPING_PAUSE)
+
+    def put_back(self, text: str) -> None:
+        """Messages that weren't sent after all: into the box, before what's there."""
+        rest = self._draft.text
+        self._draft = Document(text + ("\n\n" + rest if rest.strip() else ""))
+
+    def print_above(self, put: Callable[[], None]) -> bool:
+        """Run put(), which prints whole lines, with the open box out of the
+        way. False if no box is open."""
+        app = self.tasks.app
+        if not app.is_running:
+            return False
+        app.renderer.erase()
+        put()
+        app.invalidate()
+        return True
+
+    def _live_text(self):
+        from prompt_toolkit.formatted_text import FormattedText
+
+        if self.live is None:
+            return FormattedText([])
+        size = self.tasks.app.output.get_size()
+        box = min(self.tasks.default_buffer.document.line_count, size.rows // 3)
+        parts: list[tuple[str, str]] = []
+        for i, row in enumerate(self.live(size.columns, max(4, size.rows - box - 8))):
+            parts += [("", "\n")] if i else []
+            parts += [(f"class:live.{kind}" if kind else "", text) for kind, text in row]
+        return FormattedText(parts)
+
+    def _keep_draft(self) -> None:
+        """The box closes without sending: keep everything as it was."""
+        self._draft = self.tasks.default_buffer.document
+        self._draft_mode = self.tasks.app.vi_state.input_mode
+        self._draft_cmd = self.cmd.text if self._cmd_active else ""
+
+    def _restore_draft(self, mode, cmd: str) -> None:
+        app = self.tasks.app
+        if cmd:
+            self._open_cmd(app)
+            self.cmd.insert_text(cmd[len(PREFIX):])
+        elif mode is not None:
+            app.vi_state.input_mode = mode
 
     # -- layout helpers -------------------------------------------------------------
 
@@ -450,10 +548,13 @@ class PromptInput:  # pragma: no cover - needs a real terminal
         from prompt_toolkit.application import get_app_or_none
         from prompt_toolkit.formatted_text import FormattedText
 
+        if self.waiting:
+            return FormattedText([("class:status.waiting", " ▲ approval waiting above · Tab to answer it (your text is kept)")])
         mode = self._mode()
         badge = f" {mode.upper()} "
         info = "  " + (self._message or self._toolbar())
-        hints = HINTS.get(mode, HINTS["normal"])
+        table = BUSY_HINTS if self._busy else HINTS
+        hints = table.get(mode, table["normal"])
         app = get_app_or_none()
         width = app.output.get_size().columns if app else 80
         room = width - len(badge) - len(hints) - 4
@@ -487,12 +588,21 @@ class PromptInput:  # pragma: no cover - needs a real terminal
     async def read(self, prompt: str, kind: Kind) -> str | Cmd | None | object:
         from prompt_toolkit.formatted_text import FormattedText
 
+        # handle_sigint=False everywhere: prompt_toolkit would otherwise
+        # remove twinloop's own Ctrl+C handler (cli.py) when a prompt ends.
         try:
             if kind == "approval":
+                from prompt_toolkit.input.typeahead import clear_typeahead
+
+                now = time.monotonic()
+                if now - self._last_key < 60:  # the box was in use: drop keys meant for it
+                    clear_typeahead(self.approvals.app.input)
+                    self._stray_until = now + STRAY_KEYS
                 answer = await self.approvals.prompt_async(
                     FormattedText([("bold ansiyellow", " " + prompt)]),
                     style=_style(approval=True),
                     show_frame=True,  # prompt_async defaults this to False, not None
+                    handle_sigint=False,
                 )
                 return answer
             if kind == "reason":
@@ -501,19 +611,35 @@ class PromptInput:  # pragma: no cover - needs a real terminal
                     placeholder=FormattedText([("class:placeholder", "tell the agent what to do instead")]),
                     style=_style(approval=True),
                     show_frame=True,
+                    handle_sigint=False,
                 )
                 self._echo("bold ansiyellow", prompt, answer)
                 return answer
-            draft, self._draft = self._draft, ""
+            draft, mode, cmd = self._draft, self._draft_mode, self._draft_cmd
+            self._draft, self._draft_mode, self._draft_cmd = Document(), None, ""
             self._cmd_active = False
-            result = await self.tasks.prompt_async(
-                FormattedText([("class:prompt", " ❯ ")]),
-                default=draft,
-                placeholder=FormattedText([("class:placeholder", "Type a task · Ctrl+S sends · Esc then : for commands")]),
-                show_frame=True,  # prompt_async defaults this to False, not None
-                prompt_continuation=lambda width, line_number, wrap_count: "   ",
-            )
+            self._busy = kind == "busy"
+            hint = ("Type a message for the agent · it reads it without stopping" if self._busy
+                    else "Type a task · Ctrl+S sends · Esc then : for commands")
+            try:
+                result = await self.tasks.prompt_async(
+                    FormattedText([("class:prompt", " ❯ ")]),
+                    default=draft,
+                    placeholder=FormattedText([("class:placeholder", hint)]),
+                    show_frame=True,  # prompt_async defaults this to False, not None
+                    prompt_continuation=lambda width, line_number, wrap_count: "   ",
+                    refresh_interval=0.1 if self._busy else 0,  # the live rows move
+                    pre_run=lambda: self._restore_draft(mode, cmd),
+                    handle_sigint=False,
+                )
+            except (asyncio.CancelledError, KeyboardInterrupt):
+                self._keep_draft()
+                raise
+            finally:
+                self._busy = False
             self._message = ""
+            if kind == "busy" and not isinstance(result, Cmd):
+                return result  # shown as queued, then printed once the agent reads it
             if isinstance(result, Cmd):
                 self._echo_cmd(result.text)
                 return result

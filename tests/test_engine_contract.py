@@ -14,7 +14,7 @@ from tests.test_claude_sdk_engine import FakeClient
 from twinloop.engines.base import Engine, ModelInfo
 from twinloop.engines.claude_sdk import ClaudeSDKEngine
 from twinloop.engines.fake import FakeEngine, UseTool
-from twinloop.events import ApprovalNeeded, Done, ToolRequest
+from twinloop.events import ApprovalNeeded, Done, MessageRead, ToolRequest
 from twinloop.gate import PermissionGate
 from twinloop.session import run_task
 
@@ -74,6 +74,23 @@ async def test_run_ends_with_exactly_one_done(engine, log):
     evs = await drive(eng, log, False)
     assert isinstance(evs[-1], Done)
     assert sum(isinstance(e, Done) for e in evs) == 1
+
+
+async def test_message_while_running_is_read_at_most_once_and_never_after_done(engine, log):
+    eng, _ = engine
+    eng.add_message("idle", "nothing runs yet")  # ignored
+    evs = []
+    async for ev in run_task(eng, "task", log):
+        evs.append(ev)
+        if isinstance(ev, ApprovalNeeded):
+            eng.add_message("m1", "also do this")
+            ev.deny()
+    read = [e for e in evs if isinstance(e, MessageRead)]
+    assert [(e.id, e.text) for e in read] in ([], [("m1", "also do this")])
+    assert isinstance(evs[-1], Done) and sum(isinstance(e, Done) for e in evs) == 1
+    again = await drive(eng, log, False)  # an unread one is the UI's to send, not the engine's
+    assert not any(isinstance(e, MessageRead) for e in again)
+    await eng.close()
 
 
 async def test_cancel_when_idle_is_safe(engine):

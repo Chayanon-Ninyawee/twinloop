@@ -302,9 +302,25 @@ Approvals are single keys (see above) and aren't saved to history. When
 stdin is a pipe or a file, twinloop reads plain lines instead, and there a
 line starting with `:` is a command.
 
-Replies appear as they're written. While a task runs, a live line shows elapsed time, tokens sent and received,
-and how full the context is. The finish line shows the task's totals, and the
-status line under the input box shows context use.
+### While a task runs
+
+Above the box you see the last lines of the model's thinking in small grey
+text (if the model shows it), then a live line with what's running, elapsed
+time, tokens sent and received, and how full the context is. Replies appear as
+they're written. Thinking is only shown, never logged. The finish line shows
+the task's totals, and the status line under the box shows context use.
+
+The box stays open, so you can type to the agent without stopping it:
+
+- **Ctrl+S (or `:w`) queues a message.** It waits as `↳ queued: ...` until the
+  agent reads it, normally together with the next tool results.
+- If the task finishes first, your queued messages become the next task. If
+  you cancel it or it fails, they go back into the box instead.
+- `:help`, `:perms`, `:model` (from the next task) and `:diff` work meanwhile.
+  `:q!` cancels the task and quits. Other commands wait until it's done.
+- **Typing never answers an approval.** If one comes while there's text in the
+  box or you've just pressed a key, the box says so and Tab hands over the
+  keyboard. Your text is still there afterwards.
 
 Ctrl+C during a task cancels it. A second Ctrl+C force-quits. Ctrl+C or
 Ctrl+D at the prompt exits.

@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import AsyncIterator
 
 from twinloop.engines.base import Engine
-from twinloop.events import Event
+from twinloop.events import LIVE_ONLY, Event
 from twinloop.log import EventLog
 
 
@@ -21,7 +21,7 @@ async def run_task(engine: Engine, task: str, log: EventLog, *, send: str | None
     try:
         events = engine.compact(task) if kind == "compact" else engine.run(send if send is not None else task)
         async for ev in events:
-            if ev.kind != "text_delta":  # the full Text follows; keep logs small
+            if ev.kind not in LIVE_ONLY:  # the full Text follows; keep logs small
                 log.event(ev)
             yield ev
     finally:

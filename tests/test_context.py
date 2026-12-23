@@ -6,6 +6,7 @@ from pathlib import Path
 
 from claude_agent_sdk import AssistantMessage, ResultMessage, TextBlock
 
+from tests.test_claude_sdk_engine import unpack
 from twinloop.engines.claude_sdk import ClaudeSDKEngine
 from twinloop.engines.fake import FakeEngine, Say
 from twinloop.events import Done, Error, Text
@@ -51,6 +52,7 @@ class ChatClient:
         self.interrupted = True
 
     async def query(self, prompt):
+        prompt, _ = await unpack(prompt)
         self.prompts.append(prompt)
         asyncio.get_running_loop().create_task(self._play(prompt))
 

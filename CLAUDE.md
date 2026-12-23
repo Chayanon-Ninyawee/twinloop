@@ -29,6 +29,21 @@ cli.py ──> ui.Repl ──> session.run_task ──> Engine.run(task) -> asyn
     `PromptInput.commands_in_text = False`, so the Repl treats typed text as
     a task; `PlainInput` (True) still parses `:commands` from lines.
 
+- **While a task runs** the task box stays open (`read(kind="busy")`, only for
+  inputs with `busy_box = True`): `Repl._type_along()` reads it next to the
+  event loop. Live progress is `Renderer.live_rows()`, drawn by the box;
+  without a box, rich `Live` draws the same rows. All output goes through
+  `render._Screen`, which prints above an open box (`print_above`): never
+  write to stdout another way during a run. An approval first calls
+  `_take_keyboard()`: exactly one prompt owns the keyboard, and while the user
+  is `composing()` only Tab hands it over, so typed text can't approve
+  anything. Never weaken that. Every prompt passes `handle_sigint=False`, or
+  prompt_toolkit removes our Ctrl+C handler. The Repl owns the queue of unread
+  messages; the engine only reports `message_read`. Unread at `Done`:
+  `take_queued()` runs them as the next task, or puts them back in the box
+  after a cancel or error. Tests: `test_busy_input.py`, and
+  `test_busy_terminal.py` (the real UI in a pseudo-terminal).
+
 - **Swap point = the engine**, not the model. `engines/base.py::Engine` has
   `run(task) -> AsyncIterator[Event]`, `cancel()`, `reset()` and `close()`.
   A run ends with exactly one `Done`, which may come after an `Error`. Tasks
@@ -53,7 +68,12 @@ cli.py ──> ui.Repl ──> session.run_task ──> Engine.run(task) -> asyn
 - **Events** (`events.py`): `text`, `tool_request`, `tool_result`,
   `approval_needed`, `usage`, `done`, `error`, plus `text_delta` (reply text
   as it is generated, display only: not logged, not in transcripts; the full
-  `text` always follows). `usage` carries running token
+  `text` always follows) and `thinking_delta` (the same for thinking;
+  `events.LIVE_ONLY`), and `message_read` (the model has a message sent with
+  `Engine.add_message()` during the run). The SDK engine sends such messages
+  only at a tool step, with a uuid, and reads until a result covers them; if
+  one may still be pending when the task ends (cancel, error), it closes the
+  client so the CLI can't start a turn on its own. `usage` carries running token
   totals for the task plus context size/limit; engines that can't count
   tokens simply never send it. The SDK engine counts each API message once
   (by message id) and asks `get_context_usage()` once per model for the
@@ -89,7 +109,9 @@ cli.py ──> ui.Repl ──> session.run_task ──> Engine.run(task) -> asyn
      input, emit)` before EVERY tool runs, and run the tool only if the
      result is allowed. Call `gate.finished(id)` right after it ran or
      failed (it completes the undo record). Stop on `gate.limit_hit`.
-  3. Implement `compact(instructions)` (summarize the history, run no
+  3. Implement `add_message(id, text)` (give it to the model with the next
+     tool results, then emit `MessageRead`; forget it at `Done`).
+     Implement `compact(instructions)` (summarize the history, run no
      tools, end with one Done; `compaction.py` decides when).
      Implement `model`, `set_model()` and `list_models()`. Listing must not
      spend usage. Keep the conversation history across `run()` calls, and

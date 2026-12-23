@@ -33,6 +33,15 @@ class Engine(Protocol):
         shared PermissionGate before executing it."""
         ...
 
+    def add_message(self, msg_id: str, text: str) -> None:
+        """A message the user sent while run() is going. Give it to the model
+        at the next point where that interrupts nothing (normally with the
+        next tool results), and emit MessageRead(msg_id, text) once the model
+        has it. If that never happens before Done, forget it: the UI still
+        has it and decides what to do. `msg_id` is a new UUID each time.
+        Ignored when nothing runs. Must not raise or block."""
+        ...
+
     def compact(self, instructions: str = "") -> AsyncIterator[Event]:
         """Shrink the current conversation's context (the engine's own
         summarizing), keeping what `instructions` asks for. Streams events

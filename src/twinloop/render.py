@@ -20,7 +20,8 @@ from rich.table import Table
 from rich.text import Text
 
 from twinloop.engines.base import ModelInfo
-from twinloop.events import ApprovalNeeded, Done, Error, Event, Text as TextEv, ToolRequest, ToolResult, Usage
+from twinloop.events import (ApprovalNeeded, Done, Error, Event, MessageRead, Text as TextEv, ToolRequest, ToolResult,
+                             Usage)
 
 THEME = "ansi_dark"
 MAX_PREVIEW_LINES = 8
@@ -63,10 +64,41 @@ def _lexer_for(path: str) -> str:
         return "text"
 
 
+class _Screen:
+    """The output file. While an input box is open during a task, `above`
+    prints over the box (inputs.PromptInput.print_above); it returns False
+    when no box is open."""
+
+    def __init__(self, out: TextIO):
+        self._out = out
+        self.above: Any = None  # Callable[[Callable[[], None]], bool] | None
+
+    def write(self, s: str) -> int:
+        def put() -> None:
+            self._out.write(s)
+            self._out.flush()
+
+        if s and (self.above is None or not self.above(put)):
+            self._out.write(s)
+        return len(s)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._out, name)
+
+
+LIVE_STYLE = {"reply": "", "thinking": "dim italic", "activity": "cyan", "detail": "dim", "queued": "dim"}
+THINKING_LINES = 5
+SPINNER = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
+LiveRow = list[tuple[str, str]]  # (one of LIVE_STYLE, text) pieces of one screen line
+
+
 class Renderer:
+    _live = False  # a task runs and its progress is shown
+
     def __init__(self, out: TextIO | None = None):
-        out = out or sys.stdout
-        self.console = Console(file=out, highlight=False, soft_wrap=True, emoji=False)
+        self.screen = _Screen(out or sys.stdout)
+        self.console = Console(file=self.screen, highlight=False, soft_wrap=True, emoji=False)  # type: ignore[arg-type]
+        self.queued: list[str] = []  # your messages the agent hasn't read yet
 
     # -- primitives ------------------------------------------------------------
 
@@ -83,21 +115,45 @@ class Renderer:
 
     def text(self, text: str) -> None:
         self._partial = ""  # the finished text replaces the live preview
+        self._thinking_over()
         self.console.print(Markdown(keep_line_breaks(clean(text))))
+
+    def user_message(self, text: str) -> None:
+        self.line("❯ " + clean(text), "bold cyan")
 
     def text_delta(self, piece: str) -> None:
         """Reply text as it's written: shown live above the activity line,
         then replaced by the formatted text when it's complete."""
-        if getattr(self, "_status", None) is not None:
-            self._partial = getattr(self, "_partial", "") + clean(piece)
+        if self._live:
+            self._thinking_over()
+            self._partial += clean(piece)
+
+    def _thinking_over(self) -> None:
+        self._is_thinking = False
+        self._thought = bool(getattr(self, "_thinking", ""))  # what's shown is from an earlier round
+
+    def thinking_delta(self, piece: str) -> None:
+        """The model's thinking: its last lines, small, above the activity
+        line. They stay while it replies and its tools run, because the text
+        often comes only when the thinking is over. Empty: still thinking."""
+        if self._live:
+            self._is_thinking = True
+            if self._thought and piece:  # the text of a new round replaces the last one's
+                self._thinking, self._thought = "", False
+            self._thinking = (self._thinking + clean(piece))[-4000:]
 
     def tool_request(self, ev: ToolRequest) -> None:
+        if self._live:
+            self._thinking_over()
+            self._doing[ev.id] = f"{ev.name} {summarize_input(ev.name, ev.input, 60)}"
         t = Text("⏺ ", style="cyan")
         t.append(ev.name, style="bold cyan")
         t.append("  " + summarize_input(ev.name, ev.input), style="cyan")
         self.console.print(t)
 
     def tool_result(self, ev: ToolResult) -> None:
+        if self._live:
+            self._doing.pop(ev.id, None)
         body, more = _clip(ev.output.rstrip() or "(no output)", MAX_PREVIEW_LINES)
         style = "red" if ev.is_error else "dim"
         t = Text()
@@ -181,22 +237,23 @@ class Renderer:
 
     # -- live activity line while a task runs (terminals only) --------------------
 
-    def start_activity(self) -> None:
+    def start_activity(self, hosted: bool = False) -> None:
+        """hosted: the input box stays open and shows live_rows() itself."""
         import time
 
         from rich.live import Live
-        from rich.spinner import Spinner
 
         self._started = time.monotonic()
         self._usage: Usage | None = None
-        self._partial = ""
-        if not self.console.is_terminal:
-            self._status = None
-            return
-        self._spinner = Spinner("dots", style="ansicyan")
-        self._status = Live(_Activity(self), console=self.console, transient=True, refresh_per_second=12.5,
-                            vertical_overflow="crop")
-        self._status.start()
+        self._partial = self._thinking = ""
+        self._is_thinking = self._thought = False
+        self._doing:dict[str, str] = {}  # tool calls in progress
+        self._status = None
+        self._live = hosted or self.console.is_terminal
+        if self._live and not hosted:
+            self._status = Live(_Activity(self), console=self.console, transient=True, refresh_per_second=12.5,
+                                vertical_overflow="crop")
+            self._status.start()
 
     def usage(self, ev: Usage) -> None:
         self._usage = ev
@@ -210,14 +267,55 @@ class Renderer:
             self._status.start()
 
     def stop_activity(self) -> None:
+        self._live = False
         if getattr(self, "_status", None) is not None:
             self._status.stop()
             self._status = None
 
-    def activity_text(self) -> Text:
+    def live_rows(self, width: int, height: int) -> list[LiveRow]:
+        """What's going on right now, at most `height` lines: the reply being
+        written or the latest thinking, what's running, and your messages
+        that are still waiting."""
+        if not self._live:
+            return []
+        below: list[LiveRow] = [self._activity_row(width)]
+        waiting = self.queued[-3:]
+        for text in waiting:
+            first, *rest = clean(text).strip().split("\n")
+            below.append([("queued", _fit(f"  ↳ queued: {first}" + (" …" if rest else ""), width))])
+        if len(self.queued) > len(waiting):
+            below.append([("queued", f"    (+{len(self.queued) - len(waiting)} more)")])
+        room = max(1, height - len(below) - 2)
+        above: list[LiveRow] = []
+        if self._thinking.strip():
+            text = "\n".join(s for s in self._thinking.replace("**", "").splitlines() if s.strip())
+            above = [[("thinking", "  " + s)] for s in self._tail(text, width - 2, min(room, THINKING_LINES))]
+            room -= len(above)
+        if self._partial and room > 0:
+            above += [[("reply", s)] for s in self._tail(self._partial, width, room)] + [[("", "")]]
+        return [[("", "")], *above, *below]
+
+    def _tail(self, text: str, width: int, lines: int) -> list[str]:
+        """The last lines of `text`, wrapped to the width."""
+        out: list[str] = []
+        for line in reversed(text[-8000:].expandtabs(4).splitlines()):
+            wrapped = [w.plain.rstrip() for w in Text(line).wrap(self.console, max(10, width - 1))] or [""]
+            out = wrapped + out
+            if len(out) >= lines:
+                break
+        return out[-lines:]
+
+    def _activity_row(self, width: int) -> LiveRow:
         import time
 
-        secs = int(time.monotonic() - getattr(self, "_started", time.monotonic()))
+        now = time.monotonic()
+        secs = int(now - self._started)
+        if self._doing:
+            what = "Running " + list(self._doing.values())[-1]
+        elif self._is_thinking:
+            what = "Thinking"
+        else:
+            what = "Working"
         bits = [_elapsed(secs)]
         u = getattr(self, "_usage", None)
         if u is not None:
@@ -225,9 +323,9 @@ class Renderer:
             if (pct := context_percent(u)) is not None:
                 bits.append(f"context {pct}%")
         bits.append("Ctrl+C to cancel")
-        t = Text("Working… ", style="ansicyan")
-        t.append("(" + " · ".join(bits) + ")", style="dim")
-        return t
+        detail = _fit(" (" + " · ".join(bits) + ")", max(0, width - 14))
+        spin = SPINNER[int(now * 12.5) % len(SPINNER)]
+        return [("activity", _fit(f"{spin} {what}…", max(12, width - len(detail) - 1))), ("detail", detail)]
 
     def done(self, ev: Done) -> None:
         icon, color = DONE_STYLE.get(ev.reason, ("■", "yellow"))
@@ -256,6 +354,8 @@ class Renderer:
                 ev = safe_event(ev)  # logs hold untrusted text too
                 if isinstance(ev, TextEv):
                     self.text(ev.text)
+                elif isinstance(ev, MessageRead):
+                    self.user_message(ev.text)
                 elif isinstance(ev, ToolRequest):
                     ok = turn.approvals.get(ev.id)
                     t = Text("⏺ ", style="dim cyan")
@@ -310,15 +410,18 @@ class _Activity:
         self.r = r
 
     def __rich__(self):
-        r = self.r
-        r._spinner.update(text=r.activity_text())
-        partial = getattr(r, "_partial", "")
-        if not partial:
-            return r._spinner
         # Only the tail fits on screen; the full reply is printed when done.
-        room = max(3, r.console.size.height - 4)
-        lines = partial.splitlines()[-room:]
-        return Group(Text("\n".join(lines)), Text(""), r._spinner)
+        size = self.r.console.size
+        return Group(*(Text.assemble(*((text, LIVE_STYLE.get(kind, "")) for kind, text in row))
+                       for row in self.r.live_rows(size.width, max(6, size.height - 2))))
+
+
+def _fit(s: str, width: int) -> str:
+    """One line, cut to the width (wide characters count double)."""
+    from rich.cells import cell_len, set_cell_size
+
+    s = s.expandtabs(1).replace("\n", " ")
+    return s if cell_len(s) <= width else set_cell_size(s, max(0, width - 1)) + "…"
 
 
 def tokens(n: int) -> str:

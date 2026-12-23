@@ -101,6 +101,29 @@ class TextDelta:
 
 
 @dataclass(frozen=True)
+class ThinkingDelta:
+    """A piece of the model's thinking (or a summary of it) as it is
+    generated. Only for live display: never logged, not in transcripts.
+    Empty text means "still thinking, nothing to show yet". Engines whose models don't show their thinking never send it."""
+
+    kind: ClassVar[str] = "thinking_delta"
+    text: str
+
+
+@dataclass(frozen=True)
+class MessageRead:
+    """The agent has read a message the user sent while the task was running
+    (Engine.add_message). ``id`` is the one the UI gave it."""
+
+    kind: ClassVar[str] = "message_read"
+    id: str
+    text: str
+
+
+LIVE_ONLY = ("text_delta", "thinking_delta")  # shown while they arrive, never logged
+
+
+@dataclass(frozen=True)
 class Usage:
     """Token use so far in the current task (running totals), sent whenever
     the engine learns more. Engines that can't count tokens never send it."""
@@ -125,7 +148,8 @@ class Error:
     message: str
 
 
-Event = Text | TextDelta | ToolRequest | ToolResult | ApprovalNeeded | Usage | Done | Error
+Event = (Text | TextDelta | ThinkingDelta | ToolRequest | ToolResult | ApprovalNeeded | MessageRead | Usage | Done
+         | Error)
 
 
 def event_to_dict(ev: Event) -> dict[str, Any]:
@@ -134,7 +158,8 @@ def event_to_dict(ev: Event) -> dict[str, Any]:
     return {"kind": ev.kind, **data}
 
 
-_KINDS: dict[str, type] = {c.kind: c for c in (Text, TextDelta, ToolRequest, ToolResult, ApprovalNeeded, Usage, Done, Error)}
+_KINDS: dict[str, type] = {c.kind: c for c in (Text, TextDelta, ThinkingDelta, ToolRequest, ToolResult, ApprovalNeeded,
+                                               MessageRead, Usage, Done, Error)}
 
 
 def event_from_dict(data: dict[str, Any]) -> Event | None:

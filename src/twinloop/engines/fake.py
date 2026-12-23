@@ -12,7 +12,7 @@ from typing import Any
 
 from twinloop.engines._stream import stream
 from twinloop.engines.base import ModelInfo
-from twinloop.events import Done, Event, Text, TextDelta, ToolRequest, ToolResult, Usage
+from twinloop.events import Done, Event, MessageRead, Text, TextDelta, ThinkingDelta, ToolRequest, ToolResult, Usage
 
 FAKE_CONTEXT_WINDOW = 200_000
 from twinloop.gate import PermissionGate
@@ -20,6 +20,11 @@ from twinloop.gate import PermissionGate
 
 @dataclass
 class Say:
+    text: str
+
+
+@dataclass
+class Think:
     text: str
 
 
@@ -41,7 +46,7 @@ class Crash:
     message: str = "boom"
 
 
-Step = Say | UseTool | Wait | Crash
+Step = Say | Think | UseTool | Wait | Crash
 
 
 FAKE_MODELS = [
@@ -77,6 +82,7 @@ class FakeEngine:
         self.compactions: list[str] = []  # instructions of each compact()
         self.conversation_id: str | None = None
         self._cancel = asyncio.Event()
+        self._inbox: list[tuple[str, str]] = []  # messages sent while running, not read yet
         self._ids = itertools.count(1)
 
     async def reset(self) -> None:
@@ -94,8 +100,12 @@ class FakeEngine:
         self.history.append(task)
         self.conversation_id = self.conversation_id or f"fake-{uuid.uuid4().hex[:8]}"
         self._cancel = asyncio.Event()
+        self._inbox = []
         self.gate.start_run()
         return stream(self._work)
+
+    def add_message(self, msg_id: str, text: str) -> None:
+        self._inbox.append((msg_id, text))
 
     def compact(self, instructions: str = "") -> AsyncIterator[Event]:
         self.compactions.append(instructions)
@@ -126,6 +136,9 @@ class FakeEngine:
                     await emit(Usage(input_tokens=1200 + 40 * len(self.history), output_tokens=out_tokens,
                                      context_tokens=1200 + 40 * len(self.history) + out_tokens,
                                      context_window=FAKE_CONTEXT_WINDOW))
+                case Think(text):
+                    for i in range(0, len(text), 12):
+                        await emit(ThinkingDelta(text[i:i + 12]))
                 case Wait(seconds):
                     try:
                         await asyncio.wait_for(self._cancel.wait(), seconds)
@@ -151,4 +164,9 @@ class FakeEngine:
                         await emit(ToolResult(tid, result))
                     else:
                         await emit(ToolResult(tid, f"denied: {verdict.reason}", is_error=True))
+                    if not self._cancel.is_set():  # a real model reads them with the tool results
+                        inbox, self._inbox = self._inbox, []
+                        for mid, text in inbox:
+                            self.history.append(text)
+                            await emit(MessageRead(mid, text))
         await emit(Done("cancelled" if self._cancel.is_set() else "completed", model=self._resolved()))

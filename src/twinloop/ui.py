@@ -7,12 +7,14 @@ Ctrl+C: during a run -> cancel it (pending approval = deny), back to prompt.
 from __future__ import annotations
 
 import asyncio
+import uuid
 from pathlib import Path
 import os
 from typing import TextIO
 
 from twinloop.engines.base import Engine, ModelInfo, describe_model
-from twinloop.events import ApprovalNeeded, Done, Error, Event, Text, TextDelta, ToolRequest, ToolResult, Usage
+from twinloop.events import (LIVE_ONLY, ApprovalNeeded, Done, Error, Event, MessageRead, Text, TextDelta, ThinkingDelta,
+                             ToolRequest, ToolResult, Usage)
 from twinloop.inputs import ALIASES, COMMANDS, INTERRUPT, PREFIX, Cmd, Kind, LineInput, parse_approval, parse_command
 from twinloop.log import EventLog
 from twinloop.render import Renderer, clean, has_control, safe_event, summarize_input
@@ -89,6 +91,10 @@ class Repl:
 
         self.context = ContextConfig()   # [context]: when to compact (set by the CLI)
         self._pins_next: str | None = None  # your messages, sent in front of the next task after a compaction
+        self._typing: asyncio.Task | None = None  # the box that stays open while a task runs
+        self._queue: list[tuple[str, str]] = []   # (id, text) sent while running, not read by the agent yet
+        self._kind = "task"                       # what run_one() is running
+        self._last_done: Done | None = None
 
     # -- input -------------------------------------------------------------------
 
@@ -109,6 +115,108 @@ class Repl:
             self.on_sigint()
             return None
         return result  # type: ignore[return-value]
+
+    # -- typing while a task runs ------------------------------------------------------
+
+    @property
+    def _hosts_box(self) -> bool:
+        return bool(getattr(self.input, "busy_box", False))
+
+    def _start_typing(self) -> None:
+        if self._hosts_box and self.running and not self._interrupt.is_set():
+            self._typing = asyncio.ensure_future(self._type_along())
+
+    async def _stop_typing(self) -> None:
+        """Close the box; the input keeps what's typed for the next one."""
+        task, self._typing = self._typing, None
+        if task is None:
+            return
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+        except Exception as exc:  # the task itself goes on without the box
+            self.r.warn(f"input box: {exc!r}")
+
+    async def _type_along(self) -> None:
+        ends = 0
+        while not self._interrupt.is_set():
+            got = await self.input.read("❯ ", "busy")
+            if got is INTERRUPT:
+                self.on_sigint()
+                return
+            if got is None:  # Ctrl+D, or the terminal went away
+                ends += 1
+                if ends > 3:
+                    return
+                self.r.warn("a task is running: Ctrl+C cancels it")
+                continue
+            ends = 0
+            if isinstance(got, Cmd):
+                await self._busy_command(got.text.strip())
+            elif got.strip():
+                self.send_while_running(got.strip())
+
+    def send_while_running(self, text: str) -> None:
+        """Queue a message. The agent gets it at its next step; if the task
+        ends before that, take_queued() makes it the next task."""
+        msg_id = str(uuid.uuid4())
+        self._queue.append((msg_id, text))
+        self._show_queue()
+        if self._kind == "task":  # not into twinloop's own checkpoint or compaction
+            self.engine.add_message(msg_id, text)
+
+    def _show_queue(self) -> None:
+        self.r.queued = [text for _, text in self._queue]
+
+    def take_queued(self) -> str | None:
+        """Messages the agent never read, as the next task. After a cancel or
+        an error they go back into the box instead: you may want to change them."""
+        if not self._queue:
+            return None
+        text = "\n\n".join(t for _, t in self._queue)
+        self._queue.clear()
+        self._show_queue()
+        if self._last_done is not None and self._last_done.reason == "completed":
+            self.r.line()
+            self.r.user_message(text)
+            return text
+        if hasattr(self.input, "put_back"):
+            self.input.put_back(text)
+            self.r.dim("your queued message wasn't sent; it's back in the box")
+        return None
+
+    async def _busy_command(self, line: str) -> None:
+        """Commands that are safe while the agent works; the rest wait."""
+        parsed = parse_command(line)
+        cmd = ALIASES.get(parsed[0], parsed[0]) if parsed else ""
+        if cmd == f"{PREFIX}exit" and parsed[0].endswith("!"):
+            self.exit_requested = True
+            self._interrupt.set()
+            asyncio.get_running_loop().create_task(self.engine.cancel())
+        elif cmd == f"{PREFIX}exit":
+            self.r.warn(f"a task is running: Ctrl+C cancels it, {PREFIX}q! cancels it and quits")
+        elif cmd in [f"{PREFIX}{c}" for c in ("help", "perms", "model", "diff")]:
+            await self.command(line)
+        else:
+            self.r.warn(f"{cmd or line}: not while a task is running")
+
+    async def _take_keyboard(self, ev: ApprovalNeeded) -> None:
+        """Close the box so an approval can be answered with one key. Not
+        while the user is typing: a letter meant for the box must never
+        approve anything. Then the box says so, and Tab hands over."""
+        if self._typing is None:
+            return
+        self.input.answer_now = False
+        try:
+            while (self.input.composing() and not self.input.answer_now and not self._typing.done()
+                   and not self._interrupt.is_set() and not (ev._future is not None and ev._future.done())):
+                self.input.waiting = True
+                await asyncio.sleep(0.05)
+        finally:
+            self.input.waiting = False
+        await self._stop_typing()
 
     # -- signals -------------------------------------------------------------------
 
@@ -139,6 +247,12 @@ class Repl:
                 self.r.text(text)
             case TextDelta(text):
                 self.r.text_delta(text)
+            case ThinkingDelta(text):
+                self.r.thinking_delta(text)
+            case MessageRead():
+                self._queue = [q for q in self._queue if q[0] != ev.id]
+                self._show_queue()
+                self.r.user_message(ev.text)
             case ToolRequest():
                 self.r.tool_request(ev)
             case ToolResult():
@@ -169,6 +283,7 @@ class Repl:
         reason = ""
         choice = "deny"
         try:
+            await self._take_keyboard(ev)
             for _ in range(6):
                 ans = await self.read_line(self._approval_prompt(ev), "approval", abort=ev._future)
                 choice = parse_approval(ans)
@@ -195,6 +310,7 @@ class Repl:
             if alert is not None:
                 alert.cancel()
             self.r.resume_activity()
+            self._start_typing()
         timed_out = ev._future is not None and ev._future.done() and ans is None
         if choice == "once":
             ev.approve()
@@ -519,7 +635,8 @@ class Repl:
         if done is None or done.reason != "completed":
             self.r.warn("compaction didn't finish; the conversation is unchanged")
             return
-        self._pins_next = pins([t.task for t in self.turns])
+        self._pins_next = pins([text for t in self.turns
+                                for text in (t.task, *(e.text for e in t.events if isinstance(e, MessageRead)))])
         self.last_usage = None
         self.log.write("compacted", {"before_tokens": used, "manual": manual})
         self.r.line("context compacted · your messages so far go along with the next task", "bold")
@@ -762,18 +879,25 @@ class Repl:
                 self.r.warn(f"{scope} memory changed outside twinloop since the last task: not used until "
                             f"{PREFIX}trust")
             self._sync_memory_rules()
-        self.r.start_activity()
+        self._kind = kind
+        self._last_done = None
+        if self._hosts_box:
+            self.input.live = self.r.live_rows
+            self.r.screen.above = self.input.print_above
+        self.r.start_activity(hosted=self._hosts_box)
+        self._start_typing()
         try:
             async for ev in run_task(self.engine, task, self.log, send=send, kind=kind):
-                if not isinstance(ev, (Usage, TextDelta)):
+                if ev.kind not in LIVE_ONLY and not isinstance(ev, Usage):
                     turn.events.append(ev)
                 if isinstance(ev, ToolRequest):
                     agent_paths |= memory_write_paths(ev.name, ev.input, self.gate)
                 await self.handle(ev)
                 if isinstance(ev, Done):
-                    last = ev
+                    last = self._last_done = ev
         finally:
             self.r.stop_activity()
+            await self._stop_typing()
             self.running = False
             self._interrupt.clear()
             if self.gate is not None:
@@ -809,6 +933,9 @@ class Repl:
             for note in self._notes:
                 self.r.dim(note)
             self._notes.clear()
+            if (queued := self.take_queued()) is not None:
+                await self._run_and_tidy(queued)
+                continue
             self.r.line()
             line = await self.read_line("❯ ", "task")
             if line is None:
@@ -827,10 +954,14 @@ class Repl:
                 if not await self.command(task):
                     break
                 continue
-            done = await self.run_one(task)
-            if (done is not None and done.reason == "completed" and self.last_usage is not None
-                    and self.context.due(self.last_usage.context_tokens, self.last_usage.context_window)):
-                await self.compact()
-            self._maybe_lint()
+            await self._run_and_tidy(task)
         await self._stop_lint()
         self.r.dim("bye")
+
+    async def _run_and_tidy(self, task: str) -> None:
+        """One task, then compaction and memory cleanup if they're due."""
+        done = await self.run_one(task)
+        if (done is not None and done.reason == "completed" and self.last_usage is not None
+                and self.context.due(self.last_usage.context_tokens, self.last_usage.context_window)):
+            await self.compact()
+        self._maybe_lint()
