@@ -191,6 +191,17 @@ cli.py ──> ui.Repl ──> session.run_task ──> Engine.run(task) -> asyn
 8. Check the current Agent SDK docs before changing `claude_sdk.py`.
    Don't rely on memory.
 
+## Working inside twinloop
+
+When twinloop develops itself, it runs from an installed copy
+(`uv tool install --from . twinloop`): the repo's code is not what's
+running. Shell commands run in the sandbox: `uv run pytest -q` works there.
+Commands needing the network, your login or git writes ask. The live tests
+need `TWINLOOP_OUTSIDE=1 uv run pytest -q -m live`. Don't install or
+reinstall twinloop yourself; the user does it after reviewing.
+CLAUDE.md/AGENTS.md reach the agent only as text the user trusted
+(`instructions.py`); never make that automatic.
+
 ## Commands
 
 ```sh

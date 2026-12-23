@@ -511,8 +511,11 @@ def run(spec: dict) -> int:
             say(f"not copied back (unsafe): {listed(cb.skipped)}")
         if cb.conflicts:
             say(f"not copied back, changed in the project while it ran: {listed(cb.conflicts)}")
-        if cb.changed:
-            say(f"changed in the project: {listed(cb.changed)} (:undo restores it)")
+        from twinloop.undo import rebuildable
+
+        mine = [c for c in cb.changed if not rebuildable(c.split(" (")[0])]  # caches: not worth a line
+        if mine:
+            say(f"changed in the project: {listed(mine)} (:undo restores it)")
             runs = [c for c in cb.changed if CODE_FILES.search(c)]
             if runs:
                 say(f"note: these run code when you build, test or install: {listed(runs)}")

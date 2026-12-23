@@ -128,6 +128,40 @@ async def load_memory(project: Path, rules: Rules):
     return store, rules
 
 
+async def trust_instructions(project: Path) -> None:
+    """CLAUDE.md / AGENTS.md go into the prompt only once you trust their
+    exact text."""
+    from twinloop.instructions import find
+
+    for f in find(project):
+        if f.trusted or f.data is None:
+            continue
+        if not (sys.stdin.isatty() and sys.stdout.isatty()):
+            print(f"twinloop: {f.path.name} not used as instructions (changed or never trusted; :trust in a terminal)",
+                  file=sys.stderr)
+            continue
+        changes = f.diff()
+        print(f"\n{f.path} would go into the agent's instructions"
+              + (f" ({len(changes)} diff lines since you last trusted it):" if changes else ":"))
+        for line in changes[:40]:
+            print("    " + line[:160])
+        if len(changes) > 40:
+            print(f"    … {len(changes) - 40} more lines")
+        answer = await asyncio.to_thread(input, f"Use {f.path.name} as instructions? [y/N] ")
+        if answer.strip().lower() in ("y", "yes"):
+            f.trust()
+
+
+def _warn_if_running_from(project: Path) -> None:
+    from twinloop.sandbox import unusable_reason
+
+    why = unusable_reason(project)
+    if why and "twinloop's own" in why:
+        print("twinloop: this project contains the twinloop that is running, so the sandbox is off and every shell "
+              "command asks. To work on twinloop itself, run an installed copy:\n"
+              "    uv tool install --force --from . twinloop   # then: twinloop -C .", file=sys.stderr)
+
+
 def store_files(root: Path) -> list[str]:
     from twinloop.memory import snapshot
 
@@ -171,7 +205,12 @@ async def amain(args: argparse.Namespace) -> int:
     log.write("start", {"project": str(project), "engine": engine_name, "model": model, "max_steps": args.max_steps,
                         "rules": rules.describe(), "rule_sources": list(rules.sources)})
     gate = PermissionGate(project, log, approval_timeout=timeout, max_steps=args.max_steps, rules=rules)
+    from twinloop import instructions
+
+    gate.prompt_sections.append(lambda: instructions.prompt_section(project))
     gate.prompt_sections.append(memory.prompt_section)
+    await trust_instructions(project)
+    _warn_if_running_from(project)
     from twinloop.compaction import ContextConfig
 
     user_cfg = config_path()

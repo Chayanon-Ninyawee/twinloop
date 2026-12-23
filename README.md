@@ -382,6 +382,39 @@ compact_at = 0.8           # share of the window, for small windows
 auto = true
 ```
 
+## Project instructions
+
+`CLAUDE.md` and `AGENTS.md` at the project root go into the agent's
+instructions, but only text you trusted. twinloop asks at start, showing
+what changed since you last trusted it, and `:trust` does the same
+mid-session (it applies from `:new`). A file changed by the agent or a
+`git pull` is left out until you trust it again. twinloop never loads
+Claude Code's own settings, so this is the only way these files reach the
+agent.
+
+## Working on twinloop with twinloop
+
+Run an installed copy, not the repo: the copy runs the sandbox and
+the permission checks, so the agent can't change the code that is
+guarding it. Run from the repo itself, twinloop turns the sandbox off and
+asks for every shell command (and says so at start).
+
+```sh
+uv tool install --force --from ~/git/twinloop twinloop   # a stable copy in ~/.local/share/uv/tools
+twinloop -C ~/git/twinloop
+```
+
+- Changes the agent makes take effect when you reinstall (same command)
+  and restart. Do that yourself after reviewing; if the agent tries, it
+  asks (network, outside the project).
+- `uv run pytest -q` runs in the sandbox without asking: the whole offline
+  suite passes there, including the sandbox's own tests.
+- The live tests need your login and the network, so they ask:
+  `TWINLOOP_OUTSIDE=1 uv run pytest -q -m live`.
+- Commits ask (git writes run outside the sandbox).
+- At first start, trust `CLAUDE.md`: it holds the architecture and the
+  rules the agent must follow.
+
 ## Logs
 
 Every event and permission decision is written as JSONL to

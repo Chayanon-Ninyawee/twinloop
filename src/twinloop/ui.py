@@ -320,6 +320,8 @@ class Repl:
             self.r.line("new conversation: previous context cleared", "bold")
         elif cmd == f"{PREFIX}compact":
             await self.compact(manual=True)
+        elif cmd == f"{PREFIX}trust":
+            await self.cmd_trust()
         elif cmd == f"{PREFIX}perms":
             self.show_perms()
         elif cmd == f"{PREFIX}undo":
@@ -344,6 +346,33 @@ class Repl:
         if self.gate is None:
             return Rules(), None
         return (self.gate.rules or Rules()), self.gate.project_root
+
+    async def cmd_trust(self) -> None:
+        """Show what changed in CLAUDE.md / AGENTS.md (and untrusted memory)
+        and trust it with one key. Applies from the next conversation (:new)."""
+        from twinloop import instructions
+
+        project = self.gate.project_root if self.gate is not None else None
+        pending = [f for f in instructions.find(project) if not f.trusted and f.data is not None] if project else []
+        mem = [s for s in self.memory.scopes if s.name in self.memory.untrusted] if self.memory else []
+        if not pending and not mem:
+            self.r.dim("nothing to trust: instructions and memory are all trusted")
+            return
+        for f in pending:
+            diff = f.diff()
+            self.r.line(f"{f.path.name}: {len(diff)} diff lines since you last trusted it", "bold")
+            for line in diff[:60]:
+                self.r.line("  " + line[:200], "green" if line.startswith("+") else "red" if line.startswith("-") else "")
+            ans = await self.read_line(f"  y trust {f.path.name} · n not now ", "approval")
+            if (ans or "").strip().lower()[:1] == "y":
+                f.trust()
+                self.r.line(f"  trusted; used from {PREFIX}new on", "green")
+        for s in mem:
+            self.r.line(f"{s.name} memory changed outside twinloop: {s.root}", "bold")
+            ans = await self.read_line("  y trust it · n not now (read the files first) ", "approval")
+            if (ans or "").strip().lower()[:1] == "y":
+                self.memory.trust(s)
+                self.r.line(f"  trusted; used from {PREFIX}new on", "green")
 
     # -- memory cleanup --------------------------------------------------------------
 
