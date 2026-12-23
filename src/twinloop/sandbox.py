@@ -295,17 +295,21 @@ def spec(command: str, project: Path, *, home: Path | None = None, env: dict[str
     }
 
 
-def wrap(command: str, project: Path, **kw) -> str:
-    """A shell command line that runs `command` in the sandbox via twinloop's
-    runner. Absolute paths only and an empty environment. `\\command` skips
-    aliases, but NOT shell functions: we rely on the CLI's fresh Bash, which
-    nothing in the project or the sandbox can give functions to."""
+def runner_argv(command: str, project: Path, **kw) -> list[str]:
+    """What starts twinloop's runner for `command`: absolute paths only and
+    an empty environment. Raises ValueError if it can't be sandboxed."""
     reason = unusable_reason(project, kw.get("home"))
     if reason:
         raise ValueError(f"can't sandbox: {reason}")  # callers treat errors as deny
     blob = base64.urlsafe_b64encode(json.dumps(spec(command, project, **kw)).encode()).decode()
-    argv = ["/usr/bin/env", "-i", sys.executable, "-I", "-m", "twinloop.sandbox_run", blob]
-    return "\\command " + " ".join(shlex.quote(x) for x in argv)
+    return ["/usr/bin/env", "-i", sys.executable, "-I", "-m", "twinloop.sandbox_run", blob]
+
+
+def wrap(command: str, project: Path, **kw) -> str:
+    """runner_argv() as a shell command line. `\\command` skips aliases, but
+    NOT shell functions: we rely on the CLI's fresh Bash, which nothing in
+    the project or the sandbox can give functions to."""
+    return "\\command " + " ".join(shlex.quote(x) for x in runner_argv(command, project, **kw))
 
 
 def remove_tree(path: Path) -> None:

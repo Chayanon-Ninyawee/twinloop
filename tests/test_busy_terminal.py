@@ -16,6 +16,8 @@ from pathlib import Path
 
 import pytest
 
+from twinloop import sandbox
+
 ROWS, COLS = 30, 90
 APP = '''
 import asyncio, signal, sys
@@ -227,6 +229,28 @@ def test_ctrl_c_cancels_and_gives_the_message_back(start):
     t.until("back in the box")
     t.pump(0.5)
     assert "one more thing" in t.screen.split("╭")[-1]
+
+
+@pytest.mark.skipif(not sandbox.available(), reason="no bubblewrap here")
+def test_ctrl_c_stops_a_run_command_and_twinloop_stays(start):
+    t = start("work")
+    t.until("completed")
+    t.pump(0.5)
+    t.send("\x1b")
+    t.send(":run echo started; sleep 60\r")
+    t.until("  started")
+    t.send("\x03")
+    t.until("exit 143")
+    t.until("doesn't see this output")
+    t.pump(0.5)
+    t.send("\x1b")
+    t.send(":run echo a''gain\r")
+    t.until("  again")
+    t.until("exit 0")
+    t.pump(0.5)
+    t.send("\x1b")
+    t.send(":q\r")
+    t.until("HISTORY ['do it']")
 
 
 def test_ctrl_c_still_works_as_a_signal(start):

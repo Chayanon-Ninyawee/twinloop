@@ -65,6 +65,7 @@ COMMANDS = {
     f"{PREFIX}approvals": "what asked for your approval before, and your answers (all: more)",
     f"{PREFIX}away": "deny what needs approval at once and list it for later (off: you're back)",
     f"{PREFIX}trust": "review and trust changed CLAUDE.md / AGENTS.md / memory",
+    f"{PREFIX}run": "run <command> yourself, in the sandbox (Ctrl+C stops it)",
     f"{PREFIX}diff": "what the last task changed",
     f"{PREFIX}undo": "undo what the last task changed (again: one further back)",
     f"{PREFIX}memory": "memory: show · review · undo · edit [page] · trust",

@@ -344,6 +344,15 @@ denied, and the agent is told you're away and should carry on with the rest
 of the task and list what still needs your approval at the end. So a
 missing answer never runs anything, and it doesn't stall the task either.
 
+**Running something yourself.** `:run <command>`, such as `:run pytest -q`,
+runs it in the same sandbox the agent's commands get: no network, an empty home
+folder, secret files look empty. If the sandbox can't be used, it doesn't run.
+Its changes to the project are kept, and `:undo` reverts them as a step of their
+own. Ctrl+C stops it, and then none of its changes are kept. The agent doesn't
+see the output. Programs that need the keyboard don't work, and a server
+started this way can't be opened in your browser (the sandbox has its own
+localhost): use your own terminal for those. It waits until no task is running.
+
 **Leaving for a while?** `:away` (also while a task runs) denies whatever
 needs your approval at once, instead of waiting for you each time, and lists
 it. Everything that runs without asking still does. The status line says

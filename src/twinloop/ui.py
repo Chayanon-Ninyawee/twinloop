@@ -7,6 +7,7 @@ Ctrl+C: during a run -> cancel it (pending approval = deny), back to prompt.
 from __future__ import annotations
 
 import asyncio
+import re
 import uuid
 from pathlib import Path
 import os
@@ -20,6 +21,10 @@ from twinloop.log import EventLog
 from twinloop.render import Renderer, clean, has_control, safe_event, summarize_input
 from twinloop.session import run_task
 from twinloop.transcript import Turn
+
+
+MAX_RUN_LINES = 5000  # of a `:run` command's output
+COLOURS = re.compile(r"\x1b\[[0-9;]*m")
 
 
 def _short_time(seconds: float) -> str:
@@ -83,6 +88,7 @@ class Repl:
         self.running = False
         self.exit_requested = False
         self._sigints = 0
+        self._run_proc: asyncio.subprocess.Process | None = None  # a `:run` command
         self._interrupt = asyncio.Event()
         self._models: list[ModelInfo] | None = None
         self.turns: list[Turn] = []  # the current conversation (since :new)
@@ -222,7 +228,12 @@ class Repl:
 
     def on_sigint(self) -> None:
         self._sigints += 1
-        if not self.running:
+        if self._run_proc is not None and self._sigints < 4:
+            # Never SIGKILL: the runner may be copying changes back.
+            if self._run_proc.returncode is None:
+                self._run_proc.terminate()
+            return
+        if not self.running and self._run_proc is None:
             self.exit_requested = True
             self._interrupt.set()
             return
@@ -498,6 +509,8 @@ class Repl:
             self.cmd_approvals(arg.strip())
         elif cmd == f"{PREFIX}away":
             self.cmd_away(arg.strip())
+        elif cmd == f"{PREFIX}run":
+            await self.cmd_run(arg.strip())
         elif cmd == f"{PREFIX}diff":
             self.diff()
         elif cmd == f"{PREFIX}undo":
@@ -896,6 +909,69 @@ class Repl:
             self.r.line("  " + (", ".join(rules.sites) or "none yet: answer t when a web page asks"))
             self.r.dim("  used without asking in every project, besides the built-in documentation sites"
                        + ("" if rules.web == "docs" else f' (not now: web = "{rules.web}")'))
+
+    async def cmd_run(self, command: str) -> None:
+        """Run a command you typed, in the sandbox and nowhere else. The code
+        is often the agent's, so secrets stay hidden from it and its output
+        can't drive the terminal."""
+        import codecs
+        import time
+
+        if self.gate is None:
+            self.r.warn("no permission gate attached")
+            return
+        if not command:
+            self.r.warn(f"usage: {PREFIX}run <command>")
+            return
+        if command.startswith("TWINLOOP_OUTSIDE="):
+            self.r.warn(f"{PREFIX}run only runs in the sandbox; use your own terminal for the rest")
+            return
+        started = time.monotonic()
+        self._sigints = 0
+        try:
+            argv = self.gate.user_command(command)
+            proc = await asyncio.create_subprocess_exec(*argv, stdin=asyncio.subprocess.DEVNULL,
+                                                        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
+        except (OSError, ValueError) as exc:
+            self.r.warn(f"not run: {clean(str(exc))}")
+            return
+        self._run_proc = proc
+        decoder = codecs.getincrementaldecoder("utf-8")("replace")
+        rest, shown = "", 0
+
+        def show(row: str) -> None:
+            nonlocal shown
+            shown += 1
+            if shown > MAX_RUN_LINES:
+                return
+            row = row.rstrip("\r").rsplit("\r", 1)[-1]  # a progress bar: its last state
+            if row.startswith("twinloop sandbox: "):  # written for the agent
+                row = row.replace("run it again starting with TWINLOOP_OUTSIDE=1 to ask the user", "use your own terminal")
+            self.r.line("  " + clean(COLOURS.sub("", row)))
+
+        try:
+            while chunk := await proc.stdout.read(65536):
+                *rows, rest = (rest + decoder.decode(chunk)).split("\n")
+                if len(rest) > 65536:
+                    rows, rest = [*rows, rest], ""
+                for row in rows:
+                    show(row)
+                await asyncio.sleep(0)  # let Ctrl+C through when output floods in
+            rest += decoder.decode(b"", True)
+            if rest:
+                show(rest)
+            rc = await proc.wait()
+        finally:
+            if proc.returncode is None:
+                proc.terminate()
+            self._run_proc = None
+            self._sigints = 0
+        if shown > MAX_RUN_LINES:
+            self.r.dim(f"  ... {shown - MAX_RUN_LINES} more lines not shown")
+        self.log.write("user_run", {"command": command, "exit": rc})
+        self.r.line(f"  {'✓' if rc == 0 else '✗'} exit {rc} · {_short_time(time.monotonic() - started)}",
+                    "green" if rc == 0 else "red")
+        self.r.dim("  the agent doesn't see this output")
 
     @property
     def _is_away(self) -> bool:

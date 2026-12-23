@@ -355,21 +355,38 @@ class PermissionGate:
                 raise ValueError(f"cannot sandbox {tool}")  # callers treat errors as deny
             from twinloop import sandbox
 
-            from twinloop.policy import SANDBOX_FIRST
-            from twinloop.secretfiles import hidden_files
-
-            hide = [] if getattr(self.rules, "secrets", "hide") == "show" else hidden_files(self.project_root)
             from twinloop import installs
+            from twinloop.policy import SANDBOX_FIRST
 
             # Only when the policy allowed it as an install, never for an `s` answer.
             fetch = installs.plan(cmd, self.project_root) if (result.reason or "").startswith(installs.REASON) else None
             run = {**tool_input, "command": sandbox.wrap(cmd, self.project_root, fetch=fetch,
                                                          hint=SANDBOX_FIRST in (result.reason or ""),
-                                                         session=self.started_ns, task=self.task_ns, hide=hide,
-                                                         redact=getattr(self.rules, "secrets", "hide") != "show")}
+                                                         task=self.task_ns, **self._sandbox_view())}
         if tool_id is not None:
             self._runnable[tool_id] = run
         return run
+
+    def _sandbox_view(self) -> dict[str, Any]:
+        """What every sandboxed command gets: this session's /tmp, and secret
+        files hidden. Raises ValueError if they can't be."""
+        from twinloop.secretfiles import hidden_files
+
+        show = getattr(self.rules, "secrets", "hide") == "show"
+        return {"session": self.started_ns, "hide": [] if show else hidden_files(self.project_root), "redact": not show}
+
+    def user_command(self, command: str) -> list[str]:
+        """The argv for a command YOU typed (`:run`). Always in the sandbox:
+        raises ValueError when that isn't possible, never runs it outside.
+        Never call this with anything from a model. It's a task of its own
+        for :undo."""
+        from twinloop import installs, sandbox
+
+        if why := self._why_no_sandbox():
+            raise ValueError(why)
+        fetch = (installs.plan(command, self.project_root)
+                 if getattr(self.rules, "installs", None) == "sandbox" else None)
+        return sandbox.runner_argv(command, self.project_root, fetch=fetch, task=time.time_ns(), **self._sandbox_view())
 
     async def _keep_going(self, tool_id: str, step: int, emit: Emit) -> bool:
         """The task used up its steps: ask whether it may have as many again.
