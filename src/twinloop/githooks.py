@@ -11,7 +11,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from twinloop.policy_paths import is_inside
+from twinloop.policy_paths import is_inside, route
 
 # Never looked up on your PATH: a project folder can be on it.
 SYSTEM_PATH = "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin"
@@ -29,18 +29,17 @@ def _git(root: Path, *args: str) -> tuple[int, str]:
     return r.returncode, r.stdout
 
 
-def hooks_folder(root: Path) -> str | None:
+def hooks_folder(root: Path) -> list[str]:
     """The folder git runs hooks from (core.hooksPath), relative to the
-    project, when it's an ordinary folder in it. .git/hooks is protected anyway."""
+    project, when it's an ordinary folder in it, with any links that lead
+    there. .git/hooks is protected anyway."""
     root = root.resolve()
     try:
         code, out = _git(root, "rev-parse", "--git-path", "hooks")
-        folder = (root / out.rstrip("\n")).resolve()
+        found = route(root / out.rstrip("\n"), root) if code == 0 and out.strip() else []
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
-        return None
-    if code != 0 or folder == root or not folder.is_relative_to(root) or ".git" in folder.relative_to(root).parts:
-        return None
-    return str(folder.relative_to(root))
+        return []
+    return [rel for rel in found if ".git" not in Path(rel).parts]
 
 
 def commit_runs_code(root: Path) -> bool:
@@ -59,7 +58,7 @@ def commit_runs_code(root: Path) -> bool:
             return True
         for line in out.splitlines():
             key, _, value = line.partition(" ")
-            if key.startswith("filter.") and value.startswith("git-lfs "):
+            if key.startswith("filter.") and re.fullmatch(r"git-lfs [a-z][a-z -]*(%f)?", value):
                 continue
             if key == "core.fsmonitor" and value.lower() in ("true", "false", ""):
                 continue

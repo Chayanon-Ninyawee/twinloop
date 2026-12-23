@@ -141,9 +141,15 @@ class CopyBack:
 
     def why_kept(self, rel: str) -> str | None:
         if any(rel == f or rel.startswith(f + "/") for f in self.kept_folders):
-            return "git runs what is in this folder"
+            return "used outside the project: a git hooks folder, or linked from your home folder"
         rule = next((r for r in self.kept_rules if r.matches_path(self.project / rel, self.project)), None)
         return f"your rule {rule} covers it" if rule else None
+
+    def above_kept(self, rel: str) -> bool:
+        """Something that must not change is, or could be, below this path:
+        a link here would put other files in its place."""
+        return (any(f.startswith(rel + "/") for f in self.kept_folders)
+                or any(r.could_be_below(self.project / rel, self.project) for r in self.kept_rules))
 
     def rebuilt(self, rel: str) -> bool:
         from twinloop.undo import rebuildable
@@ -417,6 +423,9 @@ class CopyBack:
                 return
             if stat.S_ISLNK(st.st_mode) and self.link_leaves_project(src, child):
                 self.skipped.append(f"{child} (symlink to outside the project, or to a protected or tool folder)")
+                return
+            if stat.S_ISLNK(st.st_mode) and self.above_kept(child):
+                self.kept_out.append(f"{child} (a link here would replace files that must not change)")
                 return
             if self.changed_during_run(child):
                 self.conflicts.append(child)

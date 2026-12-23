@@ -139,6 +139,29 @@ class Rule:
             pat = pat.removeprefix("./")
         return _path_glob(pat).fullmatch(target) is not None
 
+    def could_be_below(self, folder: Path, root: Path) -> bool:
+        """Could a path under `folder` (in the project) match because of the
+        folder's own name? `**` from the project down doesn't count: that
+        matches the same files under any name."""
+        if self.pattern is None:
+            return False
+        pat = os.path.expanduser(self.pattern)
+        parts = pat.removeprefix("./").strip("/").split("/")
+        names = list(folder.relative_to(root).parts)
+        if os.path.isabs(pat):
+            top = root.parts[1:]
+            if len(parts) <= len(top) or any("**" in p or not _path_glob(p).fullmatch(n) for p, n in zip(parts, top)):
+                return False
+            parts = parts[len(top):]
+        if parts[0] == "**":
+            return False
+        for part, name in zip(parts, names):
+            if "**" in part:
+                return True
+            if _path_glob(part).fullmatch(name) is None:
+                return False
+        return len(parts) > len(names)
+
     def matches_url(self, url: str) -> bool:
         if self.pattern is None:
             return True

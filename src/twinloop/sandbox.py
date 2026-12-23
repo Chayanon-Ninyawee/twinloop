@@ -43,6 +43,8 @@ import sys
 import time
 from pathlib import Path
 
+from twinloop.homelinks import whole_project
+
 # Never copied back from the sandbox, at any depth. Code that runs later
 # outside the sandbox (git hooks/config, direnv, Claude/IDE settings) lives here.
 PROTECTED = (".git", ".claude", ".twinloop.toml", ".twinloop", ".envrc", ".vscode", ".idea", ".mcp.json",
@@ -159,6 +161,8 @@ def unusable_reason(project: Path, home: Path | None = None, state: Path | None 
     if not (state == home or home in state.parents
             or any(state.is_relative_to(t) for t in ("/tmp", "/var/tmp", "/run"))):
         return f"the sandbox state folder ({state}) would be visible inside the sandbox; keep XDG_STATE_HOME in your home"
+    if link := whole_project(p, home):
+        return f"your home folder uses this whole project through the link {link}"
     try:
         rel = p.relative_to(home)
     except ValueError:

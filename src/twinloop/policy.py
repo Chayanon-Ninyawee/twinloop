@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import Any
 
 from twinloop import secretfiles
+from twinloop.homelinks import in_use, is_own
 from twinloop.policy_paths import is_inside, resolve_path  # noqa: F401  (re-exported)
 from twinloop.memory import anchor_for, memory_root_of, no_symlinks, write_problem
 
@@ -106,7 +107,7 @@ def _is_protected(path: Path, root: Path) -> bool:
         parts = path.relative_to(root).parts
     except ValueError:
         parts = path.parts[-2:]  # outside the project: still catch ~/x/.git/config, ~/.envrc
-    return any(p in PROTECTED_PARTS for p in parts)
+    return any(p in PROTECTED_PARTS for p in parts) or is_own(path)
 
 
 def _rough_pieces(cmd: str) -> list[str]:
@@ -221,8 +222,11 @@ def _why_edit_asks(tool: str, tool_input: dict[str, Any], raws: list[str], root:
     from twinloop.risk import assess
     from twinloop.sandbox_run import GITDIR_MARKERS, CopyBack
 
-    if (hooks := hooks_folder(root)) and any(resolve_path(raw, root).is_relative_to(root / hooks) for raw in raws):
+    ends = [resolve_path(raw, root) for raw in raws]
+    if any(p.is_relative_to(root / hooks) for hooks in hooks_folder(root) for p in ends):
         return "git runs what is in this folder (core.hooksPath)"
+    if any(p.is_relative_to(root / used) for used in in_use(root) for p in ends):
+        return "your home folder links to it, so this changes more than the project"
     real = {k: str(resolve_path(v, root)) if "path" in k.lower() and isinstance(v, str) and v else v
             for k, v in tool_input.items()}
     for inp in (tool_input, real):

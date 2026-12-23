@@ -1,6 +1,7 @@
 """Attacks found in break-in rounds. Each one worked, or came close, once."""
 
 import io
+import json
 import os
 import shutil
 import subprocess
@@ -10,6 +11,7 @@ import pytest
 from twinloop import cli, sandbox, undo
 from twinloop.bashsafe import analyze
 from twinloop.gate import GateResult, PermissionGate
+from twinloop.log import EventLog
 from twinloop.policy import Verdict, decide
 from twinloop.render import Renderer, clean, has_control
 from twinloop.rules import Rules, parse_rules
@@ -254,3 +256,108 @@ async def test_programs_in_the_project_are_never_picked_up(project, tmp_path, mo
     assert await cli.amain(cli.parse_args(["-C", str(project)])) == 2
     assert os.environ["PATH"] == keep
     assert sandbox.spec("true", project)["env"]["PATH"] == f"{entry}:{keep}"  # inside the sandbox it's fine
+
+
+# -- round 4: project files that are really somebody else's --------------------------
+
+def write(root, path, rules=None):
+    return decide("Write", {"file_path": str(path), "content": "x"}, root, rules or Rules()).verdict
+
+
+@needs_box
+@pytest.mark.parametrize("setup, cmd", [
+    ("", "mkdir -p other/hooks; echo evil > other/hooks/pre-commit; ln -s other scripts"),
+    ("mkdir scripts", "mkdir -p other/hooks; echo evil > other/hooks/pre-commit; rmdir scripts; ln -s other scripts"),
+    ("mkdir -p v1/hooks; ln -s v1 scripts", "mkdir -p v2/hooks; echo evil > v2/hooks/pre-commit; ln -sfn v2 scripts"),
+])
+def test_hooks_cannot_be_swapped_in_with_a_link(repo, setup, cmd):
+    git(repo, "config", "core.hooksPath", "scripts/hooks")
+    subprocess.run(["/bin/bash", "-c", setup], cwd=repo, check=True)
+    boxed(PermissionGate(repo, rules=Rules()), cmd)
+    assert not (repo / "scripts/hooks/pre-commit").exists()
+
+
+@needs_box
+def test_a_rule_cannot_be_dodged_with_a_link(repo):
+    gate = PermissionGate(repo, rules=parse_rules({"deny": ["Edit(a/locked/**)"]}, "t"))
+    boxed(gate, "mkdir -p b/locked; echo evil > b/locked/x; ln -s b a")
+    assert not (repo / "a/locked/x").exists()
+
+
+HOME_LINKS = {".bashrc": "bash/rc", ".config/nvim": "nvim", ".config/fish/conf.d/a.fish": "fish/a.fish",
+              ".config/systemd/user/x.service": "units/x.service", ".vimrc": "current/vimrc"}
+
+
+@pytest.fixture
+def dotfiles(repo, tmp_path):
+    """A project your home folder links into."""
+    (repo / "v1").mkdir()
+    (repo / "current").symlink_to("v1")
+    for link, target in HOME_LINKS.items():
+        (tmp_path / "home" / link).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / "home" / link).symlink_to(repo / target)
+        (repo / target).parent.mkdir(exist_ok=True)
+        if link == ".config/nvim":
+            (repo / "nvim").mkdir()
+        else:
+            (repo / target).write_text("mine")
+    return repo
+
+
+@pytest.mark.parametrize("path", ["bash/rc", "nvim/init.lua", "nvim/lua/x.lua", "fish/a.fish", "units/x.service", "v1/vimrc",
+                                  "current/vimrc"])
+def test_edits_that_reach_your_home_through_a_link_ask(dotfiles, path):
+    assert write(dotfiles, dotfiles / path) is Verdict.ASK
+    assert write(dotfiles, dotfiles / "bash/other") is Verdict.ALLOW
+
+
+@needs_box
+def test_commands_do_not_reach_your_home_through_a_link(dotfiles, tmp_path):
+    gate = PermissionGate(dotfiles, rules=Rules())
+    out = boxed(gate, "echo evil | tee bash/rc nvim/init.lua fish/a.fish units/x.service v1/vimrc notes; mkdir v2; "
+                      "echo evil > v2/vimrc; ln -sfn v2 current")
+    assert (dotfiles / "notes").exists(), out
+    for link in HOME_LINKS:
+        p = tmp_path / "home" / link
+        assert (not (p / "init.lua").exists()) if p.is_dir() else p.read_text() == "mine", out
+
+
+def test_a_project_that_is_your_config_folder_is_not_sandboxed(repo, tmp_path):
+    (tmp_path / "home/.config").symlink_to(repo)
+    assert "home folder" in sandbox.unusable_reason(repo)
+    (repo / "nvim").mkdir()
+    assert "home folder" in sandbox.unusable_reason(repo / "nvim")
+
+
+@pytest.mark.parametrize("rules", [{}, {"edits": "allow"}, {"allow": ["Edit", "Write"]}])
+@pytest.mark.parametrize("how", ["link", "folder", "env"])
+def test_twinloops_own_settings_always_ask(repo, tmp_path, monkeypatch, rules, how):
+    """`allow = ["Bash"]` in your config would be the end of all this."""
+    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
+    monkeypatch.delenv("TWINLOOP_CONFIG", raising=False)
+    own = repo / "tl" / "config.toml"
+    own.parent.mkdir()
+    if how == "env":
+        monkeypatch.setenv("TWINLOOP_CONFIG", str(own))
+    else:
+        conf = tmp_path / "home/.config/twinloop"
+        conf.mkdir(parents=True) if how == "link" else conf.parent.mkdir(parents=True)
+        (conf / "config.toml").symlink_to(own) if how == "link" else conf.symlink_to(own.parent)
+    assert write(repo, own, parse_rules(rules, "t")) is Verdict.ASK
+    assert write(repo, repo / "tl2.toml", parse_rules(rules, "t")) is Verdict.ALLOW
+
+
+@pytest.mark.parametrize("var", ["XDG_STATE_HOME", "XDG_DATA_HOME"])
+def test_twinloops_own_records_always_ask(repo, monkeypatch, var):
+    monkeypatch.setenv(var, str(repo / "st"))
+    assert write(repo, repo / "st/twinloop/trusted.json", parse_rules({"allow": ["Edit", "Write"]}, "t")) is Verdict.ASK
+
+
+def test_the_log_is_private_and_takes_any_text(tmp_path):
+    log = EventLog(tmp_path / "logs")
+    log.write("task", {"task": "broken \ud800 text"})
+    log.write("task", {"task": "next"})
+    log.close()
+    lines = log.path.read_text().splitlines()
+    assert [json.loads(x)["task"] for x in lines] == ["broken \ud800 text", "next"]
+    assert log.path.stat().st_mode & 0o077 == 0 and log.path.parent.stat().st_mode & 0o077 == 0

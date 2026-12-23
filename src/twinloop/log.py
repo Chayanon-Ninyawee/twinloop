@@ -31,12 +31,15 @@ class EventLog:
             root = forbid_inside.resolve()
             if log_dir == root or root in log_dir.parents:
                 raise ValueError(f"log dir {log_dir} is inside the project {root}; refusing")
-        log_dir.mkdir(parents=True, exist_ok=True)
+        log_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
         # Sortable by name: second, then microsecond, then a random tiebreak.
         now = datetime.now()
         self.session = f"{now:%Y%m%d-%H%M%S}-{now:%f}-{secrets.token_hex(3)}"
         self.path = log_dir / f"{self.session}.jsonl"
-        self._fh = open(self.path, "a", encoding="utf-8")
+        # Only for you: it quotes your messages and the agent's commands. Half
+        # a character (JSON allows it) becomes \udXXX, which is JSON again.
+        fd = os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        self._fh = open(fd, "a", encoding="utf-8", errors="backslashreplace")
 
     def write(self, type_: str, data: dict[str, Any]) -> None:
         rec = {
