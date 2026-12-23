@@ -204,6 +204,10 @@ def test_the_sandbox_never_shows_one(proj, cmd):
     ("remote.origin.url", f"https://{SECRET}@github.com/me/x.git"),
     ("remote.origin.url", f"https://me:p@{SECRET}@github.com/me/x.git"),
     ("http.https://github.com/.extraheader", f"AUTHORIZATION: basic {SECRET}"),
+    ("http.proxy", f"socks5://me:{SECRET}@proxy.example.org:1080"),
+    ("credential.helper", f'!f() {{ echo "username=me"; echo "password={SECRET}"; }}; f'),
+    (f"url.https://me:{SECRET}@github.com/.insteadOf", "gh:"),
+    ("sendemail.smtpPass-token", f'a"b\\{SECRET}'),
 ])
 @needs_box
 def test_a_token_in_the_git_config_is_not_shown(proj, key, value):
@@ -216,6 +220,37 @@ def test_a_token_in_the_git_config_is_not_shown(proj, key, value):
     rc, out = run("cat .git/config; git config --list; git remote -v; git status --short", proj)
     assert rc == 0 and SECRET not in out and "***" in out and "src/" in out  # git still works
     assert SECRET in (proj / ".git" / "config").read_text()
+
+
+@needs_box
+def test_tokens_of_submodules_and_inner_repositories(proj):
+    git(proj, "init", "-q")
+    git(proj, "init", "-q", "vendor/lib")
+    url = f"[remote \"origin\"]\n\turl = https://me:{SECRET}@github.com/x\n"
+    (proj / ".git/modules/objects").mkdir(parents=True)
+    (proj / ".git/modules/objects/HEAD").write_text("ref: refs/heads/main\n")
+    places = [".git/modules/a/b/config", ".git/modules/logs/config", ".git/modules/objects/config",
+".git/worktrees/w/config.worktree", "vendor/lib/.git/config"]
+    for rel in places:
+        (proj / rel).parent.mkdir(parents=True, exist_ok=True)
+        with open(proj / rel, "a") as fh:
+            fh.write(url)
+        assert d("Read", {"file_path": rel}, proj).verdict is Verdict.ASK, rel
+    _, out = run("cat " + " ".join(places) + "; grep -r github.com . ; git -C vendor/lib remote -v", proj)
+    assert SECRET not in out and out.count("***") >= 7
+    for where in (".git", ".git/modules", "vendor/lib/.git"):
+        assert d("Grep", {"pattern": "url", "path": where}, proj).verdict is Verdict.DENY, where
+
+
+def test_a_glob_cannot_bring_the_git_config_back_into_a_search(proj):
+    (proj / ".env").unlink()
+    (proj / "config" / "prod.env").unlink()
+    git(proj, "init", "-q")
+    git(proj, "remote", "add", "origin", f"https://me:{SECRET}@github.com/x")
+    for glob in ("{.git,config}", ".g?t/**", "**/config", "**"):
+        assert d("Grep", {"pattern": "url", "glob": glob}, proj).verdict is Verdict.DENY, glob
+    assert d("Grep", {"pattern": "url", "glob": "*.py"}, proj).verdict is Verdict.ALLOW
+    assert d("Grep", {"pattern": "url"}, proj).verdict is Verdict.ALLOW
 
 
 @needs_box

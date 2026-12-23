@@ -34,15 +34,42 @@ SAFE_TYPES = {"py", "python", "js", "ts", "rust", "go", "java", "c", "cpp", "css
 
 
 # Git keeps a password typed into a remote's address (https://me:TOKEN@host).
-GIT_CONFIG = ".git/config"
-GIT_PASSWORD = re.compile(rb"(https?://)[^/\s]+(?=@)|((?:extraheader|password|token)[ \t]*=[ \t]*)[^\r\n]+", re.I)
+GIT_CONFIGS = ("config", "config.worktree")
+GIT_PASSWORD = re.compile(
+    # a setting that is a password, or has one somewhere in it: its whole value
+    rb"^([ \t]*(?:\[[^\]\r\n]*\][ \t]*)?(?:[\w-]*(?:extraheader|password|token)[\w-]*[ \t]*=|"
+    rb"[\w-]+[ \t]*=(?=[^\r\n]*(?:password|token|authorization)[ \t]*[=:]))[ \t]*)(?:\\\r?\n|[^\r\n])+"
+    rb"|(https?://)[^/\s]+(?=@)"
+    rb"|([a-z][a-z0-9+.-]*://[^/\s:@]*:)[^/\s]+(?=@)", re.I | re.M)
 
 
-def git_password(root: Path) -> bool:
+def without_passwords(config: bytes) -> bytes:
+    """A git config that still works, with *** for every password."""
+    return GIT_PASSWORD.sub(rb"\1\2\3***", config)
+
+
+def _has_password(path: Path) -> bool:
     try:
-        return GIT_PASSWORD.search((root / GIT_CONFIG).read_bytes()) is not None
+        return GIT_PASSWORD.search(path.read_bytes()) is not None
     except OSError:
         return False
+
+
+def git_passwords(root: Path) -> list[str]:
+    """Git configs in the project that hold a password: its own, those of
+    submodules and worktrees, and of repositories inside it."""
+    from twinloop.sandbox_run import KEPT_OUT_DIRS
+
+    root = root.resolve()
+    out = []
+    for folder, dirs, files in os.walk(root):
+        inside = ".git" in Path(folder).relative_to(root).parts
+        # Skip git's big objects folder, but not a submodule with that name.
+        dirs[:] = [d for d in dirs if (d != "objects" or os.path.lexists(os.path.join(folder, d, "HEAD")) if inside
+                                       else d not in KEPT_OUT_DIRS)]
+        if inside:
+            out += [str(Path(folder, n).relative_to(root)) for n in files if n in GIT_CONFIGS and _has_password(Path(folder, n))]
+    return sorted(out)
 
 
 def is_secret_name(name: str) -> bool:
@@ -56,7 +83,7 @@ def names_secret(raw: str, root: Path) -> bool:
     """Is this path, as written or with symlinks resolved, an existing file
     with such a name?"""
     full = resolve_path(raw, root)
-    if full == root.resolve() / GIT_CONFIG and git_password(root):
+    if full.name.casefold() in GIT_CONFIGS and ".git" in map(str.casefold, full.parts) and _has_password(full):
         return True
     return (is_secret_name(Path(raw).name) or is_secret_name(full.name)) and full.exists() and not full.is_dir()
 
@@ -122,8 +149,9 @@ def why_not_search(tool_input: dict[str, Any], raw: str, root: Path) -> str | No
     if not top.is_dir():
         return None
     files = hidden_files(root, top)
-    if top == root.resolve() / ".git" and git_password(root):  # a search of the project skips .git
-        files.append(GIT_CONFIG)
+    # A search skips .git, unless it starts there or a glob brings it back.
+    if tool_input.get("glob") or ".git" in top.parts:
+        files += [f for f in git_passwords(root) if (root.resolve() / f).is_relative_to(top)]
     if not files or _cannot_match(tool_input, files):
         return None
     more = f" and {len(files) - 3} more" if len(files) > 3 else ""
@@ -139,7 +167,7 @@ ONLY_NAMES = {"ls", "pwd", "echo", "printf", "find", "stat", "du", "tree", "whic
 def shown_unsandboxed(pieces: list[str] | tuple[str, ...], root: Path) -> bool:
     """Could this read-only command print a secret file if it isn't
     sandboxed? Any that prints file contents, when there is such a file."""
-    return any(p.split(" ")[0] not in ONLY_NAMES for p in pieces) and (git_password(root) or bool(hidden_files(root)))
+    return any(p.split(" ")[0] not in ONLY_NAMES for p in pieces) and bool(git_passwords(root) or hidden_files(root))
 
 
 def why_add_asks(command: str, root: Path) -> str | None:

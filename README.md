@@ -238,7 +238,7 @@ the project that usually hold secrets (`.env`, `.env.local`, `*.pem`,
 - a search that could show one is sent back to the agent, without asking you;
 - a `git add` that would put one into git asks. Add it to `.gitignore`.
 
-A password or token in `.git/config` (`https://me:TOKEN@host/...`) is kept back
+A password or token in a git config, submodules included (`https://me:TOKEN@host/...`) is kept back
 too: reading the file asks, and sandboxed commands see `***` in its place.
 
 For other files it goes by name, so a password in `config.py` isn't noticed. Files already
