@@ -228,9 +228,10 @@ def bwrap_args(project: Path, upper: Path, work: Path, *, read: tuple[str, ...] 
                hide: list[str] | tuple[str, ...] = (), empty: Path | None = None,
                mounts: list[tuple[str, str]] | tuple = (), read_only: list[tuple[str, str]] | tuple = (),
                throwaway: list[tuple[str, str]] | tuple = (),
-               extra_env: dict[str, str] | None = None) -> list[str]:
+               extra_env: dict[str, str] | None = None, source: Path | None = None) -> list[str]:
     """The bwrap argv (without the command). Order matters: later mounts
-    cover earlier ones."""
+    cover earlier ones. `source`: what the command sees at the project's
+    place, when that isn't the project itself (box.py)."""
     exe = bwrap or bwrap_path() or "/usr/bin/bwrap"
     home = (home or Path.home()).resolve()
     project = project.resolve()
@@ -251,7 +252,9 @@ def bwrap_args(project: Path, upper: Path, work: Path, *, read: tuple[str, ...] 
     for p in (*read, *SYSTEM_READ, *_runtime_dirs()):
         src = _expand(p, home).resolve()
         a += ["--ro-bind-try", str(src), str(src)]
-    a += ["--overlay-src", str(project), "--overlay", str(upper), str(work), str(project)]
+    a += ["--overlay-src", str(source or project), "--overlay", str(upper), str(work), str(project)]
+    if source:  # the file tools name files by that path, so it works in commands too
+        a += ["--symlink", str(project), str(source)]
     for flag, pairs in (("--bind", mounts), ("--ro-bind", read_only)):  # installs.py: only the sandbox's own folders
         for src, dst in pairs:
             a += [flag, src, dst]
@@ -306,9 +309,10 @@ def spec(command: str, project: Path, *, home: Path | None = None, env: dict[str
          task: int | None = None, hide: list[str] | tuple[str, ...] = (),
          fetch: dict | None = None, redact: bool = True, yours: list[str] | tuple[str, ...] = (),
          kept_folders: list[str] | tuple[str, ...] = (), kept_rules: list[str] | tuple[str, ...] = (),
-         on_path: tuple[list[str], str] = ([], "")) -> dict:
-    env = dict({**os.environ, **({"PATH": SANDBOX_PATH} if SANDBOX_PATH else {})} if env is None else env)
+         on_path: tuple[list[str], str] = ([], ""), box: bool = False) -> dict:
+    env =dict({**os.environ, **({"PATH": SANDBOX_PATH} if SANDBOX_PATH else {})} if env is None else env)
     return {
+        "box": box,  # run on the project's box (box.py), not on the project
         "fetch": fetch,  # packages to download first (installs.plan)
         "redact": redact,  # leave passwords out of .git/config
         "yours": list(yours),  # folders that only look like build output (undo.committed_tops)

@@ -1,0 +1,458 @@
+"""The box: a private copy of the project where the agent works unasked.
+
+    project  --refresh()-->  box/tree  --bring_out()-->  project
+                               ^   |
+                     commands and edit tools
+
+- `tree/` is what the agent's tools see. Secret files, and files your rules
+  don't let it read, are never copied in, so there is nothing to hide.
+- `git/` is the box's own .git. It is mounted at <project>/.git inside
+  bubblewrap and nowhere else. It must NEVER be inside `tree/`: programs on
+  your computer (the engine's CLI, twinloop) run git there, and a git config
+  the agent wrote can start any program.
+- Commands don't write to `tree/` directly either. They run on an overlay and
+  sandbox_run.CopyBack copies the result in; otherwise one could swap a file
+  for a link while an edit tool, which runs outside bubblewrap, writes to it.
+- `bring_out()` runs after each task. Ordinary files go to the project, with
+  a backup for :undo. What could run by itself, or isn't the agent's to
+  change, is held in the box until you say yes to exactly that content.
+
+`base` is what box and project last agreed on, so a file you changed is
+never overwritten: when both sides changed it, yours stays (a conflict).
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import fcntl
+import hashlib
+import json
+import os
+import stat
+import tempfile
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from twinloop import secretfiles
+from twinloop.rules import Rule
+from twinloop.sandbox_run import GITDIR_MARKERS, MAX_DELETES, CopyBack, _copy_sparse
+from twinloop.undo import Backup, committed_tops, locked, project_dir, rebuildable
+
+# Installed packages: big, and never the agent's work. Commands see yours
+# through a throwaway layer (tool_folders).
+ENV_DIRS = (".venv", "venv", "node_modules", ".tox", ".nox", ".direnv", ".pnpm-store")
+# git: see above. .twinloop: memory has its own rules and its own undo.
+NEVER_IN_TREE = (".git", ".twinloop")
+FICLONE = 0x40049409
+
+
+@dataclass(frozen=True)
+class Entry:
+    """What a path holds. Two equal entries are the same content."""
+
+    kind: str  # "file" or "link"
+    digest: str  # sha256, or the link's target
+    x: bool = False
+
+
+@dataclass(frozen=True)
+class Held:
+    path: str
+    why: str
+    entry: Entry | None  # None: the agent deleted it
+
+
+@dataclass
+class Brought:
+    changed: list[str] = field(default_factory=list)
+    held: list[Held] = field(default_factory=list)
+    conflicts: list[str] = field(default_factory=list)
+    failed: list[str] = field(default_factory=list)
+
+
+def never_in_tree(rel: str) -> bool:
+    return any(part.casefold() in NEVER_IN_TREE for part in Path(rel).parts)
+
+
+def why_not_edit(rel: str, tree: Path) -> str | None:
+    """Why an edit tool must not write this path in the box, or None. The
+    only edits that are refused there: they'd make a git repository that
+    programs outside bubblewrap could find. `rel` must be resolved."""
+    if never_in_tree(rel):
+        return "the box's .git is only reachable with git commands"
+    if not Path(rel).parts:
+        return "not a file"
+    below = tree / rel
+    while below != tree:
+        folder = below.parent
+        names = {below.name} | (set(os.listdir(folder)) if folder.is_dir() else set())
+        if GITDIR_MARKERS <= {n if n == "HEAD" else n.casefold() for n in names}:
+            return f"{folder.name} would look like a git repository"
+        below = folder
+    return None
+
+
+class IntoTree(CopyBack):
+    """Copy-back from a command's overlay into the box's tree. The tree isn't
+    your project, so settings, hooks and caches may change. What stays: links
+    can't lead out, and nothing git-like gets in."""
+
+    @staticmethod
+    def protected(rel: str) -> bool:
+        return never_in_tree(rel)
+
+    @staticmethod
+    def tool_dir(rel: str) -> bool:
+        return any(part in ENV_DIRS for part in Path(rel).parts)
+
+    @staticmethod
+    def auto_runs(rel: str) -> bool:
+        return False
+
+    def count_deletions(self) -> tuple[int, list[str]]:
+        return 0, []  # bring_out() counts them
+
+
+def _copy_file(src: Path, dst: str) -> None:
+    """Share the data on filesystems that can (btrfs, xfs), else copy it."""
+    fd = os.open(src, os.O_RDONLY | os.O_NOFOLLOW)
+    try:
+        with open(dst, "wb") as out:
+            try:
+                fcntl.ioctl(out.fileno(), FICLONE, fd)
+                return
+            except OSError:
+                pass
+    finally:
+        os.close(fd)
+    _copy_sparse(src, dst)
+
+
+def _digest(path: Path) -> str:
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    with open(fd, "rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
+
+
+def _read_entry(path: Path, cached: list | None = None) -> tuple[Entry | None, list | None]:
+    """The entry at `path` (None: nothing, or not a file or link), and what
+    to remember so an unchanged file isn't read again. ctime can't be set by
+    a program, so a forged mtime doesn't hide a change."""
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return None, None
+    if stat.S_ISLNK(st.st_mode):
+        return Entry("link", os.readlink(path)), None
+    if not stat.S_ISREG(st.st_mode):
+        return None, None
+    sig = [st.st_ino, st.st_mtime_ns, st.st_ctime_ns, st.st_size]
+    digest = cached[4] if cached and cached[:4] == sig else _digest(path)
+    return Entry("file", digest, bool(st.st_mode & 0o100)), [*sig, digest]
+
+
+class Box:
+    def __init__(self, project: Path, state: Path, *, unread: list[Rule] | tuple[Rule, ...] = (),
+                 kept_folders: list[str] | tuple[str, ...] = (), kept_rules: list[str] | tuple[str, ...] = (),
+                 on_path: tuple[list[str], str] = ([], ""), show_secrets: bool = False):
+        self.project = project.resolve()
+        self.state = state  # .../twinloop/sandbox: hidden from every command
+        self.dir = state / "box" / project_dir(self.project, state).name
+        self.tree = self.dir / "tree"
+        self.git = self.dir / "git"
+        self.unread = tuple(unread)  # your deny rules for reading
+        self.show_secrets = show_secrets
+        self.kept = {"kept_folders": kept_folders, "kept_rules": kept_rules, "on_path": on_path}
+        self.base: dict[str, Entry] = {}
+        self.cache: dict[str, dict[str, list]] = {"tree": {}, "project": {}}
+        self.git_mark: str | None = None
+        self._load()
+
+    # -- what is remembered ------------------------------------------------------
+
+    def _load(self) -> None:
+        try:
+            data = json.loads((self.dir / "box.json").read_text())
+            self.base = {k: Entry(*v) for k, v in data["base"].items()}
+            self.cache = data["cache"]
+            self.git_mark = data["git"]
+        except (OSError, ValueError, KeyError, TypeError):
+            # Unknown base: every difference is a conflict, nothing is lost.
+            self.base, self.cache, self.git_mark = {}, {"tree": {}, "project": {}}, None
+
+    def _save(self) -> None:
+        tmp = self.dir / "box.json.tmp"
+        tmp.write_text(json.dumps({"base": {k: dataclasses.astuple(v) for k, v in self.base.items()},
+                                   "cache": self.cache, "git": self.git_mark}))
+        os.replace(tmp, self.dir / "box.json")
+
+    # -- looking -----------------------------------------------------------------
+
+    def _scan(self, side: str) -> dict[str, Entry]:
+        root = self.tree if side == "tree" else self.project
+        mine = set(committed_tops(self.project))
+        out: dict[str, Entry] = {}
+        old, new = self.cache.get(side, {}), {}
+        for folder, dirs, files in os.walk(root):
+            rel_dir = os.path.relpath(folder, root)
+            prefix = "" if rel_dir == "." else rel_dir + "/"
+
+            def skipped(name: str) -> bool:
+                rel = prefix + name
+                # Build output stays on its own side: it's made again, and
+                # programs built in the box shouldn't run outside it.
+                return never_in_tree(name) or name in ENV_DIRS or (
+                    rebuildable(rel) and ("__pycache__" in Path(rel).parts or Path(rel).parts[0] not in mine))
+
+            for name in [*files, *(d for d in dirs if os.path.islink(os.path.join(folder, d)))]:
+                rel = prefix + name
+                if skipped(name):
+                    continue
+                entry, note = _read_entry(root / rel, old.get(rel))
+                if entry is not None:
+                    out[rel] = entry
+                    if note is not None:
+                        new[rel] = note
+            dirs[:] = [d for d in dirs if not skipped(d)]
+        self.cache[side] = new
+        return out
+
+    def _not_for_the_agent(self) -> set[str]:
+        """Project files that never go in."""
+        return set() if self.show_secrets else set(secretfiles.hidden_files(self.project))
+
+    def _unreadable(self, rel: str) -> bool:
+        return any(r.matches_path(self.project / rel, self.project) for r in self.unread)
+
+    def tool_folders(self) -> list[tuple[str, str]]:
+        """Your installed packages, as (from, to) for a throwaway layer."""
+        found = []
+        for folder, dirs, _files in os.walk(self.project):
+            for d in dirs:
+                p = os.path.join(folder, d)
+                if d in ENV_DIRS and not os.path.islink(p):
+                    found.append((p, p))
+            dirs[:] = [d for d in dirs if d not in ENV_DIRS and d not in NEVER_IN_TREE]
+        return found
+
+    # -- project -> box ------------------------------------------------------------
+
+    def refresh(self) -> list[str]:
+        """Take in what you changed since last time. Returns the files both
+        sides changed: those stay as they are in the box."""
+        for d in (self.dir.parent, self.dir, self.tree):
+            d.mkdir(parents=True, exist_ok=True, mode=0o700)
+        conflicts = []
+        with locked(self.tree, self.state):
+            secret = self._not_for_the_agent()
+            theirs = {k: v for k, v in self._scan("project").items() if k not in secret and not self._unreadable(k)}
+            mine = self._scan("tree")
+            gone = [r for r in self.base if r not in theirs]
+            for rel in [*gone, *theirs]:  # deletions first: a folder may replace a file
+                p, t, b = theirs.get(rel), mine.get(rel), self.base.get(rel)
+                if p == b:
+                    continue
+                if t != b and t != p:
+                    conflicts.append(rel)
+                    continue
+                if t != p and not self._put(self.project, self.tree, rel, p):
+                    conflicts.append(rel)
+                    continue
+                self._agree(rel, p)
+            self._refresh_git()
+            self._save()
+        return conflicts
+
+    def _agree(self, rel: str, entry: Entry | None) -> None:
+        if entry is None:
+            self.base.pop(rel, None)
+        else:
+            self.base[rel] = entry
+
+    def _put(self, src_root: Path, dst_root: Path, rel: str, entry: Entry | None) -> bool:
+        """Make dst_root/rel hold `entry`, read from src_root. Never goes
+        through a link, never removes a folder that isn't empty."""
+        dst = dst_root / rel
+        cb = CopyBack(src_root, dst_root)
+        if not cb.target_dir_ok(str(Path(rel).parent)):
+            return False
+        if entry is None:
+            if os.path.lexists(dst):
+                if os.path.isdir(dst) and not os.path.islink(dst):
+                    return False
+                os.unlink(dst)
+            for parent in Path(rel).parents[:-1]:
+                try:
+                    os.rmdir(dst_root / parent)
+                except OSError:
+                    break
+            return True
+        if os.path.isdir(dst) and not os.path.islink(dst):
+            return False
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=dst.parent, prefix=".twinloop-tmp-")
+        os.close(fd)
+        try:
+            if entry.kind == "link":
+                os.unlink(tmp)
+                os.symlink(entry.digest, tmp)
+            else:
+                _copy_file(src_root / rel, tmp)
+                if _digest(Path(tmp)) != entry.digest:  # changed since we looked
+                    return False
+                os.chmod(tmp, (0o777 if entry.x else 0o666) & cb.mode_mask)
+            os.replace(tmp, dst)
+            return True
+        finally:
+            if os.path.lexists(tmp):
+                os.unlink(tmp)
+
+    # -- git -------------------------------------------------------------------------
+
+    @staticmethod
+    def _mark(git: Path) -> str:
+        """Changes with every commit, branch, fetch and `git add`."""
+        h = hashlib.sha256()
+        files = [git / n for n in ("HEAD", "packed-refs", "index", "config")]
+        for folder, dirs, names in os.walk(git / "refs"):
+            dirs.sort()
+            files += [Path(folder, n) for n in sorted(names)]
+        for f in files:
+            try:
+                h.update(f"{f.relative_to(git)}\0".encode("utf-8", "surrogateescape") + f.read_bytes() + b"\0")
+            except OSError:
+                continue
+        return h.hexdigest()
+
+    def _refresh_git(self) -> None:
+        """Copy your .git in when it changed. The box's own commits are kept:
+        then it isn't replaced."""
+        real = self.project / ".git"
+        if real.is_symlink() or not real.is_dir():
+            return  # a worktree or no repository: no git in the box
+        now = self._mark(real)
+        if self.git.is_dir():
+            theirs, ours = (self.git_mark or " ").split(" ")
+            if theirs == now or ours != self._mark(self.git):
+                return
+        new = self.dir / f"git.new-{time.time_ns()}"
+        for folder, dirs, files in os.walk(real):
+            to = new / os.path.relpath(folder, real)
+            to.mkdir(parents=True, exist_ok=True, mode=0o700)
+            for name in [*files, *(d for d in dirs if os.path.islink(os.path.join(folder, d)))]:
+                src = Path(folder, name)
+                if name.endswith(".lock") or not stat.S_ISREG(os.lstat(src).st_mode):
+                    continue  # links could lead anywhere, and git doesn't need them
+                _copy_file(src, str(to / name))
+                if name in secretfiles.GIT_CONFIGS and not self.show_secrets:
+                    (to / name).write_bytes(secretfiles.without_passwords(src.read_bytes()))
+                os.chmod(to / name, 0o700 if os.access(src, os.X_OK) else 0o600)
+        from twinloop.sandbox import remove_tree
+
+        if self.git.is_dir():
+            remove_tree(self.git)
+        new.rename(self.git)
+        self.git_mark = f"{now} {self._mark(self.git)}"
+
+    # -- box -> project --------------------------------------------------------------
+
+    def _why_held(self, cb: CopyBack, rel: str, entry: Entry | None, secret: set[str]) -> str | None:
+        """Why this change waits for your yes, or None for an ordinary one."""
+        low = rel.casefold()
+        if cb.protected(rel):
+            return "settings that programs on your computer run or obey by themselves"
+        if cb.tool_dir(rel) or cb.tool_dir(low):
+            return "in a tool or hook folder, whose code runs later"
+        if entry is not None and (cb.auto_runs(rel) or cb.auto_runs(low)):
+            return "this kind of file runs code by itself"
+        if why := cb.why_kept(rel):
+            return why
+        if rel in secret or secretfiles.is_secret_name(Path(rel).name):
+            return "named like a file for passwords or keys"
+        if self._unreadable(rel):
+            return "your rules don't let the agent read this file"
+        if entry is not None and entry.kind == "link" and (
+                cb.link_leaves_project(self.tree / rel, rel) or cb.above_kept(rel)):
+            return "a link to outside the project, or to a protected place"
+        for parent in Path(rel).parents:
+            names = {n for root in (self.tree, self.project) if (root / parent).is_dir()
+                     for n in os.listdir(root / parent)}
+            if entry is not None and GITDIR_MARKERS <= names:
+                return f"{'the project' if str(parent) == '.' else parent} looks like a git repository, whose settings can run programs"
+        return None
+
+    def bring_out(self, command: str = "work from the box", *, approved: dict[str, Entry | None] | None = None,
+                  session: int | None = None, task: int | None = None) -> Brought:
+        """Copy the agent's changes to the project. `approved` holds the held
+        changes you said yes to, with the exact content you were shown: if it
+        changed since, it waits again."""
+        res = Brought()
+        approved = approved or {}
+        with locked(self.tree, self.state), locked(self.project, self.state):
+            started = time.time_ns()
+            secret = self._not_for_the_agent()
+            mine, theirs = self._scan("tree"), self._scan("project")
+            backup = Backup(self.project, self.state, command, session, task=task, yours=committed_tops(self.project),
+                            reviewed=bool(approved))
+            cb = CopyBack(self.tree, self.project, started_ns=started, backup=backup, **self.kept)
+            todo: list[tuple[str, Entry | None]] = []
+            for rel in sorted({*self.base, *mine}):
+                t, b, p = mine.get(rel), self.base.get(rel), theirs.get(rel)
+                if t == b:
+                    continue
+                ok = rel in approved and approved[rel] == t
+                why = None if ok else self._why_held(cb, rel, t, secret)
+                if why:  # before comparing: "the same as yours" would tell the agent what a secret is
+                    res.held.append(Held(rel, why, t))
+                elif t == p:
+                    self._agree(rel, t)
+                elif p != b or (p is None and os.path.lexists(self.project / rel)
+                                and not os.path.isdir(self.project / rel)):
+                    res.conflicts.append(rel)
+                elif not approved or ok:  # answering about held files moves nothing else
+                    todo.append((rel, t))
+            gone = [(r, t) for r, t in todo if t is None and r not in approved]
+            if len(gone) > MAX_DELETES:
+                res.held += [Held(r, f"one of {len(gone)} files it deleted", None) for r, _ in gone]
+                todo = [x for x in todo if x not in gone]
+            try:
+                for rel, entry in sorted(todo, key=lambda x: x[1] is not None):  # deletions first
+                    self._bring(cb, backup, rel, entry, res)
+            finally:
+                backup.finish()
+                self._save()
+        return res
+
+    def _bring(self, cb: CopyBack, backup: Backup, rel: str, entry: Entry | None, res: Brought) -> None:
+        try:
+            if cb.changed_during_run(rel):  # you saved it just now
+                res.conflicts.append(rel)
+                return
+            if not cb.target_dir_ok(str(Path(rel).parent)):
+                res.failed.append(f"{rel} (a link or file is in the way)")
+                return
+            for parent in reversed(Path(rel).parents[:-1]):  # so :undo removes or restores folders too
+                backup.save(str(parent))
+            if not backup.save(rel, keep_all=True):
+                res.failed.append(f"{rel} (too big to back up for :undo)")
+                return
+            if self._put(self.tree, self.project, rel, entry):
+                self._agree(rel, entry)
+                res.changed.append(rel)
+            else:
+                res.failed.append(f"{rel} (something else is there)")
+        except OSError as exc:
+            res.failed.append(f"{rel} ({exc.strerror or type(exc).__name__})")
+
+    def discard(self, rel: str) -> bool:
+        """You said no to a held change: the box gets your version back."""
+        with locked(self.tree, self.state):
+            ours = _read_entry(self.project / rel)[0]
+            if rel in self._not_for_the_agent() or self._unreadable(rel):
+                ours = None  # still not for the agent
+            ok = self._put(self.project, self.tree, rel, ours)
+            if ok:
+                self._agree(rel, ours)
+            self._save()
+        return ok

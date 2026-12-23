@@ -517,6 +517,32 @@ def _clean_git_configs(project: Path, box: Path) -> list[tuple[str, str]]:
     return out
 
 
+def _into_box(inside, upper: Path, mounts: list[tuple[str, str]], started: int, say) -> int:
+    """Copy a command's changes into the box. Nothing reaches the project
+    here: Box.bring_out() does that after the task."""
+    from twinloop.box import IntoTree
+    from twinloop.undo import locked
+
+    for _, dst in mounts:  # empty folders bwrap made to mount on: not the command's
+        if Path(dst).is_relative_to(inside.project):
+            try:
+                os.rmdir(upper / Path(dst).relative_to(inside.project))
+            except OSError:
+                pass
+    cb = IntoTree(upper, inside.tree, started_ns=started)
+    try:
+        with locked(inside.tree, inside.state):
+            cb.apply()
+    except Refused as exc:
+        say(f"none of its changes were kept: {exc}")
+        return 1
+    for what, items in (("kept out of the box", cb.kept_out), ("not kept (unsafe)", cb.skipped),
+                        ("not kept, an edit changed it while the command ran", cb.conflicts)):
+        if items:
+            say(f"{what}: {', '.join(shown(x) for x in sorted(set(items))[:8])}" + (" ..." if len(set(items)) > 8 else ""))
+    return 0
+
+
 def run(spec: dict) -> int:
     project = Path(spec["project"])
     reason = unusable_reason(project, Path(spec["home"]), Path(spec["state"]))
@@ -532,6 +558,17 @@ def run(spec: dict) -> int:
     empty = box / "empty"
     empty.touch(mode=0o444)
     hide = [h for h in spec.get("hide", ()) if is_plain_file(project, h)]
+    inside = None  # the project's box (box.py): what the command sees and changes instead of the project
+    if spec.get("box"):
+        from twinloop.box import Box
+
+        inside = Box(project, state)
+        if not inside.tree.is_dir():
+            say("not run: the box isn't set up")
+            remove_tree(box)
+            return 126
+        hide = []  # secrets never got in
+    source = inside.tree if inside else project
     proc = None
     stopped = False
 
@@ -557,7 +594,7 @@ def run(spec: dict) -> int:
                 proxy = installs.Proxy(box / "out", fetch["hosts"])
                 try:
                     proc = subprocess.Popen(installs.download_argv(
-                        fetch, project, box, installs.tools_dir(state, project) / "cache", tool_env, common),
+                        fetch, source, box, installs.tools_dir(state, project) / "cache", tool_env, common),
                         stdin=subprocess.DEVNULL, env={})
                     rc = proc.wait()
                 finally:
@@ -574,10 +611,16 @@ def run(spec: dict) -> int:
         if stopped:
             say("stopped before it finished: none of its changes were kept")
             return 143
+        if inside:
+            own = {dst for _, dst in mounts}
+            cache = [*cache, *(x for x in inside.tool_folders() if x[1] not in own)]
+            if inside.git.is_dir():
+                mounts = [*mounts, (str(inside.git), str(project / ".git"))]
+        redact = spec.get("redact", True) and not inside  # the box's git was cleaned when it was copied
         argv = bwrap_args(project, upper, work, **common,
                           tmp=session_tmp(state, spec.get("session")), hide=hide, empty=empty,
-                          read_only=_clean_git_configs(project, box) if spec.get("redact", True) else (),
-                          mounts=mounts, throwaway=cache, extra_env=tool_env)
+                          read_only=_clean_git_configs(project, box) if redact else (),
+                          mounts=mounts, throwaway=cache, extra_env=tool_env, source=inside.tree if inside else None)
         argv += ["--", "/bin/bash", "-c", spec["command"]]
 
         started = time.time_ns()  # project paths changed after this were changed by you, not by the command
@@ -589,6 +632,9 @@ def run(spec: dict) -> int:
         for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
             signal.signal(sig, signal.SIG_IGN)  # don't leave a half-applied copy
         from twinloop.undo import Backup, locked
+
+        if inside:
+            return _into_box(inside, upper, [*mounts, *cache], started, say) or rc
 
         backup = Backup(project, state, spec["command"], session=spec.get("session"),
                         task=spec.get("task"), yours=spec.get("yours", ()))
