@@ -9,7 +9,7 @@ Rules (v0.1):
 - shell command that needs nothing outside the project -> allow, sandboxed
 - plain `git add` / `git commit -m` / new branch -> allow, if it can't run other programs (githooks.py)
 - any other shell command            -> ask
-- web fetch from a known docs site   -> allow; any other network tool -> ask
+- web fetch from a known docs site or one you trust (sites.py) -> allow; any other network tool -> ask
 - anything that names Claude login credential files -> deny
 - unknown tool                       -> ask
 Errors are not handled here; the gate turns any exception into deny.
@@ -393,6 +393,13 @@ def _decide(tool: str, tool_input: dict[str, Any], project_root: Path, rules: An
             # page there or read what a URL sends.
             if rules.web == "docs" and (parsed.netloc or "").lower() in DOC_SITES and parsed.scheme == "https":
                 return Decision(Verdict.ALLOW, f"known documentation site: {host} (web = docs)")
+            if rules.web == "docs" and host in rules.sites:
+                from twinloop.sites import trusted_url
+
+                if trusted_url(url, rules.sites):
+                    return Decision(Verdict.ALLOW, f"site you trust: {host} (:sites)")
+                return Decision(Verdict.ASK, f"web fetch: {host} is a site you trust, but this address could carry "
+                                             "data out", f"WebFetch:{host}")
             return Decision(Verdict.ASK, f"web fetch: {host}", f"WebFetch:{host}")
         return Decision(Verdict.ASK, "web search", "WebSearch")
 

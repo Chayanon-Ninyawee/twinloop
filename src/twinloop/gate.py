@@ -132,6 +132,7 @@ class PermissionGate:
         self._runnable: dict[str, dict[str, Any]] = {}
         self._pending: dict[str, asyncio.Future[Answer]] = {}
         self._keys: dict[str, str] = {}  # waiting requests that "this session" may answer: id -> key
+        self._fetches: dict[str, dict[str, Any]] = {}  # waiting web fetches: id -> input
         self.task_ns = time.time_ns()  # id of this task's undo records
         # Backups of edits that are running. Leftovers of a run that never
         # ended stay as they were first written (:undo then skips the file).
@@ -227,6 +228,35 @@ class PermissionGate:
             fut = self._pending.get(tool_id)
             if k == key and fut is not None and not fut.done():
                 fut.set_result(Answer(True, remember=True))
+
+    def _site_to_offer(self, tool: str, tool_input: dict[str, Any], decision: Decision) -> str | None:
+        """The host this fetch lets you trust for good, if any."""
+        from twinloop import sites
+
+        if tool != "WebFetch" or getattr(self.rules, "web", None) != "docs" or not decision.remember:
+            return None
+        host = sites.host_of(str(tool_input.get("url", "")))
+        return host if host and host not in self.rules.sites and sites.why_not(host) is None else None
+
+    def trust_site(self, host: str, trusted: bool = True) -> None:
+        """You trust this site for good, or no longer. Waiting fetches that
+        this allows are answered too."""
+        from twinloop import sites
+
+        if self.rules is None:
+            return
+        now = sites.add(host) if trusted else sites.remove(host)
+        self.rules = dataclasses.replace(self.rules, sites=now)
+        self.session_allowed.discard(f"WebFetch:{host}")
+        if self.log:
+            self.log.write("site", {"host": host, "trusted": trusted})
+        if trusted:
+            for tool_id, tool_input in list(self._fetches.items()):
+                fut = self._pending.get(tool_id)
+                if fut is None or fut.done():
+                    continue
+                if self.policy("WebFetch", tool_input, self.project_root, self.rules).verdict is Verdict.ALLOW:
+                    fut.set_result(Answer(True))
 
     async def check(self, tool_id: str, tool: str, tool_input: dict[str, Any], emit: Emit) -> GateResult:
         first = tool_id not in self._approved
@@ -428,6 +458,9 @@ class PermissionGate:
         key = decision.remember if risk.level != "high" else None
         if key is not None:
             self._keys[tool_id] = key
+        site = self._site_to_offer(tool, tool_input, decision)
+        if tool == "WebFetch":
+            self._fetches[tool_id] = dict(tool_input)
         try:
             await emit(ApprovalNeeded(tool_id, tool, dict(tool_input), decision.reason,
                                       can_remember=key is not None,
@@ -436,7 +469,8 @@ class PermissionGate:
                                       long=risk.long, can_sandbox=can_sandbox, sandboxed=box,
                                       needs_outside=bool(risk.needs_host) or str(
                                           tool_input.get("command", "")).lstrip().startswith(OUTSIDE_PREFIX),
-                                      changes=changes, _diff=diff, _future=fut))
+                                      changes=changes, _diff=diff, _future=fut, site=site,
+                                      _on_site=(lambda: self.trust_site(site)) if site else None))
             ans = await asyncio.wait_for(fut, self.approval_timeout)
         except TimeoutError:
             return GateResult(False, NO_ANSWER.format(seconds=round(self.approval_timeout)))
@@ -447,6 +481,7 @@ class PermissionGate:
         finally:
             self._pending.pop(tool_id, None)
             self._keys.pop(tool_id, None)
+            self._fetches.pop(tool_id, None)
         if not isinstance(ans, Answer):
             return GateResult(False, f"approval error: bad answer {ans!r}")
         if ans.ok:

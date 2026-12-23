@@ -307,6 +307,9 @@ class Repl:
                 if choice == "session" and not ev.can_remember:
                     self.r.warn("  'this session' isn't offered for this one; y allows it once")
                     continue
+                if choice == "site" and ev.site is None:
+                    self.r.warn("  trusting for good is only offered for web sites where strangers can't post")
+                    continue
                 break
             else:
                 choice = "deny"
@@ -327,6 +330,15 @@ class Repl:
             ev.approve(remember=True)
             self._record_approval(ev.id, True)
             self.r.line("  ✓ allowed for this session", "green")
+        elif choice == "site":
+            try:
+                ev.approve_site()
+                self.r.line(f"  ✓ allowed, and {ev.site} is trusted from now on ({PREFIX}sites remove {ev.site} undoes it)",
+                            "green")
+            except OSError as exc:
+                ev.approve()
+                self.r.warn(f"  allowed once; couldn't save the site: {exc}")
+            self._record_approval(ev.id, True)
         elif choice == "sandbox":
             ev.approve(sandbox=True)
             self._record_approval(ev.id, True)
@@ -346,6 +358,8 @@ class Repl:
             keys.append("s run in sandbox" + (" (likely fails there)" if ev.needs_outside else ""))
         if ev.can_remember and ev.risk != "high":
             keys.append("a this session")
+        if ev.site:
+            keys.append(f"t always trust {ev.site}")
         keys += ["n no", "e no + why"]
         if ev.changes:
             keys.append("v view changes")
@@ -472,6 +486,8 @@ class Repl:
             await self.cmd_trust()
         elif cmd == f"{PREFIX}perms":
             self.show_perms()
+        elif cmd == f"{PREFIX}sites":
+            self.cmd_sites(arg.split())
         elif cmd == f"{PREFIX}diff":
             self.diff()
         elif cmd == f"{PREFIX}undo":
@@ -847,6 +863,29 @@ class Repl:
             more = f" (+{len(paths) - 6} more)" if len(paths) > 6 else ""
             self.r.dim(f"changed: {', '.join(clean(p) for p in paths[:6])}{more} · {PREFIX}diff shows it · "
                        f"{PREFIX}undo reverts it")
+
+    def cmd_sites(self, args: list[str]) -> None:
+        rules, project = self._rules()
+        if project is None or self.gate.rules is None:
+            self.r.warn("no permission gate attached")
+            return
+        if len(args) == 2 and args[0] in ("add", "remove"):
+            host = args[1].lower()
+            if args[0] == "remove" and host not in rules.sites:
+                self.r.warn(f"{host} isn't in your list")
+                return
+            try:
+                self.gate.trust_site(host, trusted=args[0] == "add")
+            except (OSError, ValueError) as exc:
+                self.r.warn(str(exc))
+                return
+            self.r.line(f"  {host} is {'trusted from now on' if args[0] == 'add' else 'no longer trusted'}", "green")
+        elif args:
+            self.r.warn(f"usage: {PREFIX}sites [add <host> | remove <host>]")
+        else:
+            self.r.line("  " + (", ".join(rules.sites) or "none yet: answer t when a web page asks"))
+            self.r.dim("  used without asking in every project, besides the built-in documentation sites"
+                       + ("" if rules.web == "docs" else f' (not now: web = "{rules.web}")'))
 
     def show_perms(self) -> None:
         from twinloop.rules import overview

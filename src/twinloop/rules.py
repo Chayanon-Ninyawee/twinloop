@@ -6,7 +6,7 @@ Sources (merged, project after user):
 
     [permissions]
     edits = "auto"           # "auto": ordinary edits inside the project run without asking,
-                             #   and :undo reverts them; risky ones (Makefile, *.sh, ...) ask
+                             #   and :undo reverts them; risky ones (.venv, .husky ...) ask
                              # "ask": every edit asks; "allow": no edit inside the project asks
     web   = "docs"           # "docs": known documentation sites (DOC_SITES) don't ask, the
                              #   rest does; "ask": every site asks; "allow" | "deny"
@@ -164,6 +164,9 @@ class Rules:
     # Where the engine saves results too long to show the model (set by the
     # gate for each check, never from a config file): files there are readable.
     results: str | None = None
+    # Sites you trusted for good (sites.py; set by the CLI and the gate, never
+    # from a config file). Only used with web = "docs".
+    sites: tuple[str, ...] = ()
     allow: tuple[Rule, ...] = ()
     deny: tuple[Rule, ...] = ()
     ask: tuple[Rule, ...] = ()
@@ -175,7 +178,7 @@ class Rules:
         return Rules(
             edits=other.edits, web=other.web, approval_timeout=other.approval_timeout, notify=other.notify,
             sandbox=other.sandbox, long_commands=other.long_commands, shell=other.shell,
-            memory=self.memory, memory_auto=self.memory_auto,
+            memory=self.memory, memory_auto=self.memory_auto, sites=self.sites,
             allow=self.allow + other.allow, deny=self.deny + other.deny, ask=self.ask + other.ask,
             sources=self.sources + other.sources,
         )
@@ -322,7 +325,7 @@ def overview(rules: Rules, project: Path) -> list[tuple[str, str]]:
     """What twinloop may do without asking, in plain words (for :perms and
     the startup line)."""
     edits = {"auto": "ordinary files inside the project, without asking (:diff shows it, :undo reverts it); "
-                     "files that run code (Makefile, *.sh ...) ask",
+                     "tool and hook folders (.venv, .husky ...) ask",
              "allow": "inside the project, without asking", "ask": "asks every time"}[rules.edits]
     web = {"docs": "known documentation sites, without asking; other sites and searches ask", "ask": "asks", "allow": "allowed", "deny": "blocked"}[rules.web]
     rows = [
@@ -342,6 +345,8 @@ def overview(rules: Rules, project: Path) -> list[tuple[str, str]]:
         ("always ask", "edits to .twinloop.toml, .git/, .claude/, .envrc"),
         ("never", "Claude login credentials"),
     ]
+    if rules.sites and rules.web == "docs":
+        rows.append(("trusted sites", ", ".join(rules.sites)))
     for name, label in (("allow", "rule: allow"), ("ask", "rule: ask"), ("deny", "rule: deny")):
         items = getattr(rules, name)
         if items:

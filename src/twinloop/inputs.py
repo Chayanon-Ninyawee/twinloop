@@ -31,12 +31,12 @@ from prompt_toolkit.lexers import Lexer
 Kind = Literal["task", "busy", "approval", "reason"]
 
 # Approval answers: single keys in a terminal (no Enter needed).
-APPROVAL_KEYS = {"y": "once", "a": "session", "s": "sandbox", "n": "deny", "e": "explain", "v": "view"}
+APPROVAL_KEYS = {"y": "once", "a": "session", "t": "site", "s": "sandbox", "n": "deny", "e": "explain", "v": "view"}
 APPROVAL_WORDS = {"yes": "once", "always": "session", "sandbox": "sandbox", "no": "deny", "": "deny"}
 
 
 def parse_approval(text: str | None) -> str:
-    """'once' | 'session' | 'sandbox' | 'deny' | 'explain' | 'view'.
+    """'once' | 'session' | 'site' | 'sandbox' | 'deny' | 'explain' | 'view'.
     Anything unclear is 'deny'."""
     if text is None:
         return "deny"
@@ -61,6 +61,7 @@ COMMANDS = {
     f"{PREFIX}compact": "save to memory, then compact the context",
     f"{PREFIX}handoff": "write the work in progress to memory (for Claude Code or a later session)",
     f"{PREFIX}perms": "what twinloop may read, edit and run",
+    f"{PREFIX}sites": "web sites you trust: show · add <host> · remove <host>",
     f"{PREFIX}trust": "review and trust changed CLAUDE.md / AGENTS.md / memory",
     f"{PREFIX}diff": "what the last task changed",
     f"{PREFIX}undo": "undo what the last task changed (again: one further back)",

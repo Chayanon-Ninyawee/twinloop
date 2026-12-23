@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import dataclasses
 import os
 import signal
 import stat
 import sys
 from pathlib import Path
 
+from twinloop import sites
 from twinloop.auth import AuthError, preflight
 from twinloop.config import ConfigError, config_path, load_config
 from twinloop.engines import ENGINES, make_engine
@@ -102,7 +104,6 @@ async def load_memory(project: Path, rules: Rules):
     """The memory store from your [memory] settings (user config only: a
     project file can't move memory). Memory in the repo that changed outside
     twinloop is shown to the agent only after you trust it."""
-    import dataclasses
 
     from twinloop.memory import MemoryConfig, Store
 
@@ -208,6 +209,7 @@ async def amain(args: argparse.Namespace) -> int:
     try:
         rules = await load_permission_rules(project)
         memory, rules = await load_memory(project, rules)
+        rules = dataclasses.replace(rules, sites=sites.load())
     except (RulesError, ValueError) as exc:
         print(f"twinloop: {exc}", file=sys.stderr)
         log.close()
@@ -247,7 +249,6 @@ async def amain(args: argparse.Namespace) -> int:
         from twinloop.memory_lint import lint_rules
 
         def make_lint_engine():
-            import dataclasses
 
             trusted = tuple(str(x.root) for x in memory.scopes if x.name not in memory.untrusted)
             lrules = dataclasses.replace(lint_rules(gate.rules), memory=trusted)  # untrusted memory: protected

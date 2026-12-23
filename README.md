@@ -83,7 +83,7 @@ What asks and what doesn't, with no rules set:
 | Read outside project                           | asks (except the rest of a long tool result the engine saved to a file) |
 | Ordinary edit inside the project               | allowed, `:undo` reverts it |
 | Edit outside the project, of a file that runs by itself (`*.pth`, `sitecustomize.py`), in a tool or hook folder (`.venv`, `node_modules`, `.husky` ...), or one that can't be backed up | asks |
-| Web fetch from a known documentation site      | allowed |
+| Web fetch from a known documentation site, or one you trust (`:sites`) | allowed |
 | Other web fetch, web search                    | asks (`a` allows the site for the session) |
 | Unknown tool                                   | asks |
 | Edit of `.twinloop.toml`, `.git/`, `.claude/`, `.envrc` | asks every time, whatever the rules say |
@@ -210,8 +210,20 @@ Pushing always asks. To be asked about commits too, set
 model catches all of it. A tricked agent could then leak your code just by
 opening an address with the code in it. So only a fixed list of
 documentation sites (`DOC_SITES` in `rules.py`), where strangers can't post,
-is fetched without asking. Add your own with
-`allow = ["WebFetch(example.org)"]`; `web = "ask"` asks for every site.
+is fetched without asking. Add your own by answering `t` when a page asks, or
+with `:sites add docs.example.org`; `:sites` lists them and `:sites remove`
+takes one out. They count in every project, and the list is kept outside
+your projects, so a repository can't add to it. To keep that safe:
+- only that exact host is trusted, over https, never its subdomains;
+- `t` isn't offered for sites where strangers can post or host pages
+  (GitHub, Reddit, PyPI, `*.vercel.app` ...; the list in `sites.py` can't be
+  complete, so trust only sites whose owner writes the pages);
+- addresses that could carry data out (a `?query`, long or random-looking
+  parts) still ask, even on a site you trust.
+
+`allow = ["WebFetch(example.org)"]` in the settings is looser: any address
+there, subdomains included. `web = "ask"` asks for every site. Web searches
+ask each time; `a` allows them for the session.
 
 **Undo.** Before an edit, or before a sandboxed command's changes are copied
 into the project, twinloop keeps the old versions (outside the project,
@@ -278,6 +290,7 @@ The keys:
   that are already waiting are allowed with it. A command that runs outside
   the sandbox asks again once the agent changes code it could run. Protected files and
   high-risk actions don't offer this.
+- `t` allows a web page and trusts its site from now on, in every project.
 - `n` (or Enter) denies it.
 - `e` denies it and asks you for a reason, which is sent to the agent, for
   example "use pytest -x instead".

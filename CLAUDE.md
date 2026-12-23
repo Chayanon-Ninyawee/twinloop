@@ -159,6 +159,10 @@ cli.py ──> ui.Repl ──> session.run_task ──> Engine.run(task) -> asyn
    - Web (`web = "docs"`, the default): exact hosts in `rules.DOC_SITES`
      over https don't ask. Never add a site where strangers can post pages.
      The model's own judgement of a page never replaces an approval.
+     Sites the user trusts for good (`sites.py`, `Rules.sites`, only ever set
+     from the user's own list): exact hosts, none in `STRANGERS_POST`
+     (re-checked on every load and use), and addresses that
+     `may_carry_data()` still ask. Tests: `test_sites.py`.
    - `gate.results_dir`: set by the engine from the CLI's own hook fields
      (never from tool or model text); plain files directly in it are readable.
    - Tests for these three: `test_fewer_prompts.py`.

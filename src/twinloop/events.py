@@ -72,6 +72,17 @@ class ApprovalNeeded:
     # Set by the gate: called when this is allowed for the session, so
     # requests for the same thing that are already waiting are answered too.
     _on_remember: Callable[[], None] | None = field(default=None, repr=False)
+    # The site approve_site() would trust for good, or None: not offered.
+    site: str | None = None
+    _on_site: Callable[[], None] | None = field(default=None, repr=False)
+
+    def approve_site(self) -> None:
+        """Allow this fetch and trust its site for good. Raises OSError if
+        that can't be saved; nothing is answered then."""
+        if self.site is None or self._on_site is None or self._future is None or self._future.done():
+            return
+        self._on_site()
+        self._answer(Answer(True))
 
     def approve(self, remember: bool = False, sandbox: bool = False) -> None:
         remember = remember and self.can_remember
