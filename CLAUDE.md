@@ -211,6 +211,26 @@ cli.py ──> ui.Repl ──> session.run_task ──> Engine.run(task) -> asyn
      decide what runs (`risk._decides_what_runs`), else medium, and always
      listed. After `PROMPTS_BEFORE_NUDGE` prompts in a task the next one is
      sent back once; the count never allows or permanently blocks anything.
+   - Checking code before a yes: `review.worth_checking()` picks the changed
+     lines that could do harm. It's a reading aid by pattern: never let it
+     allow anything or lower a risk, never use a model or the agent's words,
+     and always say it can miss things. `undo.load_seen()` leaves out changes
+     the user was shown before an earlier yes, across restarts. `v` gives
+     more time (`gate.MAX_READING`; the engine's own limit must be longer).
+     A yes is void if code the command could run changed after it was shown
+     (`gate._changed_meanwhile`). Tests: `test_review.py`.
+   - Approval boxes must never cut text without saying so: the console's
+     `soft_wrap=True` crops panels, tables and code blocks, so print those
+     with `soft_wrap=False`, and shorten lines with `render.cut()`.
+   - In use outside the project (`homelinks.py`: linked from the home folder,
+     loaded by `.envrc`, hiding a program on PATH, twinloop's own config):
+     edits ask, and copy-back leaves them out, like the hooks folder and what
+     the user's `deny`/`ask` rules for `Edit(...)` cover.
+   - `cli.amain` takes the project's folders out of PATH for twinloop itself;
+     `sandbox.SANDBOX_PATH` keeps the original for sandboxed commands.
+   - `gate.user_command()` (`:run`) skips the approval: only ui.py may call
+     it, with what the user typed, and it only ever runs in the sandbox.
+     `gate.set_away()` (`:away`) only turns "ask" into "deny".
    - A timeout denies, and the reason tells the agent to carry on without the
      action. Never make a timeout or error allow.
    - Approval fatigue: the gate attaches `risk.assess()` (twinloop's own
