@@ -60,6 +60,8 @@ class MemoryConfig:
     project: str = "repo"   # "repo" | "outside"
     user: bool = True       # keep memory about you, shared by projects
     auto: bool = True       # the agent updates memory on its own
+    lint: bool = True       # tidy memory with a cheap model when checks find work
+    lint_model: str | None = None  # None: the engine's cheapest (a "haiku" model if listed)
 
     @classmethod
     def parse(cls, data: Any, source: str) -> "MemoryConfig":
@@ -67,16 +69,20 @@ class MemoryConfig:
             return cls()
         if not isinstance(data, dict):
             raise ValueError(f"{source}: [memory] must be a table")
-        unknown = set(data) - {"project", "user", "auto"}
+        unknown = set(data) - {"project", "user", "auto", "lint", "lint_model"}
         if unknown:
             raise ValueError(f"{source}: unknown memory setting(s): {', '.join(sorted(unknown))}")
         project = data.get("project", "repo")
         if project not in ("repo", "outside"):
             raise ValueError(f'{source}: memory.project must be "repo" or "outside"')
-        for k in ("user", "auto"):
+        lint_model = data.get("lint_model")
+        if lint_model is not None and (not isinstance(lint_model, str) or not lint_model.strip()):
+            raise ValueError(f"{source}: memory.lint_model must be a model name")
+        for k in ("user", "auto", "lint"):
             if not isinstance(data.get(k, True), bool):
                 raise ValueError(f"{source}: memory.{k} must be true or false")
-        return cls(project=project, user=data.get("user", True), auto=data.get("auto", True))
+        return cls(project=project, user=data.get("user", True), auto=data.get("auto", True),
+                   lint=data.get("lint", True), lint_model=lint_model)
 
 
 def project_memory_dir(project: Path, where: str = "repo") -> Path:
@@ -251,6 +257,8 @@ class Store:
     state: Path = field(default_factory=state_home)
     project: Path | None = None
     auto: bool = True
+    lint: bool = True
+    lint_model: str | None = None
     untrusted: set[str] = field(default_factory=set)  # scope names not put into the prompt
     _before: dict[str, dict[str, bytes]] = field(default_factory=dict)
 
@@ -260,7 +268,7 @@ class Store:
         scopes = [Scope("project", project_memory_dir(project, cfg.project), cfg.project == "repo")]
         if cfg.user:
             scopes.append(Scope("user", user_memory_dir(), False))
-        return cls(scopes, state or state_home(), project.resolve(), cfg.auto)
+        return cls(scopes, state or state_home(), project.resolve(), cfg.auto, cfg.lint, cfg.lint_model)
 
     def roots(self) -> tuple[Path, ...]:
         return tuple(s.root for s in self.scopes)

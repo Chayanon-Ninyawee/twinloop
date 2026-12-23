@@ -57,7 +57,7 @@ SYSTEM_APPEND = AGENT_GUIDANCE
 
 
 def harden(opts: ClaudeAgentOptions, *, gate_hook, can_use_tool, project_root: Path, cli_path: Path | None,
-           hook_timeout: float) -> ClaudeAgentOptions:
+           hook_timeout: float, compact_window: int | None = None) -> ClaudeAgentOptions:
     """Force every permission-relevant option. Applied last, so nothing a
     caller passed in can loosen the policy."""
     return dataclasses.replace(
@@ -81,7 +81,10 @@ def harden(opts: ClaudeAgentOptions, *, gate_hook, can_use_tool, project_root: P
         # Inherit the environment; never inject credentials. Make every Bash
         # call start in the project root, so the read-only checker's relative
         # paths mean what it thinks they mean.
-        env={"CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR": "1"},
+        # CLAUDE_CODE_AUTO_COMPACT_WINDOW: the CLI's own mid-task backstop,
+        # set above twinloop's between-task compaction (compaction.py).
+        env={"CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR": "1",
+             **({"CLAUDE_CODE_AUTO_COMPACT_WINDOW": str(compact_window)} if compact_window else {})},
     )
 
 
@@ -124,6 +127,7 @@ class ClaudeSDKEngine:
         self.cli_path = cli_path
         self.max_turns = max_turns
         self.extra = dict(extra or {})
+        self.compact_window: int | None = None  # set by the CLI from [context]
         self.model: str | None = None
         self.set_model(model)
         self.active_model: str | None = None  # what the CLI reported for the last run
@@ -221,6 +225,7 @@ class ClaudeSDKEngine:
             project_root=self.project_root,
             cli_path=self.cli_path,
             hook_timeout=self.gate.approval_timeout + 30,
+            compact_window=self.compact_window,
         )
 
     # -- Engine protocol ---------------------------------------------------
@@ -261,6 +266,11 @@ class ClaudeSDKEngine:
         self._announced = set()
         self._streamed = {}
         return stream(lambda emit: self._work(task, emit))
+
+    def compact(self, instructions: str = "") -> AsyncIterator[Event]:
+        """The CLI's own /compact (a built-in command: dispatched by the CLI,
+        runs no tools), sent through the same long-lived client."""
+        return self.run(f"/compact {' '.join(instructions.split())}".strip())
 
     async def cancel(self) -> None:
         self._cancelled = True

@@ -81,7 +81,9 @@ cli.py ──> ui.Repl ──> session.run_task ──> Engine.run(task) -> asyn
   2. The engine executes its own tools. Call `await gate.check(id, tool,
      input, emit)` before EVERY tool runs, and run the tool only if the
      result is allowed. Stop on `gate.limit_hit`.
-  3. Implement `model`, `set_model()` and `list_models()`. Listing must not
+  3. Implement `compact(instructions)` (summarize the history, run no
+     tools, end with one Done; `compaction.py` decides when).
+     Implement `model`, `set_model()` and `list_models()`. Listing must not
      spend usage. Keep the conversation history across `run()` calls, and
      clear it in `reset()`. Release resources in `close()`.
   4. Register the engine in `make_engine()` and `ENGINES`. Users set its

@@ -9,10 +9,18 @@ from twinloop.events import Event
 from twinloop.log import EventLog
 
 
-async def run_task(engine: Engine, task: str, log: EventLog) -> AsyncIterator[Event]:
-    log.write("task", {"engine": engine.name, "requested_model": engine.model, "task": task})
+async def run_task(engine: Engine, task: str, log: EventLog, *, send: str | None = None,
+                   kind: str = "task") -> AsyncIterator[Event]:
+    """Run one task. `send` is what the engine gets when it differs from what
+    you typed (session pins in front); the log keeps your task. kind
+    "compact" runs engine.compact(task) instead; "checkpoint" is twinloop's
+    own memory task. Both are logged under their kind, so transcripts skip
+    them."""
+    log.write("task" if kind == "task" else kind,
+              {"engine": engine.name, "requested_model": engine.model, "task": task})
     try:
-        async for ev in engine.run(task):
+        events = engine.compact(task) if kind == "compact" else engine.run(send if send is not None else task)
+        async for ev in events:
             if ev.kind != "text_delta":  # the full Text follows; keep logs small
                 log.event(ev)
             yield ev

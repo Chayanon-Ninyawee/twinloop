@@ -216,7 +216,7 @@ def test_prompt_section(store):
 
 
 def test_config_parsing():
-    assert M.MemoryConfig.parse({"project": "outside", "user": False}, "c") == M.MemoryConfig("outside", False, True)
+    assert M.MemoryConfig.parse({"project": "outside", "user": False}, "c") == M.MemoryConfig("outside", False, True, True, None)
     for bad in ({"project": "/tmp/x"}, {"user": "yes"}, {"nope": 1}):
         with pytest.raises(ValueError):
             M.MemoryConfig.parse(bad, "c")

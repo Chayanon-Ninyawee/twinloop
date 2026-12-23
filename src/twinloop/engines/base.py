@@ -33,6 +33,13 @@ class Engine(Protocol):
         shared PermissionGate before executing it."""
         ...
 
+    def compact(self, instructions: str = "") -> AsyncIterator[Event]:
+        """Shrink the current conversation's context (the engine's own
+        summarizing), keeping what `instructions` asks for. Streams events
+        and ends with exactly one Done, like run(). The conversation goes on
+        afterwards. Must not run tools."""
+        ...
+
     async def cancel(self) -> None:
         """Stop the current run as soon as possible. run() then yields
         Done(reason="cancelled") and returns. Safe to call when idle."""

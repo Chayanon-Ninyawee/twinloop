@@ -345,8 +345,28 @@ with no model calls:
 Stale notes are listed in the agent's prompt so it re-checks them before
 relying on them, and they show up in `:memory review`.
 
-Planned next: compaction at 200k tokens that saves to memory first,
-and a cleanup pass when needed (see `docs/memory-plan.md`).
+Planned next: a cleanup pass when needed (see `docs/memory-plan.md`).
+
+## Compaction
+
+When the context passes **200k tokens** (or 80% of a smaller model's
+window), twinloop compacts it after the task:
+
+1. The agent saves anything lasting to memory, in a short task of its own.
+2. The engine summarizes the conversation (Claude: its built-in `/compact`).
+3. Summaries tend to drop rules, so twinloop sends your own messages of
+   this conversation, verbatim (the first one and the latest that fit),
+   in front of your next task.
+
+`:compact` does the same now. The CLI's own mid-task compaction is moved
+to 300k as a backstop.
+
+```toml
+[context]                  # ~/.config/twinloop/config.toml
+compact_at_tokens = 200000
+compact_at = 0.8           # share of the window, for small windows
+auto = true
+```
 
 ## Logs
 

@@ -74,6 +74,7 @@ class FakeEngine:
         self.executed: list[UseTool] = []  # tools that actually "ran" (with the input that ran)
         self.sandboxed: list[bool] = []
         self.history: list[str] = []  # tasks in the current conversation
+        self.compactions: list[str] = []  # instructions of each compact()
         self.conversation_id: str | None = None
         self._cancel = asyncio.Event()
         self._ids = itertools.count(1)
@@ -95,6 +96,15 @@ class FakeEngine:
         self._cancel = asyncio.Event()
         self.gate.start_run()
         return stream(self._work)
+
+    def compact(self, instructions: str = "") -> AsyncIterator[Event]:
+        self.compactions.append(instructions)
+        self.history = [f"<compacted: {len(self.history)} tasks>"]
+
+        async def work(emit) -> None:
+            await emit(Done("completed"))
+
+        return stream(work)
 
     async def cancel(self) -> None:
         self._cancel.set()

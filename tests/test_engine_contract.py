@@ -114,3 +114,15 @@ async def test_conversation_id_and_resume(engine, log):
     evs = await drive(eng, log, False)
     assert isinstance(evs[-1], Done)
     await eng.close()
+
+
+async def test_compact_ends_with_one_done_and_runs_nothing_unapproved(engine, log):
+    eng, ran = engine
+    await drive(eng, log, False)
+    evs = []
+    async for ev in run_task(eng, "keep the rules", log, kind="compact"):
+        evs.append(ev)
+        if isinstance(ev, ApprovalNeeded):
+            ev.deny()
+    assert isinstance(evs[-1], Done) and sum(isinstance(e, Done) for e in evs) == 1
+    assert not ran(eng)

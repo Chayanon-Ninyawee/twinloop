@@ -54,6 +54,7 @@ PREFIX = ":"
 COMMANDS = {
     f"{PREFIX}model": "show or switch model",
     f"{PREFIX}new": "start a fresh conversation",
+    f"{PREFIX}compact": "save to memory, then compact the context",
     f"{PREFIX}perms": "what twinloop may read, edit and run",
     f"{PREFIX}undo": "undo the last sandboxed command's changes",
     f"{PREFIX}memory": "memory: show · review · undo · edit [page] · trust",

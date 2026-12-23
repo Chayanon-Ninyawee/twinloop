@@ -64,6 +64,10 @@ class Repl:
         self._models: list[ModelInfo] | None = None
         self.turns: list[Turn] = []  # the current conversation (since :new)
         self.last_usage: Usage | None = None
+        from twinloop.compaction import ContextConfig
+
+        self.context = ContextConfig()   # [context]: when to compact (set by the CLI)
+        self._pins_next: str | None = None  # your messages, sent in front of the next task after a compaction
 
     # -- input -------------------------------------------------------------------
 
@@ -307,8 +311,11 @@ class Repl:
             await self.engine.reset()
             self.turns = []
             self.last_usage = None
+            self._pins_next = None
             self.log.write("reset", {})
             self.r.line("new conversation: previous context cleared", "bold")
+        elif cmd == f"{PREFIX}compact":
+            await self.compact(manual=True)
         elif cmd == f"{PREFIX}perms":
             self.show_perms()
         elif cmd == f"{PREFIX}undo":
@@ -333,6 +340,36 @@ class Repl:
         if self.gate is None:
             return Rules(), None
         return (self.gate.rules or Rules()), self.gate.project_root
+
+    # -- compaction ------------------------------------------------------------------
+
+    async def compact(self, manual: bool = False) -> None:
+        """Memory checkpoint, then the engine's own compaction, then your
+        messages go in front of the next task (compaction.py)."""
+        from twinloop.compaction import CHECKPOINT, KEEP, pins
+
+        if not self.turns:
+            self.r.dim("nothing to compact yet")
+            return
+        used = self.last_usage.context_tokens if self.last_usage else None
+        size = f"{used // 1000}k tokens" if used else "context"
+        why = "" if manual else f" (past {self.context.threshold(self.last_usage.context_window) // 1000}k)"
+        if self.memory is not None and self.memory.auto:
+            self.r.dim(f"{size}{why}: saving to memory, then compacting")
+            done = await self.run_one(CHECKPOINT, kind="checkpoint")
+            if done is None or done.reason != "completed":
+                self.r.warn("compaction skipped (the memory checkpoint didn't finish)")
+                return
+        else:
+            self.r.dim(f"{size}{why}: compacting")
+        done = await self.run_one(KEEP, kind="compact")
+        if done is None or done.reason != "completed":
+            self.r.warn("compaction didn't finish; the conversation is unchanged")
+            return
+        self._pins_next = pins([t.task for t in self.turns])
+        self.last_usage = None
+        self.log.write("compacted", {"before_tokens": used, "manual": manual})
+        self.r.line("context compacted · your messages so far go along with the next task", "bold")
 
     # -- memory ----------------------------------------------------------------------
 
@@ -511,19 +548,25 @@ class Repl:
 
     # -- loop ----------------------------------------------------------------------------
 
-    async def run_one(self, task: str) -> Done | None:
+    async def run_one(self, task: str, kind: str = "task") -> Done | None:
+        """Run one task. kind "checkpoint"/"compact": twinloop's own steps
+        around a compaction (not part of the conversation's turns)."""
         self.running = True
         self._sigints = 0
         self._interrupt.clear()
         last: Done | None = None
         turn = Turn(task)
-        self.turns.append(turn)
+        send = None
+        if kind == "task":
+            self.turns.append(turn)
+            if self._pins_next:
+                send, self._pins_next = f"{self._pins_next}\n\n---\n\n{task}", None
         if self.memory is not None:
             for scope in self.memory.before_task():
                 self.r.warn(f"{scope} memory changed outside twinloop since the last task")
         self.r.start_activity()
         try:
-            async for ev in run_task(self.engine, task, self.log):
+            async for ev in run_task(self.engine, task, self.log, send=send, kind=kind):
                 if not isinstance(ev, (Usage, TextDelta)):
                     turn.events.append(ev)
                 await self.handle(ev)
@@ -573,5 +616,8 @@ class Repl:
                 if not await self.command(task):
                     break
                 continue
-            await self.run_one(task)
+            done = await self.run_one(task)
+            if (done is not None and done.reason == "completed" and self.last_usage is not None
+                    and self.context.due(self.last_usage.context_tokens, self.last_usage.context_window)):
+                await self.compact()
         self.r.dim("bye")

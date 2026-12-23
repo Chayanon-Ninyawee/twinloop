@@ -172,7 +172,18 @@ async def amain(args: argparse.Namespace) -> int:
                         "rules": rules.describe(), "rule_sources": list(rules.sources)})
     gate = PermissionGate(project, log, approval_timeout=timeout, max_steps=args.max_steps, rules=rules)
     gate.prompt_sections.append(memory.prompt_section)
-    engine = make_engine(engine_name, gate, project, cli_path=cli_path, max_turns=args.max_turns, model=model)
+    from twinloop.compaction import ContextConfig
+
+    user_cfg = config_path()
+    try:
+        context = ContextConfig.parse(load_toml(user_cfg).get("context") if user_cfg.exists() else None, str(user_cfg))
+    except ValueError as exc:
+        print(f"twinloop: {exc}", file=sys.stderr)
+        log.close()
+        return 2
+    backstop = context.compact_at_tokens + 100_000 if context.auto else None
+    engine = make_engine(engine_name, gate, project, cli_path=cli_path, max_turns=args.max_turns, model=model,
+                         compact_window=backstop)
 
     if sys.stdin.isatty() and sys.stdout.isatty():
         from twinloop.inputs import PromptInput
@@ -181,6 +192,7 @@ async def amain(args: argparse.Namespace) -> int:
         repl.input = PromptInput(model_names=repl.model_choices, toolbar=repl.toolbar)
     else:
         repl = Repl(engine, log, PlainInput(await _make_readline()), gate=gate, memory=memory)
+    repl.context = context
     loop = asyncio.get_running_loop()
     loop.add_signal_handler(signal.SIGINT, repl.on_sigint)
     cid = None

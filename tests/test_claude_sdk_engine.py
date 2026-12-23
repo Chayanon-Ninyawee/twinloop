@@ -192,7 +192,10 @@ class FakeClient:
     async def interrupt(self):
         self.interrupted = True
 
+    prompts: list[str] = []
+
     async def query(self, prompt):
+        FakeClient.prompts.append(prompt)
         asyncio.get_running_loop().create_task(self._play())
 
     async def _play(self):
