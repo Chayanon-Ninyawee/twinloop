@@ -18,7 +18,7 @@ from twinloop.events import (LIVE_ONLY, ApprovalNeeded, Done, Error, Event, Mess
                              ThinkingDelta, ToolRequest, ToolResult, Usage)
 from twinloop.inputs import ALIASES, COMMANDS, INTERRUPT, PREFIX, Cmd, Kind, LineInput, parse_approval, parse_command
 from twinloop.log import EventLog
-from twinloop.render import Renderer, clean, has_control, safe_event, summarize_input
+from twinloop.render import Renderer, clean, cut, has_control, safe_event, summarize_input
 from twinloop.session import run_task
 from twinloop.transcript import Turn
 
@@ -563,7 +563,7 @@ class Repl:
             diff = f.diff()
             self.r.line(f"{f.path.name}: {len(diff)} diff lines since you last trusted it", "bold")
             for line in diff[:60]:
-                self.r.line("  " + line[:200], "green" if line.startswith("+") else "red" if line.startswith("-") else "")
+                self.r.line("  " + cut(line, 200), "green" if line.startswith("+") else "red" if line.startswith("-") else "")
             ans = await self.read_line(f"  y trust {f.path.name} · n not now ", "approval")
             if (ans or "").strip().lower()[:1] == "y":
                 f.trust()
@@ -571,7 +571,7 @@ class Repl:
         for s in mem:
             self.r.line(f"{s.name} memory changed outside twinloop: {s.root}", "bold")
             for line in self.memory.changes_since_trusted(s):
-                self.r.line("  " + line[:200], "green" if line.startswith("+") else "red" if line.startswith("-") else "")
+                self.r.line("  " + cut(line, 200), "green" if line.startswith("+") else "red" if line.startswith("-") else "")
             ans = await self.read_line("  y trust it · n not now (read the files first) ", "approval")
             if (ans or "").strip().lower()[:1] == "y":
                 try:

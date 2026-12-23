@@ -87,6 +87,28 @@ KEEP_ENV = ("PATH", "LANG", "LC_ALL", "LC_CTYPE", "TERM", "USER", "LOGNAME", "TZ
 SENSITIVE_HOME = (".ssh", ".gnupg", ".config", ".local", ".cache", ".claude", ".mozilla", ".pki", ".aws")
 
 
+# Your own PATH, for commands inside the sandbox (set by cli.py).
+SANDBOX_PATH: str | None = None
+
+
+def path_outside(project: Path) -> str:
+    """PATH without the project's folders. twinloop, the engine and whatever
+    they start (claude, bwrap, git, notify-send) run outside the sandbox, and
+    a sandboxed command could put a program with such a name in ./bin. Tool
+    folders like .venv/bin stay: those can't be changed without asking."""
+    from twinloop.sandbox_run import CopyBack
+
+    root = project.resolve()
+
+    def ours(entry: str) -> bool:
+        for p in (Path(os.path.normpath(entry)), Path(os.path.realpath(entry))):
+            if p.is_relative_to(root) and not CopyBack.tool_dir(str(p.relative_to(root))):
+                return True
+        return False
+
+    return os.pathsep.join(e for e in os.environ.get("PATH", "").split(os.pathsep) if os.path.isabs(e) and not ours(e))
+
+
 @functools.cache
 def bwrap_path() -> str | None:
     return shutil.which("bwrap")
@@ -280,7 +302,7 @@ def spec(command: str, project: Path, *, home: Path | None = None, env: dict[str
          task: int | None = None, hide: list[str] | tuple[str, ...] = (),
          fetch: dict | None = None, redact: bool = True, yours: list[str] | tuple[str, ...] = (),
          kept_folders: list[str] | tuple[str, ...] = (), kept_rules: list[str] | tuple[str, ...] = ()) -> dict:
-    env = dict(os.environ if env is None else env)
+    env = dict({**os.environ, **({"PATH": SANDBOX_PATH} if SANDBOX_PATH else {})} if env is None else env)
     return {
         "fetch": fetch,  # packages to download first (installs.plan)
         "redact": redact,  # leave passwords out of .git/config

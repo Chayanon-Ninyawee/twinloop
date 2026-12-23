@@ -190,7 +190,9 @@ class Rules:
         )
 
     def describe(self) -> list[str]:
-        out = [f"edits = {self.edits}", f"web = {self.web}", f"sandbox = {self.sandbox}"]
+        """Every setting: this is what you're shown before trusting a project's file."""
+        out = [f"{name} = {getattr(self, name)}" for name in ("edits", "web", "sandbox", "shell", "secrets", "installs",
+                                                             "long_commands", "approval_timeout", "notify")]
         for name in ("allow", "ask", "deny"):
             for r in getattr(self, name):
                 out.append(f"{name}: {r}")

@@ -11,13 +11,14 @@ import stat
 import sys
 from pathlib import Path
 
-from twinloop import sites
+from twinloop import sandbox, sites
 from twinloop.auth import AuthError, preflight
 from twinloop.config import ConfigError, config_path, load_config
 from twinloop.engines import ENGINES, make_engine
 from twinloop.gate import PermissionGate
 from twinloop.inputs import PlainInput, remember
 from twinloop.log import EventLog
+from twinloop.render import clean, cut
 from twinloop.rules import Rules, RulesError, load_project_file, load_toml, parse_rules, trust_digest
 from twinloop.transcript import find_last_conversation, load_turns
 from twinloop.ui import Repl
@@ -79,7 +80,7 @@ async def load_permission_rules(project: Path) -> Rules:
     if pf is None:
         return base
     if pf.error:
-        print(f"twinloop: ignoring {pf.path}: {pf.error}", file=sys.stderr)
+        print(clean(f"twinloop: ignoring {pf.path}: {pf.error}"), file=sys.stderr)
         return base
     assert pf.rules is not None
     if pf.trusted:
@@ -90,7 +91,7 @@ async def load_permission_rules(project: Path) -> Rules:
         return base
     print(f"\n{pf.path} wants these permission rules:")
     for line in pf.rules.describe():
-        print(f"    {line}")
+        print("    " + cut(line, 500))
     print("Only trust this if you wrote it or have read it. Rules allow commands without asking.")
     answer = await asyncio.to_thread(input, "Trust this file? [y/N] ")
     if answer.strip().lower() in ("y", "yes"):
@@ -129,7 +130,7 @@ async def load_memory(project: Path, rules: Rules):
         print(f"\n{s.root} changed outside twinloop (Claude Code, a git pull, someone else's notes).")
         print("It goes into the agent's prompt. What changed since you last trusted it:")
         for line in store.changes_since_trusted(s) or [", ".join(pages[:12])]:
-            print("    " + line[:160])
+            print("    " + cut(line, 160))
         answer = await asyncio.to_thread(input, "Trust it? [y/N] (you can read it first; :memory trust later) ")
         if answer.strip().lower() in ("y", "yes"):
             store.trust(s)
@@ -156,7 +157,7 @@ async def trust_instructions(project: Path) -> None:
         print(f"\n{f.path} would go into the agent's instructions"
               + (f" ({len(changes)} diff lines since you last trusted it):" if changes else ":"))
         for line in changes[:40]:
-            print("    " + line[:160])
+            print("    " + cut(line, 160))
         if len(changes) > 40:
             print(f"    … {len(changes) - 40} more lines")
         answer = await asyncio.to_thread(input, f"Use {f.path.name} as instructions? [y/N] ")
@@ -185,6 +186,8 @@ async def amain(args: argparse.Namespace) -> int:
     if not project.is_dir():
         print(f"twinloop: project dir not found: {project}", file=sys.stderr)
         return 2
+    sandbox.SANDBOX_PATH = os.environ.get("PATH", "")
+    os.environ["PATH"] = sandbox.path_outside(project)
 
     try:
         cfg = load_config()

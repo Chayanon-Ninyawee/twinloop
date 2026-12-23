@@ -156,7 +156,7 @@ class Renderer:
 
     def line(self, text: str = "", style: str = "") -> None:
         self.flush()
-        self.console.print(Text(text, style=style))
+        self.console.print(Text(clean(text), style=style))
 
     def dim(self, text: str) -> None:
         self.line(text, "dim")
@@ -504,7 +504,7 @@ class Renderer:
         t.add_column(style="bold")
         t.add_column()
         for k, v in rows:
-            t.add_row(k, Text(v))
+            t.add_row(Text(clean(k)), Text(clean(v)))
         self.console.print(t)
 
     def models(self, current_label: str, current: str | None, models: list[ModelInfo] | None) -> None:
@@ -596,13 +596,22 @@ def keep_line_breaks(md: str) -> str:
 # as a visible escape instead, so what you see is what will run.
 
 _CONTROL = {c: f"\\x{c:02x}" for c in [*range(0x00, 0x20), 0x7f, *range(0x80, 0xa0)] if c not in (0x09, 0x0a)}
-# Unicode tricks that reorder or hide text (bidi overrides, zero-width chars).
-_CONTROL.update({c: f"\\u{c:04x}" for c in [0x200b, 0x200c, 0x200d, 0x2060, 0xfeff, *range(0x202a, 0x202f),
-                                             *range(0x2066, 0x206a)]})
+# Unicode tricks that reorder or hide text: direction marks and overrides,
+# zero-width and blank characters, line separators, invisible "tag" letters.
+_CONTROL.update({c: f"\\u{c:04x}" if c < 0x10000 else f"\\U{c:08x}" for c in [
+    0xad, 0x61c, 0x115f, 0x1160, 0x17b4, 0x17b5, 0x180e, *range(0x200b, 0x2010), *range(0x2028, 0x202f),
+    *range(0x2060, 0x2070), 0x3164, 0xfeff, 0xffa0, *range(0xfff9, 0xfffc), *range(0xe0000, 0xe0080),
+    *range(0xe0100, 0xe01f0)]})
 
 
 def clean(s: str) -> str:
     return s.translate(_CONTROL) if isinstance(s, str) else s
+
+
+def cut(line: str, limit: int) -> str:
+    """One line of something you're asked to trust: says so when it's cut."""
+    line = clean(line)
+    return line if len(line) <= limit else f"{line[:limit]} … ({len(line) - limit} more characters)"
 
 
 def has_control(s: Any) -> bool:
