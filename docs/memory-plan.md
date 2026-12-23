@@ -75,14 +75,33 @@ $XDG_DATA_HOME/twinloop/memory/  about you: preferences, conventions
 
 ## Earlier auto-compaction
 
-- **When.** twinloop already tracks context use (the `usage` events). At a
-  threshold, compact before the CLI's own late auto-compact. The default
-  threshold is 50% of the window, configurable:
-  `[context] compact_at = 0.5`.
+- **When.** twinloop already tracks context use (the `usage` events). It
+  compacts at a fixed token count, whichever comes first of:
+  - `compact_at_tokens`, default 200k (your 100k–400k range);
+  - `compact_at = 0.8` of the window, for models with small windows.
+
+  ```toml
+  [context]
+  compact_at_tokens = 200000
+  compact_at = 0.8
+  ```
+
+  For reference: Claude Code's own trigger is reportedly about 83% of the
+  window, which can only be lowered, and your settings don't override it.
+  On a 1M window that's about 830k tokens of context re-sent on every turn.
+  One study found the threshold made no measurable difference for 1M-window
+  models, while a smaller-window model did worse with early compaction. So
+  a token count, not a percentage, is the main knob.
+- **Keep the rules across compaction.** The same study found the first
+  compaction summary dropped about a third of the task's explicit rules.
+  So before compacting, the checkpoint also writes a short "session pins"
+  note: your instructions and constraints for this task, verbatim. twinloop
+  adds it back right after the compaction. The pins are cleared on `:new`.
 - **Before compacting**, a memory checkpoint: a short internal turn,
   "write anything lasting from this conversation to memory (decisions,
-  facts, corrections from the user); keep it brief". The prompt is the
-  same for every engine. Then compact.
+  facts, corrections from the user), and update the session pins; keep it
+  brief". The prompt is the same for every engine. Then compact, then add
+  the pins back.
 - **Engine protocol** gains `compact()`. The session layer decides when;
   engines decide how:
   - Claude SDK engine: use the CLI's own compaction, triggered on demand.
@@ -106,9 +125,20 @@ So:
    file exist, does the symbol still appear (`rg`), is the version in the
    lockfile still that. A failed check marks the fact stale, and the index
    shows `(stale?)`.
-2. **Ageing.** A fact by the agent that isn't re-confirmed within N days
-   (default 30) is marked stale. Facts from you don't age unless they
-   conflict with something.
+2. **Staleness follows the source, not the calendar.** A fact tied to a
+   source stays true until that source changes:
+   - Each fact records its source: file paths, a lockfile, a schema file
+     or migration folder, or a command's output.
+   - twinloop records a fingerprint of the source (content hash, or
+     mtime+size for big files).
+   - When the fingerprint changes, the fact is marked stale, and the next
+     checkpoint or lint re-checks it.
+
+   Only facts with nothing to check against (`src: inferred` or `web`) age
+   by time (default 30 days). Facts from you never age; they're flagged
+   only when something contradicts them. Databases: a fact can name a
+   schema file, a migration folder or a read-only check command, and is
+   re-checked when that changes or fails.
 3. **Trust order:** user > file > agent-inferred > web. When two facts
    conflict, the stronger source wins, and the weaker one is flagged for
    the next review.
@@ -121,8 +151,10 @@ So:
    agent in chat, it updates memory in the same turn.
 2. **On checkpoints** (before compaction, end of session): drop or fix stale
    facts it can now confirm or refute.
-3. **Periodic lint:** after every N sessions, or when budgets are exceeded,
-   a background `:memory lint` on a cheap model. It merges duplicates,
+3. **Periodic lint (decided: yes):** every 5 sessions, or when budgets
+   are exceeded, or when more than 10 facts are stale, a background
+   `:memory lint` runs on a cheap model (`[memory] lint_model`, default the
+   engine's smallest). It merges duplicates,
    resolves contradictions using the trust order, re-checks stale facts and
    deletes the ones it can't support. Every deletion goes to `log.md` and
    can be undone.
@@ -178,9 +210,17 @@ Each step gets tests, as for the gate: policy cases for every root and
 escape, pruning rules on fixture pages, compaction triggers with the fake
 engine, and an engine-contract case for `compact()`.
 
+## Sources
+
+- Compaction threshold and dropped rules: "Benchmarks Are Surprisingly
+  Compaction-Friendly", https://arxiv.org/pdf/2610.31778
+- Context rot: https://openrouter.ai/blog/tutorials/context-rot/ and
+  https://arxiv.org/pdf/2606.29718
+- Claude Code's trigger, unofficial reports:
+  https://github.com/anthropics/claude-code/issues/31806,
+  https://agentsroom.dev/blog/claude-code-auto-compact-threshold
+
 ## Still open
 
-1. Compaction threshold: 50% is a guess. Do you have the paper's number?
-2. Ageing period for agent facts: 30 days?
-3. Periodic lint: allowed to spend tokens on a cheap model in the
-   background (a small cost every few sessions)?
+Nothing blocking. The defaults (200k tokens, 30 days for unverifiable
+facts, lint every 5 sessions) can be tuned after use.
