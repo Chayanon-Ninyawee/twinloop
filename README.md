@@ -307,6 +307,7 @@ auto = true        # false: memory writes ask like other edits
 | Command | Does |
 |---|---|
 | `:memory` | where memory is, its size, and the indexes |
+| `:memory review` | steps through stale and new notes: `k` keep (marks it re-checked), `d` delete, `e` edit, `s` skip, `q` stop |
 | `:memory undo` | reverts the last memory change (each task's changes are one step) |
 | `:memory edit [page]` | opens a page (or the index) in `$EDITOR`; `-u page` for user memory |
 | `:remember <text>` | saves a note from you (`-u`: in user memory) |
@@ -329,8 +330,22 @@ What keeps it safe:
   else's notes) isn't shown to the agent until you trust it: twinloop asks
   at start, or use `:memory trust`.
 
-Planned next: tracking where each fact came from and marking stale ones,
-`:memory review`, compaction at 200k tokens that saves to memory first,
+**Stale notes.** Each note ends with a tag saying where it came from:
+`<!-- src: Makefile · seen: 2026-12-23 -->`. twinloop checks notes itself,
+with no model calls:
+- A note that names files or folders (in `src`, or as `` `path` `` in its
+  text) is stale once those change or disappear. Name a schema file or
+  migration folder for database facts.
+- Notes with nothing to check against age out: 30 days for `inferred`,
+  7 days for `web` and `tool`.
+- Your own notes never age.
+- Notes that read like instructions are flagged, and hidden from the
+  index in the prompt.
+
+Stale notes are listed in the agent's prompt so it re-checks them before
+relying on them, and they show up in `:memory review`.
+
+Planned next: compaction at 200k tokens that saves to memory first,
 and a cleanup pass when needed (see `docs/memory-plan.md`).
 
 ## Logs

@@ -371,6 +371,8 @@ class Repl:
                             self.r.line(f"  {line}")
                 self.r.dim(f"  {PREFIX}memory undo · {PREFIX}memory edit [page] · {PREFIX}remember · {PREFIX}forget"
                            " · or edit the files directly")
+            elif arg == "review":
+                await self._memory_review()
             elif arg == "undo":
                 res = mem.undo()
                 if res is None:
@@ -389,6 +391,46 @@ class Repl:
                 self.r.warn(f"unknown: {PREFIX}memory {arg}; try show, undo, edit [page], trust")
         except (OSError, ValueError) as exc:
             self.r.warn(f"memory: {exc}")
+
+    async def _memory_review(self) -> None:
+        """Stale and new notes, one at a time, one key each."""
+        mem = self.memory
+        queue = mem.review_queue()
+        if not queue:
+            self.r.dim("nothing to review: no stale or new notes")
+            return
+        self.r.line(f"{len(queue)} note{'s' * (len(queue) != 1)} to review", "bold")
+        done, counts = [], {"kept": 0, "deleted": 0, "edited": 0}
+        for n, item in enumerate(queue, 1):
+            f = item.fact
+            self.r.line(f"\n  [{n}/{len(queue)}] {f.scope}:{f.page}", "bold")
+            self.r.line(f"  {f.text[:300]}")
+            self.r.dim(f"  {item.why}" + (f" · src: {', '.join(f.src)}" if f.src else ""))
+            ans = await self.read_line("  k keep · d delete · e edit · s skip · q stop ", "approval")
+            key = (ans or "q").strip().lower()[:1]
+            if key == "q" or ans is None:
+                break
+            if key == "k":
+                counts["kept"] += mem.recheck(f)
+            elif key == "d":
+                counts["deleted"] += mem.delete_fact(f)
+            elif key == "e":
+                text = await self.read_line("  new text: ", "reason")
+                if text and text.strip():
+                    counts["edited"] += mem.replace_fact(f, text.strip())
+            else:
+                continue
+            done.append(f)
+            if key in ("k", "d", "e"):
+                queue_rest = queue[n:]
+                # line numbers below a deleted line moved: refresh the rest
+                if key == "d":
+                    fresh = {x.fact.line: x for x in mem.review_queue()}
+                    for x in queue_rest:
+                        if x.fact.line in fresh:
+                            x.fact = fresh[x.fact.line].fact
+        mem.mark_reviewed(done)
+        self.r.line("  " + " · ".join(f"{v} {k}" for k, v in counts.items()), "green")
 
     async def _forget(self, text: str) -> None:
         mem = self.memory
