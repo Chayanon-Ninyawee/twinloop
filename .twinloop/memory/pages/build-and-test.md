@@ -1,6 +1,6 @@
 # Build and test
 
-- The offline suite (1294 tests) takes about 30 s as two calls at the same time, no approval needed: test_installs + test_secretfiles + test_sandbox + test_sandbox_gate; the rest by `--ignore`. <!-- src: tool · seen: 2026-12-23 -->
+- The offline suite (1312 tests) takes about 20 s as four calls at the same time, no approval needed: test_installs + test_secretfiles + test_sandbox + test_sandbox_gate; test_busy_terminal + test_busy_input + test_away + test_commands; policy/risk/rules/memory/sites/fewer_prompts/gate/ui; all other files. <!-- src: tool · seen: 2026-12-23 -->
 - Tests that need an edit that still asks use `.husky/pre-commit` (setup files like Makefile no longer ask). pytest's folders are in `/tmp`, which the sandbox treats as private, so tests about paths outside the project use `/srv/project`. <!-- src: tests/test_risk.py, tests/test_policy.py · seen: 2026-12-23 -->
 - Decision: test against the real Claude with the live tests (7 tests, about 58 s, one approval), not with recorded replies. The user turned down record-and-replay. Avoid extra probe scripts: each one needs an approval. <!-- src: user · seen: 2026-12-23 -->
 - The session runs the installed twinloop, so repo fixes apply only after the user reinstalls and restarts. <!-- src: README.md · seen: 2026-12-23 · checked: 2026-12-23 -->
