@@ -1,2 +1,2 @@
 - [[build-and-test]]: test suites and how to run them in parallel, installed copy vs repo, SDK facts (hooks, mid-task messages, thinking, Ctrl+C)
-- [[current-work]]: break-in rounds 1-6 and review help committed; reinstall and live tests next; known limits; decisions on approvals, memory and typed input
+- [[current-work]]: new direction (sealed box with doors) proposed, A/B question open; rounds 1-6, review help and `:perms` committed; reinstall and live tests pending; known limits; decisions on approvals, memory and typed input
