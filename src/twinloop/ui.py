@@ -12,7 +12,7 @@ from typing import TextIO
 
 from twinloop.engines.base import Engine, ModelInfo, describe_model
 from twinloop.events import ApprovalNeeded, Done, Error, Event, Text, TextDelta, ToolRequest, ToolResult, Usage
-from twinloop.inputs import ALIASES, COMMANDS, INTERRUPT, PREFIX, Kind, LineInput, parse_approval, parse_command
+from twinloop.inputs import ALIASES, COMMANDS, INTERRUPT, PREFIX, Cmd, Kind, LineInput, parse_approval, parse_command
 from twinloop.log import EventLog
 from twinloop.render import Renderer, summarize_input
 from twinloop.session import run_task
@@ -262,7 +262,9 @@ class Repl:
     async def command(self, line: str) -> bool:
         """Handle a /command. Returns False to exit."""
         parsed = parse_command(line)
-        assert parsed is not None
+        if parsed is None:
+            self.r.warn(f"not a command: {line}; try {PREFIX}help")
+            return True
         cmd, arg = parsed
         cmd = ALIASES.get(cmd, cmd)
         if cmd == f"{PREFIX}exit":
@@ -280,7 +282,11 @@ class Repl:
         elif cmd == f"{PREFIX}help":
             for name, meta in COMMANDS.items():
                 self.r.line(f"  {name:<10} {meta}")
+            self.r.line(f"  {PREFIX + 'w':<10} send the task (or Ctrl+S)")
             self.r.dim(f"  {PREFIX}model <name> switches ('default' resets) · Ctrl+C cancels a task · Ctrl+D exits")
+            if not getattr(self.input, "commands_in_text", True):
+                self.r.dim("  typing: Enter = new line, Ctrl+S = send · Esc = normal mode (vim keys), "
+                           f"{PREFIX} there = command line, i = back to typing")
         else:
             self.r.warn(f"unknown command {cmd}; try {PREFIX}help")
         return True
@@ -334,17 +340,24 @@ class Repl:
             from twinloop.rules import one_line
 
             self.r.dim(f"{one_line(rules, project)} · {PREFIX}perms for details")
-        self.r.dim(f"log: {self.log.path} · {PREFIX}help · Ctrl+C cancels, Ctrl+C at prompt or Ctrl+D exits")
+        self.r.dim(f"log: {self.log.path} · {PREFIX}help · Ctrl+C cancels a task · {PREFIX}q or Ctrl+D exits")
         self.flush_transcript()
         while not self.exit_requested:
             self.r.line()
             line = await self.read_line("❯ ", "task")
             if line is None:
                 break
+            if isinstance(line, Cmd):  # from the vim-style command line
+                if not await self.command(line.text.strip()):
+                    break
+                continue
             task = line.strip()
             if not task:
                 continue
-            if parse_command(task):
+            # Plain input (pipes, tests) has no command line: there a line
+            # starting with ":" is a command. In the vim-style box, typed text
+            # is always a task.
+            if getattr(self.input, "commands_in_text", True) and parse_command(task):
                 if not await self.command(task):
                     break
                 continue

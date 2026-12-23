@@ -172,17 +172,27 @@ content: if the file changes, you're asked again. Without a terminal, an
 untrusted file is ignored. Rules are read once, at startup. Every
 auto-allowed action is logged with the rule that allowed it.
 
-In a terminal you get line editing and arrow-key history, saved to
-`~/.local/state/twinloop/history`. Shift+Enter adds a newline (so do
-Alt+Enter, Ctrl+J, and `\` at the end of a line followed by Enter, for terminals
-that can't report Shift+Enter). In tmux, Shift+Enter needs
-`set -s extended-keys on` and `set -as terminal-features 'xterm*:extkeys'`
-in `~/.tmux.conf`. Tab completes
-`:commands` and model names. Input goes in a box, and a status line just under it shows the engine,
-model and context. There's no separate bar pinned to the bottom of the
-terminal. Your
-answers to approvals are not saved to history. When stdin is a pipe or file,
-twinloop falls back to plain line reading.
+### Typing (vim-style)
+
+The input box works like vim, and Enter never sends, so a stray Enter can't
+fire off a half-written task.
+
+| Mode | Keys |
+|---|---|
+| **INSERT** (where you start) | Type normally. Enter = new line. **Ctrl+S sends.** Esc = normal mode. |
+| **NORMAL** | vim motions and edits (`h j k l w b 0 $ dd x u p` ...). `i`/`a`/`o` back to typing. Enter just moves down. `:` opens the command line. |
+| **Command line** | Shown on its own line under the box. `:w` sends, `:q` quits, `:model`, `:new`, `:perms`, `:help`. Tab completes, Esc cancels. |
+
+The status line shows the current mode. Running a command keeps your
+unsent text, so `:model sonnet` in the middle of writing a task is fine.
+Typed text is always a task, even if it starts with `:`. Commands only come
+from the command line.
+
+Up-arrow history is saved to `~/.local/state/twinloop/history` (commands
+to `command-history` next to it). Ctrl+C or Ctrl+D at the prompt exits.
+Approvals are single keys (see above) and aren't saved to history. When
+stdin is a pipe or a file, twinloop reads plain lines instead, and there a
+line starting with `:` is a command.
 
 Replies appear as they're written. While a task runs, a live line shows elapsed time, tokens sent and received,
 and how full the context is. The finish line shows the task's totals, and the

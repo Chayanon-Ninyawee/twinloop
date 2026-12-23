@@ -21,6 +21,13 @@ cli.py ──> ui.Repl ──> session.run_task ──> Engine.run(task) -> asyn
   - Completions are listed under the box, not as a floating menu.
   - The input fits its text (`dont_extend_height`, `reserve_space_for_menu=0`).
   - `erase_when_done` clears the box, and a compact `❯ task` echo replaces it.
+  - Vim-style: `editing_mode=VI`, `multiline=True`. Enter never submits:
+    our eager bindings override prompt_toolkit's (vi navigation Enter and
+    Esc+Enter both accept by default). Ctrl+S and `:w` send. `:` in normal
+    mode opens a separate one-line command `Buffer` under the box; a command
+    ends the prompt with `Cmd(text)` and keeps the draft for the next prompt.
+    `PromptInput.commands_in_text = False`, so the Repl treats typed text as
+    a task; `PlainInput` (True) still parses `:commands` from lines.
 
 - **Swap point = the engine**, not the model. `engines/base.py::Engine` has
   `run(task) -> AsyncIterator[Event]`, `cancel()`, `reset()` and `close()`.

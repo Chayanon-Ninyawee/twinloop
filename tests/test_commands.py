@@ -95,3 +95,44 @@ async def test_repl_routes_paths_as_tasks_and_warns_on_typos(project, log):
     assert eng.history == ["/etc/hosts has a bad entry", "/dev has weird files"]  # paths went to the agent
     assert "unknown command :wat" in out.getvalue()        # typo did not
     assert "never" not in eng.history                       # :quit exited
+
+
+# -- vim-style input: commands arrive as Cmd, typed text is always a task ----------
+
+class VimLikeInput:
+    """Stands in for PromptInput: returns scripted results."""
+
+    commands_in_text = False
+
+    def __init__(self, items):
+        self.items = list(items)
+
+    async def read(self, prompt, kind):
+        return self.items.pop(0) if self.items else None
+
+
+async def test_cmd_results_run_commands_and_text_is_always_a_task(tmp_path):
+    import io
+
+    from twinloop.engines.fake import FakeEngine, Say
+    from twinloop.gate import PermissionGate
+    from twinloop.inputs import Cmd
+    from twinloop.log import EventLog
+    from twinloop.ui import Repl
+
+    log = EventLog(tmp_path / "logs")
+    eng = FakeEngine(PermissionGate(tmp_path), [Say("ok")])
+    out = io.StringIO()
+    await Repl(eng, log, VimLikeInput([Cmd(":model large"), ":model small", Cmd(":perms"), Cmd(":q!")]), out).loop()
+    text = out.getvalue()
+    assert eng.model == "large"                    # the Cmd ran
+    assert eng.history == [":model small"]          # typed text went to the agent
+    assert "unknown command" not in text and "bye" in text
+
+
+@pytest.mark.parametrize("cmd", [":q", ":q!", ":qa", ":qa!", ":quit", ":exit"])
+def test_vim_quit_spellings(cmd):
+    from twinloop.inputs import ALIASES
+
+    parsed = parse_command(cmd)
+    assert parsed and ALIASES.get(parsed[0], parsed[0]) == ":exit"

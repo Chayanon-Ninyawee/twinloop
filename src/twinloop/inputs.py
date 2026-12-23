@@ -1,11 +1,14 @@
 """Line input. Two implementations behind one tiny interface:
 
-- PromptInput: interactive terminal (prompt_toolkit) with persistent history,
-  line editing, Shift+Enter for newlines, Tab completion and a status bar.
+- PromptInput: interactive terminal (prompt_toolkit), vim-style: Enter is a
+  newline, Ctrl+S or :w sends, Esc goes to normal mode, and `:` there opens a
+  command line under the box. Persistent history, Tab completion of commands.
 - PlainInput: anything else (pipes, files, tests). Ctrl+C arrives as SIGINT.
 
-read() returns the line, None on EOF, or INTERRUPT when the user pressed
-Ctrl+C inside the prompt (raw mode: no SIGINT is sent).
+read() returns the text, a Cmd (a command from the command line), None on
+EOF, or INTERRUPT when the user pressed Ctrl+C inside the prompt (raw mode: no
+SIGINT is sent). PlainInput only returns text; commands there are lines that
+start with ":".
 """
 
 from __future__ import annotations
@@ -14,6 +17,7 @@ import os
 import re
 import sys
 from collections.abc import Awaitable, Callable, Iterable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, Protocol, TextIO
 
@@ -35,6 +39,13 @@ def parse_approval(text: str | None) -> str:
     return APPROVAL_KEYS.get(t) or APPROVAL_WORDS.get(t) or "deny"
 INTERRUPT = object()
 
+
+@dataclass(frozen=True)
+class Cmd:
+    """A command entered on the vim-style command line, e.g. ":model sonnet"."""
+
+    text: str
+
 # Commands start with ":" (as in vim), not "/", so they can never be confused
 # with paths: "/dev", "/tmp/x is full" etc. always go to the agent as tasks.
 PREFIX = ":"
@@ -48,8 +59,8 @@ COMMANDS = {
 }
 
 
-ALIASES = {f"{PREFIX}quit": f"{PREFIX}exit", f"{PREFIX}q": f"{PREFIX}exit"}
-_COMMAND_WORD = re.compile(re.escape(PREFIX) + r"[A-Za-z][\w-]*(?=\s|$)")
+ALIASES = {f"{PREFIX}{a}": f"{PREFIX}exit" for a in ("quit", "q", "q!", "qa", "qa!", "quit!")}
+_COMMAND_WORD = re.compile(re.escape(PREFIX) + r"[A-Za-z][\w-]*!?(?=\s|$)")
 
 
 def parse_command(text: str) -> tuple[str, str] | None:
@@ -136,6 +147,8 @@ def remember(line: str, history_file: Path | None = None) -> None:
 
 
 class PlainInput:
+    commands_in_text = True  # no separate command line: ":model x" lines are commands
+
     def __init__(self, readline: Callable[[], Awaitable[str | None]], out: TextIO | None = None):
         self._readline = readline
         self.out = out or sys.stdout
@@ -175,42 +188,35 @@ STYLE = {
     "echo": "bold ansicyan",
     "echo.text": "",
     "command": "bold #af87ff",
+    # mode badge on the status line
+    "mode.insert": "bold ansicyan",
+    "mode.normal": "bold #af87ff",
+    "mode.visual": "bold ansigreen",
+    "mode.replace": "bold ansired",
+    "mode.command": "bold ansiyellow",
     "auto-suggestion": "#6c6c6c",
 }
 
-HINTS = f"Shift+Enter newline · {PREFIX} commands"
-
-# Terminals only tell Shift+Enter apart from Enter when asked to. We ask for
-# xterm's modifyOtherKeys (mode 1: only otherwise-ambiguous keys change, so
-# Ctrl+C etc. stay as they are) and understand both report formats. Where the
-# terminal can't do it, Alt+Enter, Ctrl+J and "\" + Enter still add a newline.
-SHIFT_ENTER_SEQUENCES = ("\x1b[27;2;13~", "\x1b[13;2u")
-ENABLE_EXTENDED_KEYS = "\x1b[>4;1m"
-DISABLE_EXTENDED_KEYS = "\x1b[>4m"
-
-
-def _map_shift_enter() -> None:
-    """prompt_toolkit reads Shift+Enter as plain Enter; make it Esc+Enter,
-    which our newline binding handles."""
-    from prompt_toolkit.input.ansi_escape_sequences import ANSI_SEQUENCES
-    from prompt_toolkit.keys import Keys
-
-    for seq in SHIFT_ENTER_SEQUENCES:
-        ANSI_SEQUENCES[seq] = (Keys.Escape, Keys.ControlM)
-
-
-def _newline_or_submit(buffer) -> bool:
-    """Enter after a trailing backslash: replace it with a newline (works in
-    every terminal). Returns True if it did."""
-    doc = buffer.document
-    if doc.is_cursor_at_the_end and doc.text.endswith("\\"):
-        buffer.delete_before_cursor(1)
-        buffer.insert_text("\n")
-        return True
-    return False
+HINTS = {
+    "insert": "Ctrl+S send · Esc normal mode",
+    "normal": f":w send · {PREFIX} command · i insert",
+    "command": "Enter run · Tab complete · Esc cancel",
+}
+SEND_COMMANDS = (f"{PREFIX}w", f"{PREFIX}send", f"{PREFIX}wq", f"{PREFIX}x")
 
 
 class PromptInput:  # pragma: no cover - needs a real terminal
+    commands_in_text = False  # commands come from the command line, as Cmd
+    """Vim-style task box.
+
+    - Insert mode (the start): type; Enter is a newline. Ctrl+S sends.
+    - Esc: normal mode, with vim motions (h j k l w b 0 $ dd x u ...).
+      Enter there only moves to the next line, never sends.
+    - `:` in normal mode opens a command line under the box, separate from
+      the text: `:w` sends, `:q` quits, `:model`, `:new`, ... run commands
+      and keep your unsent text for the next prompt.
+    """
+
     def __init__(
         self,
         *,
@@ -220,29 +226,72 @@ class PromptInput:  # pragma: no cover - needs a real terminal
     ):
         from prompt_toolkit import PromptSession
         from prompt_toolkit.auto_suggest import AutoSuggestFromHistory
+        from prompt_toolkit.buffer import Buffer
+        from prompt_toolkit.enums import EditingMode
+        from prompt_toolkit.filters import Condition, has_focus, vi_insert_mode, vi_navigation_mode
         from prompt_toolkit.history import FileHistory, InMemoryHistory
         from prompt_toolkit.key_binding import KeyBindings
+        from prompt_toolkit.key_binding.vi_state import InputMode
+        from prompt_toolkit.layout import ConditionalContainer, Window
+        from prompt_toolkit.layout.controls import BufferControl
         from prompt_toolkit.styles import Style
 
         _round_frame_corners()
-
-        kb = KeyBindings()
-
-        _map_shift_enter()
-
-        @kb.add("escape", "enter")  # Shift+Enter (mapped above), Alt+Enter, Esc Enter
-        @kb.add("c-j")
-        def _(event):
-            event.current_buffer.insert_text("\n")
-
-        @kb.add("enter")
-        def _(event):
-            if not _newline_or_submit(event.current_buffer):
-                event.current_buffer.validate_and_handle()
-
         path = history_file or history_path()
         path.parent.mkdir(parents=True, exist_ok=True)
         self._toolbar = toolbar
+        self._draft = ""            # unsent text kept across a command
+        self._message = ""          # one-off note shown on the status line
+        self._cmd_active = False
+
+        self.cmd = Buffer(
+            completer=SlashCompleter(model_names),
+            complete_while_typing=True,
+            history=FileHistory(str(path.with_name("command-history"))),
+            multiline=False,
+        )
+        self._cmd_window = Window(BufferControl(self.cmd, lexer=CommandLexer()), height=1,
+                                  dont_extend_height=True)
+
+        kb = KeyBindings()
+        in_cmd = has_focus(self.cmd)
+        in_task = ~in_cmd
+
+        @kb.add("c-s", filter=in_task, eager=True)
+        def _(event):
+            self._send(event.app)
+
+        @kb.add("enter", filter=in_task & vi_insert_mode, eager=True)
+        def _(event):
+            event.current_buffer.newline(copy_margin=False)
+
+        @kb.add("enter", filter=in_task & vi_navigation_mode, eager=True)
+        def _(event):  # vim: Enter = start of next line; it never sends
+            b = event.current_buffer
+            b.cursor_down(count=event.arg)
+            b.cursor_position += b.document.get_start_of_line_position(after_whitespace=True)
+
+        @kb.add("escape", "enter", filter=in_task, eager=True)
+        def _(event):  # a fast Esc then Enter must not send either
+            event.app.vi_state.input_mode = InputMode.NAVIGATION
+
+        @kb.add(":", filter=in_task & vi_navigation_mode, eager=True)
+        def _(event):
+            self._open_cmd(event.app)
+
+        @kb.add("enter", filter=in_cmd, eager=True)
+        def _(event):
+            self._run_cmd(event.app)
+
+        @kb.add("escape", filter=in_cmd, eager=True)
+        @kb.add("c-c", filter=in_cmd, eager=True)
+        def _(event):
+            self._close_cmd(event.app)
+
+        @kb.add("backspace", filter=in_cmd & Condition(lambda: self.cmd.text == PREFIX), eager=True)
+        def _(event):  # vim: backspace over the ":" leaves the command line
+            self._close_cmd(event.app)
+
         style = Style.from_dict(STYLE)
         # reserve_space_for_menu=0: otherwise the framed box grows to fill the
         # rows prompt_toolkit keeps free for the completion menu.
@@ -251,13 +300,16 @@ class PromptInput:  # pragma: no cover - needs a real terminal
         self.tasks = PromptSession(
             history=FileHistory(str(path)),
             auto_suggest=AutoSuggestFromHistory(),
-            completer=SlashCompleter(model_names),
-            lexer=CommandLexer(),
-            complete_while_typing=True,
+            multiline=True,
+            editing_mode=EditingMode.VI,
             key_bindings=kb,
             enable_history_search=False,
             **common,
         )
+        # Esc must switch modes at once, not wait for a possible Alt+key.
+        self.tasks.app.ttimeoutlen = 0.05
+        self.tasks.app.timeoutlen = 0.4
+
         akb = KeyBindings()
         for key in APPROVAL_KEYS:
             # One keypress answers; Enter on an empty box denies.
@@ -268,10 +320,58 @@ class PromptInput:  # pragma: no cover - needs a real terminal
 
         self.approvals = PromptSession(history=InMemoryHistory(), key_bindings=akb, **common)
         self.reasons = PromptSession(history=InMemoryHistory(), **common)
+
+        # Under the task box: the command line while it's open, else the status.
+        container = self.tasks.layout.container
+        container.children.insert(1, ConditionalContainer(self._cmd_window,
+                                                          filter=Condition(lambda: self._cmd_active)))
         self._add_status_line(self.tasks)
         self._completions_below_box(self.tasks)
         for session in (self.tasks, self.approvals, self.reasons):
             self._fit_to_content(session)
+
+    # -- command line -------------------------------------------------------------
+
+    def _open_cmd(self, app) -> None:
+        from prompt_toolkit.key_binding.vi_state import InputMode
+
+        self._message = ""
+        self.cmd.reset()
+        self.cmd.insert_text(PREFIX)
+        self._cmd_active = True
+        app.layout.focus(self._cmd_window)
+        app.vi_state.input_mode = InputMode.INSERT
+
+    def _close_cmd(self, app) -> None:
+        from prompt_toolkit.key_binding.vi_state import InputMode
+
+        self._cmd_active = False
+        self.cmd.reset()
+        app.layout.focus(self.tasks.default_buffer)
+        app.vi_state.input_mode = InputMode.NAVIGATION
+
+    def _run_cmd(self, app) -> None:
+        text = self.cmd.text.strip()
+        if text and text != PREFIX:
+            self.cmd.append_to_history()
+        self._close_cmd(app)
+        if not text or text == PREFIX:
+            return
+        if text in SEND_COMMANDS:
+            self._send(app)
+            return
+        # Any other command: return it, and keep the unsent text for later.
+        self._draft = self.tasks.default_buffer.text
+        app.exit(result=Cmd(text))
+
+    def _send(self, app) -> None:
+        buf = self.tasks.default_buffer
+        if not buf.text.strip():
+            self._message = "nothing to send"
+            return
+        buf.validate_and_handle()  # saves history, ends the prompt with the text
+
+    # -- layout helpers -------------------------------------------------------------
 
     @staticmethod
     def _completions_below_box(session) -> None:
@@ -290,8 +390,9 @@ class PromptInput:  # pragma: no cover - needs a real terminal
 
         menu = CompletionsMenu(max_height=8, scroll_offset=1)
         menu.content.dont_extend_height = to_filter(True)  # only as tall as its entries
-        session.layout.container.children.insert(1, ConditionalContainer(
-            VSplit([Window(width=3), menu]),  # line up with the text inside the box
+        # after the command line, so the list hangs under what's being typed
+        session.layout.container.children.insert(2, ConditionalContainer(
+            VSplit([Window(width=1), menu]),
             filter=has_completions,
         ))
 
@@ -306,29 +407,52 @@ class PromptInput:  # pragma: no cover - needs a real terminal
     def _add_status_line(self, session) -> None:
         """Put a one-line status directly under the input box. (prompt_toolkit's
         bottom_toolbar is pinned to the bottom of the terminal instead.)"""
-        from prompt_toolkit.filters import is_done
+        from prompt_toolkit.filters import Condition, is_done
         from prompt_toolkit.layout import ConditionalContainer, Window
         from prompt_toolkit.layout.controls import FormattedTextControl
 
         status = ConditionalContainer(
             Window(FormattedTextControl(self._status), height=1, style="class:status"),
-            filter=~is_done,
+            filter=~is_done & Condition(lambda: not self._cmd_active),
         )
-        session.layout.container.children.insert(1, status)
+        session.layout.container.children.insert(2, status)
+
+    def _mode(self) -> str:
+        from prompt_toolkit.application import get_app_or_none
+        from prompt_toolkit.key_binding.vi_state import InputMode
+
+        app = get_app_or_none()
+        if self._cmd_active:
+            return "command"
+        if app is None:
+            return "insert"
+        if self.tasks.default_buffer.selection_state is not None:
+            return "visual"
+        mode = app.vi_state.input_mode
+        if mode is InputMode.NAVIGATION:
+            return "normal"
+        if mode is InputMode.REPLACE:
+            return "replace"
+        return "insert"
 
     def _status(self):
-        """Status line under the box: info on the left, key hints on the right."""
+        """Status line under the box: mode and info on the left, key hints on
+        the right."""
         from prompt_toolkit.application import get_app_or_none
         from prompt_toolkit.formatted_text import FormattedText
 
-        left = "  " + self._toolbar()
+        mode = self._mode()
+        badge = f" {mode.upper()} "
+        info = "  " + (self._message or self._toolbar())
+        hints = HINTS.get(mode, HINTS["normal"])
         app = get_app_or_none()
         width = app.output.get_size().columns if app else 80
-        room = width - len(HINTS) - 4
-        if len(left) > room:  # keep the key hints visible; shorten the info instead
-            left = left[: max(0, room - 1)] + "…"
-        gap = width - len(left) - len(HINTS) - 2
-        return FormattedText([("", left), ("", " " * gap), ("class:status.hint", HINTS)])
+        room = width - len(badge) - len(hints) - 4
+        if len(info) > room:  # keep the key hints visible; shorten the info instead
+            info = info[: max(0, room - 1)] + "…"
+        gap = width - len(badge) - len(info) - len(hints) - 2
+        return FormattedText([(f"class:mode.{mode}", badge), ("", info), ("", " " * max(1, gap)),
+                              ("class:status.hint", hints)])
 
     @staticmethod
     def _echo(prompt_style: str, prompt: str, text: str) -> None:
@@ -337,14 +461,21 @@ class PromptInput:  # pragma: no cover - needs a real terminal
         from prompt_toolkit.formatted_text import FormattedText
 
         lines = text.split("\n") or [""]
-        cmd = known_command(text)
-        first = [("class:command", cmd), ("class:echo.text", lines[0][len(cmd):])] if cmd else [("class:echo.text", lines[0])]
-        parts = [(prompt_style, prompt), *first]
+        parts = [(prompt_style, prompt), ("class:echo.text", lines[0])]
         for extra in lines[1:]:
             parts += [("", "\n" + " " * len(prompt)), ("class:echo.text", extra)]
         print_formatted_text(FormattedText(parts), style=_style())
 
-    async def read(self, prompt: str, kind: Kind) -> str | None | object:
+    @staticmethod
+    def _echo_cmd(text: str) -> None:
+        from prompt_toolkit import print_formatted_text
+        from prompt_toolkit.formatted_text import FormattedText
+
+        cmd = known_command(text)
+        parts = [("class:command", cmd), ("class:echo.text", text[len(cmd):])] if cmd else [("class:echo.text", text)]
+        print_formatted_text(FormattedText(parts), style=_style())
+
+    async def read(self, prompt: str, kind: Kind) -> str | Cmd | None | object:
         from prompt_toolkit.formatted_text import FormattedText
 
         try:
@@ -364,31 +495,27 @@ class PromptInput:  # pragma: no cover - needs a real terminal
                 )
                 self._echo("bold ansiyellow", prompt, answer)
                 return answer
-            _term_write(ENABLE_EXTENDED_KEYS)  # only while we're reading a task
-            try:
-                text = await self.tasks.prompt_async(
-                    FormattedText([("class:prompt", " ❯ ")]),
-                    placeholder=FormattedText([("class:placeholder", f"Type a task, or {PREFIX} for commands")]),
-                    show_frame=True,  # prompt_async defaults this to False, not None
-                    prompt_continuation=lambda width, line_number, wrap_count: "   ",
-                )
-            finally:
-                _term_write(DISABLE_EXTENDED_KEYS)
-            if text.strip():
-                self._echo("class:echo", "❯ ", text)
-            return text
+            draft, self._draft = self._draft, ""
+            self._cmd_active = False
+            result = await self.tasks.prompt_async(
+                FormattedText([("class:prompt", " ❯ ")]),
+                default=draft,
+                placeholder=FormattedText([("class:placeholder", "Type a task · Ctrl+S sends · Esc then : for commands")]),
+                show_frame=True,  # prompt_async defaults this to False, not None
+                prompt_continuation=lambda width, line_number, wrap_count: "   ",
+            )
+            self._message = ""
+            if isinstance(result, Cmd):
+                self._echo_cmd(result.text)
+                return result
+            if result.strip():
+                self._echo("class:echo", "❯ ", result)
+            return result
         except KeyboardInterrupt:
+            self._cmd_active = False
             return INTERRUPT
         except EOFError:
             return None
-
-
-def _term_write(seq: str) -> None:
-    try:
-        sys.__stdout__.write(seq)
-        sys.__stdout__.flush()
-    except (OSError, ValueError, AttributeError):
-        pass
 
 
 def _style(approval: bool = False):
