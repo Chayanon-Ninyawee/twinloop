@@ -193,6 +193,19 @@ async def amain(args: argparse.Namespace) -> int:
     else:
         repl = Repl(engine, log, PlainInput(await _make_readline()), gate=gate, memory=memory)
     repl.context = context
+    if memory.lint and memory.auto:
+        from twinloop.memory_lint import lint_rules
+
+        def make_lint_engine():
+            import dataclasses
+
+            trusted = tuple(str(x.root) for x in memory.scopes if x.name not in memory.untrusted)
+            lrules = dataclasses.replace(lint_rules(gate.rules), memory=trusted)  # untrusted memory: protected
+            lgate = PermissionGate(project, log, approval_timeout=5, max_steps=60, rules=lrules)
+            lgate.prompt_sections.append(memory.prompt_section)
+            return make_engine(engine_name, lgate, project, cli_path=cli_path, max_turns=40)
+
+        repl.lint_engine = make_lint_engine
     loop = asyncio.get_running_loop()
     loop.add_signal_handler(signal.SIGINT, repl.on_sigint)
     cid = None

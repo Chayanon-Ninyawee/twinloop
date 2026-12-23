@@ -1,0 +1,110 @@
+"""Memory cleanup, only when twinloop's own checks find work.
+
+`reasons(store)` is free (no model): more than STALE_LIMIT stale notes,
+notes tagged as conflicting, or memory near its size caps. When it finds
+something, `run(...)` tidies memory with a separate engine on a cheap
+model. That engine's gate can only read and write memory: no approvals
+are ever shown (anything that would ask is denied), user allow rules are
+dropped, shell commands beyond read-only ones are refused.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+from collections.abc import Callable
+from typing import Any
+
+from twinloop import memory as M
+from twinloop.events import ApprovalNeeded, Done, Text
+
+STALE_LIMIT = 10
+FULL = 0.8  # share of a size cap that counts as "near full"
+
+
+def reasons(store: M.Store) -> list[str]:
+    """Only trusted memory is ever handed to a model: untrusted scopes are
+    skipped here and in the prompt."""
+    out = []
+    stale = store.stale(trusted_only=True)
+    if len(stale) > STALE_LIMIT:
+        out.append(f"{len(stale)} notes may be stale")
+    conflicts = [f for f in store.facts(trusted_only=True) if "conflict" in f.tags]
+    if conflicts:
+        out.append(f"{len(conflicts)} notes are marked as conflicting")
+    for s in store.scopes:
+        if s.name in store.untrusted:
+            continue
+        snap = M.snapshot(s.root)
+        total = sum(len(v) for k, v in snap.items() if k != M.LOG)
+        if total > FULL * M.DIR_MAX:
+            out.append(f"{s.name} memory is {total // 1024} KiB of {M.DIR_MAX // 1024}")
+        big = [k for k, v in snap.items() if k != M.LOG and len(v) > FULL * M.PAGE_MAX]
+        if big:
+            out.append(f"{s.name} pages near the size cap: {', '.join(sorted(big)[:5])}")
+        if len(snap.get(M.INDEX, b"")) > FULL * M.INDEX_PROMPT_MAX:
+            out.append(f"the {s.name} index is too long for the prompt")
+    return out
+
+
+def prompt(store: M.Store, why: list[str]) -> str:
+    stale = store.stale(trusted_only=True)
+    skip = ", ".join(f"{s.name} memory ({s.root})" for s in store.scopes if s.name in store.untrusted)
+    why = why + ([f"don't read or change {skip}: the user hasn't trusted it"] if skip else [])
+    listed = "\n".join(f"- {x.fact.scope}:{x.fact.page} line {x.fact.line_no + 1}: {x.fact.text[:160]} ({x.why})"
+                       for x in stale[:60]) or "(none)"
+    return f"""twinloop memory cleanup. You are tidying the memory notes described in your instructions; the user isn't watching, nothing will be approved for you.
+
+Why now: {'; '.join(why)}.
+
+Do this, using only Read, Grep and Glob (anywhere in the project) and Write or Edit on memory files:
+1. Re-check each possibly stale note against the files it names. Fix it and set `checked:` to today, or delete it if it's wrong or can't be supported.
+2. Resolve notes marked `conflict`, and any contradictions you find. Trust order: the user > files > inferred > web/tool. Remove the `conflict` tag once settled.
+3. Merge duplicates and condense long pages and the index; keep every fact that's still true. Keep index.md in sync with the pages.
+4. Don't add new facts, don't touch log.md, never store secrets, and don't run commands.
+Reply with one short line saying what changed.
+
+Possibly stale notes:
+{listed}"""
+
+
+def pick_model(store: M.Store, models: list[Any]) -> str | None:
+    if store.lint_model:
+        return store.lint_model
+    for m in models:
+        if "haiku" in (m.id + " " + (m.resolved or "")).lower():
+            return m.id
+    return None
+
+
+def lint_rules(rules: Any) -> Any:
+    """Only memory writes and read-only actions go through without asking;
+    and nothing asks (run() denies it)."""
+    return dataclasses.replace(rules, edits="ask", web="deny", shell="ask", sandbox="off", allow=(),
+                               long_commands="split")
+
+
+async def run(make_engine: Callable[[], Any], store: M.Store, log: Any, why: list[str]) -> tuple[list, str]:
+    """Tidy memory. Returns (changes, the engine's one-line summary)."""
+    from twinloop.session import run_task
+
+    eng = make_engine()
+    summary = ""
+    try:
+        try:
+            eng.set_model(pick_model(store, await eng.list_models()))
+        except Exception:
+            pass
+        store.before_task()
+        try:
+            async for ev in run_task(eng, prompt(store, why), log, kind="memory_lint"):
+                if isinstance(ev, ApprovalNeeded):
+                    ev.deny("memory cleanup can't ask for approval; leave it")
+                elif isinstance(ev, Text):
+                    summary = ev.text.strip().splitlines()[-1][:200] if ev.text.strip() else summary
+                elif isinstance(ev, Done) and ev.reason != "completed":
+                    summary = summary or f"stopped ({ev.reason})"
+        finally:
+            changes = store.after_task("memory cleanup")
+    finally:
+        await eng.close()
+    return changes, summary

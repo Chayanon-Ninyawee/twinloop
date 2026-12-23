@@ -50,6 +50,10 @@ class Repl:
                  *, gate=None, notify: bool = False, notify_after: float = 10.0, memory=None):
         self.engine = engine
         self.memory = memory  # memory.Store, or None (no memory)
+        self.lint_engine = None   # () -> Engine for memory cleanup (set by the CLI); None: no cleanup
+        self._lint: asyncio.Task | None = None
+        self._linted = False      # at most once per twinloop run
+        self._notes: list[str] = []  # shown before the next prompt
         self.gate = gate  # the shared PermissionGate (for :perms); may be None
         self.notify = notify          # bell + desktop notification for approvals
         self.notify_after = notify_after
@@ -341,6 +345,60 @@ class Repl:
             return Rules(), None
         return (self.gate.rules or Rules()), self.gate.project_root
 
+    # -- memory cleanup --------------------------------------------------------------
+
+    def _maybe_lint(self) -> None:
+        """Start memory cleanup in the background if twinloop's own checks
+        find work. Once per run, never while a task runs."""
+        if self._linted or self.memory is None or self.lint_engine is None or not self.memory.lint:
+            return
+        from twinloop import memory_lint
+
+        try:
+            why = memory_lint.reasons(self.memory)
+        except OSError:
+            return
+        if not why:
+            return
+        self._linted = True
+        self.r.dim(f"tidying memory in the background ({'; '.join(why)})")
+
+        async def go() -> None:
+            try:
+                changes, summary = await memory_lint.run(self.lint_engine, self.memory, self.log, why)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                self._notes.append(f"memory cleanup failed: {exc}")
+                return
+            if changes:
+                self.log.write("memory", {"changes": [f"{s}:{m}{r}" for s, m, r in changes], "by": "cleanup"})
+                self._notes.append(f"memory cleanup: {len(changes)} file{'s' * (len(changes) != 1)} changed"
+                                   + (f" · {summary}" if summary else "") + f" · {PREFIX}memory undo reverts")
+            else:
+                self._notes.append("memory cleanup: nothing changed" + (f" · {summary}" if summary else ""))
+
+        self._lint = asyncio.ensure_future(go())
+
+    async def _wait_lint(self, timeout: float = 180) -> None:
+        if self._lint is None:
+            return
+        try:
+            await asyncio.wait_for(asyncio.shield(self._lint), timeout)
+        except asyncio.TimeoutError:
+            await self._stop_lint()
+            self._notes.append("memory cleanup took too long and was stopped")
+        except Exception:
+            pass
+
+    async def _stop_lint(self) -> None:
+        if self._lint is not None and not self._lint.done():
+            self._lint.cancel()
+            try:
+                await self._lint
+            except (asyncio.CancelledError, Exception):
+                pass
+
     # -- compaction ------------------------------------------------------------------
 
     async def compact(self, manual: bool = False) -> None:
@@ -351,6 +409,7 @@ class Repl:
         if not self.turns:
             self.r.dim("nothing to compact yet")
             return
+        await self._wait_lint()
         used = self.last_usage.context_tokens if self.last_usage else None
         size = f"{used // 1000}k tokens" if used else "context"
         why = "" if manual else f" (past {self.context.threshold(self.last_usage.context_window) // 1000}k)"
@@ -382,6 +441,7 @@ class Repl:
         self.r.dim(f"memory: {shown}{more} · {PREFIX}memory undo reverts")
 
     async def memory_command(self, cmd: str, arg: str) -> None:
+        await self._wait_lint()
         mem = self.memory
         if mem is None:
             self.r.warn("memory is off")
@@ -561,6 +621,12 @@ class Repl:
             self.turns.append(turn)
             if self._pins_next:
                 send, self._pins_next = f"{self._pins_next}\n\n---\n\n{task}", None
+        if self._lint is not None and not self._lint.done():
+            self.r.dim("finishing memory cleanup first…")
+            await self._wait_lint()
+        for note in self._notes:
+            self.r.dim(note)
+        self._notes.clear()
         if self.memory is not None:
             for scope in self.memory.before_task():
                 self.r.warn(f"{scope} memory changed outside twinloop since the last task")
@@ -598,6 +664,9 @@ class Repl:
         self.r.dim(f"log: {self.log.path} · {PREFIX}help · Ctrl+C cancels a task · {PREFIX}q or Ctrl+D exits")
         self.flush_transcript()
         while not self.exit_requested:
+            for note in self._notes:
+                self.r.dim(note)
+            self._notes.clear()
             self.r.line()
             line = await self.read_line("❯ ", "task")
             if line is None:
@@ -620,4 +689,6 @@ class Repl:
             if (done is not None and done.reason == "completed" and self.last_usage is not None
                     and self.context.due(self.last_usage.context_tokens, self.last_usage.context_window)):
                 await self.compact()
+            self._maybe_lint()
+        await self._stop_lint()
         self.r.dim("bye")

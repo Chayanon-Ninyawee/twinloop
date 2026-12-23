@@ -345,7 +345,21 @@ with no model calls:
 Stale notes are listed in the agent's prompt so it re-checks them before
 relying on them, and they show up in `:memory review`.
 
-Planned next: a cleanup pass when needed (see `docs/memory-plan.md`).
+**Cleanup, only when needed.** twinloop's free checks run after each task.
+When they find work, a cleanup pass runs once per twinloop run, in the
+background, on a cheap model (a `haiku` model, or `lint_model`). The work
+it looks for:
+- more than 10 stale notes;
+- notes tagged `conflict`;
+- memory near its size caps.
+
+It re-checks stale notes against the files they name, settles conflicts
+(you > files > inferred > web), merges duplicates, and deletes what it
+can't support. Its gate only reads and writes trusted memory: it never asks
+you anything (anything that would ask is denied), and it ignores your allow
+rules. A task you start meanwhile waits for it. Its changes are one
+`:memory undo` step. Untrusted memory is never shown to any model. Turn it
+off with `[memory] lint = false`.
 
 ## Compaction
 

@@ -70,6 +70,12 @@ cli.py ──> ui.Repl ──> session.run_task ──> Engine.run(task) -> asyn
   the prompt until trusted. The system prompt comes from
   `gate.system_prompt()` (AGENT_GUIDANCE + `gate.prompt_sections`, such as
   the memory indexes); every engine must use it.
+  Staleness (source fingerprints, ageing, instruction-like notes) is
+  computed by twinloop without a model. `memory_lint.py` runs cleanup only
+  when `reasons()` finds work, with a throwaway engine whose gate
+  (`lint_rules`) can only read and write trusted memory and never asks.
+  Untrusted memory never reaches any model. Compaction: `compaction.py`
+  + `Engine.compact()`; the Repl adds the memory checkpoint and the pins.
 - **Shared, outside engines**: `policy.py` is a pure function returning
   allow, ask or deny. `gate.py` runs policy, then approval, then the final
   verdict, plus the step limit. It fails closed. `log.py` is the JSONL log,

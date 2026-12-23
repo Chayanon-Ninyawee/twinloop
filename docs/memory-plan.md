@@ -203,7 +203,7 @@ You can also just edit or delete the files; they're plain markdown.
 
 ## Build order
 
-Step 1 is built (see README, Memory). Not built: the after-write undo log inside the project (`:memory undo` uses snapshots in twinloop's state instead), `:memory diff`.
+All four steps are built (see README: Memory, Compaction). Left out on purpose: running a check command for database facts (twinloop never runs commands on its own; name a schema file or migration folder instead). Not built: the after-write undo log inside the project (`:memory undo` uses snapshots in twinloop's state instead), `:memory diff`.
 
 1. Storage, config, the policy roots, keeping memory out of copy-back,
    the shared prompt section with the capped index, the after-task change

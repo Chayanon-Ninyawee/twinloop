@@ -476,9 +476,11 @@ class Store:
         return ""
 
     # -- facts and staleness ---------------------------------------------------------
-    def facts(self) -> list[Fact]:
+    def facts(self, trusted_only: bool = False) -> list[Fact]:
         out = []
         for s in self.scopes:
+            if trusted_only and s.name in self.untrusted:
+                continue
             for rel, data in sorted(snapshot(s.root).items()):
                 if rel not in (LOG, INDEX):
                     out += parse_facts(s.name, rel, data.decode("utf-8", "replace"))
@@ -499,7 +501,7 @@ class Store:
         tmp.write_text(json.dumps(data, sort_keys=True))
         os.replace(tmp, p)
 
-    def stale(self, today: _dt.date | None = None) -> list[Stale]:
+    def stale(self, today: _dt.date | None = None, trusted_only: bool = False) -> list[Stale]:
         """Facts that may be out of date, twinloop's own checks, no model:
         - a source file or folder it names changed or is gone since the fact
           was written or last re-checked (any edit to the line resets this);
@@ -512,6 +514,9 @@ class Store:
         keep: dict[str, dict[str, str]] = {}
         out: list[Stale] = []
         for f in self.facts():
+            if trusted_only and f.scope in self.untrusted:
+                keep[f.key] = fps.get(f.key, {})
+                continue
             from_user = f.src == ["user"] or f.tags.get("by") == "user"
             if not from_user and SUSPICIOUS_RE.search(f.text):
                 out.append(Stale(f, "reads like an instruction, not a note"))
@@ -624,7 +629,7 @@ class Store:
                 text = text[:INDEX_PROMPT_MAX] + "\n… (index truncated: condense it)"
             parts.append(f"## {s.name} memory index\n" + (text or "(empty)"))
         try:
-            stale = self.stale()
+            stale = self.stale(trusted_only=True)  # untrusted text never reaches the prompt
         except OSError:
             stale = []
         if stale:
