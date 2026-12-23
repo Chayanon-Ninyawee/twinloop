@@ -87,7 +87,7 @@ def _path_glob(pattern: str) -> "re.Pattern[str]":
         else:
             out.append(re.escape(c))
         i += 1
-    return re.compile("".join(out))
+    return re.compile("".join(out), re.S)  # a file name can hold a line break
 
 
 class RulesError(ValueError):

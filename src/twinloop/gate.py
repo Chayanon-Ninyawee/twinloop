@@ -362,7 +362,8 @@ class PermissionGate:
             fetch = installs.plan(cmd, self.project_root) if (result.reason or "").startswith(installs.REASON) else None
             run = {**tool_input, "command": sandbox.wrap(cmd, self.project_root, fetch=fetch,
                                                          hint=SANDBOX_FIRST in (result.reason or ""),
-                                                         task=self.task_ns, **self._sandbox_view())}
+                                                         task=self.task_ns, kept_rules=self._edit_rules(),
+                                                         **self._sandbox_view())}
         if tool_id is not None:
             self._runnable[tool_id] = run
         return run
@@ -370,10 +371,22 @@ class PermissionGate:
     def _sandbox_view(self) -> dict[str, Any]:
         """What every sandboxed command gets: this session's /tmp, and secret
         files hidden. Raises ValueError if they can't be."""
+        from twinloop.githooks import hooks_folder
         from twinloop.secretfiles import hidden_files
+        from twinloop.undo import committed_tops
 
         show = getattr(self.rules, "secrets", "hide") == "show"
-        return {"session": self.started_ns, "hide": [] if show else hidden_files(self.project_root), "redact": not show}
+        hooks = hooks_folder(self.project_root)
+        return {"session": self.started_ns, "hide": [] if show else hidden_files(self.project_root), "redact": not show,
+                "yours": committed_tops(self.project_root), "kept_folders": [hooks] if hooks else []}
+
+    def _edit_rules(self) -> list[str]:
+        """Your deny and ask rules for edits: a shell command must not change
+        those files either. (A bare `Edit` is about the tools, not files.)"""
+        from twinloop.rules import EDIT_FAMILY
+
+        rules = (*getattr(self.rules, "deny", ()), *getattr(self.rules, "ask", ()))
+        return [str(r) for r in rules if r.tool in EDIT_FAMILY and r.pattern is not None]
 
     def user_command(self, command: str) -> list[str]:
         """The argv for a command YOU typed (`:run`). Always in the sandbox:

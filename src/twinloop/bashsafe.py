@@ -39,7 +39,7 @@ SIMPLE_SAFE = {
 BAD_FLAGS: dict[str, tuple[str, ...]] = {
     # (also: options that follow symlinks, which can lead out of the project)
     "find": ("-exec", "-execdir", "-ok", "-okdir", "-delete", "-fprint", "-fprint0", "-fprintf", "-fls",
-             "-L", "-follow"),
+             "-L", "-follow", "-files0-from"),
     "rg": ("--pre", "--pre-glob", "--hostname-bin", "-L", "--follow"),
     "grep": ("-R", "--dereference-recursive"),
     "egrep": ("-R", "--dereference-recursive"),
@@ -48,7 +48,7 @@ BAD_FLAGS: dict[str, tuple[str, ...]] = {
     "wc": ("--files0-from",),
     "tree": ("-o", "-R", "-l", "--fromfile"),
     "du": ("--files0-from", "-L", "--dereference"),
-    "file": ("-C", "--compile"),
+    "file": ("-C", "--compile", "-f", "--files-from"),
 }
 GIT_BAD_FLAGS = ("--output", "--output-directory", "--ext-diff", "--textconv", "--no-index",
                  "--open-files-in-pager", "--contents")

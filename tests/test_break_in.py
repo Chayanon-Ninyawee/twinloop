@@ -6,9 +6,12 @@ import subprocess
 
 import pytest
 
-from twinloop import sandbox
+from twinloop import sandbox, undo
+from twinloop.bashsafe import analyze
+from twinloop.gate import GateResult, PermissionGate
 from twinloop.policy import Verdict, decide
-from twinloop.rules import Rules
+from twinloop.rules import Rules, parse_rules
+from twinloop.sandbox_run import CopyBack
 
 SECRET = "hunter2-sk-fake"
 needs_box = pytest.mark.skipif(not sandbox.available(), reason="no bubblewrap here")
@@ -86,3 +89,92 @@ def test_ordinary_links_are_kept(repo):
     (repo / "docs").mkdir()
     run("ln -s src code; ln -s ../src/a.py docs/a.py; ln -s ./src/a.py b.py", repo)
     assert (repo / "code" / "a.py").exists() and (repo / "docs" / "a.py").exists() and (repo / "b.py").exists()
+
+
+# -- round 2 ------------------------------------------------------------------------
+
+@pytest.mark.parametrize("url", [
+    "https://me@evil.com/", "https://evil.com./", "https://%65vil.com/", "https:\\\\evil.com/", "https://x\\@evil.com/",
+    "https://EVIL.com:443/", "https://\uff45vil.com/", "https://evil\u3002com/"])
+def test_an_odd_address_does_not_dodge_a_deny_rule(project, url):
+    rules = parse_rules({"web": "allow", "deny": ["WebFetch(evil.com)"]}, "t")
+    assert decide("WebFetch", {"url": url}, project, rules).verdict is not Verdict.ALLOW
+    assert decide("WebFetch", {"url": "https://good.com/x?y=1"}, project, rules).verdict is Verdict.ALLOW
+
+
+def test_path_rules_see_line_breaks_and_links(project):
+    rules = parse_rules({"deny": ["Edit(locked/**)", "Edit(alias/**)"]}, "t")
+    (project / "real").mkdir()
+    (project / "alias").symlink_to("real")
+    for path in ("locked/a\nb.py", "alias/x.py"):
+        d = decide("Write", {"file_path": str(project / path), "content": ""}, project, rules)
+        assert d.verdict is Verdict.DENY, path
+
+
+def boxed(gate, cmd):
+    """Run it the way an engine does when the policy sandboxes it."""
+    line = gate.runnable_input("Bash", {"command": cmd}, GateResult(True, "", sandbox=True))["command"]
+    r = subprocess.run(["/bin/bash", "-c", line], capture_output=True, text=True, timeout=60)
+    return r.stdout + r.stderr
+
+
+@needs_box
+def test_edit_rules_hold_for_sandboxed_commands(repo):
+    for name in ("locked", "asks", "free"):
+        (repo / name).mkdir()
+        (repo / name / "a.txt").write_text("old")
+    gate = PermissionGate(repo, rules=parse_rules({"deny": ["Edit(locked/**)"], "ask": ["Write(asks/**)"]}, "t"))
+    out = boxed(gate, "for d in locked asks free; do echo new > $d/a.txt; echo x > $d/b.txt; done")
+    assert (repo / "free/a.txt").read_text() == "new\n" and "rule" in out
+    boxed(gate, "rm -r locked asks")
+    for name in ("locked", "asks"):
+        assert os.listdir(repo / name) == ["a.txt"] and (repo / name / "a.txt").read_text() == "old"
+
+
+@needs_box
+def test_committed_files_in_a_build_folder_can_be_undone(repo):
+    (repo / "build").mkdir()
+    (repo / "build" / "icon.txt").write_text("mine")
+    git(repo, "add", "build")
+    gate = PermissionGate(repo, rules=Rules())
+    boxed(gate, "rm -r build")
+    assert not (repo / "build").exists()
+    undo.undo_task(repo)
+    assert (repo / "build" / "icon.txt").read_text() == "mine"
+    for n in range(40):
+        (repo / "build" / f"{n}.txt").write_text("mine")
+    git(repo, "add", "build")
+    assert "more than" in boxed(gate, "rm -r build") and (repo / "build" / "icon.txt").exists()
+
+
+@needs_box
+def test_a_hooks_folder_with_any_name_is_guarded(repo):
+    git(repo, "config", "core.hooksPath", "scripts/hooks")
+    hook = repo / "scripts/hooks/pre-commit"
+    assert decide("Write", {"file_path": str(hook), "content": "x"}, repo, Rules()).verdict is Verdict.ASK
+    assert decide("Write", {"file_path": str(repo / "scripts/x.py"), "content": "x"}, repo, Rules()).verdict is Verdict.ALLOW
+    boxed(PermissionGate(repo, rules=Rules()), "mkdir -p scripts/hooks; echo x > scripts/hooks/pre-commit; echo y > scripts/y")
+    assert not hook.exists() and (repo / "scripts/y").exists()
+
+
+@needs_box
+def test_only_one_command_at_a_time_changes_the_project(repo):
+    with undo.locked(repo, sandbox.state_dir()):
+        p = subprocess.Popen(["/bin/bash", "-c", sandbox.wrap("echo hi > new.txt", repo)], stderr=subprocess.PIPE)
+        with pytest.raises(subprocess.TimeoutExpired):
+            p.wait(3)
+        assert not (repo / "new.txt").exists()
+    p.communicate(timeout=30)
+    assert (repo / "new.txt").read_text() == "hi\n"
+
+
+@pytest.mark.parametrize("name", [".windsurf/x", ".continue/x", ".kiro/x", ".roo/x", ".opencode/x", "opencode.json", ".exrc",
+                                  ".nvim.lua", "mise.local.toml", ".mise/config.toml"])
+def test_other_tools_settings_are_protected(project, name):
+    assert decide("Write", {"file_path": str(project / name), "content": "x"}, project, Rules()).verdict is Verdict.ASK
+    assert CopyBack.protected(name)
+
+
+@pytest.mark.parametrize("cmd", ["find -files0-from list", "file -f list", "file --files-from=list"])
+def test_a_list_of_names_is_not_read_only(project, cmd):
+    assert not analyze(cmd, project).safe

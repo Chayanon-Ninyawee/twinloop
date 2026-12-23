@@ -22,6 +22,7 @@ import tempfile
 from pathlib import Path
 
 from twinloop.risk import CODE_FILES
+from twinloop.rules import Rule
 from twinloop.sandbox import PROTECTED, bwrap_args, remove_tree, session_tmp, unusable_reason
 
 OPAQUE_XATTRS = ("user.overlay.opaque", "trusted.overlay.opaque")
@@ -100,7 +101,10 @@ class CopyBack:
     """
 
     def __init__(self, upper: Path, project: Path, started_ns: int | None = None, backup=None,
-                 hidden: list[str] | tuple[str, ...] = ()):
+                 hidden: list[str] | tuple[str, ...] = (), kept_folders: list[str] | tuple[str, ...] = (),
+                 kept_rules: list[str] | tuple[str, ...] = ()):
+        self.kept_folders = tuple(kept_folders)  # never changed: where git finds its hooks
+        self.kept_rules = [Rule.parse(r) for r in kept_rules]  # your own deny and ask rules for edits
         self.backup = backup  # undo.Backup: saves each path before its first change
         self.hidden = frozenset(hidden)  # looked empty to the command: never written or deleted
         self.upper = upper
@@ -134,6 +138,17 @@ class CopyBack:
     @staticmethod
     def tool_dir(rel: str) -> bool:
         return any(part in KEPT_OUT_DIRS for part in Path(rel).parts)
+
+    def why_kept(self, rel: str) -> str | None:
+        if any(rel == f or rel.startswith(f + "/") for f in self.kept_folders):
+            return "git runs what is in this folder"
+        rule = next((r for r in self.kept_rules if r.matches_path(self.project / rel, self.project)), None)
+        return f"your rule {rule} covers it" if rule else None
+
+    def rebuilt(self, rel: str) -> bool:
+        from twinloop.undo import rebuildable
+
+        return self.backup.rebuilt(rel) if self.backup is not None else rebuildable(rel)
 
     def target_dir_ok(self, rel_dir: str) -> bool:
         """The folder we're about to write into is a real folder inside the
@@ -245,7 +260,7 @@ class CopyBack:
             order.append(cur)
             for name in os.listdir(self.project / cur):
                 child = f"{cur}/{name}"
-                if self.protected(child) or child in self.hidden:
+                if self.protected(child) or child in self.hidden or self.why_kept(child):
                     self.kept_out.append(child + " (not deleted)")
                     continue
                 cst = os.lstat(self.project / child)
@@ -272,12 +287,11 @@ class CopyBack:
 
     def count_deletions(self) -> tuple[int, list[str]]:
         """How many of your files this would delete or empty."""
-        from twinloop.undo import rebuildable
 
         hits: list[str] = []
 
         def mine(rel: str) -> bool:
-            return not self.protected(rel) and not self.tool_dir(rel) and not rebuildable(rel)
+            return not self.protected(rel) and not self.tool_dir(rel) and not self.rebuilt(rel)
 
         def under(rel: str) -> None:  # every file at or below a project path
             stack = [rel]
@@ -360,6 +374,9 @@ class CopyBack:
             child = f"{rel}/{name}" if rel else name
             if self.protected(child) or child in self.hidden:
                 self.kept_out.append(child)
+                continue
+            if why := self.why_kept(child):
+                self.kept_out.append(f"{child} ({why})")
                 continue
             if self.tool_dir(child):
                 self.kept_out.append(f"{child} (tool or hook folder)")
@@ -557,24 +574,26 @@ def run(spec: dict) -> int:
             return 143
         for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
             signal.signal(sig, signal.SIG_IGN)  # don't leave a half-applied copy
-        from twinloop.undo import Backup
+        from twinloop.undo import Backup, locked
 
         backup = Backup(project, state, spec["command"], session=spec.get("session"),
-                        task=spec.get("task"))
+                        task=spec.get("task"), yours=spec.get("yours", ()))
         for name in installs.FOLDER.values():  # only the place its own copy was mounted on
             try:
                 if any(dst == str(project / name) for _, dst in mounts):
                     os.rmdir(upper / name)
             except OSError:
                 pass
-        cb = CopyBack(upper, project, started_ns=started, backup=backup, hidden=hide)
+        cb = CopyBack(upper, project, started_ns=started, backup=backup, hidden=hide,
+                      kept_folders=spec.get("kept_folders", ()), kept_rules=spec.get("kept_rules", ()))
         if hide and (rc != 0 or spec.get("hint") or any(Path(h).name in spec["command"] for h in hide)):
             more = f" (+{len(hide) - 3} more)" if len(hide) > 3 else ""
             say(f"these may hold passwords or keys, so they look empty in the sandbox: "
                 f"{', '.join(shown(h) for h in hide[:3])}{more}. If it can't work without them, run it again "
                 "starting with TWINLOOP_OUTSIDE=1 to ask the user")
         try:
-            cb.apply()
+            with locked(project, state):
+                cb.apply()
         except Refused as exc:
             say(f"none of its changes were kept: {exc}")
             return rc or 1
@@ -595,9 +614,8 @@ def run(spec: dict) -> int:
             say(f"not copied back (unsafe): {listed(cb.skipped)}")
         if cb.conflicts:
             say(f"not copied back, changed in the project while it ran: {listed(cb.conflicts)}")
-        from twinloop.undo import rebuildable
 
-        mine = [c for c in cb.changed if not rebuildable(c.split(" (")[0])]  # caches: not worth a line
+        mine = [c for c in cb.changed if not backup.rebuilt(c.split(" (")[0].rstrip("/"))]  # caches: not worth a line
         if mine:
             say(f"changed in the project: {listed(mine)} (:undo restores it)")
             runs = [c for c in cb.changed if CODE_FILES.search(c)]

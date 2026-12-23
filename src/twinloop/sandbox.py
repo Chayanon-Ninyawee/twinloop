@@ -46,7 +46,9 @@ from pathlib import Path
 # Never copied back from the sandbox, at any depth. Code that runs later
 # outside the sandbox (git hooks/config, direnv, Claude/IDE settings) lives here.
 PROTECTED = (".git", ".claude", ".twinloop.toml", ".twinloop", ".envrc", ".vscode", ".idea", ".mcp.json",
-             ".cursor", ".zed", ".devcontainer", ".codex", ".gemini", ".mise.toml", "mise.toml")
+             ".cursor", ".zed", ".devcontainer", ".codex", ".gemini", ".mise.toml", "mise.toml", ".mise",
+             "mise.local.toml", ".mise.local.toml", ".windsurf", ".continue", ".kiro", ".roo", ".opencode",
+             "opencode.json", "opencode.jsonc", ".exrc", ".nvimrc", ".nvim.lua")
 # Visible (read-only) parts of $HOME: toolchains only, no folders that keep
 # credentials (~/.cargo/credentials.toml, uv's credential store, ~/.npmrc ...).
 READ_DIRS = (
@@ -276,11 +278,14 @@ def _runtime_dirs() -> list[str]:
 def spec(command: str, project: Path, *, home: Path | None = None, env: dict[str, str] | None = None,
          read: tuple[str, ...] = READ_DIRS, hint: bool = False, session: int | None = None,
          task: int | None = None, hide: list[str] | tuple[str, ...] = (),
-         fetch: dict | None = None, redact: bool = True) -> dict:
+         fetch: dict | None = None, redact: bool = True, yours: list[str] | tuple[str, ...] = (),
+         kept_folders: list[str] | tuple[str, ...] = (), kept_rules: list[str] | tuple[str, ...] = ()) -> dict:
     env = dict(os.environ if env is None else env)
     return {
         "fetch": fetch,  # packages to download first (installs.plan)
         "redact": redact,  # leave passwords out of .git/config
+        "yours": list(yours),  # folders that only look like build output (undo.committed_tops)
+        "kept_folders": list(kept_folders), "kept_rules": list(kept_rules),  # what the command must not change
         "hide": list(hide),  # project files that look empty inside (secretfiles.hidden_files)
         "task": task,  # :undo reverts a whole task
         "session": session,  # undo history from this session is never pruned

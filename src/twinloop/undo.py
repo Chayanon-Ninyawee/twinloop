@@ -14,7 +14,9 @@ writes through a symlink, and reports what it couldn't restore.
 
 from __future__ import annotations
 
+import contextlib
 import difflib
+import fcntl
 import hashlib
 import json
 import os
@@ -38,6 +40,29 @@ PROJECT_CAP = 8 << 30           # all runs of a project
 def rebuildable(rel: str) -> bool:
     parts = Path(rel).parts
     return bool(parts) and (parts[0] in NOT_KEPT or parts[0].endswith(".egg-info") or "__pycache__" in parts)
+
+
+def committed_tops(project: Path) -> list[str]:
+    """Folders named like build output that hold files you committed: those
+    are yours, so they are backed up like anything else."""
+    from twinloop.secretfiles import _git_lists
+
+    root = project.resolve()
+    tops = [n for n in sorted(os.listdir(root)) if rebuildable(n)]
+    files = _git_lists(root, "--literal-pathspecs", "ls-files", "-z", "--", *tops) if tops else set()
+    return sorted({f.split("/")[0] for f in files})
+
+
+@contextlib.contextmanager
+def locked(project: Path, state: Path | None = None):
+    """One at a time: changing the project from a sandboxed command, or
+    undoing it. Two at once could swap a folder for a link between the
+    other's check and its write."""
+    path = project_dir(project, state).with_suffix(".lock")
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    with open(path, "w") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        yield
 
 
 def _disk_use(d: Path) -> int:
@@ -107,9 +132,10 @@ class Backup:
     """Records the state of each project path before its first change."""
 
     def __init__(self, project: Path, state: Path | None, command: str, session: int | None = None, *,
-                 task: int | None = None, reviewed: bool = False):
+                 task: int | None = None, reviewed: bool = False, yours: list[str] | tuple[str, ...] = ()):
         self.project = project.resolve()
         self.session = session or 0
+        self.yours = frozenset(yours)  # committed_tops(): kept although they look like build output
         pdir = project_dir(self.project, state)
         self.dir = pdir / f"{time.time_ns():020d}"
         self.others = _disk_use(pdir) if pdir.is_dir() else 0
@@ -120,6 +146,9 @@ class Backup:
         self.meta = {"project": str(self.project), "command": command, "started": time.time_ns(),
                      "session": self.session, "task": task,
                      "reviewed": reviewed}  # you approved this very change
+
+    def rebuilt(self, rel: str) -> bool:
+        return rebuildable(rel) and (Path(rel).parts[0] not in self.yours or "__pycache__" in Path(rel).parts)
 
     def save(self, rel: str, keep_all: bool = False) -> bool:
         """Record `rel` before its first change. False: it's a file of yours
@@ -143,7 +172,7 @@ class Backup:
             entry.update(before="dir", mode=stat.S_IMODE(st.st_mode))
         elif stat.S_ISREG(st.st_mode):
             entry.update(before="file", mode=stat.S_IMODE(st.st_mode))
-            if rebuildable(rel) and not keep_all:
+            if self.rebuilt(rel) and not keep_all:
                 entry["kept"] = False
             else:
                 need = st.st_blocks * 512
@@ -366,7 +395,8 @@ def undo_last(project: Path, state: Path | None = None) -> UndoResult:
     all_runs = runs(project, state)
     if not all_runs:
         return UndoResult(nothing=True)
-    return _undo_run(all_runs[0], project, state)
+    with locked(project, state):
+        return _undo_run(all_runs[0], project, state)
 
 
 def undo_task(project: Path, state: Path | None = None) -> UndoResult:
@@ -377,7 +407,8 @@ def undo_task(project: Path, state: Path | None = None) -> UndoResult:
         total = UndoResult(command=", ".join(dict.fromkeys(
             (m.get("command") or "?").splitlines()[0][:60] for m in reversed(group))))
         for meta in group:
-            res = _undo_run(meta, project, state)
+            with locked(project, state):
+                res = _undo_run(meta, project, state)
             total.restored += [p for p in res.restored if p not in total.restored]
             total.skipped += [s for s in res.skipped if s not in total.skipped]
             total.kept = total.kept or res.kept

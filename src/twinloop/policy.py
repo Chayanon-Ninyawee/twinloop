@@ -92,9 +92,13 @@ def _pattern_escapes(pattern: str) -> bool:
 # Same list as the sandbox's (twinloop.sandbox.PROTECTED), at any depth:
 # sub/.git/config is as dangerous as .git/config.
 PROTECTED_PARTS = (".git", ".claude", ".twinloop.toml", ".twinloop", ".envrc", ".vscode", ".idea", ".mcp.json",
-                   ".cursor", ".zed", ".devcontainer", ".codex", ".gemini", ".mise.toml", "mise.toml")
+                   ".cursor", ".zed", ".devcontainer", ".codex", ".gemini", ".mise.toml", "mise.toml", ".mise",
+                   "mise.local.toml", ".mise.local.toml", ".windsurf", ".continue", ".kiro", ".roo", ".opencode",
+                   "opencode.json", "opencode.jsonc", ".exrc", ".nvimrc", ".nvim.lua")
 PROTECTED_MARKERS = (".twinloop.toml", ".twinloop/", ".envrc", ".git/", ".claude/", ".vscode/", ".idea/", ".mcp.json",
-                     ".cursor/", ".zed/", ".devcontainer/", ".codex/", ".gemini/", "mise.toml")
+                     ".cursor/", ".zed/", ".devcontainer/", ".codex/", ".gemini/", "mise.toml", ".mise/", "mise.local.toml",
+                     ".windsurf/", ".continue/", ".kiro/", ".roo/", ".opencode/", "opencode.json", ".exrc", ".nvimrc",
+                     ".nvim.lua")
 
 
 def _is_protected(path: Path, root: Path) -> bool:
@@ -140,6 +144,8 @@ def _match(rules: tuple[Any, ...], tool: str, tool_input: dict[str, Any], root: 
                 raw = tool_input.get(READ_TOOLS[tool]) or "."
                 raws = [raw] if isinstance(raw, str) else []
             hits = [r.matches_path(resolve_path(x, root), root) for x in raws]
+            if not every:  # a rule that says no also holds for the path as written, links and all
+                hits += [r.matches_path(Path(os.path.abspath(root / Path(x).expanduser())), root) for x in raws]
             if hits and (all(hits) if every else any(hits)):
                 return r
         elif tool == "WebFetch":
@@ -211,9 +217,12 @@ def _why_edit_asks(tool: str, tool_input: dict[str, Any], raws: list[str], root:
     can change them anyway, what they run is sandboxed too, and running them
     outside asks with a red note. Every path is checked as written and with
     symlinks resolved."""
+    from twinloop.githooks import hooks_folder
     from twinloop.risk import assess
     from twinloop.sandbox_run import GITDIR_MARKERS, CopyBack
 
+    if (hooks := hooks_folder(root)) and any(resolve_path(raw, root).is_relative_to(root / hooks) for raw in raws):
+        return "git runs what is in this folder (core.hooksPath)"
     real = {k: str(resolve_path(v, root)) if "path" in k.lower() and isinstance(v, str) and v else v
             for k, v in tool_input.items()}
     for inp in (tool_input, real):
@@ -397,19 +406,22 @@ def _decide(tool: str, tool_input: dict[str, Any], project_root: Path, rules: An
     if tool in NETWORK_TOOLS:
         if rules.web == "deny":
             return Decision(Verdict.DENY, "web use is denied (web = deny)")
-        if rules.web == "allow":
-            return Decision(Verdict.ALLOW, "web use is allowed (web = allow)")
-        if r := _match(rules.allow, tool, tool_input, root, pieces):
-            return Decision(Verdict.ALLOW, f"allowed by rule {r}")
         if tool == "WebFetch":
             from urllib.parse import urlparse
 
             url = str(tool_input.get("url", ""))
             parsed = urlparse(url)
-            tricky = "\\" in url or "@" in (parsed.netloc or "") or parsed.scheme not in ("http", "https")
-            host = parsed.hostname or "?"
-            if tricky:  # clients disagree on where this goes: ask every time
+            # Clients disagree on where these go, so a deny rule may have
+            # missed the real host: ask every time, whatever is allowed.
+            if ("\\" in url or "@" in (parsed.netloc or "") or parsed.scheme not in ("http", "https")
+                    or not re.fullmatch(r"[a-z0-9_-]+(\.[a-z0-9_-]+)*|[0-9a-f:.]+", parsed.hostname or "")):
                 return Decision(Verdict.ASK, f"web fetch of an unusual URL: {url[:200]}")
+        if rules.web == "allow":
+            return Decision(Verdict.ALLOW, "web use is allowed (web = allow)")
+        if r := _match(rules.allow, tool, tool_input, root, pieces):
+            return Decision(Verdict.ALLOW, f"allowed by rule {r}")
+        if tool == "WebFetch":
+            host = parsed.hostname
             # Exact hosts only, and the default port: nobody else can put a
             # page there or read what a URL sends.
             if rules.web == "docs" and (parsed.netloc or "").lower() in DOC_SITES and parsed.scheme == "https":

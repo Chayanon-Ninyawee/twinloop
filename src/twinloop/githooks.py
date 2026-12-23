@@ -29,6 +29,20 @@ def _git(root: Path, *args: str) -> tuple[int, str]:
     return r.returncode, r.stdout
 
 
+def hooks_folder(root: Path) -> str | None:
+    """The folder git runs hooks from (core.hooksPath), relative to the
+    project, when it's an ordinary folder in it. .git/hooks is protected anyway."""
+    root = root.resolve()
+    try:
+        code, out = _git(root, "rev-parse", "--git-path", "hooks")
+        folder = (root / out.rstrip("\n")).resolve()
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+        return None
+    if code != 0 or folder == root or not folder.is_relative_to(root) or ".git" in folder.relative_to(root).parts:
+        return None
+    return str(folder.relative_to(root))
+
+
 def commit_runs_code(root: Path) -> bool:
     try:
         code, out = _git(root, "rev-parse", "--git-path", "hooks")

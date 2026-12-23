@@ -3,12 +3,8 @@ risky it is. Computed by twinloop from the action itself, never taken from
 the model's own description (which a prompt injection could fake).
 
 Used against approval fatigue: you read a few lines of facts instead of a
-long command, and the riskier it is, the more deliberate the answer has to
-be (see ui.Repl.ask).
-
-    low     one key
-    medium  keys ignored for a moment after the prompt appears
-    high    type "yes"; no "allow for this session"
+long command, and the riskiest come first. Every answer is one key, but high
+risk can't be allowed for the session: it asks every time.
 """
 
 from __future__ import annotations
@@ -77,7 +73,7 @@ GIT_READ_ONLY = {"status", "diff", "log", "show", "branch", "rev-parse", "ls-fil
 SYSTEM_FILES = ("/dev/null", "/dev/stdin", "/dev/stdout", "/dev/stderr")
 TMP_DIRS = ("/tmp", "/var/tmp")
 # Files a git host runs by itself after a push, with the repository's secrets.
-CI_FILES = re.compile(r"^(\.github/|\.circleci/|\.buildkite/|\.gitlab-ci\.ya?ml$|azure-pipelines\.ya?ml$|"
+CI_FILES = re.compile(r"^(\.github/|\.forgejo/|\.gitea/|\.woodpecker|\.drone\.ya?ml$|\.circleci/|\.buildkite/|\.gitlab-ci\.ya?ml$|azure-pipelines\.ya?ml$|"
                       r"bitbucket-pipelines\.ya?ml$|\.travis\.ya?ml$|Jenkinsfile$)", re.I)
 LOCAL_URL = re.compile(r"(?:https?://)?(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?(?:[/?#].*)?", re.I)
 MOVE = {"mv", "cp", "ln", "install", "rsync"}
@@ -97,7 +93,10 @@ CODE_FILES = re.compile(
     r"(^|/)(Makefile|makefile|GNUmakefile|setup\.py|setup\.cfg|pyproject\.toml|conftest\.py|noxfile\.py|"
     r"tox\.ini|package\.json|Cargo\.toml|build\.rs|build\.gradle|pom\.xml|Justfile|Taskfile\.ya?ml|"
     r"requirements[^/]*\.txt|(?:uv|poetry|pdm|yarn|Cargo)\.lock|package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|"
-    r"\.npmrc|\.yarnrc\.yml|uv\.toml|\.pre-commit-config\.yaml|Dockerfile|docker-compose\.ya?ml|\.github/workflows/.*|.*\.pth|sitecustomize\.py|"
+    r"\.pnpmfile\.cjs|bunfig\.toml|\.?justfile|gradlew|mvnw|(?:build|settings)\.gradle(?:\.kts)?|Rakefile|Gemfile|"
+    r"CMakeLists\.txt|pytest\.ini|lefthook\.ya?ml|compose\.ya?ml|Containerfile|"
+    r"(?:vite|vitest|jest|webpack|rollup|babel|eslint|postcss|next|playwright)\.config\.[cm]?[jt]s|"
+    r"\.npmrc|\.yarnrc(?:\.yml)?|uv\.toml|\.pre-commit-config\.yaml|Dockerfile|docker-compose\.ya?ml|\.github/workflows/.*|.*\.pth|sitecustomize\.py|"
     r".*\.(?:sh|bash|zsh|fish|ps1|bat|cmd))$")
 
 
