@@ -1,2 +1,2 @@
 - [[build-and-test]]: running the tests in parallel parts, installed copy vs repo, SDK facts (hooks, mid-task messages, thinking)
-- [[current-work]]: secret files, sandbox installs and a break-in round done, `:run` next; known limits; decisions on approvals
+- [[current-work]]: secret files, sandbox installs, `:away`, `:approvals`, `:run` done; what still needs the user; known limits; decisions on approvals
