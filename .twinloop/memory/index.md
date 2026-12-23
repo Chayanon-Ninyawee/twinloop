@@ -1,2 +1,2 @@
 - [[build-and-test]]: running the tests in parallel parts, installed copy vs repo, SDK facts (hooks, mid-task messages, thinking)
-- [[current-work]]: prompt fixes and trusted sites done, package installs in the sandbox next; decisions on approvals
+- [[current-work]]: secret files, sandbox installs and a break-in round done, `:run` next; known limits; decisions on approvals
