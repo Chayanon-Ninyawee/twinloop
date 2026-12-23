@@ -77,7 +77,7 @@ $XDG_DATA_HOME/twinloop/memory/  about you: preferences, conventions
 
 - **When.** twinloop already tracks context use (the `usage` events). It
   compacts at a fixed token count, whichever comes first of:
-  - `compact_at_tokens`, default 200k (your 100k–400k range);
+  - `compact_at_tokens`, default 200k (decided);
   - `compact_at = 0.8` of the window, for models with small windows.
 
   ```toml
@@ -151,10 +151,17 @@ So:
    agent in chat, it updates memory in the same turn.
 2. **On checkpoints** (before compaction, end of session): drop or fix stale
    facts it can now confirm or refute.
-3. **Periodic lint (decided: yes):** every 5 sessions, or when budgets
-   are exceeded, or when more than 10 facts are stale, a background
+3. **Cleanup when needed, never on a schedule:** a background
    `:memory lint` runs on a cheap model (`[memory] lint_model`, default the
-   engine's smallest). It merges duplicates,
+   engine's smallest) only when twinloop's own free checks find work:
+   - more than 10 facts marked stale (their sources changed, or
+     unverifiable ones aged out);
+   - a contradiction was flagged (two facts conflict, or you corrected
+     one);
+   - a page or the index is over its size budget.
+
+   It runs at most once per twinloop run (start to quit), after a task
+   ends, never while one is running. It doesn't run while nothing needs it. It merges duplicates,
    resolves contradictions using the trust order, re-checks stale facts and
    deletes the ones it can't support. Every deletion goes to `log.md` and
    can be undone.
@@ -222,5 +229,6 @@ engine, and an engine-contract case for `compact()`.
 
 ## Still open
 
-Nothing blocking. The defaults (200k tokens, 30 days for unverifiable
-facts, lint every 5 sessions) can be tuned after use.
+Nothing blocking. The defaults (compact at 200k tokens, 30 days for
+unverifiable facts, cleanup at more than 10 stale facts) can be tuned after
+use.
