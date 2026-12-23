@@ -11,4 +11,5 @@
 - Decision: `.twinloop/memory` is in git without `log.md` (it quotes the user's messages). Memory outside the project stays possible with `[memory] project = "outside"`. <!-- src: user · seen: 2026-12-23 -->
 - Decision: the model never judges by itself whether a page is safe; a tricked agent could leak code through a URL. `web = "allow"` is the opt-out. <!-- src: src/twinloop/rules.py, src/twinloop/policy.py · seen: 2026-12-23 -->
 - Decision: typed text must never answer an approval. While the user is typing, only Tab hands over the keyboard; keys in the first 0.3 s are ignored (the user was told and hasn't commented). <!-- src: src/twinloop/ui.py, src/twinloop/inputs.py · seen: 2026-12-23 -->
-- Idea, not built: an `:approvals` command listing what was approved and why it asked. <!-- src: inferred · seen: 2026-12-23 -->
+- Built on the user's request: `:away` (`gate.set_away`: only ever turns "ask" into "deny", lists it in `gate.missed`; coming back approves nothing) and `:approvals` (`approvals.py`: read-only, from the logs). Not in CLAUDE.md yet. Tests: `test_away.py`. <!-- src: src/twinloop/gate.py, src/twinloop/approvals.py, user · seen: 2026-12-23 -->
+- When the user says they'll be away: ask for nothing, and list what needs approval at the end. Extra probe commands that asked while they were gone annoyed them. <!-- src: user · seen: 2026-12-23 -->

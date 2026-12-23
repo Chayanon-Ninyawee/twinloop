@@ -62,6 +62,8 @@ COMMANDS = {
     f"{PREFIX}handoff": "write the work in progress to memory (for Claude Code or a later session)",
     f"{PREFIX}perms": "what twinloop may read, edit and run",
     f"{PREFIX}sites": "web sites you trust: show · add <host> · remove <host>",
+    f"{PREFIX}approvals": "what asked for your approval before, and your answers (all: more)",
+    f"{PREFIX}away": "deny what needs approval at once and list it for later (off: you're back)",
     f"{PREFIX}trust": "review and trust changed CLAUDE.md / AGENTS.md / memory",
     f"{PREFIX}diff": "what the last task changed",
     f"{PREFIX}undo": "undo what the last task changed (again: one further back)",

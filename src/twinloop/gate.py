@@ -25,6 +25,23 @@ Policy = Callable[[str, dict[str, Any], Path], Decision]
 NO_ANSWER = ("no answer from the user within {seconds}s (they may be away), so this action was not run. "
              "Do not retry it now. Continue with the parts of the task that don't need it, and at the end "
              "list the actions that still need the user's approval.")
+# The same while the user is away (:away): denied at once.
+AWAY = ("Not run: this needs the user's approval and they are away. It's on a list they will see when they are back. "
+        "Do not retry it, and do not look for another way to do the same thing. Continue with the parts of the task "
+        "that don't need it, and at the end list the actions that still need the user's approval. Once the user is "
+        "back and says to go on, you can ask again.")
+_GONE = Answer(False)  # compared by identity: the user went away while it was waiting
+
+
+@dataclass
+class Missed:
+    """An action that was denied because you were away."""
+
+    tool: str
+    input: dict[str, Any]
+    reason: str
+    risk: str
+    times: int = 1
 
 
 @dataclass(frozen=True)
@@ -124,6 +141,9 @@ class PermissionGate:
         # Set by engines that save results too long for the conversation to
         # files: that conversation's folder. The agent may read what's in it.
         self.results_dir: str | None = None
+        # :away. Only ever turns "ask" into "deny"; set by the user alone.
+        self.away = False
+        self.missed: list[Missed] = []
         self.start_run()
 
     def start_run(self) -> None:
@@ -207,6 +227,28 @@ class PermissionGate:
         for fut in list(self._pending.values()):
             if not fut.done():
                 fut.set_result(Answer(False))
+
+    def set_away(self, away: bool) -> None:
+        """While away, whatever would ask is denied at once and kept in
+        `missed`. Requests that are already waiting are denied too."""
+        self.away = away
+        if self.log:
+            self.log.write("away_mode", {"on": away})
+        if away:
+            for fut in list(self._pending.values()):
+                if not fut.done():
+                    fut.set_result(_GONE)
+
+    def _miss(self, tool_id: str, tool: str, tool_input: dict[str, Any], reason: str, risk: str) -> GateResult:
+        if self.log:
+            self.log.write("away", {"id": tool_id, "tool": tool, "input": tool_input, "reason": reason, "risk": risk})
+        for m in self.missed:
+            if m.tool == tool and m.input == tool_input:
+                m.times += 1
+                break
+        else:
+            self.missed.append(Missed(tool, dict(tool_input), reason, risk))
+        return GateResult(False, AWAY)
 
     def _lapsed(self, key: str, tool: str, tool_input: dict[str, Any]) -> bool:
         """You allowed this command for the session, but the agent has since
@@ -338,6 +380,11 @@ class PermissionGate:
                 return False
             if step <= self._step_limit:  # a parallel call already asked
                 return True
+            if self.away:  # nobody to say yes: stop here
+                self.limit_hit = True
+                if self.log:
+                    self.log.write("step_limit", {"step": step, "continued": False, "limit": self._step_limit})
+                return False
             ask_id = f"{tool_id}:steps"
             fut: asyncio.Future[Answer] = asyncio.get_running_loop().create_future()
             self._pending[ask_id] = fut
@@ -438,7 +485,7 @@ class PermissionGate:
 
             if instead_of_git(str(tool_input.get("command", ""))):
                 return GateResult(False, USE_PLAIN_MV)
-        if self.rules is not None:
+        if self.rules is not None and not self.away:
             if self._asked >= PROMPTS_BEFORE_NUDGE:
                 asked, self._asked = self._asked, 0
                 return GateResult(False, NUDGE.format(n=asked))
@@ -464,6 +511,10 @@ class PermissionGate:
             risk.add("high", f"twinloop couldn't analyse this ({exc!r}): read it carefully")
         can_sandbox = (tool == "Bash" and not box and isinstance(tool_input.get("command"), str)
                        and self._why_no_sandbox() is None)
+        # No await between this check and registering `fut`: set_away() must
+        # find every request that is waiting.
+        if self.away:
+            return self._miss(tool_id, tool, tool_input, decision.reason, risk.level)
         fut: asyncio.Future[Answer] = asyncio.get_running_loop().create_future()
         self._pending[tool_id] = fut
         # high risk: decide every time, never "for the session"
@@ -496,6 +547,8 @@ class PermissionGate:
             self._fetches.pop(tool_id, None)
         if not isinstance(ans, Answer):
             return GateResult(False, f"approval error: bad answer {ans!r}")
+        if ans is _GONE:
+            return self._miss(tool_id, tool, tool_input, decision.reason, risk.level)
         if ans.ok:
             if ans.sandbox and can_sandbox:
                 return GateResult(True, f"approved by user, sandboxed ({decision.reason})", sandbox=True)

@@ -197,7 +197,7 @@ class Repl:
             asyncio.get_running_loop().create_task(self.engine.cancel())
         elif cmd == f"{PREFIX}exit":
             self.r.warn(f"a task is running: Ctrl+C cancels it, {PREFIX}q! cancels it and quits")
-        elif cmd in [f"{PREFIX}{c}" for c in ("help", "perms", "model", "diff")]:
+        elif cmd in [f"{PREFIX}{c}" for c in ("help", "perms", "model", "diff", "away", "approvals")]:
             await self.command(line)
         else:
             self.r.warn(f"{cmd or line}: not while a task is running")
@@ -283,6 +283,9 @@ class Repl:
             self._record_approval(ev.id, True)
             self.r.line("  ✓ allowed for this session (same as the one before)", "green")
             return
+        if self._is_away and ev._future is not None and ev._future.done():  # you left before it was shown
+            self._record_approval(ev.id, False)
+            return
         self.r.pause_activity()
         self.r.approval(safe_event(ev), hidden_chars=has_control(ev.input))
         alert = asyncio.ensure_future(self._alert(ev)) if self.notify else None
@@ -346,7 +349,9 @@ class Repl:
         else:
             ev.deny(reason)
             self._record_approval(ev.id, False)
-            if timed_out:
+            if timed_out and self._is_away:
+                self.r.line("  ✗ you're away: denied, and listed for when you're back", "red")
+            elif timed_out:
                 self.r.line("  ✗ no answer in time: denied, the agent will carry on without it", "red")
             else:
                 self.r.line("  ✗ denied" + (f": {reason}" if reason else "") + (" (no answer)" if ans is None else ""), "red")
@@ -445,7 +450,8 @@ class Repl:
         pct = context_percent(self.last_usage) if self.last_usage and n else None
         if pct is not None:
             ctx += f" · context {pct}% used"
-        return f"{self.engine.name} · {self.model_label()} · {ctx}"
+        away = f"AWAY ({PREFIX}away off) · " if self._is_away else ""
+        return f"{away}{self.engine.name} · {self.model_label()} · {ctx}"
 
     async def cmd_model(self, arg: str) -> None:
         models = await self.models()
@@ -488,6 +494,10 @@ class Repl:
             self.show_perms()
         elif cmd == f"{PREFIX}sites":
             self.cmd_sites(arg.split())
+        elif cmd == f"{PREFIX}approvals":
+            self.cmd_approvals(arg.strip())
+        elif cmd == f"{PREFIX}away":
+            self.cmd_away(arg.strip())
         elif cmd == f"{PREFIX}diff":
             self.diff()
         elif cmd == f"{PREFIX}undo":
@@ -887,6 +897,67 @@ class Repl:
             self.r.dim("  used without asking in every project, besides the built-in documentation sites"
                        + ("" if rules.web == "docs" else f' (not now: web = "{rules.web}")'))
 
+    @property
+    def _is_away(self) -> bool:
+        return bool(getattr(self.gate, "away", False))
+
+    def cmd_away(self, arg: str) -> None:
+        """Going away and coming back. Coming back approves nothing: what
+        was missed has to ask again."""
+        if self.gate is None:
+            self.r.warn("no permission gate attached")
+        elif arg not in ("", "on", "off"):
+            self.r.warn(f"usage: {PREFIX}away [on | off]")
+        elif arg == "off" or (arg == "" and self._is_away):
+            if not self._is_away:
+                self.r.dim("you weren't away")
+                return
+            self.gate.set_away(False)
+            missed, self.gate.missed = self.gate.missed, []
+            self.r.line("welcome back: approvals ask you again", "bold")
+            self._show_missed(missed)
+            if missed:
+                self.r.dim("  none of it ran. Tell the agent to go on, and it asks for what it still needs")
+        elif self._is_away:
+            self.r.dim(f"already away · {PREFIX}away off when you're back")
+        else:
+            self.gate.set_away(True)
+            self.r.line("away: whatever needs your approval is denied at once and listed for later", "bold")
+            self.r.dim(f"  everything else runs as usual · {PREFIX}away off when you're back")
+
+    def _show_missed(self, missed) -> None:
+        for m in missed[:50]:
+            times = f"  ({m.times}x)" if m.times > 1 else ""
+            self.r.line(f"  {m.tool}: {clean(summarize_input(m.tool, m.input))}{times}", "red" if m.risk == "high" else "")
+            self.r.dim(f"    {clean(m.reason)}" + (" · high risk" if m.risk == "high" else ""))
+        if len(missed) > 50:
+            self.r.dim(f"  (+{len(missed) - 50} more in the log)")
+
+    def cmd_approvals(self, arg: str) -> None:
+        """What asked before, from the logs. Only shows; approves nothing."""
+        from twinloop.approvals import history
+
+        if self.gate is None:
+            self.r.warn("no permission gate attached")
+            return
+        if arg not in ("", "all"):
+            self.r.warn(f"usage: {PREFIX}approvals [all]")
+            return
+        past = history(self.log.path.parent, self.gate.project_root, 200 if arg else 20)
+        if not past:
+            self.r.dim("nothing has asked for your approval in this project yet")
+            return
+        for p in past:
+            ok = p.answer.startswith("allowed")
+            when = f"{p.when:%m-%d %H:%M}" if p.when else "?"
+            waited = f" after {_short_time(p.waited)}" if p.waited is not None else ""
+            self.r.line(f"  {when}  {'✓' if ok else '✗'} {p.answer}{waited}", "green" if ok else "red")
+            self.r.line(f"    {clean(p.tool)}: {clean(summarize_input(p.tool, p.input))}")
+            self.r.dim(f"    {clean(p.why)}" + (" · high risk" if p.risk == "high" else ""))
+        yes = sum(p.answer.startswith("allowed") for p in past)
+        self.r.dim(f"  latest {len(past)}: {yes} allowed, {len(past) - yes} not"
+                   + ("" if arg or len(past) < 20 else f" · {PREFIX}approvals all shows more"))
+
     def show_perms(self) -> None:
         from twinloop.rules import overview
 
@@ -950,6 +1021,10 @@ class Repl:
                 self.gate.end_run()
                 if kind == "task":
                     self._show_changes()
+                    if self._is_away and self.gate.missed:
+                        n = len(self.gate.missed)
+                        self.r.warn(f"{n} action{'s' * (n != 1)} needed your approval while you're away · "
+                                    f"{PREFIX}away off lists {'them' if n != 1 else 'it'}")
             if self.memory is not None:
                 try:
                     changes = self.memory.after_task(task, agent_paths)

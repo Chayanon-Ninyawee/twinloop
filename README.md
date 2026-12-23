@@ -344,6 +344,18 @@ denied, and the agent is told you're away and should carry on with the rest
 of the task and list what still needs your approval at the end. So a
 missing answer never runs anything, and it doesn't stall the task either.
 
+**Leaving for a while?** `:away` (also while a task runs) denies whatever
+needs your approval at once, instead of waiting for you each time, and lists
+it. Everything that runs without asking still does. The status line says
+`AWAY` until you type `:away off`, which shows the list. Nothing on it ran,
+and coming back approves nothing: tell the agent to go on, and it asks again
+for what it still needs. If the task reaches its step limit while you're away,
+it stops there.
+
+`:approvals` shows the latest 20 approvals in this project, also from earlier
+sessions: what asked, why, your answer and how long it took. `:approvals all`
+shows up to 200. It only reads twinloop's logs.
+
 ### Rules
 
 You can put rules in your own config, `~/.config/twinloop/config.toml`,
@@ -416,7 +428,8 @@ The box stays open, so you can type to the agent without stopping it:
   Then it moves up into the conversation, above the reply to it.
 - If the task finishes first, your queued messages become the next task. If
   you cancel it or it fails, they go back into the box instead.
-- `:help`, `:perms`, `:model` (from the next task) and `:diff` work meanwhile.
+- `:help`, `:perms`, `:model` (from the next task), `:diff`, `:away` and
+  `:approvals` work meanwhile.
   `:q!` cancels the task and quits. Other commands wait until it's done.
 
 The same action several times in a row is one line with a count, such as
