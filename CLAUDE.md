@@ -237,6 +237,10 @@ cli.py ──> ui.Repl ──> session.run_task ──> Engine.run(task) -> asyn
      of emptied, because git needs them.
    - `cli.amain` takes the project's folders out of PATH for twinloop itself;
      `sandbox.SANDBOX_PATH` keeps the original for sandboxed commands.
+   - `abilities.py` (`:perms`): every line has example actions, sorted by
+     `gate.preview()`. Never write by hand what asks and what doesn't; add an
+     example when a new kind of action gets a rule. `preview()` must match
+     `gate.check()` and never decide anything. Tests: `test_abilities.py`.
    - `gate.user_command()` (`:run`) skips the approval: only ui.py may call
      it, with what the user typed, and it only ever runs in the sandbox.
      `gate.set_away()` (`:away`) only turns "ask" into "deny".

@@ -359,33 +359,9 @@ def _home(p: Path | str) -> str:
 
 
 def overview(rules: Rules, project: Path) -> list[tuple[str, str]]:
-    """What twinloop may do without asking, in plain words (for :perms and
-    the startup line)."""
-    edits = {"auto": "ordinary files inside the project, without asking (:diff shows it, :undo reverts it); "
-                     "tool and hook folders (.venv, .husky ...) ask",
-             "allow": "inside the project, without asking", "ask": "asks every time"}[rules.edits]
-    web = {"docs": "known documentation sites, without asking; other sites and searches ask", "ask": "asks", "allow": "allowed", "deny": "blocked"}[rules.web]
-    rows = [
-        ("project", _home(project)),
-        ("read", "anything inside the project; outside it asks"),
-        ("edit", edits),
-        ("shell", "read-only commands (ls, cat, grep, git status ...) run" + (
-            "; so does what needs nothing outside the project (build, test ...), in the sandbox; others ask"
-            if rules.shell == "sandbox" and rules.sandbox != "off" else "; others ask")),
-        ("commit", "git add and git commit -m run without asking if they can't run hooks or other programs"
-                   if rules.shell == "sandbox" and rules.sandbox == "auto" else "asks"),
-        ("sandbox", {"auto": "commands that run without asking are sandboxed (no network, writes only "
-                             "inside the project); ones you approve run normally",
-                     "all": "every shell command is sandboxed (no network, writes only inside the project)",
-                     "off": "off: allowed commands run with your full permissions"}[rules.sandbox]),
-        ("web", web),
-        ("installs", "packages from PyPI (uv) and npm, for the sandbox only, without asking; others ask"
-                     if rules.installs == "sandbox" and rules.shell == "sandbox" and rules.sandbox != "off" else "ask"),
-        ("secrets", ".env, *.pem and the like: reading one asks, and the sandbox hides those not in git"
-                    if rules.secrets == "hide" else "not hidden: .env and the like are read like any file"),
-        ("always ask", "edits to .twinloop.toml, .git/, .claude/, .envrc"),
-        ("never", "Claude login credentials"),
-    ]
+    """Your own rules and where they come from (for :perms, under the list
+    of what asks and what doesn't: abilities.py)."""
+    rows = [("project", _home(project))]
     if rules.sites and rules.web == "docs":
         rows.append(("trusted sites", ", ".join(rules.sites)))
     for name, label in (("allow", "rule: allow"), ("ask", "rule: ask"), ("deny", "rule: deny")):
@@ -396,10 +372,14 @@ def overview(rules: Rules, project: Path) -> list[tuple[str, str]]:
     return rows
 
 
-def one_line(rules: Rules, project: Path) -> str:
-    edits = {"auto": "edits undoable", "allow": "edits allowed", "ask": "edits ask"}[rules.edits]
+def one_line(rules: Rules, project: Path, *, boxed: bool = True, undoable: bool = True) -> str:
+    """For startup. `boxed`, `undoable`: the sandbox and :undo work here."""
+    free = ["read"]
+    if rules.edits == "allow" or (rules.edits == "auto" and undoable):
+        free.append("edit (undoable)" if rules.edits == "auto" else "edit")
+    if rules.shell == "sandbox" and rules.sandbox != "off" and boxed:
+        free.append("build and test (sandboxed)")
     n = len(rules.allow) + len(rules.ask) + len(rules.deny)
-    extra = f" · {n} rule{'s' * (n != 1)}" if n else ""
-    box = {"auto": "sandboxed", "all": "all sandboxed", "off": "no sandbox"}[rules.sandbox]
-    return (f"works in {_home(project)} · reads inside it · {edits} · safe shell auto ({box}), rest asks"
-            f" · web {rules.web}{extra}")
+    extra = f" · {n} rule{'s' * (n != 1)} of yours" if n else ""
+    web = {"docs": "documentation sites are open", "ask": "web asks", "allow": "web is open", "deny": "web is blocked"}[rules.web]
+    return f"in {_home(project)}, without asking: {', '.join(free)} · {web} · most else asks{extra}"

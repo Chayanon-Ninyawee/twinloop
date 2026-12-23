@@ -60,7 +60,7 @@ COMMANDS = {
     f"{PREFIX}new": "start a fresh conversation",
     f"{PREFIX}compact": "save to memory, then compact the context",
     f"{PREFIX}handoff": "write the work in progress to memory (for Claude Code or a later session)",
-    f"{PREFIX}perms": "what twinloop may read, edit and run",
+    f"{PREFIX}perms": "what the agent can do without asking, what asks you, what never runs",
     f"{PREFIX}sites": "web sites you trust: show · add <host> · remove <host>",
     f"{PREFIX}approvals": "what asked for your approval before, and your answers (all: more)",
     f"{PREFIX}away": "deny what needs approval at once and list it for later (off: you're back)",

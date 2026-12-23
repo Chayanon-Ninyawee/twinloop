@@ -1077,12 +1077,28 @@ class Repl:
                    + ("" if arg or len(past) < 20 else f" · {PREFIX}approvals all shows more"))
 
     def show_perms(self) -> None:
+        from twinloop.abilities import grouped
+        from twinloop.policy import Verdict
         from twinloop.rules import overview
 
         rules, project = self._rules()
         if project is None:
             self.r.warn("no permission gate attached")
             return
+        found, reasons = grouped(rules, project, self.gate.preview)
+        for verdict, title, mark, color in ((Verdict.ALLOW, "Without your approval, the agent can", "✓", "green"),
+                                            (Verdict.ASK, "Only with your approval, it can", "?", "yellow"),
+                                            (Verdict.DENY, "It can never", "✗", "red")):
+            if found[verdict]:
+                self.r.line(title, f"bold {color}")
+                for text in found[verdict]:
+                    self.r.line(f"  {mark} {text}")
+        for n, why in enumerate(reasons, 1):
+            self.r.warn(f"  [{n}] stricter here than usual: {why}")
+        if rules.sandbox != "off":
+            self.r.dim("  In the sandbox a command has no network, sees an empty home folder, and can change only this project.")
+        self.r.dim("  No answer, an error or Ctrl+C means no. Anything twinloop doesn't recognise asks.")
+        self.r.line()
         rows = overview(rules, project) + [("this session", ", ".join(sorted(self.gate.session_allowed)) or "nothing extra allowed")]
         self.r.table(rows)
         self.r.dim(f"  change these in .twinloop.toml or ~/.config/twinloop/config.toml ([permissions]); see README")
@@ -1165,7 +1181,8 @@ class Repl:
         if project is not None:
             from twinloop.rules import one_line
 
-            self.r.dim(f"{one_line(rules, project)} · {PREFIX}perms for details")
+            text = one_line(rules, project, boxed=self.gate._why_no_sandbox() is None, undoable=self.gate._why_no_undo() is None)
+            self.r.dim(f"{text} · {PREFIX}perms for details")
         self.r.dim(f"log: {self.log.path} · {PREFIX}help · Ctrl+C cancels a task · {PREFIX}q or Ctrl+D exits")
         self.flush_transcript()
         while not self.exit_requested:

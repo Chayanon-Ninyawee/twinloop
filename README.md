@@ -71,7 +71,22 @@ loop or local models, get their own `[engines.<name>]` section.
 
 ## Permissions
 
-What asks and what doesn't, with no rules set:
+In short, with no rules set:
+
+- **Without asking**, the agent can read and edit ordinary files in the
+  project, build, test and run scripts in the sandbox, install PyPI and npm
+  packages for the sandbox only, commit, and open known documentation sites.
+- **It asks first** to touch anything outside the project, run a command
+  outside the sandbox, use the network (`git push` too), open files with
+  passwords or keys, or change files that make other programs run things
+  (`.git`, `.envrc`, `.claude` ...).
+- **Never**: your Claude login.
+
+`:perms` shows this list for the project you're in, with your settings
+applied. twinloop works it out by asking its own policy about an example of
+each action, so it matches what really happens.
+
+The details:
 
 | Action                                         | Result |
 |------------------------------------------------|--------|
@@ -99,13 +114,11 @@ The read-only shell commands are `ls`, `pwd`, `cat`, `head`, `tail`, `wc`,
 `grep`, `rg`, `find` (without `-exec`/`-delete`), `git status/diff/log/show/
 branch` and a few more (see `bashsafe.py`). They can be chained with `;`,
 `&&`, `||` and `|`. Any redirection, `$`, backtick, `cd` or path outside the
-project makes the command ask. Running tests is not on the list, because a
-test run executes the project's code. Allow your test command with a rule
-instead.
+project means it isn't one of these: like a test run, it then goes to the
+sandbox if it needs nothing outside the project, and asks if it does.
 
-The line under the banner sums this up at startup, and `:perms` lists the
-details: project folder, what's read, edited and run without asking, active
-rules and where they came from, and what you allowed for this session.
+The line under the banner sums this up at startup. `:perms` also lists your
+rules, where they came from, and what you allowed for this session.
 
 ### Sandbox
 

@@ -231,6 +231,27 @@ class PermissionGate:
         except Exception as exc:
             return f"the project check failed ({exc!r})"
 
+    def preview(self, tool: str, tool_input: dict[str, Any]) -> tuple[Decision, str | None]:
+        """What would happen to this action, for `:perms`: never used to
+        decide anything. Also why this project is stricter than usual, if it
+        is. Answers for this session aren't looked at."""
+        try:
+            d = (self.policy(tool, tool_input, self.project_root, self.rules)
+                 if self.rules is not None else self.policy(tool, tool_input, self.project_root))
+        except Exception as exc:
+            return Decision(Verdict.DENY, f"policy error: {exc!r}"), "twinloop couldn't check it"
+        why = None
+        if d.sandbox:
+            why = self._why_no_sandbox()
+            if why and self._sandbox_mode() == "all":
+                return Decision(Verdict.DENY, d.reason), why
+        elif d.verdict is Verdict.ALLOW and d.undoable:
+            why = self._why_no_undo()
+        if why:
+            return Decision(Verdict.ASK, d.reason), why
+        commit = "git commit: "
+        return d, d.reason.removeprefix(commit) if d.reason.startswith(commit) else None
+
     def was_approved(self, tool_id: str) -> bool:
         return tool_id in self._approved
 
