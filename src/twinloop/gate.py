@@ -103,7 +103,8 @@ AGENT_GUIDANCE = (
     "($(...), backticks, sh -c, xargs, find -exec): run the inner command first and use its output in "
     "the next call. Long or nested commands that need approval are sent back to you to split. "
     "Commands that need nothing outside the project run in a sandbox without approval: no network, "
-    "an empty home folder, and changes to .git are not kept. That includes deleting and renaming project "
+    "an empty home folder, and changes to .git or to settings like .envrc, .vscode and .claude are not kept "
+    "(change those settings with your edit tools: the user is asked). That includes deleting and renaming project "
     "files (use mv and rm, not git mv and git rm). The sandbox has its own /tmp, kept between your commands "
     "but not visible to your file tools, and its own localhost: to test a server, start it and call it in "
     "the same command. Files that may hold passwords or keys (.env, *.pem ...) look empty there, and reading "
@@ -383,12 +384,12 @@ class PermissionGate:
         """What every sandboxed command gets: this session's /tmp, and secret
         files hidden. Raises ValueError if they can't be."""
         from twinloop.githooks import hooks_folder
-        from twinloop.homelinks import in_use, on_path
+        from twinloop.homelinks import in_use, on_path, protected_ends
         from twinloop.secretfiles import hidden_files
         from twinloop.undo import committed_tops
 
         show = getattr(self.rules, "secrets", "hide") == "show"
-        kept = [*hooks_folder(self.project_root), *in_use(self.project_root)]
+        kept = [*hooks_folder(self.project_root), *in_use(self.project_root), *protected_ends(self.project_root)]
         return {"session": self.started_ns, "hide": [] if show else hidden_files(self.project_root), "redact": not show,
                 "yours": committed_tops(self.project_root), "kept_folders": kept,
                 "on_path": on_path(self.project_root)}

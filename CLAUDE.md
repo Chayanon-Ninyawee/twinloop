@@ -226,6 +226,15 @@ cli.py ──> ui.Repl ──> session.run_task ──> Engine.run(task) -> asyn
      loaded by `.envrc`, hiding a program on PATH, twinloop's own config):
      edits ask, and copy-back leaves them out, like the hooks folder and what
      the user's `deny`/`ask` rules for `Edit(...)` cover.
+   - Protected names that are links (`homelinks.protected_ends()`: also links
+     inside protected folders, and links behind links): the files they lead
+     to are protected too, for edits and for copy-back.
+   - A Bash command that names a protected file (`policy.names_protected`) is
+     decided before the allow rules: sandboxed or ask (with no session allow),
+     never an unsandboxed allow. Tests for both: `test_break_in.py`, round 6.
+   - `sandbox.hidden_roots()` lists what the sandbox hides. Git configs with
+     passwords (`secretfiles.git_passwords()`) are mounted with `***` instead
+     of emptied, because git needs them.
    - `cli.amain` takes the project's folders out of PATH for twinloop itself;
      `sandbox.SANDBOX_PATH` keeps the original for sandboxed commands.
    - `gate.user_command()` (`:run`) skips the approval: only ui.py may call

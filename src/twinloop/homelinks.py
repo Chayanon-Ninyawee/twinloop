@@ -76,7 +76,7 @@ def _scan(root: Path, home: Path) -> tuple[tuple[str, ...], str | None]:
                            and root.is_relative_to(end)):
             whole = whole or f"~/{link.relative_to(home)}"
         found += route(link, root)
-    _seen[key] = (time.monotonic(), tuple(dict.fromkeys(found)), whole)
+    _seen[key] = (time.monotonic(), tuple(_with_inner_links(root, found)), whole)
     return _seen[key][1:]
 
 
@@ -102,6 +102,48 @@ def direnv_loads(root: Path) -> list[str]:
             if not os.path.isdir(root / word) and (there or "/" in word or "." in word):
                 out.append(word)
     return [rel for word in dict.fromkeys(out) for rel in route(root / word, root)]
+
+
+_ends_seen: dict[Path, tuple[float, list[str]]] = {}
+
+
+def _with_inner_links(root: Path, rels: list[str]) -> list[str]:
+    """`rels`, and where links inside those folders lead, and so on."""
+    out = list(dict.fromkeys(rels))
+    for rel in out:  # grows while we go
+        for folder, dirs, files in os.walk(root / rel):
+            for n in (*dirs, *files):
+                if os.path.islink(os.path.join(folder, n)):
+                    out += [r for r in route(Path(folder, n), root) if r not in out]
+    return out
+
+
+def _protected_links(root: Path) -> list[Path]:
+    """Links in the project with a protected name, or inside a protected
+    folder (.vscode -> tools/vscode, .git/hooks/pre-commit -> ../../scripts/x)."""
+    from twinloop.sandbox_run import KEPT_OUT_DIRS, CopyBack
+
+    out = []
+    for folder, dirs, files in os.walk(root):
+        rel = Path(folder).relative_to(root)
+        inside = CopyBack.protected(str(rel))
+        out += [Path(folder, n) for n in (*dirs, *files)
+                if (inside or CopyBack.protected(n)) and os.path.islink(os.path.join(folder, n))]
+        if rel.name == ".git":
+            dirs[:] = [d for d in dirs if d == "hooks"]  # the rest is big, and git doesn't link from it
+        else:
+            dirs[:] = [d for d in dirs if d not in KEPT_OUT_DIRS]
+    return out
+
+
+def protected_ends(root: Path) -> list[str]:
+    """Where those links lead inside the project: changing these files
+    changes the protected ones, whatever they are called."""
+    root = root.resolve()
+    if root not in _ends_seen or time.monotonic() - _ends_seen[root][0] >= FRESH_SECONDS:
+        ends = _with_inner_links(root, [rel for link in _protected_links(root) for rel in route(link, root)])
+        _ends_seen[root] = (time.monotonic(), ends)
+    return _ends_seen[root][1]
 
 
 def in_use(root: Path, home: Path | None = None) -> list[str]:

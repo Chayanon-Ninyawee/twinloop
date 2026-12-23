@@ -411,7 +411,7 @@ def _bash(cmd: str, root: Path, a: Assessment, depth: int = 0, boxed: bool = Fal
             tmp = in_tmp(target, root)
             a.add("medium" if tmp else "high", f"writes outside the project: {_short(target)}",
                   host=not (tmp and boxed))
-        elif any(part in (".git", ".claude", ".envrc", ".twinloop.toml", ".vscode") for part in Path(target).parts):
+        elif CopyBack.protected(target.strip("\"'")):
             a.add("high", f"writes a protected file: {_short(target)}", host=True)
         else:
             a.add("low", f"writes {_short(target)}")
@@ -523,6 +523,11 @@ def _bash(cmd: str, root: Path, a: Assessment, depth: int = 0, boxed: bool = Fal
                 tmp = in_tmp(dest[0], root)
                 a.add("medium" if tmp else "high", f"{prog} to outside the project: {_short(dest[0])}",
                       host=not (tmp and boxed))
+            # The sandbox drops what arrives there, but a moved file would be
+            # gone from its old place. (-t DIR: the folder comes first.)
+            named = [t for x in args for t in x.split("=") if CopyBack.protected(t)]
+            if named and (prog == "mv" or (dest and dest[0] in named) or any(x.startswith(("-t", "--t")) for x in args)):
+                a.add("medium", f"{prog} to or from a protected file: {_short(named[0])}", host=True)
         if prog in PERMS:
             targets = [t for t in _paths_in(argv)[1:] if not (boxed and in_tmp(t, root))]
             if any(not is_inside(t, root) for t in targets):

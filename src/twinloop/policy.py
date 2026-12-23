@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Any
 
 from twinloop import secretfiles
-from twinloop.homelinks import hides_program, in_use, is_own, on_path
+from twinloop.homelinks import hides_program, in_use, is_own, on_path, protected_ends
 from twinloop.policy_paths import is_inside, resolve_path  # noqa: F401  (re-exported)
 from twinloop.memory import anchor_for, memory_root_of, no_symlinks, write_problem
 
@@ -302,12 +302,17 @@ def _decide(tool: str, tool_input: dict[str, Any], project_root: Path, rules: An
     # Protected files: ask every time; rules and session approvals can't skip it.
     # (Memory pages under .twinloop/memory are the one carve-out: memory.write_problem.)
     if tool in EDIT_TOOLS and memory is None:
+        ends = [root / e for e in protected_ends(root)]
         for raw in _edit_paths(tool_input):
-            if _is_protected(resolve_path(raw, root), root):
+            full = resolve_path(raw, root)
+            if _is_protected(full, root):
                 return Decision(Verdict.ASK, f"protected file: {raw}")
-    if tool == "Bash" and analysis is not None and not analysis.safe and not commit:
-        if any(m in tool_input["command"] for m in PROTECTED_MARKERS):
-            return Decision(Verdict.ASK, "command touches a protected file")
+            if any(full.is_relative_to(e) for e in ends):
+                return Decision(Verdict.ASK, f"protected file: {raw} (a protected name is a link to it)")
+    # A command that names one never runs outside the sandbox unasked, whatever
+    # the rules say. In the sandbox it can: copy-back drops such changes.
+    names_protected = (tool == "Bash" and analysis is not None and not analysis.safe and not commit
+                       and any(m in tool_input["command"] for m in PROTECTED_MARKERS))
 
     if r := _match(rules.ask, tool, tool_input, root, pieces):
         return Decision(Verdict.ASK, f"rule {r} always asks")
@@ -383,6 +388,14 @@ def _decide(tool: str, tool_input: dict[str, Any], project_root: Path, rules: An
         if commit and why is None:
             return Decision(Verdict.ALLOW, "local git commit or new branch (only writes the project's own .git)",
                             unboxed=True)
+        box_first = (rules.shell == "sandbox" and rules.sandbox != "off"
+                     and not re.match(rf"\s*{OUTSIDE_PREFIX}(?:\s|$)", cmd))
+        if names_protected:  # before the allow rules: they could run it outside the sandbox
+            from twinloop.risk import assess
+
+            if box_first and assess("Bash", tool_input, root, boxed=True).sandboxable:
+                return Decision(Verdict.ALLOW, f"{SANDBOX_FIRST} (it names a protected file, which it can't change there)")
+            return Decision(Verdict.ASK, "command touches a protected file")
         whole = next((r for r in rules.allow if r.tool == "Bash" and r.pattern is None), None)
         if whole is not None:
             return Decision(Verdict.ALLOW, f"allowed by rule {whole}")
@@ -397,8 +410,7 @@ def _decide(tool: str, tool_input: dict[str, Any], project_root: Path, rules: An
                 used.append(str(r))
             else:
                 return Decision(Verdict.ALLOW, f"allowed by rule {', '.join(dict.fromkeys(used))}")
-        if (rules.shell == "sandbox" and rules.sandbox != "off"
-                and not re.match(rf"\s*{OUTSIDE_PREFIX}(?:\s|$)", cmd)):
+        if box_first:
             from twinloop import installs
             from twinloop.risk import assess
 

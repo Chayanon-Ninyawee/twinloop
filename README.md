@@ -90,6 +90,8 @@ What asks and what doesn't, with no rules set:
 | Other web fetch, web search                    | asks (`a` allows the site for the session) |
 | Unknown tool                                   | asks |
 | Edit of `.twinloop.toml`, `.git/`, `.claude/`, `.envrc`, other tools' settings (`.vscode`, `.cursor`, `mise.toml` ...), or twinloop's own config and records | asks every time, whatever the rules say |
+| Edit of a file such a name is a link to (`.vscode -> tools/vscode`, `.git/hooks/pre-commit -> ../../scripts/check`) | asks every time, whatever the rules say |
+| Shell command that names one of those          | runs in the sandbox, which drops changes to them; asks if it plainly writes or deletes one, or can't be sandboxed |
 | Claude credential files                        | denied, whatever the rules say |
 | No answer, error, Ctrl+C at prompt             | denied |
 
@@ -526,7 +528,7 @@ What keeps it safe:
 - Your deny and ask rules still apply.
 - Everything else under `.twinloop/` is a protected file.
 - Shell commands can't change memory: sandboxed ones are never copied back
-  into `.twinloop`, and commands that name it ask.
+  into `.twinloop`, and commands that name it run in the sandbox or ask.
 - Project memory that changed outside twinloop (a `git pull`, someone
   else's notes, a command the agent ran) isn't shown to the agent and isn't
   writable until you trust it: twinloop asks at start, or use `:trust`.

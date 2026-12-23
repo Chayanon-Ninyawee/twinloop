@@ -143,7 +143,7 @@ class CopyBack:
 
     def why_kept(self, rel: str) -> str | None:
         if any(rel == f or rel.startswith(f + "/") for f in self.kept_folders):
-            return "used outside the project: a git hooks folder, or linked from your home folder"
+            return "used elsewhere: a git hooks folder, or linked from your home folder or a protected name"
         if hides_program(rel, self.path_folders, self.path_rest):
             return "it would run in place of a program on your PATH"
         rule = next((r for r in self.kept_rules if r.matches_path(self.project / rel, self.project)), None)
@@ -625,6 +625,10 @@ def run(spec: dict) -> int:
 
         if cb.kept_out:
             say(f"kept out of the project: {listed(cb.kept_out)}")
+            names = [k.split(" (")[0] for k in cb.kept_out]
+            if any(cb.protected(n) and ".git" not in Path(n).parts for n in names):
+                say("commands can't change protected settings. If that change was intended, make it with the edit "
+                    "tools, which ask the user")
         if cb.skipped:
             say(f"not copied back (unsafe): {listed(cb.skipped)}")
         if cb.conflicts:
