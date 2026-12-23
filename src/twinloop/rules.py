@@ -22,6 +22,8 @@ Sources (merged, project after user):
     long_commands = "split"  # "split": a long shell command that would need your
                              #   approval goes back to the agent, to be run as short
                              #   steps; "ask": ask about it as it is
+    secrets = "hide"         # "hide": reading .env, *.pem ... asks, and they look empty
+                             #   in the sandbox; "show": they are files like any other
     allow = ["Bash(python3 -m unittest*)", "WebFetch(docs.python.org)"]
     deny  = ["Bash(git push*)"]
     ask   = ["Bash(git commit*)"]
@@ -157,6 +159,7 @@ class Rules:
     sandbox: str = "auto"
     long_commands: str = "split"
     shell: str = "sandbox"
+    secrets: str = "hide"
     # Memory folders (set by the CLI from [memory], never from a project file):
     # .md writes there need no approval when memory_auto (memory.write_problem).
     memory: tuple[str, ...] = ()
@@ -177,7 +180,7 @@ class Rules:
         override."""
         return Rules(
             edits=other.edits, web=other.web, approval_timeout=other.approval_timeout, notify=other.notify,
-            sandbox=other.sandbox, long_commands=other.long_commands, shell=other.shell,
+            sandbox=other.sandbox, long_commands=other.long_commands, shell=other.shell, secrets=other.secrets,
             memory=self.memory, memory_auto=self.memory_auto, sites=self.sites,
             allow=self.allow + other.allow, deny=self.deny + other.deny, ask=self.ask + other.ask,
             sources=self.sources + other.sources,
@@ -196,11 +199,11 @@ def parse_rules(data: Any, source: str, base: Rules | None = None) -> Rules:
     base = base or Rules()
     if data is None:
         return Rules(edits=base.edits, web=base.web, approval_timeout=base.approval_timeout,
-                     notify=base.notify, sandbox=base.sandbox, long_commands=base.long_commands, shell=base.shell,
+                     notify=base.notify, sandbox=base.sandbox, long_commands=base.long_commands, shell=base.shell, secrets=base.secrets,
                      sources=(source,))
     if not isinstance(data, dict):
         raise RulesError(f"{source}: [permissions] must be a table")
-    unknown = set(data) - {"edits", "web", "approval_timeout", "notify", "sandbox", "long_commands", "shell", "allow", "deny", "ask"}
+    unknown = set(data) - {"edits", "web", "approval_timeout", "notify", "sandbox", "long_commands", "shell", "secrets", "allow", "deny", "ask"}
     if unknown:
         raise RulesError(f"{source}: unknown permission setting(s): {', '.join(sorted(unknown))}")
     edits = data.get("edits", base.edits)
@@ -221,6 +224,9 @@ def parse_rules(data: Any, source: str, base: Rules | None = None) -> Rules:
     shell = data.get("shell", base.shell)
     if shell not in ("sandbox", "ask"):
         raise RulesError(f'{source}: shell must be "sandbox" or "ask"')
+    secrets = data.get("secrets", base.secrets)
+    if secrets not in ("hide", "show"):
+        raise RulesError(f'{source}: secrets must be "hide" or "show"')
     notify = data.get("notify", base.notify)
     if not isinstance(notify, bool):
         raise RulesError(f"{source}: notify must be true or false")
@@ -235,7 +241,7 @@ def parse_rules(data: Any, source: str, base: Rules | None = None) -> Rules:
             raise RulesError(f"{source}: {exc}") from None
 
     return Rules(edits=edits, web=web, approval_timeout=float(timeout), notify=notify, sandbox=box,
-                 long_commands=long_commands, shell=shell,
+                 long_commands=long_commands, shell=shell, secrets=secrets,
                  allow=rules("allow"), deny=rules("deny"), ask=rules("ask"), sources=(source,))
 
 
@@ -342,6 +348,8 @@ def overview(rules: Rules, project: Path) -> list[tuple[str, str]]:
                      "all": "every shell command is sandboxed (no network, writes only inside the project)",
                      "off": "off: allowed commands run with your full permissions"}[rules.sandbox]),
         ("web", web),
+        ("secrets", ".env, *.pem and the like: reading one asks, and the sandbox hides those not in git"
+                    if rules.secrets == "hide" else "not hidden: .env and the like are read like any file"),
         ("always ask", "edits to .twinloop.toml, .git/, .claude/, .envrc"),
         ("never", "Claude login credentials"),
     ]

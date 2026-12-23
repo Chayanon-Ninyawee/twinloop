@@ -22,6 +22,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 from twinloop.githooks import commit_runs_code
+from twinloop.secretfiles import is_secret_name
 from twinloop.shelldata import mask
 from twinloop.shellscan import SHELL_C, argv_of, inner_command, nested_commands, nested_in, scan, unwrap
 from twinloop.policy_paths import is_inside
@@ -236,7 +237,13 @@ def assess(tool: str, inp: dict[str, Any], project: Path,
     elif tool == "WebSearch":
         a.add("low", f"searches the web for: {_short(str(inp.get('query', '')))}")
     elif tool in ("Read", "Glob", "Grep", "NotebookRead"):
-        a.add("medium", "reads outside the project; the contents go to the model")
+        raw = str(inp.get("file_path") or inp.get("path") or inp.get("notebook_path") or "")
+        if is_secret_name(Path(raw).name):
+            a.add("medium", f"shows {_short(Path(raw).name)} to the model: it may hold passwords or keys")
+        if not is_inside(raw or ".", root):
+            a.add("medium", "reads outside the project; the contents go to the model")
+        elif not a.items:
+            a.add("medium", "the contents go to the model")
     else:
         a.add("medium", f"unknown tool {tool}: twinloop can't tell what it does")
     if not a.items:
@@ -542,6 +549,12 @@ def _bash(cmd: str, root: Path, a: Assessment, depth: int = 0, boxed: bool = Fal
                 if not (t in SYSTEM_FILES or in_tmp(t, root)):
                     a.add("medium", f"uses files outside the project ({_short(t)})", host=True)
                     break
+        if not boxed and prog not in ("echo", "printf", "ls"):  # sandboxed, they look empty
+            secret = next((x for t in argv[1:] for x in re.split(r"[=@:,]", t) if is_secret_name(Path(x).name)), None)
+            if secret and prog in NETWORK:
+                a.add("high", f"could send a file with passwords or keys over the network: {_short(secret)}", host=True)
+            elif secret:
+                a.add("medium", f"uses a file that may hold passwords or keys: {_short(secret)}")
         # look inside nested commands too (sh -c "...", xargs cmd, find -exec cmd)
         inner = inner_command(list(orig))
         if inner and depth < 3:

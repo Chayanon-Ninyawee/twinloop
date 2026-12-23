@@ -76,6 +76,7 @@ What asks and what doesn't, with no rules set:
 | Action                                         | Result |
 |------------------------------------------------|--------|
 | Read / Glob / Grep inside project              | allowed |
+| Read or edit of a file with passwords or keys (`.env`, `*.pem` ...) | asks |
 | Read-only shell command inside project         | allowed (sandboxed) |
 | Shell command that needs nothing outside the project (build, test, `mkdir`, `cp`, `sed -i`, deleting files or folders, its own `/tmp` and localhost ...) | allowed, in the sandbox |
 | `git add <paths>`, `git commit -m "..."` and a new branch (`git switch -c name`), if they can't run hooks or other programs (see Commits below) | allowed |
@@ -225,6 +226,20 @@ your projects, so a repository can't add to it. To keep that safe:
 there, subdomains included. `web = "ask"` asks for every site. Web searches
 ask each time; `a` allows them for the session.
 
+**Passwords and keys.** What the agent reads goes to the model, so files in
+the project that usually hold secrets (`.env`, `.env.local`, `*.pem`,
+`*.key`, `credentials.json` ...; the list is in `secretfiles.py`) are kept from it:
+- reading or changing one asks; `.env.example` and the like don't;
+- sandboxed commands see an empty file in its place, and can't delete it. If
+  your tests need the real one, the agent has to ask to run them outside;
+- a search that could show one is sent back to the agent, without asking you;
+- a `git add` that would put one into git asks. Add it to `.gitignore`.
+
+It goes by file name, so a password in `config.py` isn't noticed. Files already
+committed to git aren't hidden from searches and sandboxed commands, because
+git's history shows them anyway. `secrets = "show"` turns all of this off, and
+`allow = ["Read(.env)"]` lets the agent read just that file.
+
 **Undo.** Before an edit, or before a sandboxed command's changes are copied
 into the project, twinloop keeps the old versions (outside the project,
 sparse, up to 8 GiB per project; runs from your current session are never
@@ -312,6 +327,7 @@ and/or in a project's `.twinloop.toml`:
 [permissions]
 edits = "auto"             # "auto" = ordinary ones don't ask | "ask" | "allow" (see Edits above)
 web   = "docs"             # "docs" = known documentation sites don't ask | "ask" | "allow" | "deny"
+secrets = "hide"           # "hide" = reading .env, *.pem ... asks, the sandbox hides them | "show"
 approval_timeout = 300     # seconds; then deny and carry on
 notify = true              # bell + desktop notification
 allow = ["Bash(python3 -m unittest*)", "Bash(npm test)", "WebFetch(docs.python.org)"]

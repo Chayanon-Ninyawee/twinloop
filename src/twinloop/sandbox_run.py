@@ -99,8 +99,10 @@ class CopyBack:
     write through a symlink, or the project changed there during the run.
     """
 
-    def __init__(self, upper: Path, project: Path, started_ns: int | None = None, backup=None):
+    def __init__(self, upper: Path, project: Path, started_ns: int | None = None, backup=None,
+                 hidden: list[str] | tuple[str, ...] = ()):
         self.backup = backup  # undo.Backup: saves each path before its first change
+        self.hidden = frozenset(hidden)  # looked empty to the command: never written or deleted
         self.upper = upper
         self.project = project.resolve()
         self.started_ns = started_ns  # project paths changed after this are yours: kept
@@ -208,6 +210,9 @@ class CopyBack:
         """Delete a path in the project, but never anything protected or
         changed during the run inside it."""
         target = self.project / rel
+        if rel in self.hidden:
+            self.kept_out.append(rel + " (hidden from the command)")
+            return
         try:
             st = os.lstat(target)
         except FileNotFoundError:
@@ -230,7 +235,7 @@ class CopyBack:
             order.append(cur)
             for name in os.listdir(self.project / cur):
                 child = f"{cur}/{name}"
-                if self.protected(child):
+                if self.protected(child) or child in self.hidden:
                     self.kept_out.append(child + " (not deleted)")
                     continue
                 cst = os.lstat(self.project / child)
@@ -343,7 +348,7 @@ class CopyBack:
                         self.remove(f"{rel}/{name}")
         for name in names:
             child = f"{rel}/{name}" if rel else name
-            if self.protected(child):
+            if self.protected(child) or child in self.hidden:
                 self.kept_out.append(child)
                 continue
             if self.tool_dir(child):
@@ -448,6 +453,15 @@ def _copy_sparse(src: Path, dst: str) -> None:
         fout.truncate(size)
 
 
+def is_plain_file(project: Path, rel: str) -> bool:
+    """A real file at exactly this place in the project, no link on the way."""
+    p = project / rel
+    try:
+        return p.resolve() == p and p.is_relative_to(project) and stat.S_ISREG(os.lstat(p).st_mode)
+    except (OSError, RuntimeError):
+        return False
+
+
 def run(spec: dict) -> int:
     project = Path(spec["project"])
     reason = unusable_reason(project, Path(spec["home"]), Path(spec["state"]))
@@ -460,6 +474,9 @@ def run(spec: dict) -> int:
     upper, work = box / "upper", box / "work"
     upper.mkdir()
     work.mkdir()
+    empty = box / "empty"
+    empty.touch(mode=0o444)
+    hide = [h for h in spec.get("hide", ()) if is_plain_file(project, h)]
     proc = None
     stopped = False
 
@@ -474,7 +491,7 @@ def run(spec: dict) -> int:
     try:
         argv = bwrap_args(project, upper, work, read=spec["read"], env=spec["env"],
                           home=Path(spec["home"]), bwrap=spec["bwrap"],
-                          tmp=session_tmp(state, spec.get("session")))
+                          tmp=session_tmp(state, spec.get("session")), hide=hide, empty=empty)
         argv += ["--", "/bin/bash", "-c", spec["command"]]
         import time
 
@@ -490,7 +507,12 @@ def run(spec: dict) -> int:
 
         backup = Backup(project, state, spec["command"], session=spec.get("session"),
                         task=spec.get("task"))
-        cb = CopyBack(upper, project, started_ns=started, backup=backup)
+        cb = CopyBack(upper, project, started_ns=started, backup=backup, hidden=hide)
+        if hide and (rc != 0 or spec.get("hint") or any(Path(h).name in spec["command"] for h in hide)):
+            more = f" (+{len(hide) - 3} more)" if len(hide) > 3 else ""
+            say(f"these may hold passwords or keys, so they look empty in the sandbox: "
+                f"{', '.join(shown(h) for h in hide[:3])}{more}. If it can't work without them, run it again "
+                "starting with TWINLOOP_OUTSIDE=1 to ask the user")
         try:
             cb.apply()
         except Refused as exc:

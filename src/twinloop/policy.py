@@ -1,7 +1,7 @@
 """The one permission policy. Pure: (tool, input, project root) -> Decision.
 
 Rules (v0.1):
-- read inside the project            -> allow
+- read inside the project            -> allow (files with passwords or keys ask: secretfiles.py)
 - read outside the project           -> ask
 - ordinary edit inside the project   -> allow, if the gate can back it up
 - edit outside it, in a tool or hook folder, or otherwise risky -> ask
@@ -26,6 +26,7 @@ from enum import Enum
 from pathlib import Path
 from typing import Any
 
+from twinloop import secretfiles
 from twinloop.policy_paths import is_inside, resolve_path  # noqa: F401  (re-exported)
 from twinloop.memory import anchor_for, memory_root_of, no_symlinks, write_problem
 
@@ -309,6 +310,13 @@ def _decide(tool: str, tool_input: dict[str, Any], project_root: Path, rules: An
             if isinstance(pat, str) and _pattern_escapes(pat):
                 return Decision(Verdict.ASK, f"{tool} pattern may leave the project: {pat}", f"{tool}:pattern:{pat}")
         if is_inside(raw, root):
+            if (tool != "Glob" and rules.secrets == "hide"
+                    and not _match(rules.allow, tool, tool_input, root, pieces, every=True)):
+                if secretfiles.names_secret(raw, root):
+                    return Decision(Verdict.ASK, f"file that may hold passwords or keys: {raw}",
+                                    f"Read:{resolve_path(raw, root)}")
+                if tool == "Grep" and (why := secretfiles.why_not_search(tool_input, raw, root)):
+                    return Decision(Verdict.DENY, why)
             return Decision(Verdict.ALLOW, "read inside project")
         mroots = tuple(Path(m) for m in getattr(rules, "memory", ()))
         p = Path(os.path.abspath(Path(raw).expanduser() if Path(raw).expanduser().is_absolute() else root / raw))
@@ -334,6 +342,8 @@ def _decide(tool: str, tool_input: dict[str, Any], project_root: Path, rules: An
         key = "Edit:" + "|".join(sorted(str(resolve_path(x, root)) for x in raws))
         if rules.edits == "auto" and inside:
             why = _why_edit_asks(tool, tool_input, raws, root)
+            if why is None and rules.secrets == "hide" and any(secretfiles.names_secret(x, root) for x in raws):
+                why = "may hold passwords or keys, and the result shows part of the file to the model"
             if why is None:
                 return Decision(Verdict.ALLOW, "ordinary edit inside the project (:undo reverts it)", key,
                                 undoable=True)
@@ -344,8 +354,13 @@ def _decide(tool: str, tool_input: dict[str, Any], project_root: Path, rules: An
         assert analysis is not None
         cmd = tool_input["command"].strip()
         if analysis.safe:
+            if rules.sandbox == "off" and rules.secrets == "hide" and secretfiles.shown_unsandboxed(pieces[:-1], root):
+                return Decision(Verdict.ASK, "could show a file with passwords or keys (the sandbox, which hides "
+                                             "them, is off)", f"Bash:{cmd}")
             return Decision(Verdict.ALLOW, "read-only command inside the project")
         why = why_commit_asks(root) if commit else None
+        if commit and why is None and rules.secrets == "hide":
+            why = secretfiles.why_add_asks(cmd, root)
         if commit and why is None:
             return Decision(Verdict.ALLOW, "local git commit or new branch (only writes the project's own .git)",
                             unboxed=True)

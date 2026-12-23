@@ -181,7 +181,8 @@ def _expand(p: str, home: Path) -> Path:
 
 def bwrap_args(project: Path, upper: Path, work: Path, *, read: tuple[str, ...] | list[str] = READ_DIRS,
                env: dict[str, str] | None = None, home: Path | None = None,
-               bwrap: str | None = None, tmp: Path | None = None) -> list[str]:
+               bwrap: str | None = None, tmp: Path | None = None,
+               hide: list[str] | tuple[str, ...] = (), empty: Path | None = None) -> list[str]:
     """The bwrap argv (without the command). Order matters: later mounts
     cover earlier ones."""
     exe = bwrap or bwrap_path() or "/usr/bin/bwrap"
@@ -205,6 +206,8 @@ def bwrap_args(project: Path, upper: Path, work: Path, *, read: tuple[str, ...] 
         src = _expand(p, home).resolve()
         a += ["--ro-bind-try", str(src), str(src)]
     a += ["--overlay-src", str(project), "--overlay", str(upper), str(work), str(project)]
+    for rel in hide:  # an empty file over each: it can't be read, renamed or deleted
+        a += ["--ro-bind", str(empty), str(project / rel)]
     a += ["--unshare-all", "--die-with-parent", "--new-session", "--clearenv"]
     for k in KEEP_ENV:
         if k in env:
@@ -249,9 +252,10 @@ def _runtime_dirs() -> list[str]:
 
 def spec(command: str, project: Path, *, home: Path | None = None, env: dict[str, str] | None = None,
          read: tuple[str, ...] = READ_DIRS, hint: bool = False, session: int | None = None,
-         task: int | None = None) -> dict:
+         task: int | None = None, hide: list[str] | tuple[str, ...] = ()) -> dict:
     env = dict(os.environ if env is None else env)
     return {
+        "hide": list(hide),  # project files that look empty inside (secretfiles.hidden_files)
         "task": task,  # :undo reverts a whole task
         "session": session,  # undo history from this session is never pruned
         "hint": hint,  # on failure, tell the agent how to ask for a run outside

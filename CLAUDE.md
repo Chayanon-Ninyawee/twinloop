@@ -163,6 +163,13 @@ cli.py ──> ui.Repl ──> session.run_task ──> Engine.run(task) -> asyn
      from the user's own list): exact hosts, none in `STRANGERS_POST`
      (re-checked on every load and use), and addresses that
      `may_carry_data()` still ask. Tests: `test_sites.py`.
+   - Secret files (`secretfiles.py`, by name; `secrets = "hide"`, the
+     default): Read and edits ask, a Grep that could show one is denied with a
+     hint, and `gate.runnable_input()` passes `hidden_files()` to the sandbox,
+     which mounts an empty file over each. Files tracked by git aren't
+     hidden (`git diff` would print them), so `why_add_asks()` must keep a
+     plain `git add` from tracking one unasked. Tests: `test_secretfiles.py`;
+     add a case for every new way to read a file.
    - `gate.results_dir`: set by the engine from the CLI's own hook fields
      (never from tool or model text); plain files directly in it are readable.
    - Tests for these three: `test_fewer_prompts.py`.

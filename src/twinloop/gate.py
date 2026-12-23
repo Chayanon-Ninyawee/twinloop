@@ -78,7 +78,8 @@ AGENT_GUIDANCE = (
     "an empty home folder, and changes to .git are not kept. That includes deleting and renaming project "
     "files (use mv and rm, not git mv and git rm). The sandbox has its own /tmp, kept between your commands "
     "but not visible to your file tools, and its own localhost: to test a server, start it and call it in "
-    "the same command. If a command needs more than that "
+    "the same command. Files that may hold passwords or keys (.env, *.pem ...) look empty there, and reading "
+    "one asks the user: work from .env.example or the code where you can. If a command needs more than that "
     "(network, files outside the project), start it with TWINLOOP_OUTSIDE=1 and the user "
     "will be asked. Work in a loop on your own: change, build, test, fix, until it works, and only then "
     "run what needs an approval, once. To commit, use one call: git add <paths> && git commit -m \"one "
@@ -309,10 +310,12 @@ class PermissionGate:
             from twinloop import sandbox
 
             from twinloop.policy import SANDBOX_FIRST
+            from twinloop.secretfiles import hidden_files
 
-            run = {**tool_input, "command": sandbox.wrap(cmd, self.project_root,
+            hide = [] if getattr(self.rules, "secrets", "hide") == "show" else hidden_files(self.project_root)
+            run ={**tool_input, "command": sandbox.wrap(cmd, self.project_root,
                                                          hint=SANDBOX_FIRST in (result.reason or ""),
-                                                         session=self.started_ns, task=self.task_ns)}
+                                                         session=self.started_ns, task=self.task_ns, hide=hide)}
         if tool_id is not None:
             self._runnable[tool_id] = run
         return run
