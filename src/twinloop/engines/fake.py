@@ -70,7 +70,8 @@ class FakeEngine:
     def __init__(self, gate: PermissionGate, script: list[Step]):
         self.gate = gate
         self.script = script
-        self.executed: list[UseTool] = []  # tools that actually "ran"
+        self.executed: list[UseTool] = []  # tools that actually "ran" (with the input that ran)
+        self.sandboxed: list[bool] = []
         self.history: list[str] = []  # tasks in the current conversation
         self.conversation_id: str | None = None
         self._cancel = asyncio.Event()
@@ -128,7 +129,9 @@ class FakeEngine:
                         await emit(Done("step_limit", verdict.reason))
                         return
                     if verdict.allowed and not self._cancel.is_set():
-                        self.executed.append(step)
+                        run = self.gate.runnable_input(name, inp, verdict, tid)
+                        self.executed.append(step if run is inp else UseTool(name, run, result))
+                        self.sandboxed.append(verdict.sandbox)
                         await emit(ToolResult(tid, result))
                     else:
                         await emit(ToolResult(tid, f"denied: {verdict.reason}", is_error=True))

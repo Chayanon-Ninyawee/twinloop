@@ -7,6 +7,10 @@ Sources (merged, project after user):
     [permissions]
     edits = "ask"            # "ask" | "allow"   (allow = edits inside the project)
     web   = "ask"            # "ask" | "allow" | "deny"
+    sandbox = "auto"         # "auto": shell commands that run without asking are
+                             #   sandboxed; ones you approve run normally
+                             # "all": every shell command is sandboxed
+                             # "off": nothing is sandboxed
     approval_timeout = 300   # seconds before an unanswered approval is denied
     notify = true            # bell + desktop notification when approval is needed
     allow = ["Bash(python3 -m unittest*)", "WebFetch(docs.python.org)"]
@@ -97,6 +101,7 @@ class Rules:
     web: str = "ask"
     approval_timeout: float = 300.0
     notify: bool = True
+    sandbox: str = "auto"
     allow: tuple[Rule, ...] = ()
     deny: tuple[Rule, ...] = ()
     ask: tuple[Rule, ...] = ()
@@ -107,12 +112,13 @@ class Rules:
         override."""
         return Rules(
             edits=other.edits, web=other.web, approval_timeout=other.approval_timeout, notify=other.notify,
+            sandbox=other.sandbox,
             allow=self.allow + other.allow, deny=self.deny + other.deny, ask=self.ask + other.ask,
             sources=self.sources + other.sources,
         )
 
     def describe(self) -> list[str]:
-        out = [f"edits = {self.edits}", f"web = {self.web}"]
+        out = [f"edits = {self.edits}", f"web = {self.web}", f"sandbox = {self.sandbox}"]
         for name in ("allow", "ask", "deny"):
             for r in getattr(self, name):
                 out.append(f"{name}: {r}")
@@ -124,10 +130,10 @@ def parse_rules(data: Any, source: str, base: Rules | None = None) -> Rules:
     base = base or Rules()
     if data is None:
         return Rules(edits=base.edits, web=base.web, approval_timeout=base.approval_timeout,
-                     notify=base.notify, sources=(source,))
+                     notify=base.notify, sandbox=base.sandbox, sources=(source,))
     if not isinstance(data, dict):
         raise RulesError(f"{source}: [permissions] must be a table")
-    unknown = set(data) - {"edits", "web", "approval_timeout", "notify", "allow", "deny", "ask"}
+    unknown = set(data) - {"edits", "web", "approval_timeout", "notify", "sandbox", "allow", "deny", "ask"}
     if unknown:
         raise RulesError(f"{source}: unknown permission setting(s): {', '.join(sorted(unknown))}")
     edits = data.get("edits", base.edits)
@@ -139,6 +145,9 @@ def parse_rules(data: Any, source: str, base: Rules | None = None) -> Rules:
     timeout = data.get("approval_timeout", base.approval_timeout)
     if not isinstance(timeout, (int, float)) or isinstance(timeout, bool) or timeout <= 0:
         raise RulesError(f"{source}: approval_timeout must be a positive number of seconds")
+    box = data.get("sandbox", base.sandbox)
+    if box not in ("auto", "all", "off"):
+        raise RulesError(f'{source}: sandbox must be "auto", "all" or "off"')
     notify = data.get("notify", base.notify)
     if not isinstance(notify, bool):
         raise RulesError(f"{source}: notify must be true or false")
@@ -152,7 +161,7 @@ def parse_rules(data: Any, source: str, base: Rules | None = None) -> Rules:
         except RulesError as exc:
             raise RulesError(f"{source}: {exc}") from None
 
-    return Rules(edits=edits, web=web, approval_timeout=float(timeout), notify=notify,
+    return Rules(edits=edits, web=web, approval_timeout=float(timeout), notify=notify, sandbox=box,
                  allow=rules("allow"), deny=rules("deny"), ask=rules("ask"), sources=(source,))
 
 

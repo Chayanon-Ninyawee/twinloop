@@ -173,27 +173,33 @@ class ClaudeSDKEngine:
                 if self.gate.limit_hit or self._cancelled:
                     asyncio.get_running_loop().create_task(self._interrupt())
                 decision, reason = ("allow", res.reason) if res.allowed else ("deny", res.reason)
+                # A sandboxed call runs the wrapped command. updatedInput
+                # replaces the whole input; if the CLI refuses it, the call
+                # fails instead of running unwrapped.
+                updated = self.gate.runnable_input(tool, inp, res, tid) if res.allowed and res.sandbox else None
             except asyncio.CancelledError:
                 raise
             except Exception as exc:  # anything odd -> deny
-                decision, reason = "deny", f"gate hook error: {exc!r}"
-            return {
-                "hookSpecificOutput": {
-                    "hookEventName": "PreToolUse",
-                    "permissionDecision": decision,
-                    "permissionDecisionReason": reason,
-                }
+                decision, reason, updated = "deny", f"gate hook error: {exc!r}", None
+            out: dict[str, Any] = {
+                "hookEventName": "PreToolUse",
+                "permissionDecision": decision,
+                "permissionDecisionReason": reason,
             }
+            if updated is not None:
+                out["updatedInput"] = updated
+            return {"hookSpecificOutput": out}
 
         async def can_use_tool(tool: str, inp: dict[str, Any], ctx: ToolPermissionContext):
             try:
                 tid = getattr(ctx, "tool_use_id", None) or f"cut-{id(inp)}"
                 if self.gate.was_approved(tid):
-                    return PermissionResultAllow(updated_input=inp)
-                await announce(tid, tool, inp)
-                res = await self.gate.check(tid, tool, inp, emit)
+                    res = await self.gate.check(tid, tool, inp, emit)  # "already approved", keeps sandbox flag
+                else:
+                    await announce(tid, tool, inp)
+                    res = await self.gate.check(tid, tool, inp, emit)
                 if res.allowed:
-                    return PermissionResultAllow(updated_input=inp)
+                    return PermissionResultAllow(updated_input=self.gate.runnable_input(tool, inp, res, tid))
                 return PermissionResultDeny(message=res.reason)
             except asyncio.CancelledError:
                 raise

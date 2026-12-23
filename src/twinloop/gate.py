@@ -28,6 +28,13 @@ NO_ANSWER = ("no answer from the user within {seconds}s (they may be away), so t
 class GateResult:
     allowed: bool
     reason: str
+    sandbox: bool = False  # run it with gate.runnable_input(), never as-is
+
+
+def _sandbox_available() -> bool:
+    from twinloop import sandbox
+
+    return sandbox.available()
 
 
 class PermissionGate:
@@ -40,6 +47,7 @@ class PermissionGate:
         max_steps: int = 30,
         policy: Policy = decide,
         rules: Any = None,
+        sandbox_available: Callable[[], bool] | None = None,
     ):
         self.project_root = project_root.resolve()
         self.log = log
@@ -47,6 +55,7 @@ class PermissionGate:
         self.max_steps = max_steps
         self.policy = policy
         self.rules = rules
+        self.sandbox_available = sandbox_available or _sandbox_available
         # "Allow for this session" answers; kept across tasks, not across runs
         # of twinloop. Keys come from policy.Decision.remember.
         self.session_allowed: set[str] = set()
@@ -56,7 +65,18 @@ class PermissionGate:
         self.steps = 0
         self.limit_hit = False
         self._approved: set[str] = set()
+        self._sandboxed: set[str] = set()
+        self._runnable: dict[str, dict[str, Any]] = {}
         self._pending: dict[str, asyncio.Future[Answer]] = {}
+
+    def _sandbox_mode(self) -> str:
+        return getattr(self.rules, "sandbox", "off") if self.rules is not None else "off"
+
+    def _can_sandbox(self) -> bool:
+        try:
+            return bool(self.sandbox_available())
+        except Exception:
+            return False
 
     def was_approved(self, tool_id: str) -> bool:
         return tool_id in self._approved
@@ -71,16 +91,42 @@ class PermissionGate:
         result = await self._check(tool_id, tool, tool_input, emit)
         if result.allowed:
             self._approved.add(tool_id)
+            if result.sandbox:
+                self._sandboxed.add(tool_id)
         if self.log:
             self.log.write(
                 "decision",
-                {"id": tool_id, "tool": tool, "allowed": result.allowed, "reason": result.reason, "step": self.steps},
+                {"id": tool_id, "tool": tool, "allowed": result.allowed, "reason": result.reason,
+                 "sandbox": result.sandbox, "step": self.steps},
             )
         return result
 
+    def runnable_input(self, tool: str, tool_input: dict[str, Any], result: GateResult,
+                       tool_id: str | None = None) -> dict[str, Any]:
+        """The input to actually run. For a sandboxed Bash call, the command is
+        wrapped in bubblewrap. Engines must run THIS, not the original.
+
+        With tool_id, the first answer is remembered and returned again for
+        that id (so a second permission check never re-wraps or swaps in a
+        different input)."""
+        if tool_id is not None and tool_id in self._runnable:
+            return self._runnable[tool_id]
+        if not result.sandbox:
+            run = tool_input
+        else:
+            cmd = tool_input.get("command") if tool == "Bash" else None
+            if not isinstance(cmd, str):
+                raise ValueError(f"cannot sandbox {tool}")  # callers treat errors as deny
+            from twinloop import sandbox
+
+            run = {**tool_input, "command": sandbox.wrap(cmd, self.project_root)}
+        if tool_id is not None:
+            self._runnable[tool_id] = run
+        return run
+
     async def _check(self, tool_id: str, tool: str, tool_input: dict[str, Any], emit: Emit) -> GateResult:
         if tool_id in self._approved:
-            return GateResult(True, "already approved")
+            return GateResult(True, "already approved", sandbox=tool_id in self._sandboxed)
         self.steps += 1
         if self.steps > self.max_steps:
             self.limit_hit = True
@@ -92,15 +138,24 @@ class PermissionGate:
         except Exception as exc:  # policy bug -> deny
             return GateResult(False, f"policy error: {exc!r}")
 
+        box = bool(getattr(decision, "sandbox", False))
+        if box and not self._can_sandbox():
+            if decision.verdict is Verdict.ALLOW:
+                decision = Decision(Verdict.ASK, f"{decision.reason}, but the sandbox isn't available here",
+                                    getattr(decision, "remember", None))
+            box = False
+            if self._sandbox_mode() == "all":
+                return GateResult(False, "sandbox = \"all\" but bubblewrap can't run here, so nothing runs")
+
         if decision.verdict is Verdict.ALLOW:
-            return GateResult(True, decision.reason)
+            return GateResult(True, decision.reason + (" · sandboxed" if box else ""), sandbox=box)
         if decision.verdict is Verdict.DENY:
             return GateResult(False, decision.reason)
         if decision.verdict is not Verdict.ASK:
             return GateResult(False, f"unexpected verdict {decision.verdict!r}")
 
         if decision.remember and decision.remember in self.session_allowed:
-            return GateResult(True, f"allowed earlier this session ({decision.reason})")
+            return GateResult(True, f"allowed earlier this session ({decision.reason})", sandbox=box)
 
         fut: asyncio.Future[Answer] = asyncio.get_running_loop().create_future()
         self._pending[tool_id] = fut
@@ -122,8 +177,8 @@ class PermissionGate:
         if ans.ok:
             if ans.remember and decision.remember:
                 self.session_allowed.add(decision.remember)
-                return GateResult(True, f"approved by user for this session ({decision.reason})")
-            return GateResult(True, f"approved by user ({decision.reason})")
+                return GateResult(True, f"approved by user for this session ({decision.reason})", sandbox=box)
+            return GateResult(True, f"approved by user ({decision.reason})", sandbox=box)
         if ans.reason:
             return GateResult(False, f"denied by user ({decision.reason}). The user says: {ans.reason}")
         return GateResult(False, f"denied by user ({decision.reason})")
