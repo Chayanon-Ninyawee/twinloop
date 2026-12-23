@@ -41,7 +41,73 @@ def too_long(cmd: str) -> str | None:
     count = len(pieces) if why is None else len(re.split(r";|&&|\|\||\|", body))
     if count > SPLIT_PIECES:
         return f"it chains {count} commands"
+    inner = nested_commands(body)
+    if inner:
+        return f"it runs commands inside other commands ({', '.join(inner[:3])})"
     return None
+
+
+WRAPPERS = {"env", "timeout", "nice", "nohup", "stdbuf", "time", "command", "builtin", "exec", "ionice", "chrt",
+            "taskset", "setsid", "unbuffer", "caffeinate", "flock", "doas", "sudo", "run0", "pkexec", "su"}
+RUNS_A_COMMAND = {"xargs", "parallel", "watch", "eval", "source", ".", "find", "fd", "entr", "ssh", "script",
+                  "su", "flatpak-spawn", "systemd-run", "unshare", "chroot", "nsenter", "bwrap", "firejail",
+                  "dbus-launch", "gdb", "strace", "ltrace", "valgrind", "perf"}
+SHELL_C = {"sh", "bash", "zsh", "dash", "ksh", "fish", "busybox"}
+
+
+def nested_commands(cmd: str) -> list[str]:
+    """How `cmd` runs commands inside other commands: $(...), backticks,
+    <(...), ( subshells ), { groups }, sh -c "...", eval, xargs, find -exec
+    and the like. Single-quoted text is plain text, except as an argument
+    to something that runs it (sh -c '...')."""
+    found: list[str] = []
+    # outside single quotes: substitutions and subshells
+    unquoted = re.sub(r"'[^']*'", "''", cmd)
+    if "$(" in unquoted:
+        found.append("$(...)")
+    if "`" in unquoted:
+        found.append("backticks")
+    if re.search(r"[<>]\(", unquoted):
+        found.append("<(...)")
+    if re.search(r"(?:^|[;&|]\s*|\s)\((?!\))", re.sub(r"\$\(|[<>]\(", "", unquoted)):
+        found.append("( subshell )")
+    if re.search(r"(?:^|[;&|]\s*)\{\s", unquoted):
+        found.append("{ group }")
+    pieces, why = split_pieces(cmd)
+    if why is not None:  # quote-aware split failed: split the original roughly
+        pieces = []
+        for part in re.split(r"\n|;|&&|\|\||\||&", cmd):
+            try:
+                pieces.append(shlex.split(part))
+            except ValueError:
+                pieces.append(part.split())
+    for argv in pieces:
+        argv = list(argv)
+        while argv and "=" in argv[0] and not argv[0].startswith("="):
+            argv = argv[1:]
+        # wrappers that just run the next word (timeout 5 make) are fine, but
+        # look through them for what they run
+        while argv and Path(argv[0]).name in WRAPPERS - {"sudo", "doas", "run0", "pkexec", "su"}:
+            argv = argv[1:]
+            while argv and re.fullmatch(r"-\S*|\d+(?:\.\d+)?[smhd]?|\w+=\S*", argv[0]):
+                argv = argv[1:]
+        if not argv:
+            continue
+        prog = Path(argv[0]).name
+        if prog in SHELL_C and any(x == "-c" or (x.startswith("-") and "c" in x[1:] and not x.startswith("--"))
+                                   for x in argv[1:]):
+            found.append(f"{prog} -c")
+        elif prog in ("python", "python3", "perl", "ruby", "node", "php") and any(
+                re.search(r"\b(?:os\.system|subprocess|system\(|exec\(|spawn|popen|`)", x) for x in argv[1:]):
+            found.append(f"{prog} running commands")
+        elif prog in RUNS_A_COMMAND:
+            if prog in ("find", "fd"):
+                if any(x in ("-exec", "-execdir", "-ok", "-okdir", "-x", "--exec", "-X", "--exec-batch")
+                       for x in argv[1:]):
+                    found.append(f"{prog} -exec")
+            else:
+                found.append(prog)
+    return list(dict.fromkeys(found))
 
 NETWORK = {"curl", "wget", "ssh", "scp", "rsync", "sftp", "ftp", "nc", "ncat", "netcat", "telnet", "socat",
            "http", "https", "aria2c"}
@@ -56,6 +122,19 @@ RUNS_CODE = {"python", "python3", "node", "npm", "npx", "pnpm", "yarn", "make", 
              "tox", "nox", "just", "cmake", "ninja", "docker", "podman", "java", "php", "perl", "bash", "sh", "zsh"}
 INSTALLERS = re.compile(r"^(?:pip3?|uv pip|npm|pnpm|yarn|bun|cargo|gem|go)\s+(?:install|i|add|get)\b")
 DELETE = {"rm", "rmdir", "unlink", "shred", "truncate"}
+REBUILDABLE = {"build", "dist", "target", "out", "node_modules", "__pycache__", ".pytest_cache", ".mypy_cache",
+               ".ruff_cache", ".tox", ".nox", "htmlcov", ".coverage", "coverage", ".cache", ".next", ".parcel-cache",
+               ".turbo", "tmp", ".eggs", "_build", "site", "public/build"}
+CONTAINERS = {"docker", "podman", "kubectl", "minikube", "kind", "vagrant", "virsh", "lxc", "incus", "toolbox",
+              "distrobox"}
+HOST_ONLY = {"xdg-open", "open", "notify-send", "gio", "wl-copy", "xclip", "xsel", "code", "gh", "glab", "ssh-add",
+             "gpg", "pass", "secret-tool", "systemd-run", "loginctl"}
+GIT_READ_ONLY = {"status", "diff", "log", "show", "branch", "rev-parse", "ls-files", "blame", "shortlog", "describe",
+                 "grep", "cat-file", "ls-tree", "rev-list", "name-rev", "for-each-ref", "show-ref", "help",
+                 "version", "--version", "check-ignore", "var", "count-objects", "whatchanged", "reflog"}
+# Paths outside the project that are private inside the sandbox (or empty):
+# using them needs nothing from you. Anything else outside asks, as reads do.
+SYSTEM_DIRS = ("/dev/null", "/dev/stdin", "/dev/stdout", "/dev/stderr", "/tmp/", "/var/tmp/")
 MOVE = {"mv", "cp", "ln", "install", "rsync"}
 PERMS = {"chmod", "chown", "chgrp", "setfacl"}
 ENCODED = re.compile(r"base64\s+(?:-d|--decode)|xxd\s+-r|\beval\b|\bexec\b|\bsource\b|(?:^|\s)\.\s")
@@ -72,12 +151,22 @@ class Assessment:
     level: str = "low"
     items: list[tuple[str, str]] = field(default_factory=list)  # (level, note)
     long: bool = False  # the full input is too long to read comfortably
+    nested: list[str] = field(default_factory=list)  # commands run by other commands
+    needs_host: list[str] = field(default_factory=list)  # why the sandbox can't do it
 
-    def add(self, level: str, note: str) -> None:
+    def add(self, level: str, note: str, host: bool = False) -> None:
         if all(n != note for _, n in self.items):
             self.items.append((level, note))
+        if host and note not in self.needs_host:
+            self.needs_host.append(note)
         if LEVELS.index(level) > LEVELS.index(self.level):
             self.level = level
+
+    @property
+    def sandboxable(self) -> bool:
+        """Fine to run in the sandbox without asking: nothing risky, and
+        nothing it needs is missing in there (network, your home, .git ...)."""
+        return self.level != "high" and not self.needs_host
 
     @property
     def notes(self) -> list[str]:
@@ -145,10 +234,33 @@ def _edit(tool: str, inp: dict[str, Any], root: Path, a: Assessment) -> None:
     a.long = body.count("\n") >= 40
 
 
-def _bash(cmd: str, root: Path, a: Assessment) -> None:
+def _inner_command(prog: str, args: list[str]) -> str | None:
+    if prog in SHELL_C:
+        for i, x in enumerate(args):
+            if x == "-c" or (x.startswith("-") and not x.startswith("--") and "c" in x[1:]):
+                return args[i + 1] if i + 1 < len(args) else None
+    if prog in ("xargs", "parallel", "watch", "timeout", "nice", "nohup", "env", "eval", "stdbuf", "setsid"):
+        rest = [x for x in args if not x.startswith("-") and not re.fullmatch(r"\d+[smhd]?|\w+=\S*", x)]
+        return " ".join(shlex.quote(x) for x in rest) if rest else None
+    if prog in ("find", "fd"):
+        for i, x in enumerate(args):
+            if x in ("-exec", "-execdir", "-ok", "-okdir", "-x", "--exec", "-X", "--exec-batch"):
+                rest = []
+                for y in args[i + 1:]:
+                    if y in (";", "+", "\\;"):
+                        break
+                    rest.append(y)
+                return " ".join(shlex.quote(x) for x in rest) if rest else None
+    return None
+
+
+def _bash(cmd: str, root: Path, a: Assessment, depth: int = 0) -> None:
+    if depth == 0:
+        a.nested = nested_commands(cmd)
     lines = cmd.count("\n") + 1
-    a.long = lines > LONG_LINES or len(cmd) > LONG_CHARS
-    if a.long:
+    if depth == 0:
+        a.long = lines > LONG_LINES or len(cmd) > LONG_CHARS
+    if a.long and depth == 0:
         a.add("medium", f"long command ({lines} lines, {len(cmd)} characters): twinloop checked all of it for the points listed here, press v to read it")
     pieces, why = split_pieces(cmd)
     if why is not None:
@@ -169,15 +281,15 @@ def _bash(cmd: str, root: Path, a: Assessment) -> None:
         if target.startswith("&") or target in ("/dev/null", "/dev/stderr", "/dev/stdout"):
             continue
         if not is_inside(target, root):
-            a.add("high", f"writes outside the project: {_short(target)}")
+            a.add("high", f"writes outside the project: {_short(target)}", host=True)
         elif any(part in (".git", ".claude", ".envrc", ".twinloop.toml", ".vscode") for part in Path(target).parts):
-            a.add("high", f"writes a protected file: {_short(target)}")
+            a.add("high", f"writes a protected file: {_short(target)}", host=True)
         else:
             a.add("low", f"writes {_short(target)}")
     # pipe into an interpreter, especially after a download
     if re.search(r"\|\s*(?:sudo\s+)?(?:" + "|".join(sorted(SHELLS)) + r")\b(?!\s+-m\s+json)", cmd):
         if re.search(r"\b(?:curl|wget|fetch|http)\b", cmd):
-            a.add("high", "pipes something downloaded into a shell or interpreter")
+            a.add("high", "pipes something downloaded into a shell or interpreter", host=True)
         else:
             a.add("medium", "pipes text into a shell or interpreter")
     if ENCODED.search(cmd):
@@ -192,31 +304,38 @@ def _bash(cmd: str, root: Path, a: Assessment) -> None:
         args = argv[1:]
         line = " ".join(argv)
         if prog in ROOT:
-            a.add("high", f"runs as root ({prog})")
+            a.add("high", f"runs as root ({prog})", host=True)
             argv, prog, args = argv[1:] or [prog], Path((argv[1:] or [prog])[0]).name, argv[2:]
             line = " ".join(argv)
         if prog in SYSTEM:
-            a.add("high", f"changes the system ({prog})")
+            a.add("high", f"changes the system ({prog})", host=True)
         if prog in NETWORK:
-            a.add("medium", f"uses the network ({prog})")
+            a.add("medium", f"uses the network ({prog})", host=True)
+        if prog in CONTAINERS:
+            a.add("medium", f"talks to {prog}, which the sandbox can't reach", host=True)
+        if prog in HOST_ONLY:
+            a.add("medium", f"needs your desktop session ({prog})", host=True)
         if prog == "git" and args:
             sub = args[0]
             if sub == "push":
                 force = any(x in ("-f", "--force", "--force-with-lease", "--mirror", "--delete", "-d") or x.startswith("+")
                             for x in args[1:])
                 a.add("high" if force else "medium", "force-pushes to a remote (rewrites history)" if force
-                      else "pushes to a remote")
+                      else "pushes to a remote", host=True)
             elif sub in ("fetch", "pull", "clone", "submodule", "ls-remote"):
-                a.add("medium", f"uses the network (git {sub})")
+                a.add("medium", f"uses the network (git {sub})", host=True)
             elif sub in ("reset", "clean", "checkout", "restore", "rebase", "stash") and any(
                     x in ("--hard", "-f", "-fd", "-fdx", "-xdf", "--force", ".") for x in args[1:]):
-                a.add("high", f"throws away uncommitted work (git {' '.join(args[:3])})")
+                a.add("high", f"throws away uncommitted work (git {' '.join(args[:3])})", host=True)
             elif sub in ("commit", "merge", "rebase", "tag", "branch", "am", "cherry-pick", "revert"):
-                a.add("low", f"changes git history locally (git {sub})")
+                a.add("low", f"changes git history locally (git {sub})", host=True)
             elif sub == "config":
-                a.add("high", "changes git config (can make git run programs)")
+                a.add("high", "changes git config (can make git run programs)", host=True)
+            elif sub not in GIT_READ_ONLY:
+                # anything else may write .git, which the sandbox keeps out
+                a.add("low", f"changes the git repository (git {sub})", host=True)
         if INSTALLERS.match(line):
-            a.add("medium", "installs packages (downloads and runs their install code)")
+            a.add("medium", "installs packages (downloads and runs their install code)", host=True)
         elif prog in RUNS_CODE:
             a.add("medium", f"runs code ({_short(line, 40)})")
         if prog in DELETE:
@@ -226,25 +345,37 @@ def _bash(cmd: str, root: Path, a: Assessment) -> None:
             wide = [t for t in targets if t in ("/", "~", "*", ".", "..", "$HOME", "/*", "~/*") or t.endswith("/*")]
             if outside or wide:
                 a.add("high", f"deletes {'recursively ' if recursive else ''}outside the project or widely: "
-                              f"{_short(' '.join(outside or wide))}")
+                              f"{_short(' '.join(outside or wide))}", host=True)
             else:
+                # Deletions in the sandbox reach the project too. Build output
+                # and caches are fine; deleting your own folders asks.
+                rebuildable = all(Path(t.rstrip("/")).name in REBUILDABLE or t.endswith(".egg-info")
+                                  for t in targets) if targets else False
                 a.add("medium" if recursive else "low",
-                      f"deletes {'folders' if recursive else 'files'}: {_short(' '.join(targets)) or '?'}")
+                      f"deletes {'folders' if recursive else 'files'}: {_short(' '.join(targets)) or '?'}",
+                      host=recursive and not rebuildable)
         if prog in MOVE:
             dest = _paths_in(argv)[-1:] or []
             if dest and not is_inside(dest[0], root):
-                a.add("high", f"{prog} to outside the project: {_short(dest[0])}")
+                a.add("high", f"{prog} to outside the project: {_short(dest[0])}", host=True)
         if prog in PERMS:
             targets = _paths_in(argv)[1:]
             if any(not is_inside(t, root) for t in targets):
-                a.add("high", f"changes permissions outside the project ({prog})")
+                a.add("high", f"changes permissions outside the project ({prog})", host=True)
             else:
                 a.add("low", f"changes permissions ({prog})")
         if prog in ("kill", "pkill", "killall"):
-            a.add("medium", f"stops processes ({prog})")
+            a.add("medium", f"stops processes ({prog})", host=True)
         for t in _paths_in(argv):
-            if t.startswith(("~", "/")) and not is_inside(t, root) and prog not in DELETE | MOVE | PERMS:
+            if t.startswith(("~", "/", "..")) and not is_inside(t, root) and prog not in DELETE | MOVE | PERMS:
                 if any(s in t for s in (".ssh", ".gnupg", ".aws", ".config", ".netrc", ".claude", "id_rsa", "id_ed25519",
                                         ".kube", ".docker", "keyring", "token", "secret", "password", ".env")):
-                    a.add("high", f"touches a secret-looking path: {_short(t)}")
+                    a.add("high", f"touches a secret-looking path: {_short(t)}", host=True)
                     break
+                if not (t.startswith(SYSTEM_DIRS) or t in ("/tmp", "/var/tmp")):
+                    a.add("medium", f"uses files outside the project ({_short(t)})", host=True)
+                    break
+        # look inside nested commands too (sh -c "...", xargs cmd, find -exec cmd)
+        inner = _inner_command(prog, args)
+        if inner and depth < 3:
+            _bash(inner, root, a, depth + 1)

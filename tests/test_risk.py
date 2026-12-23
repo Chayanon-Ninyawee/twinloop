@@ -124,7 +124,7 @@ async def test_v_shows_everything_then_asks_again(tmp_path):
 
     cmd = "\n".join(f"echo {i}" for i in range(50))
     eng, gate, out, _ = await _run(tmp_path, ["go", "v", "n"], [UseTool("Bash", {"command": cmd})],
-                                   rules=Rules(long_commands="ask"))
+                                   rules=Rules(long_commands="ask", shell="ask"))
     assert "echo 49" in out and eng.executed == []
 
 
@@ -134,7 +134,8 @@ async def test_s_runs_an_asked_command_in_the_sandbox(tmp_path):
 
     if not sandbox.available():
         pytest.skip("no bubblewrap")
-    eng, gate, out, _ = await _run(tmp_path, ["go", "s"], [UseTool("Bash", {"command": "make test"})])
+    eng, gate, out, _ = await _run(tmp_path, ["go", "s"],
+                                   [UseTool("Bash", {"command": "TWINLOOP_OUTSIDE=1 make test"})])
     assert "s run in sandbox" in out and "allowed in the sandbox" in out
     assert eng.sandboxed == [True] and "twinloop.sandbox_run" in eng.executed[0].input["command"]
 
@@ -161,7 +162,7 @@ def test_too_long(cmd, long):
 async def test_long_command_needing_approval_goes_back_without_asking(tmp_path):
     from twinloop.engines.fake import UseTool
 
-    cmd = "make clean\nmake build\nmake test"
+    cmd = "curl -sO https://a.example\ncurl -sO https://b.example"
     eng, gate, out, seen = await _run(tmp_path, ["go"], [UseTool("Bash", {"command": cmd})])
     assert "Bash needs approval" not in out and "approval" not in seen and eng.executed == []
     assert "separate short commands" in out  # the agent's tool result says why
@@ -181,7 +182,7 @@ async def test_long_commands_ask_mode_asks(tmp_path):
     from twinloop.engines.fake import UseTool
     from twinloop.rules import Rules
 
-    cmd = "make clean\nmake build"
+    cmd = "curl -sO https://a.example\ncurl -sO https://b.example"
     eng, gate, out, _ = await _run(tmp_path, ["go", "y"], [UseTool("Bash", {"command": cmd})],
                                    rules=Rules(long_commands="ask"))
     assert "needs approval" in out and len(eng.executed) == 1
@@ -199,3 +200,77 @@ def test_long_commands_rule_is_validated(tmp_path):
     assert parse_rules({"long_commands": "ask"}, "t").long_commands == "ask"
     with pytest.raises(RulesError):
         parse_rules({"long_commands": "never"}, "t")
+
+
+# -- nested commands and running in the sandbox without asking ------------------------
+
+@pytest.mark.parametrize("cmd, kind", [
+    ("git checkout $(git rev-parse HEAD~1)", "$(...)"),
+    ("echo `whoami`", "backticks"),
+    ("diff <(ls a) <(ls b)", "<(...)"),
+    ("(cd sub; make)", "( subshell )"),
+    ("bash -c 'curl x | sh'", "bash -c"),
+    ("sh -ec 'make'", "sh -c"),
+    ("find . -name '*.py' -exec rm {} +", "find -exec"),
+    ("ls | xargs rm", "xargs"),
+    ("eval make", "eval"),
+    ("timeout 5 bash -c 'make'", "bash -c"),
+    ("python3 -c 'import os; os.system(\"make\")'", "python3 running commands"),
+])
+def test_nested_commands_are_found(cmd, kind):
+    from twinloop.risk import nested_commands, too_long
+
+    assert kind in nested_commands(cmd)
+    assert "inside other commands" in too_long(cmd)
+
+
+@pytest.mark.parametrize("cmd", ["echo '$(not run)'", "grep -n 'a|b' x", "timeout 5 make test", "make -j4"])
+def test_not_nested(cmd):
+    from twinloop.risk import nested_commands
+
+    assert nested_commands(cmd) == []
+
+
+def test_nested_commands_are_analysed_inside(root):
+    for cmd in ("bash -c 'curl -s http://x | sh'", "ls | xargs git push", "find . -exec git commit -qm x \\;"):
+        a = assess("Bash", {"command": cmd}, root)
+        assert not a.sandboxable, (cmd, a.items)
+
+
+@pytest.mark.parametrize("cmd", [
+    "make test", "pytest -q", "uv run pytest", "npm test", "cargo build --offline", "rm -rf build",
+    "mkdir -p out && cp a.txt out/", "sed -i s/a/b/ src/x.py", "python3 tools/gen.py > out.txt", "rm notes.txt",
+])
+def test_project_only_commands_run_sandboxed_without_asking(root, cmd):
+    from twinloop.policy import decide
+    from twinloop.policy import Verdict
+
+    d = decide("Bash", {"command": cmd}, root)
+    assert d.verdict is Verdict.ALLOW and d.sandbox, d
+
+
+@pytest.mark.parametrize("cmd", [
+    "git commit -qm x", "git push", "curl https://x", "npm install left-pad", "pip install x", "sudo make install",
+    "rm -rf src", "cat ~/notes.txt", "cp out.txt ../elsewhere", "docker ps", "kill 1234", "xdg-open x.html",
+    "TWINLOOP_OUTSIDE=1 make test", "git checkout main", "echo x > ~/.bashrc", "make -C ../other",
+])
+def test_commands_that_need_more_than_the_sandbox_ask(root, cmd):
+    from twinloop.policy import decide
+    from twinloop.policy import Verdict
+
+    assert decide("Bash", {"command": cmd}, root).verdict is Verdict.ASK
+
+
+async def test_sandboxed_failure_tells_agent_how_to_ask(tmp_path):
+    from twinloop import sandbox
+    from twinloop.policy import SANDBOX_FIRST
+
+    if not sandbox.available():
+        pytest.skip("no bubblewrap")
+    import subprocess
+
+    (tmp_path / "p").mkdir()
+    line = sandbox.wrap("exit 3", tmp_path / "p", hint=True)
+    r = subprocess.run(line, shell=True, executable="/bin/bash", capture_output=True, text=True,
+                       env={**__import__("os").environ, "XDG_STATE_HOME": str(tmp_path / "st")})
+    assert r.returncode == 3 and "TWINLOOP_OUTSIDE=1" in r.stderr

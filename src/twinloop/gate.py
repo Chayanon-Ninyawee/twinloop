@@ -51,8 +51,13 @@ AGENT_GUIDANCE = (
     "network calls that aren't known to be safe. Keep shell commands short and simple: one step per "
     "call, one line, no long chains with && or ;, no heredocs or multi-line scripts. Read-only commands "
     "(ls, cat, grep, rg, find, git status/diff/log, ...) run without approval, so prefer them, and "
-    "use separate calls instead of combining them with commands that change things. Long commands that "
-    "need approval are sent back to you to split."
+    "use separate calls instead of combining them with commands that change things. Don't nest commands "
+    "($(...), backticks, sh -c, xargs, find -exec): run the inner command first and use its output in "
+    "the next call. Long or nested commands that need approval are sent back to you to split. "
+    "Commands that need nothing outside the project run in a sandbox without approval: no network, "
+    "an empty home folder, and changes to .git are not kept. If a command needs more than that "
+    "(network, git commit, files outside the project), start it with TWINLOOP_OUTSIDE=1 and the user "
+    "will be asked."
 )
 
 class PermissionGate:
@@ -145,7 +150,10 @@ class PermissionGate:
                 raise ValueError(f"cannot sandbox {tool}")  # callers treat errors as deny
             from twinloop import sandbox
 
-            run = {**tool_input, "command": sandbox.wrap(cmd, self.project_root)}
+            from twinloop.policy import SANDBOX_FIRST
+
+            run = {**tool_input, "command": sandbox.wrap(cmd, self.project_root,
+                                                         hint=SANDBOX_FIRST in (result.reason or ""))}
         if tool_id is not None:
             self._runnable[tool_id] = run
         return run

@@ -94,8 +94,14 @@ cli.py ──> ui.Repl ──> session.run_task ──> Engine.run(task) -> asyn
 3. Policy (`policy.decide(tool, input, root, rules)`, pure):
    - Defaults: reads inside the project are allowed, and so are read-only
      shell commands inside it (`bashsafe.py`, conservative: anything it
-     can't reason about asks). Reads outside, edits, other shell commands,
-     network use and unknown tools ask.
+     can't reason about asks). Other shell commands run in the sandbox
+     without asking when `risk.assess(...).sandboxable` (nothing high risk,
+     nothing in `needs_host`: network, git writes, paths outside the
+     project, recursive deletes of non-build folders, ...); `shell = "ask"`
+     or `sandbox = "off"` turns that off, and `TWINLOOP_OUTSIDE=1 ...`
+     always asks. Reads outside, edits, other shell commands, network use
+     and unknown tools ask. A sandbox-first decision must never become an
+     unsandboxed allow: if the sandbox is unusable the gate asks.
    - `rules.py` holds user and project rules (`[permissions]`). Precedence:
      credentials deny > deny rules > protected files (always ask, with no
      session allow) > ask rules > built-in allows > allow rules > ask.
@@ -111,7 +117,8 @@ cli.py ──> ui.Repl ──> session.run_task ──> Engine.run(task) -> asyn
      risk is never remembered for the session, and an analysis error counts
      as high. Answers are single keys, with no delays or typed words (they
      only teach the user to wait and approve). A Bash command that would
-     ask and is `risk.too_long()` is denied with `gate.SPLIT_MESSAGE`
+     ask and is `risk.too_long()` (several lines, > 4 chained, or nested:
+     `risk.nested_commands()`) is denied with `gate.SPLIT_MESSAGE`
      without asking (`long_commands = "split"`, the default).
      `gate.AGENT_GUIDANCE` goes into every engine's system prompt. `s`
      answers with `Answer(sandbox=True)`, and the gate returns a sandboxed

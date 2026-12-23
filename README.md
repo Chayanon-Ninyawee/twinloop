@@ -75,10 +75,11 @@ What asks and what doesn't, with no rules set:
 | Action                                         | Result |
 |------------------------------------------------|--------|
 | Read / Glob / Grep inside project              | allowed |
-| Read-only shell command inside project         | allowed |
+| Read-only shell command inside project         | allowed (sandboxed) |
+| Shell command that needs nothing outside the project (build, test, `mkdir`, `cp`, `sed -i`, deleting build output ...) | allowed, in the sandbox |
+| Shell command that needs more: network, `git commit`/`push`, files outside the project, deleting your own folders, `sudo`, containers ... | asks |
 | Read outside project                           | asks |
-| Any edit or write                              | asks |
-| Any other shell command (including tests)      | asks |
+| Edit or write with the agent's edit tools      | asks |
 | Web fetch / search                             | asks |
 | Unknown tool                                   | asks |
 | Edit of `.twinloop.toml`, `.git/`, `.claude/`, `.envrc` | asks every time, whatever the rules say |
@@ -152,9 +153,21 @@ when you build". The riskiest points come first, so a danger buried on line
 40 of a long script is the first thing you read. Long commands, files and
 diffs are cut to a few lines; `v` shows all of it.
 
+Most shell commands don't ask at all: if a command needs nothing outside
+the project, it runs in the sandbox without asking (`shell = "sandbox"`, the
+default; `shell = "ask"` asks instead). Its changes land in the project, and
+the output lists what changed, flagging files like `Makefile` or
+`conftest.py` that run code later. If a sandboxed command fails because of
+the sandbox, the agent is told to run it again starting with
+`TWINLOOP_OUTSIDE=1`, which always asks you. Note that this means shell
+commands can change project files without asking, even with `edits =
+"ask"`; use `git diff` to review, or set `shell = "ask"`.
+
 Long commands are avoided rather than reviewed. The agent is told to run
 shell commands as short, one-line steps. If it still sends a long one
-(several lines, or more than 4 chained commands; length alone doesn't count) that
+(several lines, more than 4 chained commands, or commands nested in other
+commands: `$(...)`, backticks, `sh -c`, `eval`, `xargs`, `find -exec` ...;
+length alone doesn't count) that
 would need your approval, twinloop sends it back to the agent to split,
 without asking you. The read-only steps then run on their own, and what's
 left to approve is one short line. Set `long_commands = "ask"` in

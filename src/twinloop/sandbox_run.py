@@ -21,6 +21,7 @@ import sys
 import tempfile
 from pathlib import Path
 
+from twinloop.risk import CODE_FILES
 from twinloop.sandbox import PROTECTED, bwrap_args, remove_tree, unusable_reason
 
 OPAQUE_XATTRS = ("user.overlay.opaque", "trusted.overlay.opaque")
@@ -97,6 +98,7 @@ class CopyBack:
         self.kept_out: list[str] = []
         self.skipped: list[str] = []
         self.conflicts: list[str] = []
+        self.changed: list[str] = []  # what was written or deleted in the project
         try:
             mask = os.umask(0)
             os.umask(mask)
@@ -202,7 +204,9 @@ class CopyBack:
             return
         if not stat.S_ISDIR(st.st_mode):
             os.unlink(target)
+            self.changed.append(rel + " (deleted)")
             return
+        self.changed.append(rel + "/ (deleted)")
         stack = [rel]
         order = []
         while stack:  # iterative: no recursion limit to hit halfway
@@ -311,6 +315,7 @@ class CopyBack:
                 # the time is now (a chosen old mtime could hide the change)
                 os.chmod(tmp, stat.S_IMODE(st.st_mode) & self.mode_mask)
             os.replace(tmp, dst)  # replaces a symlink itself, never its target
+            self.changed.append(rel)
         except BaseException:
             try:
                 os.unlink(tmp)
@@ -401,6 +406,14 @@ def run(spec: dict) -> int:
             say(f"not copied back (unsafe): {listed(cb.skipped)}")
         if cb.conflicts:
             say(f"not copied back, changed in the project while it ran: {listed(cb.conflicts)}")
+        if cb.changed:
+            say(f"changed in the project: {listed(cb.changed)}")
+            runs = [c for c in cb.changed if CODE_FILES.search(c)]
+            if runs:
+                say(f"note: these run code when you build, test or install: {listed(runs)}")
+        if rc != 0 and spec.get("hint"):
+            say("it ran in the sandbox (no network, empty home folder, changes to .git not kept). If it "
+                "failed because of that, run it again starting with TWINLOOP_OUTSIDE=1 to ask the user")
         return rc
     finally:
         remove_tree(box)

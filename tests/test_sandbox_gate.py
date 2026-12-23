@@ -26,7 +26,8 @@ async def check(gate, cmd, answer=True):
 
 @pytest.mark.parametrize("mode,cmd,boxed", [
     ("auto", "ls", True),            # runs without asking -> sandboxed
-    ("auto", "make test", False),    # you approved it -> runs normally
+    ("auto", "git commit -qm x", False),  # you approved it -> runs normally
+    ("auto", "make test", True),     # needs nothing outside the project -> sandboxed, no prompt
     ("auto", "npm test", True),      # allowed by a rule -> sandboxed
     ("all", "make test", True),
     ("all", "ls", True),

@@ -34,7 +34,9 @@ def run(cmd, proj, env=None, timeout=60, **kw):
     line = sandbox.wrap(cmd, proj, **kw)
     r = subprocess.run(line, shell=True, executable="/bin/bash", capture_output=True, text=True,
                        timeout=timeout, cwd=proj, env=env)
-    return r.returncode, (r.stdout + r.stderr).strip()
+    out = "\n".join(l for l in (r.stdout + r.stderr).splitlines()
+                     if not l.startswith("twinloop sandbox: changed in the project"))
+    return r.returncode, out.strip()
 
 
 # -- changes reach the project ------------------------------------------------------

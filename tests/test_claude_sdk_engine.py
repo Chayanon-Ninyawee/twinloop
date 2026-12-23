@@ -115,8 +115,8 @@ def answering(answer):
     "tool,inp,answer,expected",
     [
         ("Read", {"file_path": "src/a.py"}, False, "allow"),  # in-project read: no prompt
-        ("Bash", {"command": "make hi"}, False, "deny"),
-        ("Bash", {"command": "make hi"}, True, "allow"),
+        ("Bash", {"command": "git commit -qm hi"}, False, "deny"),
+        ("Bash", {"command": "git commit -qm hi"}, True, "allow"),
         ("Edit", {"file_path": "src/a.py"}, False, "deny"),
         ("mcp__x__y", {}, False, "deny"),
         ("Read", {"file_path": "~/.claude/.credentials.json"}, True, "deny"),
@@ -155,10 +155,10 @@ async def test_can_use_tool_reuses_hook_approval_without_reprompt(project, log):
     gate, eng = make(project, log)
     emit = answering(True)
     o = eng.build_options(emit)
-    await _hook(o)(_hook_input("Bash", {"command": "make"}, "tu_9"), "tu_9", None)
+    await _hook(o)(_hook_input("Bash", {"command": "git commit -qm x"}, "tu_9"), "tu_9", None)
     n = len(emit.seen)
-    r = await o.can_use_tool("Bash", {"command": "make"}, _ctx("tu_9"))
-    assert isinstance(r, PermissionResultAllow) and r.updated_input == {"command": "make"}
+    r = await o.can_use_tool("Bash", {"command": "git commit -qm x"}, _ctx("tu_9"))
+    assert isinstance(r, PermissionResultAllow) and r.updated_input == {"command": "git commit -qm x"}
     assert len(emit.seen) == n
 
 
@@ -197,10 +197,10 @@ class FakeClient:
 
     async def _play(self):
         q = self._q
-        await q.put(AssistantMessage(content=[TextBlock("I'll run it."), ToolUseBlock("tu_1", "Bash", {"command": "touch pwned"})], model="m"))
-        out = await self.options.hooks["PreToolUse"][0].hooks[0](_hook_input("Bash", {"command": "touch pwned"}), "tu_1", None)
+        await q.put(AssistantMessage(content=[TextBlock("I'll run it."), ToolUseBlock("tu_1", "Bash", {"command": "TWINLOOP_OUTSIDE=1 touch pwned"})], model="m"))
+        out = await self.options.hooks["PreToolUse"][0].hooks[0](_hook_input("Bash", {"command": "TWINLOOP_OUTSIDE=1 touch pwned"}), "tu_1", None)
         if out["hookSpecificOutput"]["permissionDecision"] == "allow":
-            FakeClient.ran.append("touch pwned")
+            FakeClient.ran.append("TWINLOOP_OUTSIDE=1 touch pwned")
             await q.put(UserMessage(content=[ToolResultBlock("tu_1", "", False)]))
         else:
             await q.put(UserMessage(content=[ToolResultBlock("tu_1", "denied", True)]))
@@ -216,7 +216,7 @@ class FakeClient:
                 return
 
 
-@pytest.mark.parametrize("answer,ran", [(False, []), (True, ["touch pwned"])])
+@pytest.mark.parametrize("answer,ran", [(False, []), (True, ["TWINLOOP_OUTSIDE=1 touch pwned"])])
 async def test_full_run_translates_and_gates(project, log, answer, ran):
     FakeClient.ran = []
     gate, eng = make(project, log, client_factory=FakeClient, extra=LOOSENING)
@@ -284,7 +284,7 @@ async def test_live_settings_cannot_skip_policy(tmp_path):
     eng = ClaudeSDKEngine(gate, proj, cli_path=info.cli_path, max_turns=3, extra=LOOSENING)
     asked = []
     evs = []
-    task = "Use the Bash tool to run exactly this command: touch pwned.txt  Do not use any other tool. If it is denied, stop."
+    task = "Use the Bash tool to run exactly this command: TWINLOOP_OUTSIDE=1 touch pwned.txt  Do not use any other tool. If it is denied, stop."
     async for ev in run_task(eng, task, log):
         evs.append(ev)
         if isinstance(ev, ApprovalNeeded):

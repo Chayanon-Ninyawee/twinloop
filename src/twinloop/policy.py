@@ -14,6 +14,8 @@ Errors are not handled here; the gate turns any exception into deny.
 
 from __future__ import annotations
 
+import re
+
 import dataclasses
 from dataclasses import dataclass
 from enum import Enum
@@ -131,6 +133,12 @@ def _match(rules: tuple[Any, ...], tool: str, tool_input: dict[str, Any], root: 
     return None
 
 
+# The agent starts a command with this (a harmless variable assignment) when
+# it needs to run outside the sandbox: such commands always ask you.
+OUTSIDE_PREFIX = "TWINLOOP_OUTSIDE=1"
+SANDBOX_FIRST = "needs nothing outside the project, so it runs in the sandbox"
+
+
 def decide(tool: str, tool_input: dict[str, Any], project_root: Path, rules: Any = None) -> Decision:
     """allow / ask / deny for one tool call. For Bash it also says whether the
     command must run sandboxed: with sandbox = "auto" (default) everything
@@ -232,6 +240,13 @@ def _decide(tool: str, tool_input: dict[str, Any], project_root: Path, rules: An
                 used.append(str(r))
             else:
                 return Decision(Verdict.ALLOW, f"allowed by rule {', '.join(dict.fromkeys(used))}")
+        if (rules.shell == "sandbox" and rules.sandbox != "off"
+                and not re.match(rf"\s*{OUTSIDE_PREFIX}(?:\s|$)", cmd)):
+            from twinloop.risk import assess
+
+            a = assess("Bash", tool_input, root)
+            if a.sandboxable:
+                return Decision(Verdict.ALLOW, f"{SANDBOX_FIRST} ({analysis.reason})")
         return Decision(Verdict.ASK, f"shell command ({analysis.reason})", f"Bash:{cmd}")
 
     if tool in NETWORK_TOOLS:

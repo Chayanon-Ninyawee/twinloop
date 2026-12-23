@@ -25,13 +25,13 @@ def run(tmp_path, project_toml=None, trusted=False, user_toml=None, stdin="go\n"
                           input=stdin, env=env, capture_output=True, text=True, timeout=30)
 
 
-ALLOW_MAKE = '[permissions]\nallow = ["Bash(make*)"]\n'
+ALLOW_MAKE = '[permissions]\nallow = ["Bash(git commit*)"]\n'
 
 
 def test_untrusted_project_file_is_ignored_without_terminal(tmp_path):
     r = run(tmp_path, ALLOW_MAKE, trusted=False, stdin="go\nn\n")
     assert "ignoring untrusted" in r.stderr
-    assert "needs approval" in r.stdout  # fake engine's `make hello` still asks
+    assert "needs approval" in r.stdout  # fake engine's `git commit -qm hello` still asks
 
 
 def test_trusted_project_file_applies(tmp_path):
@@ -66,11 +66,11 @@ def test_broken_user_config_stops(tmp_path):
 def test_rules_are_logged(tmp_path):
     run(tmp_path, ALLOW_MAKE, trusted=True)
     start = json.loads(next((tmp_path / "logs").glob("*.jsonl")).read_text().splitlines()[0])
-    assert "allow: Bash(make*)" in start["rules"]
+    assert "allow: Bash(git commit*)" in start["rules"]
 
 
 def test_startup_line_and_perms_command(tmp_path):
     r = run(tmp_path, ALLOW_MAKE, trusted=True, stdin=":perms\n")
     assert "reads inside it · edits ask" in r.stdout and "1 rule" in r.stdout
-    assert "rule: allow" in r.stdout and "Bash(make*)" in r.stdout
+    assert "rule: allow" in r.stdout and "Bash(git commit*)" in r.stdout
     assert ".twinloop.toml" in r.stdout  # rules from + always-ask row

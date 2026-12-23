@@ -20,7 +20,7 @@ from twinloop.session import run_task
 
 
 def fake_factory(gate, project):
-    eng = FakeEngine(gate, [UseTool("Bash", {"command": "touch pwned"})])
+    eng = FakeEngine(gate, [UseTool("Bash", {"command": "TWINLOOP_OUTSIDE=1 touch pwned"})])
     return eng, lambda e: bool(e.executed)
 
 

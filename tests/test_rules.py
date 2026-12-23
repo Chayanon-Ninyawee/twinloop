@@ -42,11 +42,15 @@ def test_defaults_match_v01_behaviour(root):
     r = Rules()
     assert v("Edit", {"file_path": "src/a.py"}, root, r).verdict is Verdict.ASK
     assert v("WebFetch", {"url": "https://x.org"}, root, r).verdict is Verdict.ASK
-    assert v("Bash", {"command": "make"}, root, r).verdict is Verdict.ASK
+    assert v("Bash", {"command": "git commit -qm x"}, root, r).verdict is Verdict.ASK
+    d = v("Bash", {"command": "make"}, root, r)  # needs nothing outside: sandboxed, no prompt
+    assert d.verdict is Verdict.ALLOW and d.sandbox
+    assert v("Bash", {"command": "make"}, root, R(shell="ask")).verdict is Verdict.ASK
+    assert v("Bash", {"command": "make"}, root, R(sandbox="off")).verdict is Verdict.ASK
 
 
 def test_allow_rule_for_test_command(root):
-    r = R(allow=["Bash(python3 -m unittest*)"])
+    r = R(allow=["Bash(python3 -m unittest*)"], shell="ask")
     assert v("Bash", {"command": "python3 -m unittest -q"}, root, r).verdict is Verdict.ALLOW
     assert v("Bash", {"command": "python3 -m unittest && git status"}, root, r).verdict is Verdict.ALLOW
     # every piece must be covered: an allowed prefix doesn't smuggle in rm
@@ -134,7 +138,7 @@ def test_credentials_still_denied_with_allow_everything(root):
 
 
 def test_remember_keys(root):
-    assert v("Bash", {"command": " make test "}, root, Rules()).remember == "Bash:make test"
+    assert v("Bash", {"command": " git commit -qm x "}, root, Rules()).remember == "Bash:git commit -qm x"
     assert v("Edit", {"file_path": "src/a.py"}, root, Rules()).remember == f"Edit:{(root / 'src/a.py').resolve()}"
     assert v("WebFetch", {"url": "https://a.b/x"}, root, Rules()).remember == "WebFetch:a.b"
 

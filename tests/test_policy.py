@@ -64,7 +64,7 @@ def test_read_only_shell_allowed(root, cmd):
     assert v("Bash", {"command": cmd}, root) is Verdict.ALLOW
 
 
-@pytest.mark.parametrize("cmd", ["pytest -q", "rm src/a.py", "cat /etc/passwd", "ls\nrm x"])
+@pytest.mark.parametrize("cmd", ["git commit -qm x", "curl example.com", "cat /etc/passwd", "ls\ngit push", "rm -rf src", "make -C ../other"])
 def test_other_shell_asks(root, cmd):
     assert v("Bash", {"command": cmd}, root) is Verdict.ASK
 

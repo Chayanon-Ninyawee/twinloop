@@ -23,10 +23,10 @@ def scripted(lines):
 
 
 async def test_repl_approve_then_deny_then_eof(project, log):
-    eng = FakeEngine(PermissionGate(project, log), [UseTool("Bash", {"command": "a"}), UseTool("Bash", {"command": "b"})])
+    eng = FakeEngine(PermissionGate(project, log), [UseTool("Bash", {"command": "curl a"}), UseTool("Bash", {"command": "curl b"})])
     out = io.StringIO()
     await Repl(eng, log, PlainInput(scripted(["fix it", "y", "n"])), out).loop()
-    assert [s.input["command"] for s in eng.executed] == ["a"]
+    assert [s.input["command"] for s in eng.executed] == ["curl a"]
     text = out.getvalue()
     assert "needs approval" in text and "✓ completed" in text and "bye" in text
 
@@ -40,7 +40,7 @@ async def test_eof_at_approval_denies(project, log):
 
 
 async def test_ctrl_c_during_approval_cancels_run_and_returns_to_prompt(project, log):
-    eng = FakeEngine(PermissionGate(project, log), [UseTool("Bash", {"command": "x"}), Say("after")])
+    eng = FakeEngine(PermissionGate(project, log), [UseTool("Bash", {"command": "curl x"}), Say("after")])
     never = asyncio.Event()
 
     async def readline():
@@ -197,12 +197,12 @@ async def _run_scripted(tmp_path, answers, script, rules=None, timeout=5.0):
 async def test_allow_for_session_skips_later_identical_asks(tmp_path):
     from twinloop.engines.fake import UseTool
 
-    script = [UseTool("Bash", {"command": "make test"}), UseTool("Bash", {"command": "make test"}),
-              UseTool("Bash", {"command": "make other"})]
+    script = [UseTool("Bash", {"command": "git commit -qm wip"}), UseTool("Bash", {"command": "git commit -qm wip"}),
+              UseTool("Bash", {"command": "git commit -qm other"})]
     eng, gate, out = await _run_scripted(tmp_path, ["go", "a", "n"], script)
-    assert out.count("needs approval") == 2  # second `make test` didn't ask; `make other` did
-    assert [s.input["command"] for s in eng.executed] == ["make test", "make test"]
-    assert "Bash:make test" in gate.session_allowed
+    assert out.count("needs approval") == 2  # second `git commit -qm wip` didn't ask; `git commit -qm other` did
+    assert [s.input["command"] for s in eng.executed] == ["git commit -qm wip", "git commit -qm wip"]
+    assert "Bash:git commit -qm wip" in gate.session_allowed
 
 
 async def test_session_allow_not_offered_for_protected_files(tmp_path):
@@ -219,7 +219,7 @@ async def test_deny_with_reason_reaches_the_agent(tmp_path):
     from twinloop.engines.fake import UseTool
 
     eng, gate, out = await _run_scripted(tmp_path, ["go", "e", "use pytest -x instead"],
-                                     [UseTool("Bash", {"command": "make test"})])
+                                     [UseTool("Bash", {"command": "git commit -qm wip"})])
     assert not eng.executed
     assert "The user says: use pytest -x instead" in out
 
@@ -237,7 +237,7 @@ async def test_timeout_tells_agent_to_carry_on(tmp_path):
     async def emit(ev):
         seen.append(ev)
 
-    res = await gate.check("t1", "Bash", {"command": "make"}, emit)
+    res = await gate.check("t1", "Bash", {"command": "git commit -qm x"}, emit)
     assert not res.allowed and "Continue with the parts of the task" in res.reason
     assert isinstance(seen[0], ApprovalNeeded) and seen[0].timeout == 0.05
 

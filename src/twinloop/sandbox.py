@@ -178,9 +178,10 @@ def bwrap_args(project: Path, upper: Path, work: Path, *, read: tuple[str, ...] 
 
 
 def spec(command: str, project: Path, *, home: Path | None = None, env: dict[str, str] | None = None,
-         read: tuple[str, ...] = READ_DIRS) -> dict:
+         read: tuple[str, ...] = READ_DIRS, hint: bool = False) -> dict:
     env = dict(os.environ if env is None else env)
     return {
+        "hint": hint,  # on failure, tell the agent how to ask for a run outside
         "command": command,
         "project": str(project.resolve()),
         "home": str((home or Path.home()).resolve()),
