@@ -34,13 +34,27 @@ SIMPLE_SAFE = {
     "find", "file", "stat", "du", "tree", "which", "echo", "printf",
     "basename", "dirname", "realpath", "diff", "cut", "sort", "true",
 }
-# Flags that write files or run other programs.
+# Flags that write files, run other programs or read a list of other files.
+# Long options also match every abbreviation GNU getopt accepts (--o = --output).
 BAD_FLAGS: dict[str, tuple[str, ...]] = {
-    "find": ("-exec", "-execdir", "-ok", "-okdir", "-delete", "-fprint", "-fprint0", "-fprintf", "-fls"),
-    "rg": ("--pre", "--pre-glob"),
-    "sort": ("-o", "--output"),
-    "tree": ("-o",),
+    # (also: options that follow symlinks, which can lead out of the project)
+    "find": ("-exec", "-execdir", "-ok", "-okdir", "-delete", "-fprint", "-fprint0", "-fprintf", "-fls",
+             "-L", "-follow"),
+    "rg": ("--pre", "--pre-glob", "--hostname-bin", "-L", "--follow"),
+    "grep": ("-R", "--dereference-recursive"),
+    "egrep": ("-R", "--dereference-recursive"),
+    "fgrep": ("-R", "--dereference-recursive"),
+    "sort": ("-o", "--output", "--compress-program", "--files0-from", "-T", "--temporary-directory"),
+    "wc": ("--files0-from",),
+    "tree": ("-o", "-R", "-l", "--fromfile"),
+    "du": ("--files0-from", "-L", "--dereference"),
+    "file": ("-C", "--compile"),
 }
+GIT_BAD_FLAGS = ("--output", "--output-directory", "--ext-diff", "--textconv", "--no-index",
+                 "--open-files-in-pager", "--contents")
+# Unquoted, these make bash expand words in ways we don't model (braces,
+# globs, tildes), so a command using them can't be judged statically.
+EXPANDING_CHARS = frozenset("{}*?[]~")
 GIT_SAFE = {"status", "diff", "log", "show", "branch", "rev-parse", "ls-files", "blame", "shortlog", "describe"}
 GIT_BRANCH_SAFE_FLAGS = {"-a", "-r", "-v", "-vv", "--list", "--all", "--remotes", "--show-current", "--no-color", "--color"}
 
@@ -97,8 +111,9 @@ def _piece_safe(argv: list[str], root: Path) -> str | None:
         if not args or args[0] not in GIT_SAFE:
             return "git subcommand is not read-only" if args else "bare git"
         sub, rest = args[0], args[1:]
-        if any(a.startswith("--output") or a.startswith("--ext-diff") or a == "--no-index" for a in rest):
-            return f"git {sub} with a writing/external option"
+        for bad in GIT_BAD_FLAGS:
+            if any(_has_flag(a, bad) for a in rest):
+                return f"git {sub} {bad} can write, run programs or read outside"
         if sub == "branch" and any(a.startswith("-") and a not in GIT_BRANCH_SAFE_FLAGS for a in rest):
             return "git branch with a modifying option"
         if sub == "branch" and any(not a.startswith("-") for a in rest):
@@ -122,10 +137,39 @@ def _piece_safe(argv: list[str], root: Path) -> str | None:
 def _has_flag(arg: str, flag: str) -> bool:
     if arg == flag or arg.startswith(flag + "="):
         return True
+    if flag.startswith("--") and arg.startswith("--") and len(arg) > 2:
+        name = arg.split("=", 1)[0]
+        return flag.startswith(name)  # an abbreviation, e.g. --o for --output
     # short flag, possibly bundled or with an attached value: -o, -ofile, -uo
     if len(flag) == 2 and arg.startswith("-") and not arg.startswith("--"):
         return flag[1] in arg[1:]
     return False
+
+
+def unquoted_expansions(command: str) -> set[str]:
+    """Characters from EXPANDING_CHARS that bash would act on: outside quotes
+    and not backslash-escaped."""
+    found: set[str] = set()
+    quote: str | None = None
+    i = 0
+    while i < len(command):
+        c = command[i]
+        if quote == "'":
+            if c == "'":
+                quote = None
+        elif quote == '"':
+            if c == "\\":
+                i += 1
+            elif c == '"':
+                quote = None
+        elif c == "\\":
+            i += 1
+        elif c in ("'", '"'):
+            quote = c
+        elif c in EXPANDING_CHARS:
+            found.add(c)
+        i += 1
+    return found
 
 
 def analyze(command: str, root: Path) -> Analysis:
@@ -133,6 +177,9 @@ def analyze(command: str, root: Path) -> Analysis:
     if why is not None:
         return Analysis((), False, False, why)
     norm = tuple(" ".join(p) for p in pieces)
+    if exp := unquoted_expansions(command):
+        return Analysis(norm, True, False, f"uses shell expansion ({''.join(sorted(exp))})",
+                        tuple(False for _ in pieces))
     reasons = [_piece_safe(argv, root) for argv in pieces]
     flags = tuple(r is None for r in reasons)
     first = next((r for r in reasons if r is not None), None)

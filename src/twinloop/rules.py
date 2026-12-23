@@ -19,7 +19,8 @@ Sources (merged, project after user):
 
 Rule syntax: `Tool` (the whole tool) or `Tool(pattern)`:
   Bash(glob)        matched against each piece of a command (split on ; && || |)
-  Read/Edit(glob)   path relative to the project, or absolute; Edit also covers
+  Read/Edit(glob)   path relative to the project, or absolute (/..., ~/...);
+                    * stays in one folder, ** spans folders. Edit also covers
                     Write, MultiEdit and NotebookEdit
   WebFetch(domain)  that host or any subdomain
 Precedence: deny > ask > allow. A project file is ignored until the user
@@ -42,6 +43,28 @@ from urllib.parse import urlparse
 PROJECT_FILE = ".twinloop.toml"
 EDIT_FAMILY = ("Edit", "Write", "MultiEdit", "NotebookEdit")
 _RULE = re.compile(r"^([A-Za-z_][\w-]*)(?:\((.*)\))?$", re.S)
+
+
+def _path_glob(pattern: str) -> "re.Pattern[str]":
+    out, i = [], 0
+    while i < len(pattern):
+        c = pattern[i]
+        if pattern.startswith("**/", i):
+            out.append("(?:.*/)?")
+            i += 3
+            continue
+        if pattern.startswith("**", i):
+            out.append(".*")
+            i += 2
+            continue
+        if c == "*":
+            out.append("[^/]*")
+        elif c == "?":
+            out.append("[^/]")
+        else:
+            out.append(re.escape(c))
+        i += 1
+    return re.compile("".join(out))
 
 
 class RulesError(ValueError):
@@ -77,20 +100,31 @@ class Rule:
         return self.pattern is None or fnmatch.fnmatchcase(text.strip(), self.pattern)
 
     def matches_path(self, path: Path, root: Path) -> bool:
+        """Path globs: `*` and `?` stay within one folder, `**` spans folders.
+        A relative pattern is relative to the project and never matches
+        outside it; an absolute (or ~) pattern matches absolute paths."""
         if self.pattern is None:
             return True
         pat = os.path.expanduser(self.pattern)
-        candidates = [str(path)]
-        try:
-            candidates.append(str(path.relative_to(root)))
-        except ValueError:
-            pass
-        return any(fnmatch.fnmatchcase(c, pat) for c in candidates)
+        if os.path.isabs(pat):
+            target = str(path)
+        else:
+            try:
+                target = str(path.relative_to(root))
+            except ValueError:
+                return False
+            pat = pat.removeprefix("./")
+        return _path_glob(pat).fullmatch(target) is not None
 
     def matches_url(self, url: str) -> bool:
         if self.pattern is None:
             return True
-        host = (urlparse(url).hostname or "").lower()
+        # Backslashes and user@ parts are parsed differently by different
+        # HTTP clients; such URLs never match a rule (they ask).
+        parsed = urlparse(url)
+        if "\\" in url or "@" in (parsed.netloc or "") or parsed.scheme not in ("http", "https"):
+            return False
+        host = (parsed.hostname or "").lower()
         dom = self.pattern.lower().lstrip(".")
         return bool(host) and (host == dom or host.endswith("." + dom))
 

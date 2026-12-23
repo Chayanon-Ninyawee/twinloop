@@ -70,3 +70,34 @@ def test_pieces_for_rule_matching(root):
     assert a.pieces == ("python3 -m unittest", "git status")
     b = analyze("npm test > out", root)
     assert not b.plain and b.pieces == ()
+
+
+# -- regressions from the security review -----------------------------------------
+
+REVIEW_UNSAFE = [
+    "sort --o ../outside/x.txt in.txt", "sort --o .git/config x", "sort --ou=x a", "sort --outp x",
+    "cat x | sort --o .envrc", "sort -S 1K --compress-program=sh payload", "sort --compress=sh x",
+    "sort --files0-from=list", "wc --files0-from=-", "du --files0-from=l", "sort -T ../tmp x", "sort --temp=/x a",
+    "file -C -m magic", "file --comp", "git log --outp=x", "git show --output=x HEAD", "git diff --text --textconv",
+    "git blame --contents x y", "git log --ext", "rg --pr=./x foo", "rg --pre-g='*' foo",
+    "cat {/etc/passwd,}", "cat ..{,}/../etc/passwd", "cat l*/id_rsa", "echo ../outside/sec*", "ls ?",
+    "cat [a]", "ls ~", "cat ~root/x", "ls src/*.py",
+]
+
+
+@pytest.mark.parametrize("cmd", REVIEW_UNSAFE)
+def test_review_findings_unsafe(root, cmd):
+    assert not analyze(cmd, root).safe
+
+
+@pytest.mark.parametrize("cmd", ["find . -name '*.py'", 'grep -rn "a*b" src', "grep -r 'x{2}' src", r"echo a\*b",
+                                 "sort --reverse src/a.py", "wc --lines src/a.py", "git log --oneline"])
+def test_quoted_or_escaped_specials_still_safe(root, cmd):
+    assert analyze(cmd, root).safe, analyze(cmd, root).reason
+
+
+@pytest.mark.parametrize("cmd", ["rg --hostname-bin=sh --hyperlink-format=default x", "rg --hostname=sh x",
+                                 "tree -R -H . -L 1", "tree -aR", "grep -R secret .", "grep --dereference x .",
+                                 "find -L . -name id_rsa", "find . -follow", "rg -L x", "rg --fol x", "du -L ."])
+def test_review_round_two_unsafe(root, cmd):
+    assert not analyze(cmd, root).safe

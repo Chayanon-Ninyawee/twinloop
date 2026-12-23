@@ -100,13 +100,13 @@ def test_protected_files_readable(root):
 
 
 def test_edit_rule_by_glob(root):
-    r = R(allow=["Edit(docs/*)"])
+    r = R(allow=["Edit(docs/**)"])
     assert v("Write", {"file_path": "docs/a/b.md"}, root, r).verdict is Verdict.ALLOW
     assert v("Write", {"file_path": "src/a.py"}, root, r).verdict is Verdict.ASK
 
 
 def test_read_outside_with_rule(root):
-    r = R(allow=["Read(/usr/share/doc/*)"])
+    r = R(allow=["Read(/usr/share/doc/**)"])
     assert v("Read", {"file_path": "/usr/share/doc/x/README"}, root, r).verdict is Verdict.ALLOW
     assert v("Read", {"file_path": "/etc/passwd"}, root, r).verdict is Verdict.ASK
 
@@ -165,3 +165,42 @@ def test_project_file_errors_are_reported(root, tmp_path):
     pf = load_project_file(root, Rules(), tmp_path / "t.json")
     assert pf.rules is None and "bad rule" in pf.error
     assert load_project_file(root / "src", Rules(), tmp_path / "t.json") is None
+
+
+# -- regressions from the security review -----------------------------------------
+
+def test_star_does_not_cross_folders_or_leave_project(root):
+    r = R(allow=["Edit(*.py)"], edits="ask")
+    assert v("Edit", {"file_path": "a.py"}, root, r).verdict is Verdict.ALLOW
+    assert v("Edit", {"file_path": "src/a.py"}, root, r).verdict is Verdict.ASK
+    assert v("Edit", {"file_path": "/home/u/.local/lib/python3/site-packages/sitecustomize.py"}, root, r).verdict is Verdict.ASK
+    assert v("Edit", {"file_path": "src/a.py"}, root, R(allow=["Edit(**/*.py)"])).verdict is Verdict.ALLOW
+    assert v("Read", {"file_path": "/home/u/notes.md"}, root, R(allow=["Read(*.md)"])).verdict is Verdict.ASK
+
+
+@pytest.mark.parametrize("inp", [
+    {"file_path": "ok.txt", "notebook_path": ".git/config", "new_source": "x"},
+    {"notebook_path": "ok.ipynb", "file_path": ".twinloop.toml"},
+])
+def test_decoy_path_fields_cannot_hide_protected_file(root, inp):
+    r = R(edits="allow", allow=["Edit"])
+    d = v("NotebookEdit", inp, root, r)
+    assert d.verdict is Verdict.ASK and d.remember is None
+
+
+def test_all_edit_paths_must_be_inside_for_edits_allow(root):
+    d = v("NotebookEdit", {"file_path": "ok.txt", "notebook_path": "/etc/x.ipynb"}, root, R(edits="allow"))
+    assert d.verdict is Verdict.ASK
+
+
+@pytest.mark.parametrize("url", [
+    "https://evil.com\\@docs.python.org/x", "https://evil.com@docs.python.org/", "https://u:p@docs.python.org/",
+    "file:///etc/passwd", "ftp://docs.python.org/",
+])
+def test_tricky_urls_never_match_rules(root, url):
+    assert v("WebFetch", {"url": url}, root, R(allow=["WebFetch(docs.python.org)"])).verdict is Verdict.ASK
+
+
+def test_tricky_url_never_offers_session_allow(root):
+    d = v("WebFetch", {"url": "https://evil.com\\@docs.python.org/x"}, root, Rules())
+    assert d.verdict is Verdict.ASK and d.remember is None and "unusual URL" in d.reason

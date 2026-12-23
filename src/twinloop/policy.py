@@ -94,15 +94,18 @@ def _rough_pieces(cmd: str) -> list[str]:
     return [p.strip() for p in re.split(r"&&|\|\||;|\||\n|`|\$\(", cmd) if p.strip()]
 
 
-def _edit_path(tool_input: dict[str, Any]) -> str | None:
-    for key in ("file_path", "notebook_path"):
-        if isinstance(tool_input.get(key), str) and tool_input[key]:
-            return tool_input[key]
-    return None
+def _edit_paths(tool_input: dict[str, Any]) -> list[str]:
+    """Every path an edit might write. The agent writes the input, so a decoy
+    `file_path` next to the `notebook_path` NotebookEdit really uses must not
+    hide it: all path-like fields count."""
+    return [v for k, v in tool_input.items() if "path" in k.lower() and isinstance(v, str) and v]
 
 
-def _match(rules: tuple[Any, ...], tool: str, tool_input: dict[str, Any], root: Path, pieces: list[str]):
-    """First rule that matches this call, else None."""
+def _match(rules: tuple[Any, ...], tool: str, tool_input: dict[str, Any], root: Path, pieces: list[str],
+           *, every: bool = False):
+    """First rule that matches this call, else None. With several paths, a
+    deny/ask rule matches if ANY path does; an allow rule (every=True) only
+    if ALL do."""
     for r in rules:
         if not r.applies_to(tool):
             continue
@@ -112,8 +115,13 @@ def _match(rules: tuple[Any, ...], tool: str, tool_input: dict[str, Any], root: 
             if any(r.matches_text(p) for p in pieces):
                 return r
         elif tool in READ_TOOLS or tool in EDIT_TOOLS:
-            raw = _edit_path(tool_input) if tool in EDIT_TOOLS else tool_input.get(READ_TOOLS[tool]) or "."
-            if isinstance(raw, str) and r.matches_path(resolve_path(raw, root), root):
+            if tool in EDIT_TOOLS:
+                raws = _edit_paths(tool_input)
+            else:
+                raw = tool_input.get(READ_TOOLS[tool]) or "."
+                raws = [raw] if isinstance(raw, str) else []
+            hits = [r.matches_path(resolve_path(x, root), root) for x in raws]
+            if hits and (all(hits) if every else any(hits)):
                 return r
         elif tool == "WebFetch":
             if isinstance(tool_input.get("url"), str) and r.matches_url(tool_input["url"]):
@@ -148,9 +156,9 @@ def decide(tool: str, tool_input: dict[str, Any], project_root: Path, rules: Any
 
     # Protected files: ask every time; rules and session approvals can't skip it.
     if tool in EDIT_TOOLS:
-        raw = _edit_path(tool_input)
-        if raw is not None and _is_protected(resolve_path(raw, root), root):
-            return Decision(Verdict.ASK, f"protected file: {raw}")
+        for raw in _edit_paths(tool_input):
+            if _is_protected(resolve_path(raw, root), root):
+                return Decision(Verdict.ASK, f"protected file: {raw}")
     if tool == "Bash" and analysis is not None and not analysis.safe:
         if any(m in tool_input["command"] for m in PROTECTED_MARKERS):
             return Decision(Verdict.ASK, "command touches a protected file")
@@ -173,21 +181,22 @@ def decide(tool: str, tool_input: dict[str, Any], project_root: Path, rules: Any
                 return Decision(Verdict.ASK, f"{tool} pattern may leave the project: {pat}", f"{tool}:pattern:{pat}")
         if is_inside(raw, root):
             return Decision(Verdict.ALLOW, "read inside project")
-        if r := _match(rules.allow, tool, tool_input, root, pieces):
+        if r := _match(rules.allow, tool, tool_input, root, pieces, every=True):
             return Decision(Verdict.ALLOW, f"allowed by rule {r}")
         return Decision(Verdict.ASK, f"read outside project: {raw}", f"Read:{resolve_path(raw, root)}")
 
     if tool in EDIT_TOOLS:
-        raw = _edit_path(tool_input)
-        if raw is None:
+        raws = _edit_paths(tool_input)
+        if not raws:
             return Decision(Verdict.ASK, f"{tool} without a path")
-        path = resolve_path(raw, root)
-        if r := _match(rules.allow, tool, tool_input, root, pieces):
+        inside = all(is_inside(x, root) for x in raws)
+        if r := _match(rules.allow, tool, tool_input, root, pieces, every=True):
             return Decision(Verdict.ALLOW, f"allowed by rule {r}")
-        if rules.edits == "allow" and is_inside(raw, root):
+        if rules.edits == "allow" and inside:
             return Decision(Verdict.ALLOW, "edits inside the project are allowed (edits = allow)")
-        where = "edit" if is_inside(raw, root) else "edit outside project"
-        return Decision(Verdict.ASK, f"{where}: {raw}", f"Edit:{path}")
+        where = "edit" if inside else "edit outside project"
+        key = "Edit:" + "|".join(sorted(str(resolve_path(x, root)) for x in raws))
+        return Decision(Verdict.ASK, f"{where}: {', '.join(raws)}", key)
 
     if tool == "Bash":
         assert analysis is not None
@@ -220,7 +229,12 @@ def decide(tool: str, tool_input: dict[str, Any], project_root: Path, rules: Any
         if tool == "WebFetch":
             from urllib.parse import urlparse
 
-            host = urlparse(str(tool_input.get("url", ""))).hostname or "?"
+            url = str(tool_input.get("url", ""))
+            parsed = urlparse(url)
+            tricky = "\\" in url or "@" in (parsed.netloc or "") or parsed.scheme not in ("http", "https")
+            host = parsed.hostname or "?"
+            if tricky:  # clients disagree on where this goes: ask every time
+                return Decision(Verdict.ASK, f"web fetch of an unusual URL: {url[:200]}")
             return Decision(Verdict.ASK, f"web fetch: {host}", f"WebFetch:{host}")
         return Decision(Verdict.ASK, "web search", "WebSearch")
 
