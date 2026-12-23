@@ -24,6 +24,7 @@ from rich.text import Text
 from twinloop.engines.base import ModelInfo
 from twinloop.events import (ApprovalNeeded, Done, Error, Event, MessageRead, Text as TextEv, ToolRequest, ToolResult,
                              Usage)
+from twinloop.policy_paths import shown as shown_name
 from twinloop.review import HIDDEN as HIDES_TEXT
 
 THEME = "ansi_dark"
@@ -299,20 +300,20 @@ class Renderer:
             new = str(inp.get("new_string", "")).splitlines(keepends=True)
             diff = "".join(difflib.unified_diff(old, new, "before", "after", n=2))
             diff, more = _clip(diff.rstrip("\n") or "(no change)", limit)
-            parts: list[Any] = [Text(str(inp.get("file_path", "")), style="bold"), Syntax(diff, "diff", theme=THEME, word_wrap=True)]
+            parts: list[Any] = [Text(shown_name(str(inp.get("file_path", ""))), style="bold"), Syntax(diff, "diff", theme=THEME, word_wrap=True)]
             if inp.get("replace_all"):
                 parts.insert(1, Text("replace all occurrences", style="yellow"))
         elif ev.tool == "Write":
             path = str(inp.get("file_path", ""))
             content, more = _clip(str(inp.get("content", "")), limit)
-            parts = [Text(path, style="bold"), Syntax(content, _lexer_for(path), theme=THEME, line_numbers=True, word_wrap=True)]
+            parts = [Text(shown_name(path), style="bold"), Syntax(content, _lexer_for(path), theme=THEME, line_numbers=True, word_wrap=True)]
         elif ev.tool == "Bash" and "command" in inp:
             cmd, more = _clip(str(inp["command"]), limit)
             parts = [Syntax(cmd, "bash", theme=THEME, word_wrap=True)]
             if inp.get("run_in_background"):
                 parts.append(Text("keeps running in the background after this step", style="yellow"))
             if inp.get("description"):
-                parts.append(Text("the agent says: " + str(inp["description"]), style="dim italic"))
+                parts.append(Text("the agent says: " + shown_name(str(inp["description"])), style="dim italic"))
         else:
             js, more = _clip(json.dumps(inp, indent=2, ensure_ascii=False), limit)
             parts = [Syntax(js, "json", theme=THEME, word_wrap=True)]
@@ -328,14 +329,14 @@ class Renderer:
             t = Text()
             for i, (lvl, note) in enumerate(notes):
                 mark, style = RISK_STYLE.get(lvl, RISK_STYLE["low"])
-                t.append(("\n" if i else "") + f"{mark} {note}", style=style)
+                t.append(("\n" if i else "") + f"{mark} {shown_name(note)}", style=style)
             if len(ev.notes) > len(notes):
                 t.append(f"\n  … and {len(ev.notes) - len(notes)} more", style="dim")
             if ev.changes:
                 shown = ev.changes if full else ev.changes[:MAX_CHANGED_FILES]
                 t.append("\nChanged files:", style="bold")
                 for path, what in shown:
-                    t.append(f"\n  {path}", style="bold").append(f"  {what}", style="dim")
+                    t.append(f"\n  {shown_name(path)}", style="bold").append(f"  {what}", style="dim")
                 if len(ev.changes) > len(shown):
                     t.append(f"\n  … and {len(ev.changes) - len(shown)} more", style="dim")
                 t.append("\n")
@@ -379,7 +380,7 @@ class Renderer:
         t.append(" (a search for known patterns: it can miss things)", style="dim")
         shown = pick(checks, room)
         for c in shown:
-            t.append(f"\n  {clean(c.path)}" + (f":{c.line}" if c.line else ""), style="bold")
+            t.append(f"\n  {shown_name(c.path)}" + (f":{c.line}" if c.line else ""), style="bold")
             t.append(f"  {c.why}", style="red" if c.why == HIDES_TEXT else "yellow")
             if c.text:
                 t.append(f"\n      {cut(c.text.strip(), 160)}")

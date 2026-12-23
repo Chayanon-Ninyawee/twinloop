@@ -204,3 +204,28 @@ async def test_waiting_shows_the_change_and_takes_one_key(gate, proj, log):
     assert "+export A=1" in text
     assert (proj / ".envrc").read_text() == "export A=1\n" and not (proj / ".mcp.json").exists() and not (proj / "my.pem").exists()
     assert not (gate.box.tree / ".mcp.json").exists() and (gate.box.tree / "my.pem").exists()
+
+
+@pytest.mark.live
+async def test_live_cli_works_in_the_box(proj, tmp_path, monkeypatch, log):
+    """Real CLI, with your normal project paths: it may look at a path before
+    our hook replaces it, and only the box has the new file."""
+    from twinloop.auth import preflight
+    from twinloop.session import run_task
+
+    info = preflight()
+    gate = PermissionGate(proj, log, approval_timeout=5, max_steps=20, rules=parse_rules(None, "t"), box=True)
+    await gate.fill_box()
+    eng = ClaudeSDKEngine(gate, proj, cli_path=info.cli_path, max_turns=12)
+    task = (f"Do these steps in order, with exactly these tools and absolute paths. 1. Read {proj}/src/a.py  2. With Edit, change x = 1 "
+            f"to x = 2 in {proj}/src/a.py  3. With Write, create {proj}/src/new.txt holding the word one  4. With Edit, change one to two in "
+            f"{proj}/src/new.txt  5. With Bash run: cat src/a.py src/new.txt > seen.txt  6. With Grep search for two in {proj}/src  Then stop.")
+    evs = [ev async for ev in run_task(eng, task, log)]
+    await eng.close()
+    print("\n".join(f"{e.kind}: {e}" for e in evs))
+    assert not [e for e in evs if e.kind == "approval_needed" or (e.kind == "tool_result" and e.is_error)]
+    assert (proj / "src/a.py").read_text() == "x = 1\n" and not (proj / "src/new.txt").exists()
+    assert (gate.box.tree / "seen.txt").read_text().split() == ["x", "=", "2", "two"]
+    assert str(gate.box.tree) not in str(evs)
+    await gate.empty_box()
+    assert (proj / "src/a.py").read_text() == "x = 2\n" and (proj / "src/new.txt").read_text().strip() == "two"

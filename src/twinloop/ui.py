@@ -18,6 +18,7 @@ from twinloop.events import (LIVE_ONLY, ApprovalNeeded, Done, Error, Event, Mess
                              ThinkingDelta, ToolRequest, ToolResult, Usage)
 from twinloop.inputs import ALIASES, COMMANDS, INTERRUPT, PREFIX, Cmd, Kind, LineInput, parse_approval, parse_command
 from twinloop.log import EventLog
+from twinloop.policy_paths import shown
 from twinloop.render import Renderer, clean, cut, has_control, safe_event, summarize_input
 from twinloop.session import run_task
 from twinloop.transcript import Turn
@@ -49,7 +50,7 @@ def _diff_rows(files: list[tuple[str, list[str]]], checks: list[Any]) -> list[li
     marked = {(c.path, c.line) for c in checks}
     out = []
     for path, lines in files:
-        rows = [(f"{clean(path)}  {clean(summarize_diff(lines))}", "bold")]
+        rows = [(f"{shown(path)}  {clean(summarize_diff(lines))}", "bold")]
         for line, number in zip(lines, line_numbers(lines), strict=True):
             hit = number is not None and (path, number) in marked
             style = "green" if line.startswith("+") else "red" if line.startswith("-") else ""
@@ -738,9 +739,9 @@ class Repl:
         if not changes:
             return
         marks = {"+": "new", "~": "updated", "-": "deleted"}
-        shown = ", ".join(f"{scope}:{rel} ({marks.get(m, m)})" for scope, m, rel in changes[:6])
+        names = ", ".join(f"{scope}:{shown(rel)} ({marks.get(m, m)})" for scope, m, rel in changes[:6])
         more = f" (+{len(changes) - 6} more)" if len(changes) > 6 else ""
-        self.r.dim(f"memory: {shown}{more} · {PREFIX}memory undo reverts")
+        self.r.dim(f"memory: {names}{more} · {PREFIX}memory undo reverts")
 
     async def memory_command(self, cmd: str, arg: str) -> None:
         await self._wait_lint()
@@ -888,7 +889,7 @@ class Repl:
         cmd = clean(res.command)[:80] or "?"
         self.r.line(f"  ↺ undid {len(res.restored)} change{'s' * (len(res.restored) != 1)} from: {cmd}", "green")
         for item in res.skipped[:10]:
-            self.r.warn(f"  not undone: {clean(item)}")
+            self.r.warn(f"  not undone: {shown(item)}")
         if len(res.skipped) > 10:
             self.r.warn(f"  (+{len(res.skipped) - 10} more not undone)")
         if res.kept:
@@ -935,7 +936,7 @@ class Repl:
 
     @staticmethod
     def _some(names: list[str], most: int = 6) -> str:
-        return ", ".join(clean(n) for n in names[:most]) + (f" (+{len(names) - most} more)" if len(names) > most else "")
+        return ", ".join(shown(n) for n in names[:most]) + (f" (+{len(names) - most} more)" if len(names) > most else "")
 
     async def _empty_box(self, approved: dict[str, Any] | None = None) -> None:
         if getattr(self.gate, "box", None) is None:
@@ -952,7 +953,7 @@ class Repl:
         if res.failed:
             self.r.warn(f"not brought out: {self._some(res.failed)}")
         for why in waiting[:5]:
-            self.r.warn(f"commits still in the box: {clean(why)}")
+            self.r.warn(f"commits still in the box: {shown(why)}")
         if res.held:
             n = len(res.held)
             self.r.line(f"{n} change{'s' * (n != 1)} wait{'s' * (n == 1)} for you: {self._some([h.path for h in res.held])} · "
@@ -978,7 +979,7 @@ class Repl:
             lines = self.gate.box.diff(h)
             files = [(h.path, lines)]
             checks = worth_checking(files)
-            self.r.line(f"{clean(h.path)}: {clean(h.why)}", "bold")
+            self.r.line(f"{shown(h.path)}: {clean(h.why)}", "bold")
             self._print_diff(files, 200, checks)
             self.r.worth_checking(checks)
             ans = (await self.read_line("  y put it in the project · n drop it · Enter decide later ", "approval") or "").strip().lower()
@@ -1001,7 +1002,7 @@ class Repl:
             return
         if paths:
             more = f" (+{len(paths) - 6} more)" if len(paths) > 6 else ""
-            self.r.dim(f"changed: {', '.join(clean(p) for p in paths[:6])}{more} · {PREFIX}diff shows it · "
+            self.r.dim(f"changed: {', '.join(shown(p) for p in paths[:6])}{more} · {PREFIX}diff shows it · "
                        f"{PREFIX}undo reverts it")
 
     def cmd_sites(self, args: list[str]) -> None:

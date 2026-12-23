@@ -673,6 +673,8 @@ class PermissionGate:
         box = bool(getattr(decision, "sandbox", False))
         why_not = self._why_no_sandbox() if box else None
         if why_not:
+            if self.box is not None:  # a yes would run it on the project instead of the copy
+                return GateResult(False, f"the box can't run commands right now: {why_not}")
             if decision.verdict is Verdict.ALLOW:
                 decision = Decision(Verdict.ASK, f"{decision.reason}, but {why_not}",
                                     getattr(decision, "remember", None))

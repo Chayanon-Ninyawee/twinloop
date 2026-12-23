@@ -36,7 +36,7 @@ from pathlib import Path
 
 from twinloop import box_git, secretfiles
 from twinloop.rules import Rule
-from twinloop.sandbox_run import GITDIR_MARKERS, MAX_DELETES, CopyBack, _copy_sparse
+from twinloop.sandbox_run import GITDIR_MARKERS, MAX_DELETES, CopyBack, _copy_sparse, shown
 from twinloop.undo import Backup, committed_tops, locked, project_dir, rebuildable
 
 # Installed packages: big, and never the agent's work. Commands see yours
@@ -503,8 +503,8 @@ class Box:
         except ValueError:
             return ["(binary file)"]
         there = os.path.lexists(self.project / held.path)
-        lines = list(difflib.unified_diff(a, b, f"a/{held.path}" if there else "/dev/null",
-                                          f"b/{held.path}" if held.entry else "/dev/null", lineterm=""))
+        lines = list(difflib.unified_diff(a, b, f"a/{shown(held.path)}" if there else "/dev/null",
+                                          f"b/{shown(held.path)}" if held.entry else "/dev/null", lineterm=""))
         if held.entry is not None and held.entry.x:
             lines.append("(it can be run as a program)")
         return lines or ["(the same text as yours)"]

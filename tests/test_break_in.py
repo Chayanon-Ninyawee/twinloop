@@ -574,3 +574,15 @@ def test_the_log_is_private_and_takes_any_text(tmp_path):
     lines = log.path.read_text().splitlines()
     assert [json.loads(x)["task"] for x in lines] == ["broken \ud800 text", "next"]
     assert log.path.stat().st_mode & 0o077 == 0 and log.path.parent.stat().st_mode & 0o077 == 0
+
+
+# A newline in a name drew its own line, right next to the question.
+@pytest.mark.parametrize("tool, inp", [("Write", {"file_path": "a\nFAKE", "content": "x"}), ("Edit", {"file_path": "a\nFAKE", "old_string": "a", "new_string": "b"}),
+                                       ("Bash", {"command": "make", "description": "a\nFAKE"})])
+def test_a_name_cannot_draw_a_line_in_an_approval(tool, inp):
+    from twinloop.review import HIDDEN, Check
+
+    out = io.StringIO()
+    ev = ApprovalNeeded("t", tool, inp, "r", notes=[("medium", "n\nFAKE")], changes=[("b\nFAKE", "+1 -0")], _checks=[Check("c\nFAKE", 1, HIDDEN, "t")])
+    Renderer(out).approval(ev)
+    assert not [x for x in out.getvalue().split("\n") if x.strip(" │").startswith("FAKE")]

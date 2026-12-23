@@ -6,6 +6,12 @@ import os
 from pathlib import Path
 
 
+def shown(name: str) -> str:
+    """A file name, safe to print, on one line: a newline in a name could
+    draw a fake line next to a question."""
+    return "".join(c if c.isprintable() else f"\\x{ord(c):02x}" for c in name)
+
+
 def route(path: Path, root: Path) -> list[str]:
     """What inside root (a resolved folder) decides where `path` ends up:
     every symlink on the way and the end itself, relative to root. Changing

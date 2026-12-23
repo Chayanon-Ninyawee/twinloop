@@ -27,6 +27,8 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from twinloop.policy_paths import shown
+
 KEEP_DAYS = 7          # older runs are pruned (never the current session's)
 MAX_RUNS = 200
 # Build output and caches at the TOP of the project are rebuilt, not backed
@@ -502,8 +504,8 @@ def _diff(found: list[dict], project: Path, only: set[str] | None = None,
         except ValueError:
             out.append((rel, ["(binary file changed)"]))
             continue
-        lines = list(difflib.unified_diff(a, b, "/dev/null" if before == "absent" else f"a/{rel}",
-                                          f"b/{rel}" if there else "/dev/null", lineterm=""))
+        lines = list(difflib.unified_diff(a, b, "/dev/null" if before == "absent" else f"a/{shown(rel)}",
+                                          f"b/{shown(rel)}" if there else "/dev/null", lineterm=""))
         out.append((rel, lines or ["(new empty file)" if before == "absent"
                                    else "(deleted)" if not there else "(only line endings changed)"]))
     return out

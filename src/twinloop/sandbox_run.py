@@ -22,6 +22,7 @@ import tempfile
 from pathlib import Path
 
 from twinloop.risk import CODE_FILES
+from twinloop.policy_paths import shown
 from twinloop.rules import Rule
 from twinloop.homelinks import hides_program
 from twinloop.sandbox import PROTECTED, bwrap_args, remove_tree, session_tmp, unusable_reason
@@ -56,9 +57,6 @@ KEPT_OUT_DIRS = (".venv", "venv", "node_modules", ".husky", ".githooks", ".cargo
                  ".bundle", ".yarn", ".pnpm-store")
 
 
-def shown(name: str) -> str:
-    """A file name, safe to print: the model reads this output too."""
-    return "".join(c if c.isprintable() else f"\\x{ord(c):02x}" for c in name)
 
 
 def say(msg: str) -> None:
