@@ -1,0 +1,12 @@
+# Build and test
+
+- The offline suite (1002 tests) takes about 14 s as parallel parts: test_fewer_prompts, test_busy_terminal (split by `-k "progress or typing"` / `-k ctrl_c`), sandbox tests, policy/rules/memory/risk tests, engine tests, UI/conversation tests. <!-- src: tool · seen: 2026-12-23 -->
+- Decision: test against the real Claude with the live tests (5 tests, about 54 s, one approval), not with recorded replies. The user turned down record-and-replay. Avoid extra probe scripts: each one needs an approval. <!-- src: user · seen: 2026-12-23 -->
+- The session runs the installed twinloop, so repo fixes apply only after the user reinstalls and restarts. <!-- src: README.md · seen: 2026-12-23 · checked: 2026-12-23 -->
+- SDK docs: PostToolUse and PostToolUseFailure hooks exist in the Python SDK, fire after a tool succeeds or fails, and a timeout there keeps the tool result. https://code.claude.com/docs/en/agent-sdk/hooks <!-- src: web · seen: 2026-12-23 -->
+- SDK: a message sent mid-task with a `uuid` is read after the running tool calls; `user_message_uuids` on results and assistant messages says which ones a turn covers. Works with the real CLI (live test passed). A message still unread after an interrupt starts its own turn, so the engine closes that client. <!-- src: src/twinloop/engines/claude_sdk.py, web, tool · seen: 2026-12-23 · checked: 2026-12-23 -->
+- SDK (docstrings in its types.py): a message taken in partway may be listed only on the result, which comes after the reply. So the engine reports it as read at the first `message_start` after the tool step; confirmed with the real CLI (live test passed). <!-- src: src/twinloop/engines/claude_sdk.py · seen: 2026-12-23 · checked: 2026-12-23 -->
+- Run the live tests as two parallel parts in one command (`... & ... & wait`), so they need one approval. <!-- src: inferred · seen: 2026-12-23 -->
+- Real CLI, thinking with display "summarized": it sent 17 thinking_delta events, all but one empty, with the text in one piece. An easy question gave no thinking at all, so live tests need a hard one. <!-- src: tool · seen: 2026-12-23 -->
+- The CLI saves results too long to show in `<session id>/tool-results/` next to the transcript `<session id>.jsonl` (seen, not documented). Hook inputs carry `session_id` and `transcript_path`. <!-- src: src/twinloop/engines/claude_sdk.py, tool · seen: 2026-12-23 -->
+- prompt_toolkit removes the loop's own Ctrl+C handler when a prompt ends unless `handle_sigint=False` is passed. <!-- src: src/twinloop/inputs.py · seen: 2026-12-23 -->

@@ -1,0 +1,2 @@
+- [[build-and-test]]: running the tests in parallel parts, installed copy vs repo, SDK facts (hooks, mid-task messages, thinking)
+- [[current-work]]: uncommitted UI changes waiting for a live run, and the proposed approval changes waiting for the user's yes

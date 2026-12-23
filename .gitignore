@@ -5,3 +5,5 @@ __pycache__/
 dist/
 build/
 *.egg-info/
+# Memory notes are shared; the log quotes what you typed.
+.twinloop/memory/log.md
