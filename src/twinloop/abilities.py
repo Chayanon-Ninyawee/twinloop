@@ -77,17 +77,46 @@ def abilities(rules: Any, project: Path) -> list[Ability]:
     ]
 
 
+def box_abilities(rules: Any, project: Path) -> list[Ability]:
+    """The same with --box."""
+    here = f"{project}/{EXAMPLE}"
+    out = [
+        Ability("read, create, edit, move and delete anything in the box, its copy of the project",
+                (("Read", {"file_path": f"{here}.txt"}), *_write(f"{here}.txt", f"{project}/.envrc", f"{project}/.vscode/tasks.json"),
+                 *_sh(f"rm -rf {EXAMPLE}"))),
+        Ability("run any command there: build, test, scripts, servers", _sh(f"python3 {EXAMPLE}.py", "make")),
+        Ability("use git there in every way: commit, reset, rebase, hooks", _sh('git commit -qm "x"', "git reset --hard", "git config a.b c")),
+        Ability("install packages from PyPI (uv) and npm into the box", _sh(f"uv pip install {EXAMPLE}")),
+        Ability("bring ordinary files and new commits to your project when the task ends (:diff, :undo)", verdict=Verdict.ALLOW),
+        Ability("open known documentation sites" + (", and the sites you trust" if rules.sites else ""),
+                _get("https://docs.python.org/3/")),
+    ]
+    if rules.memory:
+        out.append(Ability("keep its own memory notes (:memory shows them)", _write(f"{rules.memory[0]}/pages/{EXAMPLE}.md")))
+    return out + [
+        Ability("bring out files that run by themselves (.envrc, .vscode, .claude, hooks), look like secrets, or many "
+                "deletions: they wait for you in :waiting, and nothing stops for it", verdict=Verdict.ASK),
+        Ability("read files outside the project, your .env and other secret files included", (("Read", {"file_path": f"/{EXAMPLE}.txt"}),)),
+        Ability("change files outside the project", _write(f"/{EXAMPLE}.txt")),
+        Ability("run a command on your computer itself, git push included", _sh(f"{OUTSIDE_PREFIX} git push")),
+        Ability("open any other web page", _get(f"https://{EXAMPLE}.com/")),
+        Ability("search the web", (("WebSearch", {"query": "x"}),)),
+        Ability("rewrite commits you already have", verdict=Verdict.DENY),
+        Ability("touch your Claude login, whatever the settings say", verdict=Verdict.DENY),
+    ]
+
+
 STRICT = (Verdict.ALLOW, Verdict.ASK, Verdict.DENY)
 
 
 def grouped(rules: Any, project: Path,
-            preview: Callable[[str, dict[str, Any]], tuple[Decision, str | None]]) -> tuple[dict[Verdict, list[str]], list[str]]:
+            preview: Callable[[str, dict[str, Any]], tuple[Decision, str | None]], box: bool = False) -> tuple[dict[Verdict, list[str]], list[str]]:
     """The lines of each group, and why this project is stricter than usual
     (a line ending in [1] is about the first reason). If the examples of a
     line differ, the strictest answer counts."""
     out: dict[Verdict, list[str]] = {v: [] for v in STRICT}
     reasons: list[str] = []
-    for a in abilities(rules, project):
+    for a in box_abilities(rules, project) if box else abilities(rules, project):
         if a.verdict is not None:
             out[a.verdict].append(a.text)
             continue
@@ -98,7 +127,7 @@ def grouped(rules: Any, project: Path,
             if why not in reasons:
                 reasons.append(why)
             text += f" [{reasons.index(why) + 1}]"
-        elif d.verdict is Verdict.ALLOW and d.sandbox:
+        elif d.verdict is Verdict.ALLOW and d.sandbox and not box:
             text += " (only in the sandbox, where it can't do much)" if a.outside else " (sandboxed)"
         out[d.verdict].append(text)
     return out, reasons

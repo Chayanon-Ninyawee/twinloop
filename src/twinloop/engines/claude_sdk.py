@@ -59,7 +59,7 @@ SYSTEM_APPEND = AGENT_GUIDANCE
 
 
 def harden(opts: ClaudeAgentOptions, *, gate_hook, after_edit, can_use_tool, project_root: Path, cli_path: Path | None,
-           hook_timeout: float, compact_window: int | None = None) -> ClaudeAgentOptions:
+           hook_timeout: float, compact_window: int | None = None, no_git: bool = False) -> ClaudeAgentOptions:
     """Force every permission-relevant option. Applied last, so nothing a
     caller passed in can loosen the policy."""
     return dataclasses.replace(
@@ -88,7 +88,10 @@ def harden(opts: ClaudeAgentOptions, *, gate_hook, after_edit, can_use_tool, pro
         # paths mean what it thinks they mean.
         # CLAUDE_CODE_AUTO_COMPACT_WINDOW: the CLI's own mid-task backstop,
         # set above twinloop's between-task compaction (compaction.py).
+        # GIT_DIR: the CLI runs git where it works. In a box (box.py) those
+        # files are the agent's, so there it must never find a repository.
         env={"CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR": "1",
+             **({"GIT_DIR": "/dev/null"} if no_git else {}),
              **({"CLAUDE_CODE_AUTO_COMPACT_WINDOW": str(compact_window)} if compact_window else {})},
     )
 
@@ -202,7 +205,7 @@ class ClaudeSDKEngine:
         async def announce(tid: str, tool: str, inp: dict[str, Any]) -> None:
             if tid not in self._announced:
                 self._announced.add(tid)
-                await emit(ToolRequest(tid, tool, inp))
+                await emit(ToolRequest(tid, tool, self.gate.shown(inp)))
 
         async def gate_hook(input_data: dict[str, Any], tool_use_id: str | None, context: Any) -> dict[str, Any]:
             try:
@@ -219,10 +222,12 @@ class ClaudeSDKEngine:
                 if self.gate.limit_hit or self._cancelled:
                     asyncio.get_running_loop().create_task(self._interrupt())
                 decision, reason = ("allow", res.reason) if res.allowed else ("deny", res.reason)
-                # A sandboxed call runs the wrapped command. updatedInput
-                # replaces the whole input; if the CLI refuses it, the call
-                # fails instead of running unwrapped.
-                updated = self.gate.runnable_input(tool, inp, res, tid) if res.allowed and res.sandbox else None
+                # A sandboxed call runs the wrapped command, and in a box file
+                # tools get the box's paths. updatedInput replaces the whole
+                # input; if the CLI refuses it, the call fails instead of
+                # running unwrapped.
+                run = self.gate.runnable_input(tool, inp, res, tid) if res.allowed else inp
+                updated = run if res.allowed and (res.sandbox or run != inp) else None
             except asyncio.CancelledError:
                 raise
             except Exception as exc:  # anything odd -> deny
@@ -277,7 +282,8 @@ class ClaudeSDKEngine:
             gate_hook=gate_hook,
             after_edit=after_edit,
             can_use_tool=can_use_tool,
-            project_root=self.project_root,
+            project_root=self.gate.work_root if self.gate.box is not None else self.project_root,
+            no_git=self.gate.box is not None,
             cli_path=self.cli_path,
             # one call can wait for two answers: "keep going?", then its own,
             # and longer while you read the changes. Too late still blocks.
@@ -567,14 +573,14 @@ class ClaudeSDKEngine:
                 elif isinstance(block, ToolUseBlock):
                     if block.id not in self._announced:
                         self._announced.add(block.id)
-                        await emit(ToolRequest(block.id, block.name, dict(block.input or {})))
+                        await emit(ToolRequest(block.id, block.name, self.gate.shown(dict(block.input or {}))))
                     self._streamed_flag(block.id).set()
         elif isinstance(msg, UserMessage) and isinstance(msg.content, list):
             for block in msg.content:
                 if isinstance(block, ToolResultBlock):
                     self._tools_running.discard(block.tool_use_id)
                     self.gate.finished(block.tool_use_id)  # if the after_edit hook didn't come
-                    await emit(ToolResult(block.tool_use_id, _result_text(block.content), bool(block.is_error)))
+                    await emit(ToolResult(block.tool_use_id, self.gate.shown(_result_text(block.content)), bool(block.is_error)))
         elif isinstance(msg, ResultMessage):
             if msg.session_id:
                 self.conversation_id = msg.session_id

@@ -477,6 +477,38 @@ class Box:
         except OSError as exc:
             res.failed.append(f"{rel} ({exc.strerror or type(exc).__name__})")
 
+    def diff(self, held: Held) -> list[str]:
+        """What a yes to this would change. Raw lines: clean them to print."""
+        import difflib
+
+        from twinloop.undo import _side
+
+        def side(root: Path) -> bytes | None:
+            p = root / held.path
+            if not os.path.lexists(p):
+                return b""
+            if os.path.isdir(p) and not os.path.islink(p):
+                return None
+            return _side(p, os.readlink(p) if os.path.islink(p) else None)
+
+        old, new = side(self.project), side(self.tree)
+        if old is None or new is None:
+            return ["(too big to show, or a folder is in its place)"]
+        if held.entry is not None and held.entry.kind == "file" and hashlib.sha256(new).hexdigest() != held.entry.digest:
+            return ["(it changed just now: look again)"]
+        try:
+            if b"\0" in old + new:
+                raise ValueError
+            a, b = (x.decode("utf-8").splitlines() for x in (old, new))
+        except ValueError:
+            return ["(binary file)"]
+        there = os.path.lexists(self.project / held.path)
+        lines = list(difflib.unified_diff(a, b, f"a/{held.path}" if there else "/dev/null",
+                                          f"b/{held.path}" if held.entry else "/dev/null", lineterm=""))
+        if held.entry is not None and held.entry.x:
+            lines.append("(it can be run as a program)")
+        return lines or ["(the same text as yours)"]
+
     def discard(self, rel: str) -> bool:
         """You said no to a held change: the box gets your version back."""
         with locked(self.tree, self.state):

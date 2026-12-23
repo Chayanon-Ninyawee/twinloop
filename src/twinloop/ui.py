@@ -552,6 +552,8 @@ class Repl:
             self.cmd_approvals(arg.strip())
         elif cmd == f"{PREFIX}away":
             self.cmd_away(arg.strip())
+        elif cmd == f"{PREFIX}waiting":
+            await self.cmd_waiting()
         elif cmd == f"{PREFIX}run":
             await self.cmd_run(arg.strip())
         elif cmd == f"{PREFIX}diff":
@@ -916,6 +918,79 @@ class Repl:
                 self.r.dim(f"  ... {len(lines) - left} more lines")
             left = max(0, left - len(lines))
 
+    # -- the box (gate.box): what goes in before a task and comes out after it -----------
+
+    async def _fill_box(self) -> None:
+        if getattr(self.gate, "box", None) is None:
+            return
+        try:
+            both = await self.gate.fill_box()
+        except (OSError, ValueError) as exc:
+            self.r.warn(f"the box couldn't take in your latest changes: {clean(str(exc))}")
+            return
+        if both:
+            self.r.warn(f"changed by you and by the agent, so the agent still sees its own version: {self._some(both)}")
+        if self.gate.box.git_behind:
+            self.r.dim("your new commits aren't in the box: the agent has commits of its own that didn't come out")
+
+    @staticmethod
+    def _some(names: list[str], most: int = 6) -> str:
+        return ", ".join(clean(n) for n in names[:most]) + (f" (+{len(names) - most} more)" if len(names) > most else "")
+
+    async def _empty_box(self, approved: dict[str, Any] | None = None) -> None:
+        if getattr(self.gate, "box", None) is None:
+            return
+        try:
+            res, moved, waiting = await self.gate.empty_box(approved)
+        except (OSError, ValueError) as exc:
+            self.r.warn(f"the work is still in the box, it couldn't be brought out: {clean(str(exc))}")
+            return
+        if moved:
+            self.r.dim(f"commits: {self._some(moved)}")
+        if res.conflicts:
+            self.r.warn(f"you changed these too, so yours were kept: {self._some(res.conflicts)}")
+        if res.failed:
+            self.r.warn(f"not brought out: {self._some(res.failed)}")
+        for why in waiting[:5]:
+            self.r.warn(f"commits still in the box: {clean(why)}")
+        if res.held:
+            n = len(res.held)
+            self.r.line(f"{n} change{'s' * (n != 1)} wait{'s' * (n == 1)} for you: {self._some([h.path for h in res.held])} · "
+                        f"{PREFIX}waiting shows {'them' if n != 1 else 'it'}", "yellow")
+
+    async def cmd_waiting(self) -> None:
+        """Go through what waits in the box. A yes is for exactly the
+        content shown: bring_out() compares it again."""
+        import time
+
+        from twinloop.review import worth_checking
+
+        if getattr(self.gate, "box", None) is None:
+            self.r.dim("nothing waits: twinloop isn't running with --box")
+            return
+        self.gate.task_ns = time.time_ns()  # its own step for :undo
+        res, _, _ = await self.gate.empty_box()
+        if not res.held:
+            self.r.dim("nothing waits for you")
+            return
+        yes: dict[str, Any] = {}
+        for h in res.held:
+            lines = self.gate.box.diff(h)
+            files = [(h.path, lines)]
+            checks = worth_checking(files)
+            self.r.line(f"{clean(h.path)}: {clean(h.why)}", "bold")
+            self._print_diff(files, 200, checks)
+            self.r.worth_checking(checks)
+            ans = (await self.read_line("  y put it in the project · n drop it · Enter decide later ", "approval") or "").strip().lower()
+            if ans == "y":
+                yes[h.path] = h.entry
+            elif ans == "n":
+                ok = self.gate.box.discard(h.path)
+                self.r.line("  dropped" if ok else "  couldn't drop it", "" if ok else "red")
+        if yes:
+            await self._empty_box(yes)
+            self._show_changes()
+
     def _show_changes(self) -> None:
         """One line after a task: which files it changed."""
         from twinloop.undo import changed_by_task
@@ -1085,7 +1160,8 @@ class Repl:
         if project is None:
             self.r.warn("no permission gate attached")
             return
-        found, reasons = grouped(rules, project, self.gate.preview)
+        boxed = getattr(self.gate, "box", None) is not None
+        found, reasons = grouped(rules, project, self.gate.preview, boxed)
         for verdict, title, mark, color in ((Verdict.ALLOW, "Without your approval, the agent can", "✓", "green"),
                                             (Verdict.ASK, "Only with your approval, it can", "?", "yellow"),
                                             (Verdict.DENY, "It can never", "✗", "red")):
@@ -1095,7 +1171,10 @@ class Repl:
                     self.r.line(f"  {mark} {text}")
         for n, why in enumerate(reasons, 1):
             self.r.warn(f"  [{n}] stricter here than usual: {why}")
-        if rules.sandbox != "off":
+        if boxed:
+            self.r.dim("  The box has no network and no secrets, and can't touch your computer. Two doors together are riskier "
+                       "than one: a web page can trick the agent, and a secret it has read can leave through the web.")
+        elif rules.sandbox != "off":
             self.r.dim("  In the sandbox a command has no network, sees an empty home folder, and can change only this project.")
         self.r.dim("  No answer, an error or Ctrl+C means no. Anything twinloop doesn't recognise asks.")
         self.r.line()
@@ -1132,6 +1211,7 @@ class Repl:
             self._sync_memory_rules()
         self._kind = kind
         self._last_done = None
+        await self._fill_box()
         if self._hosts_box:
             self.input.live = self.r.live_rows
             self.r.screen.above = self.input.print_above
@@ -1153,6 +1233,7 @@ class Repl:
             self._interrupt.clear()
             if self.gate is not None:
                 self.gate.end_run()
+                await self._empty_box()
                 if kind == "task":
                     self._show_changes()
                     if self._is_away and self.gate.missed:
@@ -1182,6 +1263,8 @@ class Repl:
             from twinloop.rules import one_line
 
             text = one_line(rules, project, boxed=self.gate._why_no_sandbox() is None, undoable=self.gate._why_no_undo() is None)
+            if getattr(self.gate, "box", None) is not None:
+                text = "in a box: nothing asks inside it, and ordinary changes reach your project after each task"
             self.r.dim(f"{text} · {PREFIX}perms for details")
         self.r.dim(f"log: {self.log.path} · {PREFIX}help · Ctrl+C cancels a task · {PREFIX}q or Ctrl+D exits")
         self.flush_transcript()

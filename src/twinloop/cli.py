@@ -37,6 +37,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("-c", "--continue", dest="cont", action="store_true",
                    help="continue the last conversation in this project (shows it first)")
     p.add_argument("--resume", metavar="ID", default=None, help="continue a specific conversation by id")
+    p.add_argument("--box", action="store_true",
+                   help="work on a private copy of the project where nothing asks; changes come out after each task (new)")
     p.add_argument("--model", default=None, help="model alias or id (default: config file, else engine default)")
     return p.parse_args(argv)
 
@@ -220,7 +222,15 @@ async def amain(args: argparse.Namespace) -> int:
     timeout = args.approval_timeout or rules.approval_timeout
     log.write("start", {"project": str(project), "engine": engine_name, "model": model, "max_steps": args.max_steps,
                         "rules": rules.describe(), "rule_sources": list(rules.sources)})
-    gate = PermissionGate(project, log, approval_timeout=timeout, max_steps=args.max_steps, rules=rules)
+    try:
+        gate = PermissionGate(project, log, approval_timeout=timeout, max_steps=args.max_steps, rules=rules, box=args.box)
+        await gate.fill_box()  # before the engine starts in it
+    except (OSError, ValueError) as exc:
+        if not args.box:
+            raise
+        print(f"twinloop: --box can't be used here: {exc}", file=sys.stderr)
+        log.close()
+        return 2
     from twinloop import instructions
 
     gate.prompt_sections.append(lambda: instructions.prompt_section(project))
