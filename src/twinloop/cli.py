@@ -124,8 +124,10 @@ async def load_memory(project: Path, rules: Rules):
                   file=sys.stderr)
             store.untrusted.add(s.name)
             continue
-        print(f"\n{s.root} changed outside twinloop (a git pull, or someone else's notes).")
-        print("It goes into the agent's prompt. Files: " + ", ".join(pages[:12]) + (" ..." if len(pages) > 12 else ""))
+        print(f"\n{s.root} changed outside twinloop (Claude Code, a git pull, someone else's notes).")
+        print("It goes into the agent's prompt. What changed since you last trusted it:")
+        for line in store.changes_since_trusted(s) or [", ".join(pages[:12])]:
+            print("    " + line[:160])
         answer = await asyncio.to_thread(input, "Trust it? [y/N] (you can read it first; :memory trust later) ")
         if answer.strip().lower() in ("y", "yes"):
             store.trust(s)

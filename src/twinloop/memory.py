@@ -369,7 +369,12 @@ class Store:
         if scope.name in self.untrusted or not scope.usable():
             return  # never bless what the user hasn't trusted
         data = self._known()
-        data[self._pkey(scope)] = digest(scope.snap())
+        snap = scope.snap()
+        data[self._pkey(scope)] = digest(snap)
+        # a copy of what you trusted, so the next trust prompt can show a diff
+        copy = self.state / "memory" / "trusted" / f"{self._pkey(scope).replace(':', '-')}.json"
+        copy.parent.mkdir(parents=True, exist_ok=True)
+        copy.write_text(json.dumps({k: base64.b64encode(v).decode() for k, v in snap.items()}))
         p = self._known_path()
         p.parent.mkdir(parents=True, exist_ok=True)
         tmp = p.with_suffix(".tmp")
@@ -394,6 +399,28 @@ class Store:
             return False
         known = self._known().get(self._pkey(scope))
         return known is not None and known != digest(scope.snap())
+
+    def changes_since_trusted(self, scope: Scope, limit: int = 80) -> list[str]:
+        """A unified diff of the memory pages since you last trusted them
+        (whole files when there's no earlier copy). Log lines left out."""
+        import difflib
+
+        copy = self.state / "memory" / "trusted" / f"{self._pkey(scope).replace(':', '-')}.json"
+        try:
+            old = {k: base64.b64decode(v) for k, v in json.loads(copy.read_text()).items()}
+        except (OSError, ValueError):
+            old = {}
+        new = scope.snap()
+        out: list[str] = []
+        for rel in sorted(set(old) | set(new)):
+            if rel == LOG or old.get(rel) == new.get(rel):
+                continue
+            a = old.get(rel, b"").decode("utf-8", "replace").splitlines()
+            b = new.get(rel, b"").decode("utf-8", "replace").splitlines()
+            out += list(difflib.unified_diff(a, b, f"{rel} (trusted)", f"{rel} (now)", lineterm="", n=0))
+            if len(out) > limit:
+                return out[:limit] + ["… (more: read the files)"]
+        return out
 
     def trust(self, scope: Scope) -> None:
         if not scope.usable():
@@ -782,6 +809,18 @@ class Store:
         return "\n\n".join(parts)
 
 
+CURRENT_WORK = "pages/current-work.md"
+# Same text as .claude/commands/handoff.md, so twinloop and Claude Code hand
+# work to each other the same way.
+HANDOFF = (
+    "Hand off the work in progress: overwrite .twinloop/memory/pages/current-work.md (project memory) with the "
+    "current state, so another session (twinloop or Claude Code) can continue without this conversation. Include: "
+    "the goal and the user's instructions and constraints for it (verbatim where it matters); what's done (commits, "
+    "files); what's left, in order; open decisions and questions; how to check it works. Keep it under a page. Add "
+    "`- [[current-work]]: work in progress, from the last handoff` to index.md if it's missing. Save anything "
+    "lasting to memory too. Change nothing else, then reply with one line."
+)
+
 MEMORY_GUIDANCE = """# Memory
 You keep notes across sessions as plain markdown files:
 {where}
@@ -794,7 +833,8 @@ Keep memory up to date yourself, without asking, using Write or Edit (only .md f
 - When a note turns out wrong, fix or delete it right away and say so. When the user corrects you, update memory in the same turn.
 - One fact per bullet, ending with `<!-- src: <file path(s) | user | inferred | web | tool> · seen: {today} -->`. Name the files a fact depends on in src (a schema file or migration folder for database facts): twinloop marks the fact stale when they change. When you re-check a fact, set `checked: {today}` in its tag.
 - Keep pages short and merge duplicates. Add new pages to index.md. Never store secrets.
-- Don't save what the code or git history already records, or what only matters to the current task."""
+- Don't save what the code or git history already records, or what only matters to the current task.
+- pages/current-work.md, if it exists, is the latest handoff (from twinloop or Claude Code): read it when the user asks to continue earlier work. Once that work is finished, delete the page and its index line."""
 
 
 # -- facts, sources, staleness (step 2) ----------------------------------------------------

@@ -490,3 +490,26 @@ def test_user_memory_changed_in_another_project_gives_a_notice(project, tmp_path
     _write(b.scope("user").root, "pages/x.md", "- written in the other project\n")
     b.remember_digest(b.scope("user"))
     assert a.changed_elsewhere(a.scope("user")) and not b.changed_elsewhere(b.scope("user"))
+
+
+def test_claude_code_handoff_command_matches_twinloops():
+    root = Path(__file__).resolve().parent.parent
+    text = (root / ".claude" / "commands" / "handoff.md").read_text()
+    assert M.HANDOFF in text
+    assert "@.twinloop/memory/index.md" in (root / "CLAUDE.md").read_text()
+
+
+async def test_handoff_writes_current_work(project, store, log):
+    page = store.scope("project").root / M.CURRENT_WORK
+
+    def write(inp):
+        p = Path(inp["file_path"])
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(inp["content"])
+
+    gate = PermissionGate(project, log, rules=Rules(memory=tuple(str(r) for r in store.roots())))
+    eng = FakeEngine(gate, [UseTool("Write", {"file_path": str(page), "content": "# Current work\n- goal: x\n"},
+                                    effect=write)])
+    out = io.StringIO()
+    await Repl(eng, log, PlainInput(scripted(["start the thing", ":handoff"])), out, gate=gate, memory=store).loop()
+    assert eng.history[-1] == M.HANDOFF and "handed off" in out.getvalue() and page.exists()

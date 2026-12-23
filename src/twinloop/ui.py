@@ -337,6 +337,8 @@ class Repl:
             self.r.line("new conversation: previous context cleared", "bold")
         elif cmd == f"{PREFIX}compact":
             await self.compact(manual=True)
+        elif cmd == f"{PREFIX}handoff":
+            await self.handoff()
         elif cmd == f"{PREFIX}trust":
             await self.cmd_trust()
         elif cmd == f"{PREFIX}perms":
@@ -398,6 +400,8 @@ class Repl:
                 self.r.line(f"  trusted; used from {PREFIX}new on", "green")
         for s in mem:
             self.r.line(f"{s.name} memory changed outside twinloop: {s.root}", "bold")
+            for line in self.memory.changes_since_trusted(s):
+                self.r.line("  " + line[:200], "green" if line.startswith("+") else "red" if line.startswith("-") else "")
             ans = await self.read_line("  y trust it · n not now (read the files first) ", "approval")
             if (ans or "").strip().lower()[:1] == "y":
                 try:
@@ -461,6 +465,25 @@ class Repl:
                 await self._lint
             except (asyncio.CancelledError, Exception):
                 pass
+
+    async def handoff(self) -> None:
+        """The agent writes the work in progress to memory, so Claude Code (or
+        a later twinloop) can pick it up (see README, Switching)."""
+        from twinloop.memory import CURRENT_WORK, HANDOFF
+
+        if self.memory is None or self.memory.scope("project") is None:
+            self.r.warn("handoff needs project memory")
+            return
+        if not self.turns:
+            self.r.dim("nothing to hand off yet")
+            return
+        done = await self.run_one(HANDOFF, kind="checkpoint")
+        page = self.memory.scope("project").root / CURRENT_WORK
+        if done is not None and done.reason == "completed" and page.is_file():
+            self.r.line(f"handed off: {page}", "bold")
+            self.r.dim("  to continue in Claude Code, say: continue from .twinloop/memory/pages/current-work.md")
+        else:
+            self.r.warn("handoff didn't finish; nothing written")
 
     # -- compaction ------------------------------------------------------------------
 

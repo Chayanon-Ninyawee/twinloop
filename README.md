@@ -427,6 +427,32 @@ twinloop -C ~/git/twinloop
 - At first start, trust `CLAUDE.md`: it holds the architecture and the
   rules the agent must follow.
 
+## Switching between twinloop and Claude Code
+
+Both work on the same checkout, so code, git and `CLAUDE.md` are already
+shared. On top of that, in this repo:
+
+- **One memory.** `CLAUDE.md` imports `.twinloop/memory/index.md` and tells
+  Claude Code to keep notes there in twinloop's format, so both read and
+  write the same notes.
+- **Handing over work in progress.** `:handoff` in twinloop, or `/handoff` in
+  Claude Code (`.claude/commands/handoff.md`, same instructions), writes the
+  current state to `.twinloop/memory/pages/current-work.md`: the goal, your
+  constraints, what's done, what's left, open decisions. In the other tool,
+  say "continue from .twinloop/memory/pages/current-work.md".
+- **Coming back to twinloop.** Memory or `CLAUDE.md` changed in Claude Code
+  counts as changed outside twinloop: at start, twinloop shows the diff
+  since you last trusted it and asks once (`y`).
+- Conversations themselves aren't shared: `twinloop -c` continues
+  twinloop's, `claude -c` continues Claude Code's. The handoff page is the
+  bridge.
+
+To set this up in another project: add the "Memory shared with twinloop"
+section from this repo's `CLAUDE.md`, and copy `.claude/commands/handoff.md`.
+
+Claude Code doesn't go through twinloop's memory checks (size caps, secret
+check, trust): its own permission settings apply there.
+
 ## Logs
 
 Every event and permission decision is written as JSONL to
