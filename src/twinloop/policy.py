@@ -83,7 +83,8 @@ def _mentions_credentials(value: Any) -> bool:
 
 
 def _pattern_escapes(pattern: str) -> bool:
-    return pattern.startswith(("/", "~")) or ".." in Path(pattern).parts
+    # {a,..} is a way out too, so braces and commas split it like slashes.
+    return re.search(r"(^|[{,])[/~]", pattern) is not None or ".." in re.split(r"[/\\{},]", pattern)
 
 
 # Files that control code execution or twinloop itself: editing them always

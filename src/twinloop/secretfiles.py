@@ -134,7 +134,7 @@ def hidden_files(root: Path, top: Path | None = None) -> list[str]:
 
 def _cannot_match(tool_input: dict[str, Any], files: list[str]) -> bool:
     """The search is limited to a file type that none of these have."""
-    if tool_input.get("type") in SAFE_TYPES:
+    if tool_input.get("type") in SAFE_TYPES and not tool_input.get("glob"):  # with both, ripgrep goes by the glob
         return True
     m = re.fullmatch(r"(?:\*\*/)?\*\.(?:(\w+)|\{(\w+(?:,\w+)*)\})", str(tool_input.get("glob") or ""))
     if not m:
@@ -184,7 +184,8 @@ def why_add_asks(command: str, root: Path) -> str | None:
         paths = [a for a in args if not a.startswith("-")]
         if "--" in args:
             paths = args[args.index("--") + 1:] + paths
-        tops += [resolve_path(p, root) for p in paths] or [root]
+        # Git expands patterns itself, quoted or not: those could mean any file.
+        tops += [root if set(p) & set("*?[\\") else resolve_path(p, root) for p in paths] or [root]
     if not tops:
         return None
     files = [f for f in hidden_files(root) if any((root / f).is_relative_to(t) for t in tops)]

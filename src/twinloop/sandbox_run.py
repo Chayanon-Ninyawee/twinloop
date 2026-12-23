@@ -161,10 +161,20 @@ class CopyBack:
         return st.st_ctime_ns >= self.started_ns or st.st_mtime_ns >= self.started_ns
 
     def link_leaves_project(self, src: Path, rel: str) -> bool:
+        """Also true for links into .git, hook folders and the like: a later
+        write through such a link would land there."""
         target = os.readlink(src)
-        base = (self.project / rel).parent
-        resolved = os.path.normpath(os.path.join(base, target))
-        return not (resolved == str(self.project) or resolved.startswith(str(self.project) + os.sep))
+        parts = [p for p in target.split("/") if p not in ("", ".")]
+        if ".." in parts[next((i for i, p in enumerate(parts) if p != ".."), len(parts)):]:
+            return True  # `d/..` is not what it looks like when d is a link itself
+        path = os.path.join((self.project / rel).parent, target)
+        for full in (Path(os.path.normpath(path)), Path(os.path.realpath(path))):
+            if not full.is_relative_to(self.project):
+                return True
+            inside = str(full.relative_to(self.project))
+            if self.protected(inside) or self.tool_dir(inside):
+                return True
+        return False
 
     def looks_like_gitdir(self, rel: str, upper_names: list[str]) -> bool:
         names = set(upper_names)
@@ -389,7 +399,7 @@ class CopyBack:
                 self.kept_out.append(f"{child} (would run code automatically)")
                 return
             if stat.S_ISLNK(st.st_mode) and self.link_leaves_project(src, child):
-                self.skipped.append(f"{child} (symlink to outside the project)")
+                self.skipped.append(f"{child} (symlink to outside the project, or to a protected or tool folder)")
                 return
             if self.changed_during_run(child):
                 self.conflicts.append(child)
