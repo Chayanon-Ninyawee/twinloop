@@ -84,11 +84,12 @@ What asks and what doesn't, with no rules set:
 | Shell command that needs more: network, `git push`, other git changes, files outside the project, `sudo`, containers ... | asks |
 | Read outside project                           | asks (except the rest of a long tool result the engine saved to a file) |
 | Ordinary edit inside the project               | allowed, `:undo` reverts it |
-| Edit outside the project, of a file that runs by itself (`*.pth`, `sitecustomize.py`), in a tool or hook folder (`.venv`, `node_modules`, `.husky` ...), or one that can't be backed up | asks |
+| Edit outside the project, of a file that runs by itself (`*.pth`, `sitecustomize.py`), in a tool or hook folder (`.venv`, `node_modules`, `.husky`, git's `core.hooksPath` ...), or one that can't be backed up | asks |
+| Edit of a project file that is in use outside it: your home folder links to it, `.envrc` loads it, or it would hide a program on your `PATH` | asks |
 | Web fetch from a known documentation site, or one you trust (`:sites`) | allowed |
 | Other web fetch, web search                    | asks (`a` allows the site for the session) |
 | Unknown tool                                   | asks |
-| Edit of `.twinloop.toml`, `.git/`, `.claude/`, `.envrc` | asks every time, whatever the rules say |
+| Edit of `.twinloop.toml`, `.git/`, `.claude/`, `.envrc`, other tools' settings (`.vscode`, `.cursor`, `mise.toml` ...), or twinloop's own config and records | asks every time, whatever the rules say |
 | Claude credential files                        | denied, whatever the rules say |
 | No answer, error, Ctrl+C at prompt             | denied |
 
@@ -115,12 +116,17 @@ preinstalled on Fedora). Inside it:
   exits, twinloop copies the changes into the project, leaving out anything
   under `.git`, `.claude`, `.envrc`, `.twinloop.toml`, `.vscode`, `.idea` or
   `.mcp.json`, or the settings of other tools (`.cursor`, `.zed`,
-  `.devcontainer`, `.codex`, `.gemini`, `mise.toml`), at any depth, and never following symlinks out of the project.
+  `.devcontainer`, `.codex`, `.gemini`, `mise.toml` ...; the full list is
+  `PROTECTED` in `sandbox.py`), at any depth, and never following symlinks
+  out of the project.
   If the command is killed or times out, nothing is copied.
 - Also left out: anything that would run code without anyone reading it
   (`*.pth`, `sitecustomize.py`, `__pycache__`/`*.pyc`), folders that git
-  would treat as a repository even under another name, and symlinks that
-  point out of the project. Files you change in the project while the
+  would treat as a repository even under another name, symlinks that
+  point out of the project or into a folder that is left out, the folder git
+  takes its hooks from (`core.hooksPath`), files in use outside the project
+  (see the table above), and whatever your own `deny` and `ask` rules for
+  `Edit(...)` cover. Files you change in the project while the
   command runs keep your version. If the changes are huge (over 4 GiB,
   200,000 files or 200 folders deep), nothing is copied. What was left out
   is listed in the command's output.
@@ -155,7 +161,8 @@ sandboxed ask you instead.
 
 The sandbox is refused, so those commands ask you instead, when the project
 is `/` or your home folder (or contains it), or sits inside `~/.ssh`,
-`~/.config` and similar, or contains twinloop's own code or Python (so
+`~/.config` and similar, or your home folder uses all of it through a link
+(`~/.config/nvim` -> the project), or contains twinloop's own code or Python (so
 working on twinloop's own repo means commands ask: the sandbox runner
 would be loading code the command could change). All tool and engine output is shown with control
 characters made visible, so command output can't clear the screen, fake an
@@ -273,7 +280,8 @@ dropped, older ones after 7 days). `:undo` puts back everything the last
 task changed; run it again to go one task further back. Files you changed
 since are left alone. Not covered:
 - commands you approved to run outside the sandbox (use git for those);
-- build output and caches at the top of the project that a command changed;
+- build output and caches at the top of the project that a command changed
+  (a `build` or `dist` folder you committed to git is covered);
 - memory notes, which have `:memory undo`.
 
 A sandboxed change that can't be backed up (a huge file) isn't made.
@@ -387,7 +395,10 @@ deny  = ["Bash(git push*)"]
 - `Bash(glob)` is matched against each piece of a command, so an allow
   covers `npm test && git status` but never `npm test; rm -rf ~`.
 - `Read(glob)` and `Edit(glob)` take paths relative to the project or
-  absolute paths. `Edit` also covers Write.
+  absolute paths. `Edit` also covers Write, and sandboxed commands can't
+  change files that a `deny` or `ask` rule for `Edit` covers. `Read` covers
+  only the Read tool: `deny = ["Read(notes/*)"]` doesn't stop `cat` or a
+  search of the folder above it.
 - `WebFetch(domain)` covers that domain and its subdomains.
 - When rules disagree, `deny` beats `ask`, and `ask` beats `allow`.
 - Project lists are added to yours. Project values (`edits`, `web`, ...)
