@@ -380,8 +380,11 @@ def _decide(tool: str, tool_input: dict[str, Any], project_root: Path, rules: An
                 return Decision(Verdict.ALLOW, f"allowed by rule {', '.join(dict.fromkeys(used))}")
         if (rules.shell == "sandbox" and rules.sandbox != "off"
                 and not re.match(rf"\s*{OUTSIDE_PREFIX}(?:\s|$)", cmd)):
+            from twinloop import installs
             from twinloop.risk import assess
 
+            if rules.installs == "sandbox" and installs.plan(cmd, root):
+                return Decision(Verdict.ALLOW, installs.REASON)
             a = assess("Bash", tool_input, root, boxed=True)
             if a.sandboxable:
                 return Decision(Verdict.ALLOW, f"{SANDBOX_FIRST} ({analysis.reason})")

@@ -170,6 +170,14 @@ cli.py ──> ui.Repl ──> session.run_task ──> Engine.run(task) -> asyn
      hidden (`git diff` would print them), so `why_add_asks()` must keep a
      plain `git add` from tracking one unasked. Tests: `test_secretfiles.py`;
      add a case for every new way to read a file.
+   - Installs (`installs.py`): `plan()` accepts exact command forms only.
+     The download step sees the package lists and nothing else of the project,
+     and gets out only through `installs.Proxy` (exact registry hosts, port
+     443). Only that step may write the package cache: sandboxed commands get
+     a throwaway layer over it, or they could hand it data to carry out.
+     Never mount the project, `/tmp` or the sandbox's `.venv` there.
+     The gate downloads only for `installs.REASON`, never for an `s` answer.
+     Tests: `test_installs.py`, with a fake registry (`-m live`: the real ones).
    - `gate.results_dir`: set by the engine from the CLI's own hook fields
      (never from tool or model text); plain files directly in it are readable.
    - Tests for these three: `test_fewer_prompts.py`.

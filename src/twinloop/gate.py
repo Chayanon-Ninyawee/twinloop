@@ -79,7 +79,11 @@ AGENT_GUIDANCE = (
     "files (use mv and rm, not git mv and git rm). The sandbox has its own /tmp, kept between your commands "
     "but not visible to your file tools, and its own localhost: to test a server, start it and call it in "
     "the same command. Files that may hold passwords or keys (.env, *.pem ...) look empty there, and reading "
-    "one asks the user: work from .env.example or the code where you can. If a command needs more than that "
+    "one asks the user: work from .env.example or the code where you can. Packages install without approval, for "
+    "the sandbox only, with one plain command per call: uv add <names>, uv sync, uv lock, uv pip install <names> or "
+    "-r <file>, npm install <names>, npm ci (names from PyPI or npm; no URLs, paths or other indexes). Check that a "
+    "package is the real, well-known one before adding it: the user may install it outside the sandbox later. "
+    "If a command needs more than that "
     "(network, files outside the project), start it with TWINLOOP_OUTSIDE=1 and the user "
     "will be asked. Work in a loop on your own: change, build, test, fix, until it works, and only then "
     "run what needs an approval, once. To commit, use one call: git add <paths> && git commit -m \"one "
@@ -313,7 +317,11 @@ class PermissionGate:
             from twinloop.secretfiles import hidden_files
 
             hide = [] if getattr(self.rules, "secrets", "hide") == "show" else hidden_files(self.project_root)
-            run ={**tool_input, "command": sandbox.wrap(cmd, self.project_root,
+            from twinloop import installs
+
+            # Only when the policy allowed it as an install, never for an `s` answer.
+            fetch = installs.plan(cmd, self.project_root) if (result.reason or "").startswith(installs.REASON) else None
+            run = {**tool_input, "command": sandbox.wrap(cmd, self.project_root, fetch=fetch,
                                                          hint=SANDBOX_FIRST in (result.reason or ""),
                                                          session=self.started_ns, task=self.task_ns, hide=hide)}
         if tool_id is not None:

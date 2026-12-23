@@ -80,6 +80,7 @@ What asks and what doesn't, with no rules set:
 | Read-only shell command inside project         | allowed (sandboxed) |
 | Shell command that needs nothing outside the project (build, test, `mkdir`, `cp`, `sed -i`, deleting files or folders, its own `/tmp` and localhost ...) | allowed, in the sandbox |
 | `git add <paths>`, `git commit -m "..."` and a new branch (`git switch -c name`), if they can't run hooks or other programs (see Commits below) | allowed |
+| Plain package installs from PyPI (`uv`) and npm | allowed, for the sandbox only |
 | Shell command that needs more: network, `git push`, other git changes, files outside the project, `sudo`, containers ... | asks |
 | Read outside project                           | asks (except the rest of a long tool result the engine saved to a file) |
 | Ordinary edit inside the project               | allowed, `:undo` reverts it |
@@ -141,8 +142,8 @@ preinstalled on Fedora). Inside it:
   it, but can't reach servers running on your computer.
 - There's no network, no D-Bus or ssh-agent, a cleared environment, and no
   way to type into your terminal.
-- Package managers get throwaway caches and run offline (`uv run pytest`
-  works if the project's `.venv` is already set up).
+- Package managers run offline (`uv run pytest` works if the project's `.venv`
+  is set up, or the agent installed the packages: see Installing packages).
 
 So `allow = ["Bash(uv run pytest*)"]` lets tests run on their own, and
 hostile test code still can't leak your keys or plant git hooks. Set
@@ -240,6 +241,26 @@ committed to git aren't hidden from searches and sandboxed commands, because
 git's history shows them anyway. `secrets = "show"` turns all of this off, and
 `allow = ["Read(.env)"]` lets the agent read just that file.
 
+**Installing packages.** Plain installs from PyPI and npm don't ask, because
+they only reach the sandbox: `uv add`, `uv sync`, `uv lock`, `uv pip install`,
+`npm install` and `npm ci`, with package names only. An install runs
+strangers' code, so it happens in two steps:
+1. *Download*, in a sandbox that holds nothing of yours but the package lists
+   (`pyproject.toml`, `package.json`, lock files). It can reach the package
+   registry and nothing else, and package code isn't run.
+2. *Install*, by the agent's own command in the normal sandbox: install
+   scripts run here, with no network.
+
+The packages go into the sandbox's own copy of `.venv` or `node_modules`,
+which its later commands use. Yours don't change, and if you change yours the
+copy is dropped. What does change is `pyproject.toml` or `package.json` and
+the lock file, so **your own next `uv sync` or `npm install` installs those
+packages for real, outside the sandbox**: look at `:diff` first.
+
+Everything else asks as before: URLs, git, local paths, other registries,
+`-g`, `uv tool install`, `pip`, `cargo`, system packages. So does a package that can't
+be downloaded ready-made. `installs = "ask"` asks about all of them.
+
 **Undo.** Before an edit, or before a sandboxed command's changes are copied
 into the project, twinloop keeps the old versions (outside the project,
 sparse, up to 8 GiB per project; runs from your current session are never
@@ -328,6 +349,7 @@ and/or in a project's `.twinloop.toml`:
 edits = "auto"             # "auto" = ordinary ones don't ask | "ask" | "allow" (see Edits above)
 web   = "docs"             # "docs" = known documentation sites don't ask | "ask" | "allow" | "deny"
 secrets = "hide"           # "hide" = reading .env, *.pem ... asks, the sandbox hides them | "show"
+installs = "sandbox"       # "sandbox" = PyPI and npm packages, for the sandbox only, don't ask | "ask"
 approval_timeout = 120     # seconds; then deny and carry on
 notify = true              # bell + desktop notification
 allow = ["Bash(python3 -m unittest*)", "Bash(npm test)", "WebFetch(docs.python.org)"]

@@ -489,11 +489,40 @@ def run(spec: dict) -> int:
     for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
         signal.signal(sig, stop)
     try:
-        argv = bwrap_args(project, upper, work, read=spec["read"], env=spec["env"],
-                          home=Path(spec["home"]), bwrap=spec["bwrap"],
-                          tmp=session_tmp(state, spec.get("session")), hide=hide, empty=empty)
-        argv += ["--", "/bin/bash", "-c", spec["command"]]
         import time
+
+        from twinloop import installs
+
+        fetch = spec.get("fetch")
+        common = {"read": spec["read"], "env": spec["env"], "home": Path(spec["home"]), "bwrap": spec["bwrap"]}
+        try:
+            mounts, cache, tool_env = installs.prepare(state, project, fetch, say)
+            if fetch and not stopped:
+                (box / "out").mkdir()
+                proxy = installs.Proxy(box / "out", fetch["hosts"])
+                try:
+                    proc = subprocess.Popen(installs.download_argv(
+                        fetch, project, box, installs.tools_dir(state, project) / "cache", tool_env, common),
+                        stdin=subprocess.DEVNULL, env={})
+                    rc = proc.wait()
+                finally:
+                    proxy.close()
+                if rc and not stopped:
+                    if proxy.blocked:
+                        say(f"blocked, only the package registry is reachable: {', '.join(map(shown, proxy.blocked[:5]))}")
+                    say("the packages couldn't be downloaded for the sandbox, so nothing was installed. If the names are "
+                        "right, run it again starting with TWINLOOP_OUTSIDE=1 to ask the user")
+                    return rc
+        except OSError as exc:
+            say(f"not run: couldn't set up the sandbox's own packages ({exc})")
+            return 126
+        if stopped:
+            say("stopped before it finished: none of its changes were kept")
+            return 143
+        argv = bwrap_args(project, upper, work, **common,
+                          tmp=session_tmp(state, spec.get("session")), hide=hide, empty=empty,
+                          mounts=mounts, throwaway=cache, extra_env=tool_env)
+        argv += ["--", "/bin/bash", "-c", spec["command"]]
 
         started = time.time_ns()  # project paths changed after this were changed by you, not by the command
         proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, env={})
@@ -507,6 +536,12 @@ def run(spec: dict) -> int:
 
         backup = Backup(project, state, spec["command"], session=spec.get("session"),
                         task=spec.get("task"))
+        for name in installs.FOLDER.values():  # only the place its own copy was mounted on
+            try:
+                if any(dst == str(project / name) for _, dst in mounts):
+                    os.rmdir(upper / name)
+            except OSError:
+                pass
         cb = CopyBack(upper, project, started_ns=started, backup=backup, hidden=hide)
         if hide and (rc != 0 or spec.get("hint") or any(Path(h).name in spec["command"] for h in hide)):
             more = f" (+{len(hide) - 3} more)" if len(hide) > 3 else ""

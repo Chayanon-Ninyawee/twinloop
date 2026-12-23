@@ -96,7 +96,8 @@ KNOWN = {"ls", "pwd", "cat", "head", "tail", "wc", "grep", "egrep", "fgrep", "rg
 CODE_FILES = re.compile(
     r"(^|/)(Makefile|makefile|GNUmakefile|setup\.py|setup\.cfg|pyproject\.toml|conftest\.py|noxfile\.py|"
     r"tox\.ini|package\.json|Cargo\.toml|build\.rs|build\.gradle|pom\.xml|Justfile|Taskfile\.ya?ml|"
-    r"\.pre-commit-config\.yaml|Dockerfile|docker-compose\.ya?ml|\.github/workflows/.*|.*\.pth|sitecustomize\.py|"
+    r"requirements[^/]*\.txt|(?:uv|poetry|pdm|yarn|Cargo)\.lock|package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|"
+    r"\.npmrc|\.yarnrc\.yml|uv\.toml|\.pre-commit-config\.yaml|Dockerfile|docker-compose\.ya?ml|\.github/workflows/.*|.*\.pth|sitecustomize\.py|"
     r".*\.(?:sh|bash|zsh|fish|ps1|bat|cmd))$")
 
 
