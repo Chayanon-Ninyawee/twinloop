@@ -568,6 +568,12 @@ output is the same too, and an action that failed is never hidden in a count.
 Ctrl+O (or `:show`) opens the long outputs of this session on their own screen, also while a task runs: Enter unfolds
 or folds one, `n` and `p` go to the next and previous one, `q` goes back. twinloop keeps the latest 200 (fewer if they're
 very long), and the middle of an output over a million characters is left out. `:show 2` prints the second latest here instead.
+
+**The reviewer, a goal's draft and memory cleanup have tabs there.** They run beside the main conversation, and while one works, a line under
+the box shows its steps and time. Ctrl+O then opens its tab, which follows what it reads, thinks and says; `←` and `→` switch tabs.
+It's only for watching: what you type still goes to the main agent. twinloop keeps the latest 10 runs.
+The agent itself can't start other agents.
+
 If an approval comes meanwhile, that screen says so; only Tab goes to it.
 
 - **Typing never answers an approval.** If one comes while there's text in the

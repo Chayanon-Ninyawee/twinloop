@@ -20,6 +20,9 @@ cli.py ──> ui.Repl ──> session.run_task ──> Engine.run(task) -> asyn
   in place of the box, counts as composing, and no key in it answers anything. A model's words in twinloop's own reports go
   through `render.quote()` (a bar before every screen line). Tests: `test_folds.py`, `test_busy_terminal.py`.
 
+- **Other runs** (`runs.py`): the reviewer, a draft and memory cleanup report their events to a `Run`, a tab in the viewer.
+  Only for watching: nothing decides by it. Start one with `with ui.runs.start(name)`. Tests: `test_runs.py`.
+
 - **While a task runs** the task box stays open. All output goes through
   `render._Screen`: never write to stdout another way during a run. Exactly
   one prompt owns the keyboard (`_take_keyboard()`), and while the user is
