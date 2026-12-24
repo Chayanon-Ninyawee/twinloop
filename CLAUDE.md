@@ -221,14 +221,18 @@ cli.py ──> ui.Repl ──> session.run_task ──> Engine.run(task) -> asyn
        another repository. Your git never looks further up than the
        repository meant (`GIT_CEILING_DIRECTORIES`). Tests: `test_box_repos.py`.
      - No sandbox: no command and no box, never a fallback to the project.
-     - Goals (`goal.py`, `:goal`): only the check's exit code, from a fresh box
-       (`Workshop.run_check`), decides that a goal is reached; never the
-       agent's words or the output. Until then only memory notes leave
+     - Goals (`goal.py`, `:goal`): only exit code 0 of the check, from a fresh box
+       (`Workshop.run_check`), passes; never the agent's words or the output.
+       After that the reviewer (`reviewer.py`) can only hold work back: never
+       let it make up for a failed check, and no clear answer is never a yes.
+       It gets no words or notes of the agent, and `gate.for_review` only lets it
+       read, in a read-only box. Only the user freezes files (`:freeze`);
+       `Box.put_back` restores them before the check. Until then only notes leave
        (`gate.notes_leave`), and commands for outside are listed, not asked.
        A check the agent proposed gets no more than its own commands
        (`gate.why_not_check`), and never replaces yours. All rounds share
        one task id (`gate.goal`). The report always names changed tests.
-       Tests: `test_goal.py`.
+       Tests: `test_goal.py`, `test_goal_limits.py`, `test_reviewer.py`.
      Tests: `test_box.py`, `test_box_git.py`, `test_box_gate.py`,
      `test_box_break_in.py`, `test_openbox.py`, `test_workshop.py`,
      `test_access.py`; add a case for every new door.

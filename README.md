@@ -201,20 +201,31 @@ come out by the rules above. A commit that moves a submodule comes out if you ha
 :goal add CSV export, with tests
 ```
 
-The agent works until the check passes. **twinloop runs the check itself**, in a fresh
+The agent works until the check passes and a reviewer agrees. **twinloop runs the check itself**, in a fresh
 box over the same files: an empty `/tmp`, an empty home folder and none of the programs the agent left running.
-Exit code 0 means the goal is reached, and the agent saying so counts for nothing.
+Only exit code 0 passes, and the agent saying it's done counts for nothing.
 If it fails, the agent gets the output and goes on.
+
+**The reviewer** is a second model run that starts once the check passes. It sees the goal, the changes, the check's
+output and the project's files, but not the agent's conversation or memory notes. It can only read: no commands, edits, web
+or approvals. If it says the goal isn't met, its reasons go to the agent. It can't make up for a failed check.
+After 3 noes, or if it twice gives no clear answer, the goal stops with the work in the box.
 
 - `:check <command>` is kept for the project, and only you can change it. Without one
   (`:check off`) the agent proposes a check. You see it when it runs and in the report,
   but it isn't asked about: it runs in the box, like everything else.
-- Until the check passes, only memory notes leave the box. Commands for your computer
+- `:freeze tests/ pyproject.toml` keeps your version of files or folders during goals: twinloop puts them back before each check, and tells
+  you and the agent. If the check itself changes them, it counts as failed. `:freeze off` ends it.
+- `:goal also <requirement>` adds something to the goal, also while it runs. The agent gets a round for it and the reviewer
+  checks it. Ordinary messages only guide the agent.
+- Until the goal is reached, only memory notes leave the box. Commands for your computer
   (`git push` ...) don't run and don't ask. The report lists them.
 - What you type meanwhile reaches the agent as usual. What you type during a check goes into the next round.
-- It stops when the check passes, on Ctrl+C, on an error, at your usage limit, or after 3
-  rounds in a row without progress. Progress is a result it hasn't had before:
-  fewer failures, or other ones.
+- It stops on Ctrl+C, at your limits, or after 3 rounds in a row without progress. Progress is a result it hasn't had
+  before: fewer failures, or other ones.
+- It also stops when the agent says it needs you (answer with `:goal continue <your answer>`), or says twice that the goal
+  is impossible. The check still runs first.
+- When the service or the connection fails, it waits 1, 5 and then 15 minutes and tries again. Login problems, usage limits and other errors stop it at once.
 - Then the work **stays in the box**: `:goal continue`, `:goal out` (bring it to your project
   anyway) or `:goal drop`. It's still there after a restart. An ordinary task also brings it out.
 - One report at the end: the check, what changed, what went through a door,
@@ -222,7 +233,9 @@ If it fails, the agent gets the output and goes on.
 
 A passing check proves only what it checks. The agent can write a test that proves
 nothing, so read the tests the report names. It finds them by their names and can miss
-one. If packages were installed in the box, the agent could have changed those as well, and the report says so.
+one. Freezing keeps the tests yours, but not the code they run: that could still cheat, for example by ending
+the test run early with exit code 0. The reviewer looks for such things, but it's a model: it can be wrong, or fooled by text in the files.
+If packages were installed in the box, the agent could have changed those as well, and the report says so.
 
 ```toml
 [goal]                      # ~/.config/twinloop/config.toml
@@ -230,9 +243,14 @@ rounds = 3                  # stop after this many rounds without progress
 always_continue = false     # true: don't stop for that (:goal always on|off for this session)
 max_tokens = 0              # new tokens for a whole goal, cached ones not counted; 0 = no limit
 check_minutes = 30          # a check that takes longer counts as failed
+max_rounds = 50             # stop after this many rounds; 0 = no limit
+max_minutes = 0             # stop after this long, waiting included; 0 = no limit
+review = true               # false: no reviewer, the check alone decides
+review_model = ""           # empty: the agent's model
 ```
 
-The usage limit is checked each time the engine reports its use, so a goal can go a little over it.
+The reviewer's tokens count too. The token and time limits are checked between steps and each time the engine reports its use, so a
+goal can go a little over them. `:goal continue` starts all limits again.
 
 #### Where there's no box
 

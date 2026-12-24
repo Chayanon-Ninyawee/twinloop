@@ -57,7 +57,7 @@ One box stays open while twinloop runs. It has limits for memory, number of proc
 | Door | Rule | What it adds to the risk |
 |---|---|---|
 | Project into the box | automatic, no secrets | secrets are recognised by name only, so one can slip in |
-| Work out of the box | after each task (with `:goal`: when the check passes), checked, one `:undo` | code you later run yourself |
+| Work out of the box | after each task (with `:goal`: when the goal is reached), checked, one `:undo` | code you later run yourself |
 | Files that run by themselves (`.envrc`, hooks, editor tasks) | wait in `:waiting`, never interrupt | they'd run outside the box without you starting them |
 | Packages (PyPI, npm) | automatic, exact hosts | a bad package runs, but only in the box |
 | Trusted sites | automatic, exact hosts | pages can try to trick the agent |
@@ -87,14 +87,23 @@ screen with `:access` (replaces `:perms`), and the doors used in the final repor
 2. The agent works and commits as it likes.
 3. When it says it's done, **twinloop** runs the check in a fresh box over the
    same files. The agent's word doesn't count.
-4. Failed: the result goes back to the agent. Passed: the work comes out.
+4. Failed: the result goes back to the agent. Passed: a reviewer (`reviewer.py`)
+   that sees only the goal and the project can still say no, and its reasons go
+   to the agent. Otherwise the work comes out.
 5. One report: what changed, the check's result, doors used, what waits, and
    **whether tests or the check itself were changed**. One `:undo`, commits included.
 
-It stops when the goal is reached, when you stop it, at a usage limit you set, or
+Files you froze (`:freeze`) are your version again before each check
+(`Box.put_back`), compiled Python files next to them are removed, and commits that
+changed them make the check fail. The reviewer has its own box, where everything is
+read-only, `/tmp` is empty and there are no memory notes (`Workshop.for_reviewer`).
+
+It stops when the goal is reached, when you stop it, at a limit you set, when the
+agent needs you or twice says it's impossible, after 3 noes from the reviewer, or
 after 3 rounds without progress (fewer failures or a new failure counts as
 progress). Then the work stays in the box: continue, bring out, or drop.
-"Always continue" skips the no-progress stop. The usage limit still holds if you set one.
+"Always continue" skips the no-progress stop. The limits still hold.
+Errors of the service are tried again after a wait (`Done.temporary`).
 
 A passing check proves only what it checks: the agent writes code *and* can write
 tests, so the report must make changed tests easy to see.
@@ -157,6 +166,8 @@ They may have grown since.
 
 ## Not solved yet
 
+- The code a check runs is the agent's, also with frozen tests: it can end the test
+  run early with exit code 0. Only the reviewer, or you, can notice that.
 - A goal's check uses the packages installed in the box, which the agent can change.
   The report says so; a check with freshly installed packages would settle it.
 - Notebooks are read as plain JSON.
