@@ -2,13 +2,13 @@
 
 ## Where it stands
 
-- Build order (`docs/box-design.md`): steps 1-4 are done on `main`; step 5 (the box is always on, `--no-box`, old sandbox deleted) is done on branch `box-only` (`47e72ce`, `20acdf5`, `2402793`, docs `99669a6`). Step 6 has begun there: `:open PATH` / `:close` to read another folder is committed (`90a455c`). Next: `:open PATH write`, web search, one exact allowed command on the computer, then `git push`. <!-- src: docs/box-design.md, tool · seen: 2026-12-24 -->
-- Asked the user on 2026-12-24, no answer yet: may the live tests run now, and may `box-only` be merged into `main` if they pass? <!-- src: tool · seen: 2026-12-24 -->
-- Tests: the full offline suite passed after step 5 (1,853 passed, 1 skipped). After `:open` most files were rerun and passed, not all: run the full suite before merging. <!-- src: tool · seen: 2026-12-24 -->
+- All six steps of `docs/box-design.md` are built. `main` has steps 1-4. Branch `box-only` (up to `097baaa`) has step 5 and `:open` to read. Branch `open-write`, on top of it, has the rest of step 6: `:open PATH write`, stricter web search, `:allow COMMAND`, `git push`. <!-- src: docs/box-design.md, tool · seen: 2026-12-24 -->
+- The user said yes on 2026-12-24 to the live tests and to merging `box-only` into `main` if they pass. They passed (8 of 8), but the approval for the merge got no answer. Still to run: `git switch main`, then `git merge --ff-only box-only`. <!-- src: user, tool · seen: 2026-12-24 -->
+- `open-write` needs its own yes: live tests there first (not run yet), then the merge. Its offline tests all pass. <!-- src: tool · seen: 2026-12-24 -->
+- `:allow` (`commanddoor.py`): the agent may choose only when the command runs, so: exact text, no shell, from the home folder, nothing the agent can change, the program pinned by hash. `git push` (`pushdoor.py`): only plain forms, every other form or setting asks as an ordinary command. <!-- src: src/twinloop/commanddoor.py, src/twinloop/pushdoor.py · seen: 2026-12-24 -->
 - `:open` (`folderdoor.py`): the folder goes in as a read-only copy made by `Box`, not as a mount, so a secret or socket that appears later doesn't show up inside. Remembered per project until `:close`, shown at each start; the agent is told by a note in front of the next task. <!-- src: src/twinloop/folderdoor.py, src/twinloop/ui.py · seen: 2026-12-24 -->
-- Plan for `:open PATH write` (not built): bring work out with the folder's own `Box`; `:undo`, `:diff` and `:waiting` must cover the extra folders under the same task id; refuse folders on PATH or holding twinloop's own code; read and write copies kept apart. <!-- src: inferred · seen: 2026-12-24 -->
-- `box-only` is merged into `main` only after the user's yes. Until then a reinstall must come from `main` (`git switch main` first). <!-- src: user · seen: 2026-12-24 -->
-- Live tests (real Claude) passed on `main` for the box and goals, but haven't been run on `box-only`: `TWINLOOP_OUTSIDE=1 uv run pytest -q -m live`. <!-- src: tests/test_box_gate.py, tests/test_goal.py, tool · seen: 2026-12-24 -->
+- `:open PATH write`: work comes out with the folder's own `Box`, under the same task id; its changed files have full paths, the project's relative ones (`Workshop.whose`). <!-- src: src/twinloop/workshop.py, src/twinloop/undo.py · seen: 2026-12-24 -->
+- The user reinstalls from `main`, after the merge. <!-- src: user · seen: 2026-12-24 -->
 - The user said (2026-12-24) to build all steps while away: ask for nothing, keep working, and list what needs approval at the end. When nothing needs their approval, don't stop and wait for "continue". <!-- src: user · seen: 2026-12-24 -->
 
 ## Decisions about the box
@@ -17,7 +17,7 @@
 - The box refuses folders where it can't work (home, `~/.config`) and says why. `--no-box` is for changing the system or dotfiles: real files, a question before each change or command, a permanent `NO BOX: real computer` label. Chosen explicitly, never a fallback. <!-- src: user, docs/box-design.md · seen: 2026-12-24 -->
 - Goal loop: twinloop runs the check itself in a fresh box; stop after 3 rounds without progress (a setting), with an "always continue" option; one report and one `:undo` covering commits. Known gap: the check uses packages the agent can change; the report says so. <!-- src: user, src/twinloop/goal.py · seen: 2026-12-24 -->
 - System programs may be visible in the box as long as using them only affects the box. bubblewrap now; a VM possible later. <!-- src: user · seen: 2026-12-24 -->
-- Tools door: twinloop adds exact, well-known program folders by itself, by place, not by judging contents; anything else on PATH is only listed, and goes in with `:tools add PATH`. Step 6 adds one exact command allowed on the computer, lapsing when the program file changes. <!-- src: docs/box-design.md, user · seen: 2026-12-24 -->
+- Tools door: twinloop adds exact, well-known program folders by itself, by place, not by judging contents; anything else on PATH is only listed, and goes in with `:tools add PATH`. <!-- src: docs/box-design.md, user · seen: 2026-12-24 -->
 - Option D: the CLI and its login file stay outside; its built-in tools are off except WebFetch and WebSearch; twinloop's own tools run in the box through one in-process SDK MCP server. The CLI hides custom tools behind a tool search unless `ENABLE_TOOL_SEARCH=false`; read-only tools need `readOnlyHint=True` to run in parallel. <!-- src: src/twinloop/engines/claude_sdk.py, user, web · seen: 2026-12-24 -->
 
 ## Gotchas in the box
@@ -34,7 +34,7 @@
 
 - Safety first: don't follow a request blindly, check how it could be bypassed; too many questions make the user approve without reading, which is dangerous. Each feature gets attack tests and a break-in round. <!-- src: user · seen: 2026-12-24 -->
 - An approval must help the user check the code (they once approved a live run without reading it): `review.py`, `v`, only changes not seen before; a yes is void if the code changed while reading. <!-- src: user, src/twinloop/review.py, src/twinloop/gate.py · seen: 2026-12-24 -->
-- Ask whenever something needs asking; never force a cap. Web search asks each time (`a` allows the session). After 3 prompts in a task the next is sent back once, then asks. <!-- src: user, src/twinloop/gate.py · seen: 2026-12-23 -->
+- Ask whenever something needs asking; never force a cap. Web search asks each time (`a` allows ordinary searches for the session, not long or key-like text). After 3 prompts in a task the next is sent back once, then asks. <!-- src: user, src/twinloop/gate.py, src/twinloop/sites.py · seen: 2026-12-24 -->
 - The model never judges by itself whether a page is safe; a tricked agent could leak code through a URL. `web = "allow"` is the opt-out. <!-- src: src/twinloop/rules.py, src/twinloop/policy.py · seen: 2026-12-24 -->
 - "Allow for session" of a command on the computer lapses when code it could run changes (`gate._lapsed`). <!-- src: src/twinloop/gate.py · seen: 2026-12-24 -->
 - Typed text must never answer an approval: while the user is typing, only Tab hands over, and keys in the first 0.3 s after typing are ignored. <!-- src: src/twinloop/ui.py, src/twinloop/inputs.py · seen: 2026-12-24 -->
