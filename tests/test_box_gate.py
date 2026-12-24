@@ -277,6 +277,29 @@ async def test_waiting_shows_the_change_and_takes_one_key(gate, proj, log):
 
 
 @pytest.mark.live
+async def test_live_an_old_conversation_goes_on_in_the_box(proj, log):
+    """Real CLI: started without the box (with the CLI's own tools), continued with it."""
+    from twinloop.auth import preflight
+    from twinloop.session import run_task
+
+    cli = preflight().cli_path
+    old = ClaudeSDKEngine(PermissionGate(proj, log, approval_timeout=5, rules=parse_rules(None, "t")), proj, cli_path=cli, max_turns=6)
+    evs = [ev async for ev in run_task(old, "Read src/a.py. The code word is pelican, remember it. Reply with only: ok", log)]
+    await old.close()
+    assert old.conversation_id and evs[-1].reason == "completed"
+    gate = PermissionGate(proj, log, approval_timeout=5, max_steps=10, rules=parse_rules(None, "t"), box=True)
+    await gate.fill_box()
+    eng = ClaudeSDKEngine(gate, proj, cli_path=cli, max_turns=6)
+    await eng.resume(old.conversation_id)
+    evs = [ev async for ev in run_task(eng, "With Bash, write the code word into word.txt.", log)]
+    await eng.close()
+    print("\n".join(f"{e.kind}: {e}" for e in evs))
+    assert not [e for e in evs if e.kind == "approval_needed"]
+    assert "pelican" in (gate.box.tree / "word.txt").read_text() and not (proj / "word.txt").exists()
+    await gate.shop.close()
+
+
+@pytest.mark.live
 async def test_live_cli_works_in_the_box(proj, tmp_path, monkeypatch, log):
     """Real CLI, with our tools instead of its own."""
     from twinloop.auth import preflight

@@ -962,7 +962,9 @@ class Repl:
         if both:
             self.r.warn(f"changed by you and by the agent, so the agent still sees its own version: {self._some(both)}")
         if self.gate.box.git_behind:
-            self.r.dim("your new commits aren't in the box: the agent has commits of its own that didn't come out")
+            where = self._some([b for b in self.gate.box.git_behind if b])
+            self.r.dim(f"your new commits{f' ({where})' if where else ''} aren't in the box: the agent has commits of its own that "
+                       "didn't come out")
 
     @staticmethod
     def _some(names: list[str], most: int = 6) -> str:

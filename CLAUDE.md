@@ -268,6 +268,10 @@ cli.py ──> ui.Repl ──> session.run_task ──> Engine.run(task) -> asyn
        object files. Commits only move forward.
        It runs none of your hooks (`box_git.QUIET`): they may call a script
        the agent just changed.
+     - Repositories (`box_git.find`, `Box.repos`): a `.git` file is followed
+       only when the other side points back, else a planted one brings in
+       another repository. Your git never looks further up than the
+       repository meant (`GIT_CEILING_DIRECTORIES`). Tests: `test_box_repos.py`.
      - No sandbox: no command and no box, never a fallback to the project.
      - Goals (`goal.py`, `:goal`): only the check's exit code, from a fresh box
        (`Workshop.run_check`), decides that a goal is reached; never the

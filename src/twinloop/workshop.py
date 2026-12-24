@@ -123,8 +123,8 @@ class Workshop:
                   Mount("empty", "", str(self.home), OWN, "an empty home folder"),
                   *tools,
                   Mount("write", str(self.copy.tree), str(project), PROJECT, "the copy of your project")]
-        if self.copy.git.is_dir():
-            mounts.append(Mount("write", str(self.copy.git), str(project / ".git"), PROJECT, "its own git"))
+        for rel, there in self.copy.gits().items():
+            mounts.append(Mount("write", str(there), str(project / rel / ".git"), PROJECT, self.copy.about_git(rel)))
         mounts += [Mount("write", src, dst, PACKAGES, "packages installed for the box") for src, dst in own]
         mine = {dst for _, dst in own}
         mounts += [Mount("layer", src, dst, PACKAGES, "your installed packages") for src, dst in self.copy.tool_folders() if dst not in mine]

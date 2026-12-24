@@ -542,12 +542,15 @@ def _undo_run(meta: dict, project: Path, state: Path | None = None) -> UndoResul
     if record := meta.get("git"):  # commits that came out of the box
         from twinloop.box_git import GitError, undo_commits
 
+        sub = str(record.get("repo", ""))  # a repository inside the project
         try:
-            done, left = undo_commits(root, record)
+            if Path(sub).is_absolute() or ".." in Path(sub).parts or not _real_dir_chain_ok(root, sub):
+                raise GitError("its folder isn't there any more")
+            done, left = undo_commits(root / sub, record)
         except GitError as exc:
             done, left = [], [f"commits ({exc})"]
-        res.restored += done
-        res.skipped += left
+        res.restored += [f"{sub}: {x}" if sub else x for x in done]
+        res.skipped += [f"{sub}: {x}" if sub else x for x in left]
 
     def stamp(st: os.stat_result) -> list[int]:
         return [st.st_ino, st.st_mtime_ns, st.st_ctime_ns, st.st_size]

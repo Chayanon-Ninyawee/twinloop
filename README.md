@@ -181,8 +181,20 @@ Everything else is a door out of the box, each with its own risk:
 
 The `claude` program itself and its login stay outside the box, with its own file and shell
 tools turned off. The agent gets twinloop's, which run inside. The box is off unless you
-pass `--box`. It needs bubblewrap, and twinloop stops if it can't be used. Not
-covered yet: git in worktrees and nested repositories.
+pass `--box`. It needs bubblewrap, and twinloop stops if it can't be used.
+
+**Git in the box.** Each repository in the project has its own copy of its git data in the box: the
+project itself, submodules, worktrees and other repositories inside it (up to 50). Commits of each
+come out by the rules above. A commit that moves a submodule comes out if you have the commit it points to.
+
+- A worktree gets the commits and branches of its whole repository, and `:access` says where they
+  come from. Branches open in your other worktrees aren't moved.
+- `.git` can be a file that points elsewhere. twinloop follows it only if git made it as a worktree or
+  submodule and the other side points back, so a downloaded project can't bring
+  another repository of yours into the box. `:access` lists the ones left out, and why.
+- What you once committed is in the history, so the agent can read it there: a file under
+  a `deny` rule too, if it was ever committed. A repository inside a folder the rule covers is left out completely.
+- Tags, stashes and new submodules stay in the box.
 
 #### Goals (`:goal`, with `--box`)
 

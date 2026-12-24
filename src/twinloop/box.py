@@ -37,13 +37,17 @@ from pathlib import Path
 from twinloop import box_git, secretfiles
 from twinloop.rules import Rule
 from twinloop.sandbox_run import GITDIR_MARKERS, MAX_BYTES, MAX_DELETES, CopyBack, _copy_sparse, shown
-from twinloop.undo import Backup, committed_tops, locked, project_dir, rebuildable
+from twinloop.undo import Backup, _real_dir_chain_ok, committed_tops, locked, project_dir, rebuildable
 
 # Installed packages: big, and never the agent's work. Commands see yours
 # through a throwaway layer (tool_folders).
 ENV_DIRS = (".venv", "venv", "node_modules", ".tox", ".nox", ".direnv", ".pnpm-store")
 # git: see above. .twinloop: memory has its own rules and its own undo.
 NEVER_IN_TREE = (".git", ".twinloop")
+MAX_REPOS = 50
+# What a worktree shares with its main repository. The rest there (index,
+# HEAD, a rebase going on) belongs to the main one's own files.
+SHARED_GIT = ("config", "packed-refs", "objects", "refs", "hooks", "info", "logs", "description", "shallow")
 FICLONE = 0x40049409
 
 
@@ -128,8 +132,10 @@ class Box:
         self.kept = {"kept_folders": kept_folders, "kept_rules": kept_rules, "on_path": on_path}
         self.base: dict[str, Entry] = {}
         self.cache: dict[str, dict[str, list]] = {"tree": {}, "project": {}}
-        self.git_seen: dict = {}  # both sides' git when they last agreed
-        self.git_behind = False  # you committed, and so did the agent: yours aren't in the box
+        self.git_seen: dict[str, dict] = {}  # repository -> both sides' git when they last agreed
+        self.git_behind: list[str] = []  # you committed, and so did the agent: yours aren't in the box
+        self.git_left_out: list[str] = []  # repositories that aren't in the box, and why
+        self.repos: list[str] = []  # folders in the project with a .git, as of the last scan
         self._load()
 
     # -- what is remembered ------------------------------------------------------
@@ -139,7 +145,8 @@ class Box:
             data = json.loads((self.dir / "box.json").read_text())
             self.base = {k: Entry(*v) for k, v in data["base"].items()}
             self.cache = data["cache"]
-            self.git_seen = dict(data["git"])
+            seen = dict(data["git"])
+            self.git_seen = {"": seen} if "yours" in seen else seen  # written before nested repositories
         except (OSError, ValueError, KeyError, TypeError):
             # Unknown base: every difference is a conflict, nothing is lost.
             self.base, self.cache, self.git_seen = {}, {"tree": {}, "project": {}}, {}
@@ -165,9 +172,13 @@ class Box:
 
         if side == "tree":
             os.chmod(root, 0o700)
+        else:
+            self.repos = []
         for folder, dirs, files in os.walk(root, onerror=broken):
             rel_dir = os.path.relpath(folder, root)
             prefix = "" if rel_dir == "." else rel_dir + "/"
+            if prefix and side == "project" and (".git" in dirs or ".git" in files):
+                self.repos.append(rel_dir)
 
             def skipped(name: str) -> bool:
                 """By its own name: the walk never enters a skipped folder."""
@@ -315,39 +326,103 @@ class Box:
 
     # -- git -------------------------------------------------------------------------
 
+    # Every repository in the project has a copy: the project itself (""), and
+    # submodules, worktrees and other repositories in it (their folder).
+
+    def git_of(self, rel: str) -> Path:
+        return self.dir / "gits" / hashlib.sha256(os.fsencode(rel)).hexdigest()[:20] if rel else self.git
+
+    def gits(self) -> dict[str, Path]:
+        """The box's repositories: folder in the project -> its .git."""
+        return {rel: self.git_of(rel) for rel in sorted(self.git_seen) if self.git_of(rel).is_dir()}
+
+    def about_git(self, rel: str) -> str:
+        repo = box_git.find(self._root(rel))
+        if isinstance(repo, box_git.Repo) and repo.own != repo.common:
+            return f"its own git, with all commits of {shown(str(repo.common))}"
+        return "its own git"
+
+    def _root(self, rel: str) -> Path:
+        return self.project / rel if rel else self.project
+
     @staticmethod
-    def _mark(git: Path, names: tuple[str, ...] = ("HEAD", "packed-refs", "index", "config")) -> str:
+    def _mark(own: Path, common: Path | None = None, names: tuple[str, ...] = ("HEAD", "packed-refs", "index", "config")) -> str:
         """Changes with every commit, branch, fetch and `git add`."""
         h = hashlib.sha256()
-        files = [git / n for n in names]
-        for folder, dirs, names in os.walk(git / "refs"):
+        common = common or own
+        files = [(n, (own if n in ("HEAD", "index") else common) / n) for n in names]
+        for folder, dirs, found in os.walk(common / "refs"):
             dirs.sort()
-            files += [Path(folder, n) for n in sorted(names)]
-        for f in files:
+            files += [(os.path.relpath(os.path.join(folder, n), common), Path(folder, n)) for n in sorted(found)]
+        for name, f in files:
             try:
-                h.update(f"{f.relative_to(git)}\0".encode("utf-8", "surrogateescape") + f.read_bytes() + b"\0")
+                h.update(f"{name}\0".encode("utf-8", "surrogateescape") + f.read_bytes() + b"\0")
             except OSError:
                 continue
         return h.hexdigest()
 
     def _refresh_git(self) -> None:
+        from twinloop.sandbox import remove_tree
+
+        self.git_behind, self.git_left_out = [], []
+        found: dict[str, box_git.Repo] = {}
+        for rel in ("", *self.repos):
+            repo = box_git.find(self._root(rel))
+            if rel and repo is not None and (self._unreadable(rel) or self._unreadable(f"{rel}/.git/HEAD")):
+                repo = "your rules don't let the agent read this folder"
+            if isinstance(repo, str):
+                self.git_left_out.append(f"git in {shown(rel) if rel else 'the project'}: {repo}")
+            elif repo is not None and len(found) >= MAX_REPOS:
+                self.git_left_out.append(f"git in {shown(rel)}: more than {MAX_REPOS} repositories")
+            elif repo is not None:
+                found[rel] = repo
+        for rel in [r for r in self.git_seen if r not in found]:  # you removed it
+            if self.git_of(rel).is_dir():
+                remove_tree(self.git_of(rel))
+            del self.git_seen[rel]
+        for rel, repo in found.items():
+            self._refresh_repo(rel, repo)
+
+    def _refresh_repo(self, rel: str, repo: box_git.Repo) -> None:
         """Copy your .git in when it changed. The box's own commits are kept:
         then it isn't replaced."""
-        real = self.project / ".git"
-        if real.is_symlink() or not real.is_dir():
-            return  # a worktree or no repository: no git in the box
-        now = self._mark(real)
-        self.git_behind = False
-        if self.git.is_dir():
-            if self.git_seen.get("yours") == now:
+        from twinloop.sandbox import remove_tree
+
+        there, seen, now = self.git_of(rel), self.git_seen.get(rel, {}), self._mark(repo.own, repo.common)
+        if there.is_dir():
+            if seen.get("yours") == now:
                 return
-            if self.git_seen.get("box") != self._own_mark():
-                self.git_behind = True
+            if seen.get("box") != self._own_mark(rel):
+                self.git_behind.append(rel)
                 return
         new = self.dir / f"git.new-{time.time_ns()}"
+        if repo.own == repo.common:
+            self._copy_git(repo.own, new)
+        else:  # a worktree: a repository of its own here, with the shared commits
+            self._copy_git(repo.common, new, only=SHARED_GIT)
+            self._copy_git(repo.own, new)
+        extra = "\n" + box_git.identity(repo.root)
+        if not (repo.root / ".git").is_dir():
+            path = str(repo.root).replace("\\", "\\\\").replace('"', '\\"')
+            extra += f'[core]\n\tbare = false\n\tworktree = "{path}"\n'
+        for name in secretfiles.GIT_CONFIGS:
+            if name == "config" or (new / name).exists():
+                with open(new / name, "a", encoding="utf-8") as f:
+                    f.write(extra)
+        if there.is_dir():
+            remove_tree(there)
+        there.parent.mkdir(exist_ok=True, mode=0o700)
+        new.rename(there)
+        self.git_seen[rel] = {"yours": now, "box": self._own_mark(rel), "branches": box_git.branches(repo.common),
+                              "head": box_git.head(repo.own)}
+
+    def _copy_git(self, real: Path, new: Path, only: tuple[str, ...] = ()) -> None:
         for folder, dirs, files in os.walk(real):
-            if folder == str(real) and "worktrees" in dirs:
-                dirs.remove("worktrees")  # yours: not in the box, and git would call their branches taken
+            if folder == str(real):
+                # Your other worktrees aren't in the box, and git would call their
+                # branches taken. Submodules have a copy of their own.
+                dirs[:] = [d for d in dirs if d not in ("worktrees", "modules") and (not only or d in only)]
+                files = [f for f in files if f not in ("commondir", "gitdir") and (not only or f in only)]
             to = new / os.path.relpath(folder, real)
             to.mkdir(parents=True, exist_ok=True, mode=0o700)
             for name in [*files, *(d for d in dirs if os.path.islink(os.path.join(folder, d)))]:
@@ -358,46 +433,63 @@ class Box:
                 if name in secretfiles.GIT_CONFIGS and not self.show_secrets:
                     (to / name).write_bytes(secretfiles.without_passwords(src.read_bytes()))
                 os.chmod(to / name, 0o700 if os.access(src, os.X_OK) else 0o600)
-        from twinloop.sandbox import remove_tree
 
-        if self.git.is_dir():
-            remove_tree(self.git)
-        with open(new / "config", "a", encoding="utf-8") as f:
-            f.write("\n" + box_git.identity(self.project))
-        new.rename(self.git)
-        self.git_seen = {"yours": now, "box": self._own_mark(), "branches": box_git.branches(real), "head": box_git.head(real)}
-
-    def _own_mark(self) -> str:
+    def _own_mark(self, rel: str = "") -> str:
         """Without the index and config: `git status` alone writes those."""
-        return self._mark(self.git, ("HEAD", "packed-refs"))
+        return self._mark(self.git_of(rel), names=("HEAD", "packed-refs"))
 
     def bring_commits(self, *, session: int | None = None, task: int | None = None) -> tuple[list[str], list[str]]:
         """After bring_out(): (branches moved, what waits and why)."""
-        real = self.project / ".git"
-        if not self.git.is_dir() or not self.git_seen:
-            return [], []
+        moved: list[str] = []
+        waiting: list[str] = []
+        if not self.gits():
+            return moved, waiting
         with locked(self.tree, self.state), locked(self.project, self.state):
             secret = self._not_for_the_agent()
             cb = CopyBack(self.tree, self.project, **self.kept)
-            here = Entry("file", "")
-            record: dict = {}
-            try:
-                moved, waiting = box_git.bring_commits(
-                    self.project, self.git, self.git_seen["branches"], self.git_seen["head"],
-                    lambda rel: None if self._is_note(rel) else self._why_held(cb, rel, here, secret), record)
-            finally:  # also when it was interrupted halfway
-                if record:  # its own step of the task: the newest, so :undo starts with it
-                    backup = Backup(self.project, self.state, "the agent's commits", session, task=task)
-                    backup.meta["git"] = record
-                    backup.write()
-            if moved:
-                yours, own = box_git.branches(real), box_git.branches(self.git)
-                same = {n: s for n, s in yours.items() if own.get(n) == s}
-                self.git_seen["branches"] = {**self.git_seen["branches"], **same}
-                self.git_seen["head"] = box_git.head(real)
-                if not waiting:  # nothing of the agent's is left behind: may be replaced later
-                    self.git_seen.update(yours=self._mark(real), box=self._own_mark())
+            # Submodules first: a commit of the project can point to theirs.
+            for rel in sorted(self.gits(), key=lambda r: -len(Path(r).parts)):
+                repo = box_git.find(self._root(rel)) if _real_dir_chain_ok(self.project, rel) else None
+                if isinstance(repo, box_git.Repo):
+                    there, waits = self._bring_repo(rel, repo, cb, secret, session, task)
+                    moved += [f"{rel}: {x}" if rel else x for x in there]
+                    waiting += [f"{rel}: {x}" if rel else x for x in waits]
             self._save()
+        return moved, waiting
+
+    def _bring_repo(self, rel: str, repo: box_git.Repo, cb: CopyBack, secret: set[str], session: int | None,
+                    task: int | None) -> tuple[list[str], list[str]]:
+        here, seen, there = Entry("file", ""), self.git_seen[rel], self.git_of(rel)
+        prefix = rel + "/" if rel else ""
+
+        def held(name: str) -> str | None:
+            return None if self._is_note(prefix + name) else self._why_held(cb, prefix + name, here, secret)
+
+        def have(name: str, commit: str) -> bool:
+            sub = prefix + name
+            if sub not in self.git_seen or not isinstance(box_git.find(self._root(sub)), box_git.Repo):
+                return False
+            try:
+                return box_git.git(self._root(sub), "cat-file", "-t", commit).strip() == b"commit"
+            except box_git.GitError:
+                return False
+
+        record: dict = {}
+        try:
+            moved, waiting = box_git.bring_commits(repo, there, seen["branches"], seen["head"], held, record, have)
+        except box_git.GitError as exc:  # the other repositories can still come out
+            moved, waiting = [], [str(exc)]
+        finally:  # also when it was interrupted halfway
+            if record:  # its own step of the task: the newest, so :undo starts with it
+                backup = Backup(self.project, self.state, "the agent's commits", session, task=task)
+                backup.meta["git"] = {**record, "repo": rel}
+                backup.write()
+        if moved:
+            yours, own = box_git.branches(repo.common), box_git.branches(there)
+            seen["branches"] = {**seen["branches"], **{n: s for n, s in yours.items() if own.get(n) == s}}
+            seen["head"] = box_git.head(repo.own)
+            if not waiting:  # nothing of the agent's is left behind: may be replaced later
+                seen.update(yours=self._mark(repo.own, repo.common), box=self._own_mark(rel))
         return moved, waiting
 
     # -- box -> project --------------------------------------------------------------
@@ -507,7 +599,7 @@ class Box:
         from twinloop.sandbox import remove_tree
 
         with locked(self.tree, self.state):
-            for d in (self.tree, self.git):
+            for d in (self.tree, self.git, self.dir / "gits"):
                 if os.path.lexists(d):
                     remove_tree(d)
             self.tree.mkdir(mode=0o700)

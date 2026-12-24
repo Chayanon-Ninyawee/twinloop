@@ -164,7 +164,7 @@ working until step 5.
 1. **Done.** Wall and tools: empty-start box that stays open, our tools, limits, `:access`.
 2. **Done.** Way in and out: paused box, faster copy, commits and `:undo` together.
 3. **Done.** Goal loop and report (`:goal`, `:check`).
-4. Worktrees, nested repositories, old conversations.
+4. **Done.** Worktrees, submodules, nested repositories, old conversations.
 5. Box always on, `--no-box`, old code deleted.
 6. Better doors: `:open`, web search, then `git push`.
 

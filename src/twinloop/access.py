@@ -78,7 +78,7 @@ def sections(gate: Any, mounts: list[Mount], preview: Callable) -> list[Section]
         left.append(f"files that look like secrets, or that your rules don't let it read: {_some(secret)}")
     for folder, names in tooldoor.not_in_the_box(there, sandbox.SANDBOX_PATH or os.environ.get("PATH", ""), project).items():
         left.append(f"programs in {short(folder, home)}: {_some(names, 8)}")
-    left += [f"not added: {r}" for r in shop.remarks]
+    left += [f"not added: {r}" for r in [*shop.remarks, *shop.copy.git_left_out]]
     if left:
         out.append(("Not in the box (:tools add PATH puts a program or folder in)", left))
     out.append(("Always", ["Claude's service sees whatever the agent reads. The box can't change that."]))

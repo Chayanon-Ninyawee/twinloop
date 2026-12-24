@@ -19,6 +19,7 @@ import shutil
 import stat
 import subprocess
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 
 from twinloop.githooks import SYSTEM_PATH
@@ -37,6 +38,58 @@ class GitError(Exception):
     pass
 
 
+@dataclass(frozen=True)
+class Repo:
+    """One of your repositories. `own` and `common` are the same folder,
+    except in a worktree (git worktree add)."""
+
+    root: Path    # its files
+    own: Path     # HEAD, index, a rebase that is going on
+    common: Path  # commits, branches, settings
+
+
+def find(root: Path) -> Repo | str | None:
+    """The repository at `root`, None if there is none, or why it isn't used.
+
+    `.git` can be a file that names a folder elsewhere (worktrees and
+    submodules). That folder must name `root` back, as git writes it: else a
+    `.git` file in a project you downloaded could bring any other repository
+    of yours into the box."""
+    dot = root / ".git"
+    if not os.path.lexists(dot):
+        return None
+    if dot.is_symlink():
+        return "its .git is a link"
+    if dot.is_dir():
+        if os.path.lexists(dot / "commondir"):  # git would use the folder named there
+            return "its .git names another repository"
+        own = common = dot
+    else:
+        try:
+            own = _follow(root, _text(dot, 5000).strip().removeprefix("gitdir:").strip())
+            if os.path.lexists(own / "commondir"):  # a worktree
+                back = _follow(own, _text(own / "gitdir", 5000).strip())
+                common = _follow(own, _text(own / "commondir", 5000).strip())
+                if own.parent != common / "worktrees":
+                    return "its .git file points to a folder that isn't a worktree's"
+            else:  # a submodule
+                common = own
+                inside = git(root, "config", "--file", str(own / "config"), "--get", "core.worktree", ok=(0, 1))
+                back = _follow(own, os.fsdecode(inside).strip() or "/nowhere") / ".git"
+        except (OSError, ValueError, GitError):
+            return "its .git file can't be followed"
+        if back != dot.parent.resolve() / ".git":
+            return "its .git file points to a repository that doesn't point back"
+    if not (own / "HEAD").is_file() or not (common / "objects").is_dir():
+        return None  # git doesn't take it for one either
+    return Repo(root, own, common)
+
+
+def _follow(start: Path, written: str) -> Path:
+    path = start / written  # an absolute one replaces start
+    return path.parent.resolve() / path.name if path.name == ".git" else path.resolve()
+
+
 def git(root: Path, *args: str, data: bytes | None = None, objects: Path | None = None, ok: tuple[int, ...] = (0,)) -> bytes:
     """Your git, in YOUR repository. `objects`: also look in this folder."""
     exe = shutil.which("git", path=SYSTEM_PATH)
@@ -44,6 +97,7 @@ def git(root: Path, *args: str, data: bytes | None = None, objects: Path | None 
         raise GitError("git not found")
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     env["GIT_NO_LAZY_FETCH"] = "1"
+    env["GIT_CEILING_DIRECTORIES"] = str(root.parent)  # never a repository further up
     if objects is not None:
         env["GIT_ALTERNATE_OBJECT_DIRECTORIES"] = str(objects)
     try:
@@ -100,14 +154,18 @@ def head(gitdir: Path) -> str | None:
     return name if NAME.fullmatch(name) else None
 
 
-def in_use(gitdir: Path) -> set[str]:
+def in_use(repo: Repo) -> set[str]:
     """Branches another worktree is on, or that a rebase will move when it ends."""
-    places = [gitdir]
+    places = [repo.common]
     try:
-        places += [gitdir / "worktrees" / n for n in os.listdir(gitdir / "worktrees")]
+        places += [repo.common / "worktrees" / n for n in os.listdir(repo.common / "worktrees")]
     except OSError:
         pass
-    found = {head(p) for p in places[1:]}
+    found = {head(p) for p in places if p != repo.own}
+    if repo.own != repo.common and git(repo.root, "config", "--file", str(repo.common / "config"), "--type=bool", "--get", "core.bare",
+                                       ok=(0, 1)).strip() == b"true":
+        found.discard(head(repo.common))  # nobody has it open: a bare repository has no files
+        found |= {head(p) for p in places[1:] if p != repo.own}
     for p in places:
         for name in ("rebase-merge/head-name", "rebase-apply/head-name"):
             try:
@@ -143,7 +201,8 @@ def _blob(path: Path, sha_len: int) -> str | None:
     return h(b"blob %d\0" % len(data) + data).hexdigest()
 
 
-def _waiting_file(root: Path, new: str, objects: Path, why_held: Callable[[str], str | None]) -> str | None:
+def _waiting_file(root: Path, new: str, objects: Path, why_held: Callable[[str], str | None],
+                  have: Callable[[str, str], bool]) -> str | None:
     """A file in the new commits that you haven't said yes to, if any."""
     commits = git(root, "rev-list", new, "--not", "--all", objects=objects)
     raw = git(root, "diff-tree", "--stdin", "-r", "-m", "--root", "--raw", "-z", "--no-renames", "--no-abbrev",
@@ -158,6 +217,8 @@ def _waiting_file(root: Path, new: str, objects: Path, why_held: Callable[[str],
         rel = os.fsdecode(parts[i + 1])
         i += 2
         mode, blob = fields[1], fields[3]
+        if mode == "160000" and fields[0] == mode and have(rel, blob):
+            continue  # a submodule you have, moved to a commit you have
         if mode == "160000" or rel.casefold() == ".gitmodules":
             return f"{rel} (a submodule)"
         if not why_held(rel):
@@ -168,23 +229,25 @@ def _waiting_file(root: Path, new: str, objects: Path, why_held: Callable[[str],
     return None
 
 
-def bring_commits(root: Path, box_git: Path, base: dict[str, str], base_head: str | None,
-                  why_held: Callable[[str], str | None], record: dict | None = None) -> tuple[list[str], list[str]]:
+def bring_commits(repo: Repo, box_git: Path, base: dict[str, str], base_head: str | None,
+                  why_held: Callable[[str], str | None], record: dict | None = None,
+                  have: Callable[[str, str], bool] = lambda rel, commit: False) -> tuple[list[str], list[str]]:
     """Move your branches forward to the agent's commits. `base`: your
     branches when the box last took them in. Returns (moved, waiting), each
-    as text to show. `record` gets what undo_commits() needs."""
+    as text to show. `record` gets what undo_commits() needs. `have`: is
+    this commit in your repository at that path (a submodule)?"""
     record = {} if record is None else record
     moved: list[str] = []
     waiting: list[str] = []
-    real_git = root / ".git"
-    if real_git.is_symlink() or not real_git.is_dir() or not box_git.is_dir():
+    root = repo.root
+    if not box_git.is_dir():
         return moved, waiting
     objects = box_git / "objects"
     if objects.is_symlink() or any(os.path.lexists(objects / "info" / n) for n in ("alternates", "http-alternates")):
         return moved, ["its commits point to objects outside the box"]
-    theirs, ours = branches(box_git), branches(real_git)
-    now, wanted = head(real_git), head(box_git)
-    busy = in_use(real_git)
+    theirs, ours = branches(box_git), branches(repo.common)
+    now, wanted = head(repo.own), head(box_git)
+    busy = in_use(repo)
     for name, new in sorted(theirs.items()):
         old = base.get(name)
         short = name.removeprefix("refs/heads/")
@@ -207,11 +270,11 @@ def bring_commits(root: Path, box_git: Path, base: dict[str, str], base_head: st
             if old and git(root, "merge-base", old, new, objects=objects, ok=(0, 1)).decode().strip() != old:
                 waiting.append(f"{short}: it rewrites commits you already have")
                 continue
-            if file := _waiting_file(root, new, objects, why_held):
+            if file := _waiting_file(root, new, objects, why_held, have):
                 waiting.append(f"{short}: a commit holds {file}, which waits for your yes")
                 continue
-            have = git(root, "for-each-ref", "--format=^%(objectname)")
-            pack = git(root, "pack-objects", "--revs", "--stdout", "-q", data=f"{new}\n".encode() + have, objects=objects)
+            known = git(root, "for-each-ref", "--format=^%(objectname)")
+            pack = git(root, "pack-objects", "--revs", "--stdout", "-q", data=f"{new}\n".encode() + known, objects=objects)
             if len(pack) > MAX_PACK:
                 waiting.append(f"{short}: more than {MAX_PACK >> 30} GiB")
                 continue
@@ -225,7 +288,7 @@ def bring_commits(root: Path, box_git: Path, base: dict[str, str], base_head: st
         except GitError as exc:
             waiting.append(f"{short}: {exc}")
     # The agent started a branch or changed to one: follow, if you didn't move.
-    if wanted and wanted != now and wanted not in busy and now == base_head and theirs.get(wanted) == branches(real_git).get(wanted) is not None:
+    if wanted and wanted != now and wanted not in busy and now == base_head and theirs.get(wanted) == branches(repo.common).get(wanted) is not None:
         try:
             if not git(root, "diff-index", "--cached", "--name-only", "HEAD", "--"):
                 git(root, "symbolic-ref", "-m", "twinloop: from the box", "HEAD", wanted)
@@ -243,9 +306,11 @@ def undo_commits(root: Path, record: dict) -> tuple[list[str], list[str]]:
     themselves stay in git's store for a while (`git reflog`)."""
     done: list[str] = []
     left: list[str] = []
-    real = root / ".git"
+    repo = find(root)
+    if not isinstance(repo, Repo):
+        return done, ["commits (the repository isn't there any more)"]
     moved = {n: v for n, v in record.get("moved", {}).items() if NAME.fullmatch(n)}
-    ours, now, busy = branches(real), head(real), in_use(real)
+    ours, now, busy = branches(repo.common), head(repo.own), in_use(repo)
     before, after = record.get("head") or (None, None)
     back = now if now != after or not before else before  # the branch you'll be on
     if (now in moved or back != now) and ours.get(now) == moved.get(now, [None, ours.get(now)])[1]:
@@ -280,6 +345,6 @@ def undo_commits(root: Path, record: dict) -> tuple[list[str], list[str]]:
                 done.append(f"branch {short}")
         except GitError as exc:  # the others can still go back
             left.append(f"branch {short} ({exc})")
-    if done and back in branches(real):
+    if done and back in branches(repo.common):
         git(root, "read-tree", "HEAD")
     return done, left
