@@ -122,7 +122,7 @@ RULES = ("Work until the goal is reached, in as many steps as you need. Don't we
          "make it pass: the user sees which tests changed. Only if you can't go on, end your reply with one line, STOP: needs you, "
          "<your question> (something only the user can decide or provide), or STOP: impossible, <why> (the goal can't be reached).")
 WITH_CHECK = "When you stop, twinloop runs this check itself, in a fresh box over your files: {check}\nExit code 0 means the goal is " \
-             "reached. Otherwise you get the output and go on."
+             "reached. Packages you installed are installed again for it, from the lock file. Otherwise you get the output and go on."
 CONCLUDE = ("End your reply with a line CONCLUSION: and below it a short conclusion for the user, who reads that and maybe nothing else: what "
             "works now and how to try it, what you decided for them, and what is missing or worth a look. About the whole goal, not only the "
             "latest round. Plain words, at most 10 short lines. A STOP or CHECK line comes after it.")
@@ -672,5 +672,11 @@ class GoalLoop:
             r.warn(f"  the agent touched tests or their settings, so read these first: {names}")
         elif n:
             r.dim("  no test files or test settings among them (as far as twinloop can tell by name)")
-        if self.check and self.ui.gate.shop.own_packages():
-            r.dim("  packages were installed in the box, where the agent can change them too: run the check yourself with yours")
+        for name, lock in self.last.packages:
+            if not lock:
+                r.dim("  packages were installed in the box, where the agent can change them too, and there is no lock file to install them "
+                      "fresh from: run the check yourself with yours")
+            elif lock in self.changed:
+                r.warn(f"  the check ran with packages installed fresh from {lock}, which the agent changed: see what it added")
+            elif lock != "yours":
+                r.dim(f"  the check ran with packages installed fresh from {lock}")

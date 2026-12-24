@@ -114,6 +114,8 @@ cli.py ──> ui.Repl ──> session.run_task ──> Engine.run(task) -> asyn
      Never mount the project, `/tmp` or the box's `.venv` there.
      The gate downloads only for `installs.REASON`, never for an `s` answer.
      Tests: `test_installs.py`, with a fake registry (`-m live`: the real ones).
+     A check gets packages fresh from the lock file (`installs.fresh`, `Workshop._fresh`), never the box's own copy
+     instead when that fails. Tests: `test_fresh_packages.py`.
    - `gate.results_dir`: set by the engine from the CLI's own hook fields
      (never from tool or model text); plain files directly in it are readable.
    - Tests for these three: `test_fewer_prompts.py`.

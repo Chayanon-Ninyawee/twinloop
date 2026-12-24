@@ -13,6 +13,9 @@ An install downloads and runs strangers' code. So it's split in two:
 Packages land in a copy of .venv / node_modules that only the box ever uses,
 kept per project outside it. Your own folders don't change.
 
+The agent's code can change those packages too, for good. So a goal's check gets
+its own, installed from the lock file each time: fresh() and Workshop._fresh().
+
 Only plain commands with registry names qualify (plan()). Anything else, such
 as URLs, git, paths, other indexes, -g or --user, runs in the box without
 network and fails there.
@@ -36,6 +39,7 @@ from typing import Any
 REASON = "installs packages for the box only"
 REGISTRIES = {"uv": ("pypi.org", "files.pythonhosted.org"), "npm": ("registry.npmjs.org",)}
 FOLDER = {"uv": ".venv", "npm": "node_modules"}
+LOCKS = {"uv": ("uv.lock",), "npm": ("package-lock.json", "npm-shrinkwrap.json")}
 INSIDE = "/run/twinloop"  # where the cache, the socket and the relay appear
 MAX_NAMES = 30
 MAX_MANIFEST = 20 << 20
@@ -86,14 +90,18 @@ def _uv(argv: list[str], root: Path) -> dict[str, Any] | None:
     alone, with_group = UV_FLAGS[head]
     names: list[str] = []
     files: list[str] = []
+    parts: list[list[str]] = []  # groups and extras: what `uv sync` needs to install the same again
     rest = argv[len(head):]
     while rest:
         a = rest.pop(0)
         if a in alone:
+            if a in ("--all-groups", "--all-extras"):
+                parts.append([a])
             continue
         if a in with_group:
-            if not rest or not GROUP.fullmatch(rest.pop(0)):
+            if not rest or not GROUP.fullmatch(rest[0]):
                 return None
+            parts.append(["--group" if a == "--group" else "--extra", rest.pop(0)])
         elif head[1] == "pip" and a in ("-r", "--requirement", "--requirements"):
             if not rest or not _manifest(root, rest[0]):
                 return None
@@ -114,7 +122,7 @@ def _uv(argv: list[str], root: Path) -> dict[str, Any] | None:
         if head[1] != "lock" and (needs := _build_needs(root)):
             # To build the project itself in the install step.
             steps.append([["uv", "pip", "install", "--no-build", "--target", "/tmp/build", *needs], False])
-    return {"kind": "uv", "steps": steps, "files": files, "hosts": {h: [h, 443] for h in REGISTRIES["uv"]}}
+    return {"kind": "uv", "steps": steps, "files": files, "parts": parts, "installs": head[1] != "lock", "hosts": {h: [h, 443] for h in REGISTRIES["uv"]}}
 
 
 def _build_needs(root: Path) -> list[str]:
@@ -140,7 +148,7 @@ def _npm(argv: list[str], root: Path) -> dict[str, Any] | None:
     if len(names) > MAX_NAMES or not all(JS_NAME.fullmatch(n) for n in names) or (names and argv[1] == "ci"):
         return None
     files = [f for f in ("package.json", "package-lock.json", "npm-shrinkwrap.json") if _manifest(root, f)]
-    return {"kind": "npm", "steps": [[[*argv, "--ignore-scripts", "--no-audit", "--no-fund"], True]], "files": files,
+    return {"kind": "npm", "steps": [[[*argv, "--ignore-scripts", "--no-audit", "--no-fund"], True]], "files": files, "parts": [], "installs": True,
             "hosts": {h: [h, 443] for h in REGISTRIES["npm"]}}
 
 
@@ -308,6 +316,7 @@ def prepare(state: Path, project: Path, fetch: dict[str, Any] | None, say=lambda
         real, copy, note = project / name, base / name, base / f"{name}.from"
         if copy.is_dir() and (not note.is_file() or note.read_text() != _signature(real)):
             _drop(copy)
+            (base / f"{name}.how").unlink(missing_ok=True)
             say(f"your {name} changed, so the box's own copy of it was dropped; install again if something is missing")
         if fetch is not None and FOLDER[fetch["kind"]] == name and not copy.is_dir():
             if real.is_symlink():
@@ -321,8 +330,56 @@ def prepare(state: Path, project: Path, fetch: dict[str, Any] | None, say=lambda
                 sig = _signature(real)
                 copy.mkdir()
             note.write_text(sig)
+            (base / f"{name}.how").write_text(json.dumps({"installed": False, "parts": []}))
         if copy.is_dir() and not real.is_symlink():
             mounts.append((str(copy), str(project / name)))
     return mounts, [(str(base / "cache"), f"{INSIDE}/cache")], {"UV_CACHE_DIR": f"{INSIDE}/cache/uv", "npm_config_cache": f"{INSIDE}/cache/npm",
                     "UV_LINK_MODE": "copy", "UV_PYTHON_DOWNLOADS": "never", "npm_config_audit": "false",
                     "npm_config_fund": "false"}
+
+
+# -- fresh packages for a goal's check ----------------------------------------------
+
+def installed(state: Path, project: Path, fetch: dict[str, Any]) -> None:
+    """The download for an install worked: what fresh() needs to repeat it."""
+    if fetch.get("installs"):
+        note = tools_dir(state, project) / f"{FOLDER[fetch['kind']]}.how"
+        parts = _how(note)["parts"]
+        note.write_text(json.dumps({"installed": True, "parts": parts + [p for p in fetch["parts"] if p not in parts]}))
+
+
+def _how(note: Path) -> dict[str, Any]:
+    """twinloop's own note, which nothing in the box can reach. Without one,
+    the copy is from an older twinloop: then something was installed."""
+    try:
+        got = json.loads(note.read_text())
+        return {"installed": bool(got["installed"]), "parts": [[str(x) for x in p] for p in got["parts"]]}
+    except (OSError, ValueError, KeyError, TypeError):
+        return {"installed": True, "parts": []}
+
+
+def fresh(state: Path, project: Path, tree: Path) -> list[tuple[str, str, list[list[str]]]]:
+    """For each package folder of the box's own, which the agent can change:
+    (its name, the lock file to install it from, the commands to try). The
+    lock is "yours" if nothing was ever installed there, so your own folder is
+    just as good, and "" if there is none. ValueError: there was one."""
+    out: list[tuple[str, str, list[list[str]]]] = []
+    base = tools_dir(state, project)
+    for kind, name in FOLDER.items():
+        if not (base / name).is_dir():
+            continue
+        how = _how(base / f"{name}.how")
+        if not how["installed"]:
+            out.append((name, "yours", []))
+        elif lock := next((f for f in LOCKS[kind] if _manifest(tree, f)), None):
+            if kind == "npm":
+                tries = [["npm", "ci"]]
+            else:
+                full = ["uv", "sync", "--frozen", *(x for p in how["parts"] for x in p)]
+                tries = [full] if len(full) == 3 else [full, full[:3]]  # a group may be gone meanwhile
+            out.append((name, lock, tries))
+        elif gone := next((f for f in LOCKS[kind] if os.path.lexists(project / f) or os.path.lexists(tree / f)), None):
+            raise ValueError(f"{gone} is gone or isn't an ordinary file any more, and the check's packages are installed from it")
+        else:
+            out.append((name, "", []))
+    return out

@@ -1,6 +1,7 @@
 """The goal loop: work until a check passes, with the real gate and a real box."""
 
 import asyncio
+import dataclasses
 import io
 import json
 import subprocess
@@ -375,9 +376,14 @@ async def test_your_packages_are_fresh_and_the_box_s_own_are_mentioned(gate, pro
     await ui.command(":goal x")
     assert (gate.box.tree / "c").exists() and "goal not reached" in out.getvalue()
     assert "packages were installed" not in out.getvalue()
-    monkeypatch.setattr(gate.shop, "own_packages", lambda: [".venv"])
+    real = gate.shop.run_check
+
+    async def installed(*args, **kw):
+        return dataclasses.replace(await real(*args, **kw), packages=((".venv", ""),))
+
+    monkeypatch.setattr(gate.shop, "run_check", installed)
     await ui.command(":goal continue")
-    assert "packages were installed" in out.getvalue()
+    assert "packages were installed" in out.getvalue() and "no lock file" in out.getvalue()
 
 
 @needs_bwrap

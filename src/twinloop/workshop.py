@@ -78,6 +78,7 @@ class Checked:
     why: str = ""
     seconds: float = 0
     put_back: tuple[tuple[str, str], ...] = ()  # files you froze, and what the agent had done to them
+    packages: tuple[tuple[str, str], ...] = ()  # folders the agent could change, and the lock they were installed from (installs.fresh)
 
     @property
     def passed(self) -> bool:
@@ -229,19 +230,16 @@ class Workshop:
         for box in (self.copy, *self.writable):
             box.drop()
 
-    def own_packages(self) -> list[str]:
-        """Package folders the agent can change for good, not only until the box closes."""
-        return [m.dst for m in self.mounts if m.group == PACKAGES and m.how == "write"]
-
     def _env(self, mounts: list[Mount], more: dict[str, str]) -> dict[str, str]:
         env = {k: os.environ[k] for k in sandbox.KEEP_ENV if k in os.environ}
         path = tooldoor.path_for(mounts, sandbox.SANDBOX_PATH or os.environ.get("PATH", ""))
         return {**env, "PATH": path, "HOME": str(self.home), **BASE_ENV, **more}
 
-    def _command(self, clean: bool = False, keep: bool = True) -> list[str]:
+    def _command(self, clean: bool = False, keep: bool = True, swap: dict[str, Mount | None] | None = None) -> list[str]:
         """The sandbox, without what runs in it. Only while the box is
         closed. clean: with an empty /tmp instead of the agent's. keep=False:
-        everything can be written to, and is as before once it ends."""
+        everything can be written to, and is as before once it ends.
+        swap: other packages at these places (None: nothing there)."""
         mounts, env = self.plan()
         if clean:
             mounts = [Mount("empty", "", "/tmp", OWN) if m.dst == "/tmp" else m for m in mounts]
@@ -250,6 +248,8 @@ class Workshop:
             mounts = [replace(m, how="read") if m.how == "write" else m for m in mounts]
         elif not keep:
             mounts = [replace(m, how="layer") if m.how == "write" else m for m in mounts]
+        if swap:
+            mounts = [new for m in mounts if (new := swap.get(m.dst, m)) is not None]
         if not clean:
             self.mounts = mounts
         return wall.args(mounts, env, self.copy.project, sandbox.bwrap_path() or "/usr/bin/bwrap")
@@ -286,10 +286,61 @@ class Workshop:
         """A goal's check, in a box of its own: the same files, but none of
         the agent's programs and an empty /tmp. Only while the agent's is
         closed. The exit code comes from the sandbox itself, never from a
-        text the box wrote. keep=False: what it writes is thrown away."""
+        text the box wrote. keep=False: what it writes is thrown away. If the
+        agent could change the installed packages, the check gets fresh ones."""
         if why := sandbox.unusable_reason(self.copy.project):
             raise ValueError(why)
-        argv = [*await asyncio.to_thread(self._command, True, keep), "--", "/bin/bash", "-c", command]
+        place = installs.tools_dir(self.copy.state, self.copy.project) / "fresh"
+        try:
+            swap, packages, failed = await self._fresh(place, seconds)
+            if failed is not None:
+                return failed
+            res = await self._watched([*await asyncio.to_thread(self._command, True, keep, swap), "--", "/bin/bash", "-c", command], seconds)
+            return replace(res, packages=packages)
+        finally:
+            await asyncio.to_thread(sandbox.remove_tree, place)
+
+    async def _fresh(self, place: Path, seconds: float) -> tuple[dict[str, Mount | None], tuple[tuple[str, str], ...], Checked | None]:
+        """Packages for one check, installed from the lock file: (what goes
+        where, what that is, or how it failed). They're made anew each time,
+        because an install can run the project's own code. If it can't be
+        done the check fails: the agent's packages never stand in for them."""
+        state, project = self.copy.state, self.copy.project
+        await asyncio.to_thread(sandbox.remove_tree, place)  # left by a crash
+        try:
+            plans = await asyncio.to_thread(installs.fresh, state, project, self.copy.tree)
+        except ValueError as exc:
+            return {}, (), Checked(None, str(exc), "its packages couldn't be installed fresh")
+        swap: dict[str, Mount | None] = {}
+        for name, lock, tries in plans:
+            yours = project / name
+            if tries:
+                (place / name).mkdir(parents=True, mode=0o700)
+                swap[str(yours)] = Mount("write", str(place / name), str(yours), PACKAGES, "fresh packages")
+            elif lock == "yours":
+                real = yours.is_dir() and not yours.is_symlink()
+                swap[str(yours)] = Mount("layer", str(yours), str(yours), PACKAGES, "your installed packages") if real else None
+        for name, lock, tries in plans:
+            res = None
+            for argv in tries:
+                res = await self._install(argv, swap, seconds)
+                if not res.passed and (fetch := installs.plan(" ".join(argv), self.copy.tree)):  # the cache may not have all of it
+                    if problem := await self._download(fetch):
+                        res = Checked(None, problem)
+                    else:
+                        res = await self._install(argv, swap, seconds)
+                if res.passed:
+                    break
+            if res is not None and not res.passed:
+                return {}, (), Checked(None, res.output, f"its packages couldn't be installed fresh from {lock}")
+        return {at: m and replace(m, how="layer") for at, m in swap.items()}, tuple((name, lock) for name, lock, _ in plans), None
+
+    async def _install(self, argv: list[str], swap: dict[str, Mount | None], seconds: float) -> Checked:
+        """In a box without network, where only the new package folders are kept."""
+        return await self._watched([*await asyncio.to_thread(self._command, True, False, swap), "--", "/usr/bin/env", *argv], seconds)
+
+    async def _watched(self, argv: list[str], seconds: float) -> Checked:
+        """Run a sandbox to its end, or stop it."""
         started = time.monotonic()
         proc = await asyncio.create_subprocess_exec(*argv, stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE,
                                                     stderr=asyncio.subprocess.STDOUT, env={}, start_new_session=True)
@@ -363,34 +414,39 @@ class Workshop:
         """Get packages from the registry (installs.py explains why this is
         its own step). None, or what went wrong."""
         async with self.open.shut():
-            said: list[str] = []
-            state, project = self.copy.state, self.copy.project
-            work = Path(await asyncio.to_thread(tempfile.mkdtemp, dir=state, prefix="run-"))
-            proc = None
-            proxy = None
-            try:
-                await asyncio.to_thread(installs.prepare, state, project, fetch, said.append)
-                argv = await asyncio.to_thread(self._download_argv, fetch, work)
-                proxy = installs.Proxy(work / "out", fetch["hosts"])
-                proc = await asyncio.create_subprocess_exec(*argv, stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE,
-                                                            stderr=asyncio.subprocess.STDOUT, env={}, start_new_session=True)
-                tail = b""
-                while data := await proc.stdout.read(65536):
-                    tail = (tail + data)[-8000:]
-                if await proc.wait() == 0:
-                    return None
-                blocked = f"\nBlocked, only the package registry is reachable: {', '.join(proxy.blocked[:5])}" if proxy.blocked else ""
-                return (f"{tail.decode('utf-8', 'replace').strip()}{blocked}\nThe packages couldn't be downloaded, so nothing was installed. "
-                        "Only PyPI and npm packages that need no build step to download are possible in the box.")
-            except (OSError, ValueError) as exc:
-                return f"not run: couldn't set up the box's own packages ({exc})"
-            finally:
-                if proc is not None and proc.returncode is None:
-                    proc.kill()
-                    await proc.wait()
-                if proxy is not None:
-                    proxy.close()
-                await asyncio.to_thread(sandbox.remove_tree, work)
+            return await self._download(fetch)
+
+    async def _download(self, fetch: dict[str, Any]) -> str | None:
+        """Only while shut."""
+        said: list[str] = []
+        state, project = self.copy.state, self.copy.project
+        work = Path(await asyncio.to_thread(tempfile.mkdtemp, dir=state, prefix="run-"))
+        proc = None
+        proxy = None
+        try:
+            await asyncio.to_thread(installs.prepare, state, project, fetch, said.append)
+            argv = await asyncio.to_thread(self._download_argv, fetch, work)
+            proxy = installs.Proxy(work / "out", fetch["hosts"])
+            proc = await asyncio.create_subprocess_exec(*argv, stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE,
+                                                        stderr=asyncio.subprocess.STDOUT, env={}, start_new_session=True)
+            tail = b""
+            while data := await proc.stdout.read(65536):
+                tail = (tail + data)[-8000:]
+            if await proc.wait() == 0:
+                await asyncio.to_thread(installs.installed, state, project, fetch)
+                return None
+            blocked = f"\nBlocked, only the package registry is reachable: {', '.join(proxy.blocked[:5])}" if proxy.blocked else ""
+            return (f"{tail.decode('utf-8', 'replace').strip()}{blocked}\nThe packages couldn't be downloaded, so nothing was installed. "
+                    "Only PyPI and npm packages that need no build step to download are possible in the box.")
+        except (OSError, ValueError) as exc:
+            return f"not run: couldn't set up the box's own packages ({exc})"
+        finally:
+            if proc is not None and proc.returncode is None:
+                proc.kill()
+                await proc.wait()
+            if proxy is not None:
+                proxy.close()
+            await asyncio.to_thread(sandbox.remove_tree, work)
 
     def _download_argv(self, fetch: dict[str, Any], work: Path) -> list[str]:
         """This sandbox has a way to the registry, so it holds the package

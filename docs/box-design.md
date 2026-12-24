@@ -191,8 +191,8 @@ They may have grown since.
 
 - The code a check runs is the agent's, also with frozen tests: it can end the test
   run early with exit code 0. Only the reviewer, or you, can notice that.
-- A goal's check uses the packages installed in the box, which the agent can change.
-  The report says so; a check with freshly installed packages would settle it.
+- A goal's check gets fresh packages only from a lock file. Without one it uses
+  the box's own, which the agent can change; the report says so.
 - Notebooks are read as plain JSON.
 - Empty folders aren't copied into the box, like with a git clone.
 - `~/go/pkg/mod` and `~/.cargo` can hold private modules. They're shown in

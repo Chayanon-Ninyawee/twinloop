@@ -249,7 +249,11 @@ A passing check proves only what it checks. The agent can write a test that prov
 nothing, so read the tests the report names. It finds them by their names and can miss
 one. Freezing keeps the tests yours, but not the code they run: that could still cheat, for example by ending
 the test run early with exit code 0. The reviewer looks for such things, but it's a model: it can be wrong, or fooled by text in the files.
-If packages were installed in the box, the agent could have changed those as well, and the report says so.
+
+**Packages are installed fresh for the check.** If the agent installed packages in the box, it can also change them there. So each check gets
+its own, installed from `uv.lock` or `package-lock.json`. If that fails, or the lock file is gone, the check fails: the agent's packages
+never stand in. Something installed without the lock file (`uv pip install`) isn't there. The report warns if the agent changed
+the lock file: it could have added a package you don't want. A project without a lock file gets the agent's packages, and the report says so.
 
 ```toml
 [goal]                      # ~/.config/twinloop/config.toml
