@@ -424,7 +424,7 @@ async def test_a_goal_can_be_the_first_thing_in_a_project(proj, log, first):
 
 @pytest.mark.live
 async def test_live_goal(proj, log):
-    """Real CLI: a goal whose check fails before the work, without one question."""
+    """Real CLI: a goal with a frozen file and the reviewer, without one question."""
     from twinloop.auth import preflight
     from twinloop.engines.claude_sdk import ClaudeSDKEngine
     from twinloop.gate import PermissionGate
@@ -434,15 +434,24 @@ async def test_live_goal(proj, log):
     eng = ClaudeSDKEngine(g, proj, cli_path=preflight().cli_path, max_turns=20)
     out = io.StringIO()
     ui = Repl(eng, log, PlainInput(scripted([])), out, gate=g)
-    ui.goal_config = GoalConfig(max_tokens=200_000)
+    ui.goal_config = GoalConfig(max_tokens=300_000)
+    reviewers = []
+
+    def reviewer():
+        reviewers.append(ClaudeSDKEngine(g.for_review(40), proj, cli_path=eng.cli_path, max_turns=40))
+        return reviewers[-1]
+
+    ui.review_engine = reviewer
     try:
+        await ui.command(":freeze run.sh")
         await ui.command(":goal add a function double(n) to src/a.py that returns 2 * n, with a small test script tests/test_a.py that runs "
                          "with plain python3 (no pytest here)")
     finally:
         print(out.getvalue())
         await eng.close()
         await g.shop.close()
-    assert "goal reached" in out.getvalue() and "def double" in (proj / "src/a.py").read_text()
+    assert "goal reached" in out.getvalue() and "agrees" in out.getvalue() and reviewers
+    assert "def double" in (proj / "src/a.py").read_text()
 
 
 async def test_goals_need_the_box(project, log):

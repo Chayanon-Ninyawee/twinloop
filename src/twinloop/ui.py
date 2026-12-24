@@ -149,6 +149,7 @@ class Repl:
         self._last_done: Done | None = None
         self.goal: Any = None  # goal.GoalLoop while one is worked on
         self.goal_config = GoalConfig()  # [goal] (set by the CLI)
+        self.review_engine = None  # () -> Engine for a goal's reviewer (set by the CLI); None: no review
 
     # -- input -------------------------------------------------------------------
 
@@ -254,6 +255,8 @@ class Repl:
             self.r.warn(f"a task is running: Ctrl+C cancels it, {PREFIX}q! cancels it and quits")
         elif cmd in [f"{PREFIX}{c}" for c in ("help", "access", "model", "diff", "away", "approvals")]:
             await self.command(line)
+        elif cmd == f"{PREFIX}goal" and self.goal is not None and parsed[1].split()[:1] == ["also"]:
+            self._add_to_goal(parsed[1].removeprefix("also").strip())
         else:
             self.r.warn(f"{cmd or line}: not while a task is running")
 
@@ -597,6 +600,8 @@ class Repl:
             await self.cmd_goal(arg.strip())
         elif cmd == f"{PREFIX}check":
             self.cmd_check(arg.strip())
+        elif cmd == f"{PREFIX}freeze":
+            await self.cmd_freeze(arg.strip())
         elif cmd == f"{PREFIX}run":
             await self.cmd_run(arg.strip())
         elif cmd == f"{PREFIX}diff":
@@ -1051,7 +1056,7 @@ class Repl:
             self.r.dim("no goal has stopped here")
             return
         if arg == "out":
-            saved.goal = saved.why = saved.proposed = ""
+            saved.over()
             saved.save(folder)
             self.gate.start_run()  # its own step for :undo
             await self.empty_box()
@@ -1067,34 +1072,92 @@ class Repl:
             except (OSError, ValueError) as exc:
                 self.r.warn(f"couldn't drop it: {clean(str(exc))}")
                 return
-            saved.goal = saved.why = saved.proposed = ""
+            saved.over()
             saved.save(folder)
             self.r.line("  dropped: the box is a fresh copy of your project", "green")
             return
         if not arg:
             self._show_goal(saved)
             return
-        again = arg == "continue"
+        if arg == "also" or arg.startswith("also "):
+            self._add_to_goal(arg[4:].strip())
+            return
+        again, answer = arg == "continue", ""
+        if saved.goal and arg.startswith("continue "):  # with your answer, which the reviewer sees too
+            again, answer = True, arg.removeprefix("continue ").strip()
+            self.r.dim(f"going on with: {cut(shown(saved.goal), 200)}")
         loop = GoalLoop(self, saved.goal if again else arg, saved.check or (saved.proposed if again else ""),
-                        yours=bool(saved.check), cfg=self.goal_config, folder=folder)
+                        yours=bool(saved.check), cfg=self.goal_config, folder=folder, also=[*saved.also, *([answer] if answer else [])] if again else [],
+                        told=saved.told if again else 0, frozen=saved.freeze)
         if saved.goal and not again:
             self.r.dim("the work of the goal that stopped is still in the box, so this goes on from there")
         if loop.check:
             self.r.dim(f"check: {shown(loop.check)}")
+        if loop.frozen:
+            self.r.dim(f"frozen: {self._some(loop.frozen)}")
         if not await loop.run(again):
             self._last_done = None  # unread messages go back to the box: a new task would bring the work out
         self._maybe_lint()
+
+    def _add_to_goal(self, text: str) -> None:
+        """`:goal also`: one more thing the goal asks for."""
+        saved = self._saved_goal()
+        if not text or not (self.goal or saved.goal):
+            self.r.warn(f"usage: {PREFIX}goal also <what else it must do>" if not text else "there is no goal to add that to")
+            return
+        if self.goal is not None:
+            self.goal.add(text)
+            self.r.line("  added: the agent hears of it with the next round, and the reviewer checks it too", "green")
+        else:
+            saved.also.append(text)
+            saved.save(self.gate.box.dir)
+            self.r.line(f"  added · {PREFIX}goal continue goes on with it", "green")
+
+    async def cmd_freeze(self, arg: str) -> None:
+        """Files the agent can't change while it works on a goal."""
+        from twinloop.box import is_frozen
+        from twinloop.goal import TEST_SETTINGS
+
+        if not self._in_box:
+            self.r.warn("this is for goals, which need the box (you started with --no-box)")
+            return
+        saved = self._saved_goal()
+        if arg:
+            await self.fill_box()  # also makes it, before the first task
+            files = self.gate.box.base
+            new: list[str] = []
+            for raw in [] if arg == "off" else arg.split():
+                name = os.path.normpath(raw)
+                if os.path.isabs(name):
+                    name = os.path.relpath(name, self.gate.project_root)
+                if name == "." or name.startswith("../") or name == ".." or not any(is_frozen(f, [name]) for f in files):
+                    self.r.warn(f"nothing changed: {shown(raw)} isn't a file or folder of the project that the agent sees")
+                    return
+                new.append(name)
+            saved.freeze = list(dict.fromkeys(new))
+            saved.save(self.gate.box.dir)
+            others = [f for f in files if saved.freeze and TEST_SETTINGS.search(f) and not is_frozen(f, saved.freeze)
+                      or saved.freeze and os.path.basename(f) == "conftest.py" and not is_frozen(f, saved.freeze)]
+            if others:
+                self.r.dim(f"  these can change what tests do too, and aren't frozen: {self._some(sorted(others))}")
+        self.r.line(f"  frozen during goals: {self._some(saved.freeze, 20)}" if saved.freeze else
+                    f"  nothing is frozen · {PREFIX}freeze tests/ keeps your version of those files during a goal")
 
     def _show_goal(self, saved: Saved) -> None:
         if saved.goal:
             self.r.line(f"stopped: {shown(saved.why)}", "yellow")
             self.r.line(f"  goal: {cut(shown(saved.goal), 300)}")
+            for text in saved.also:
+                self.r.line(f"  also: {cut(shown(text), 300)}")
             self.r.line(f"  its work is in the box: {PREFIX}goal continue · {PREFIX}goal out brings it to your project · {PREFIX}goal drop")
         self.r.line(f"  check: {shown(saved.check) if saved.check else 'none, so the agent proposes one'} · {PREFIX}check <command> sets it")
+        if saved.freeze:
+            self.r.line(f"  frozen: {self._some(saved.freeze)} · {PREFIX}freeze off")
         cfg = self.goal_config
-        self.r.dim(f"  {PREFIX}goal <what you want> works until the check passes, and stops "
+        self.r.dim(f"  {PREFIX}goal <what you want> works until the check passes{' and a reviewer agrees' if cfg.review else ''}, and stops "
                    + ("only when you stop it" if cfg.always_continue else f"after {cfg.rounds} rounds without progress")
-                   + (f" or {cfg.max_tokens:,} new tokens" if cfg.max_tokens else "") + f" · {PREFIX}goal always on|off")
+                   + "".join(f" or {n:,} {what}" for n, what in ((cfg.max_rounds, "rounds"), (cfg.max_minutes, "minutes"),
+                                                                  (cfg.max_tokens, "new tokens")) if n) + f" · {PREFIX}goal always on|off")
 
     def cmd_check(self, arg: str) -> None:
         """The command that decides whether a goal is reached, for this project."""
@@ -1120,7 +1183,7 @@ class Repl:
         """An ordinary task brought everything out, a stopped goal's work too."""
         saved = self._saved_goal()
         if saved.goal:
-            saved.goal = saved.why = saved.proposed = ""
+            saved.over()
             saved.save(self.gate.box.dir)
 
     async def busy(self, what: str, work: Coroutine[Any, Any, Any]) -> Any:

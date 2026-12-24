@@ -271,6 +271,14 @@ async def amain(args: argparse.Namespace) -> int:
             return make_engine(engine_name, lgate, project, cli_path=cli_path, max_turns=40)
 
         repl.lint_engine = make_lint_engine
+
+    def make_review_engine():
+        from twinloop import reviewer
+
+        return make_engine(engine_name, gate.for_review(reviewer.STEPS), project, cli_path=cli_path, max_turns=reviewer.STEPS,
+                           model=goals.review_model or engine.model)
+
+    repl.review_engine = make_review_engine
     loop = asyncio.get_running_loop()
     loop.add_signal_handler(signal.SIGINT, repl.on_sigint)
     cid = None
