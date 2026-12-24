@@ -46,7 +46,14 @@ class Crash:
     message: str = "boom"
 
 
-Step = Say | Think | UseTool | Wait | Crash
+@dataclass
+class Fail:
+    """The run ends with an error of the service."""
+    message: str = "overloaded"
+    temporary: bool = True
+
+
+Step = Say | Think | UseTool | Wait | Crash | Fail
 
 
 FAKE_MODELS = [
@@ -146,6 +153,9 @@ class FakeEngine:
                         pass
                 case Crash(message):
                     raise RuntimeError(message)
+                case Fail(message, temporary):
+                    await emit(Done("error", message, temporary=temporary))
+                    return
                 case UseTool(name, inp, result):
                     tid = f"fake_{next(self._ids)}"
                     await emit(ToolRequest(tid, name, inp))

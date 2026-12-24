@@ -18,7 +18,7 @@ import re
 import shutil
 import stat
 import subprocess
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -201,9 +201,8 @@ def _blob(path: Path, sha_len: int) -> str | None:
     return h(b"blob %d\0" % len(data) + data).hexdigest()
 
 
-def _waiting_file(root: Path, new: str, objects: Path, why_held: Callable[[str], str | None],
-                  have: Callable[[str, str], bool]) -> str | None:
-    """A file in the new commits that you haven't said yes to, if any."""
+def _changed_in(root: Path, new: str, objects: Path) -> Iterator[tuple[list[str], str]]:
+    """Every file the new commits change: (git's raw fields, path)."""
     commits = git(root, "rev-list", new, "--not", "--all", objects=objects)
     raw = git(root, "diff-tree", "--stdin", "-r", "-m", "--root", "--raw", "-z", "--no-renames", "--no-abbrev",
               "--no-commit-id", data=commits, objects=objects)
@@ -216,6 +215,31 @@ def _waiting_file(root: Path, new: str, objects: Path, why_held: Callable[[str],
         fields = parts[i][1:].decode().split(" ")
         rel = os.fsdecode(parts[i + 1])
         i += 2
+        yield fields, rel
+
+
+def commits_touching(repo: Repo, box_git: Path, match: Callable[[str], bool]) -> list[str]:
+    """Files among `match` that the agent's new commits hold in another
+    version than yours is now. Moves nothing."""
+    objects = box_git / "objects"
+    if objects.is_symlink() or any(os.path.lexists(objects / "info" / n) for n in ("alternates", "http-alternates")):
+        raise GitError("its commits point to objects outside the box")
+    ours, found = branches(repo.common), set()
+    for name, new in branches(box_git).items():
+        if new == ours.get(name):
+            continue
+        if git(repo.root, "cat-file", "-t", new, objects=objects).strip() != b"commit":
+            raise GitError(f"{name.removeprefix('refs/heads/')} isn't a commit")
+        for fields, rel in _changed_in(repo.root, new, objects):
+            if match(rel) and (_blob(repo.root / rel, len(fields[3])) or "0" * len(fields[3])) != fields[3]:
+                found.add(rel)
+    return sorted(found)
+
+
+def _waiting_file(root: Path, new: str, objects: Path, why_held: Callable[[str], str | None],
+                  have: Callable[[str, str], bool]) -> str | None:
+    """A file in the new commits that you haven't said yes to, if any."""
+    for fields, rel in _changed_in(root, new, objects):
         mode, blob = fields[1], fields[3]
         if mode == "160000" and fields[0] == mode and have(rel, blob):
             continue  # a submodule you have, moved to a commit you have

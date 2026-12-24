@@ -120,6 +120,10 @@ def _read_entry(path: Path | str,cached: list | None = None) -> tuple[Entry | No
     return Entry("file", digest, bool(st.st_mode & 0o100)), [*sig, digest]
 
 
+def is_frozen(rel: str, frozen: list[str] | tuple[str, ...]) -> bool:
+    return any(rel == f or rel.startswith(f + "/") for f in frozen)
+
+
 class Box:
     def __init__(self, project: Path, state: Path, *, unread: list[Rule] | tuple[Rule, ...] = (),
                  kept_folders: list[str] | tuple[str, ...] = (), kept_rules: list[str] | tuple[str, ...] = (),
@@ -604,6 +608,58 @@ class Box:
             mine = self._scan("tree")
         return {rel: "new" if rel not in self.base else "deleted" if rel not in mine else "changed"
                 for rel in sorted({*self.base, *mine}) if mine.get(rel) != self.base.get(rel)}
+
+    def work(self) -> list[tuple[str, str, list[str] | None]]:
+        """changed(), with the diff of each file. None: a name of a file the
+        agent may not read, so its diff could show yours."""
+        secret, out = self._not_for_the_agent(), []
+        for rel, how in self.changed().items():
+            hide = rel in secret or secretfiles.is_secret_name(Path(rel).name) or self._unreadable(rel)
+            out.append((rel, how, None if hide else self.diff(Held(rel, "", _read_entry(self.tree / rel)[0]))))
+        return out
+
+    def put_back(self, frozen: list[str]) -> tuple[dict[str, str], list[str]]:
+        """Files you froze (goal.py) become your version again: (what the
+        agent had done to them, what couldn't be put back and why)."""
+        from twinloop.sandbox import remove_tree
+
+        done: dict[str, str] = {}
+        stuck: list[str] = []
+        with locked(self.tree, self.state):
+            mine, secret = self._scan("tree"), self._not_for_the_agent()
+            todo = []
+            for rel in sorted({*self.base, *mine}):
+                if is_frozen(rel, frozen) and mine.get(rel) != self.base.get(rel):
+                    ours = None if rel in secret or self._unreadable(rel) else _read_entry(self.project / rel)[0]
+                    todo.append((rel, ours, "new" if rel not in self.base else "deleted" if rel not in mine else "changed"))
+            for rel, ours, how in sorted(todo, key=lambda x: x[1] is not None):  # what's in the way first
+                if self._put(self.project, self.tree, rel, ours):
+                    self._agree(rel, ours)
+                    done[rel] = how
+                else:
+                    stuck.append(f"{rel} (a link or folder is in the way)")
+            # Compiled files aren't looked at above, and Python would run them
+            # in place of the source.
+            for top in frozen:
+                if _real_dir_chain_ok(self.tree, top if (self.tree / top).is_dir() else str(Path(top).parent)):
+                    where = self.tree / top if (self.tree / top).is_dir() else (self.tree / top).parent
+                    for folder, dirs, _files in os.walk(where):
+                        if "__pycache__" in dirs and not os.path.islink(cache := os.path.join(folder, "__pycache__")):
+                            remove_tree(Path(cache))
+                        dirs[:] = [d for d in dirs if d != "__pycache__" and d not in ENV_DIRS]
+                        if where != self.tree / top:  # a single file: only next to it
+                            break
+            self._save()
+            for rel, there in self.gits().items():
+                repo = box_git.find(self._root(rel))
+                prefix = rel + "/" if rel else ""
+                if isinstance(repo, box_git.Repo):
+                    try:
+                        found = box_git.commits_touching(repo, there, lambda p, prefix=prefix: is_frozen(prefix + p, frozen))
+                        stuck += [f"{prefix}{p} (changed in a commit)" for p in found]
+                    except box_git.GitError as exc:
+                        stuck.append(f"the commits{f' in {rel}' if rel else ''} ({exc})")
+        return done, stuck
 
     def left_behind(self) -> list[str]:
         """The agent's work that would be lost with this copy."""

@@ -77,6 +77,7 @@ class Checked:
     output: str
     why: str = ""
     seconds: float = 0
+    put_back: tuple[tuple[str, str], ...] = ()  # files you froze, and what the agent had done to them
 
     @property
     def passed(self) -> bool:
@@ -96,8 +97,17 @@ class Workshop:
         self.remarks: list[str] = []  # what couldn't be put in, for you
         self.mounts: list[Mount] = []  # as of the last time it opened
         self.open = OpenBox(self._argv, copy.dir, limits)
+        self.reading = False  # see for_reviewer()
         self._own = copy.dir / "own"
         self._left_running: int | None = None  # which opening of the box has a program started with &
+
+    def for_reviewer(self) -> Workshop:
+        """A box of its own for the reviewer of a goal: the same files,
+        nothing to change, an empty /tmp and no notes. Only use it while the
+        agent's is idle; close() it before the work comes out."""
+        shop = Workshop(self.copy, self.session, self.open.limits)
+        shop.folders, shop.writable, shop.reading = list(self.folders), list(self.writable), True
+        return shop
 
     # -- what is in it ---------------------------------------------------------------
 
@@ -203,6 +213,10 @@ class Workshop:
         """What the agent changed and didn't come out, by name (see whose)."""
         return {**self.copy.changed(), **{str(b.project / rel): how for b in self.writable for rel, how in b.changed().items()}}
 
+    def work(self) -> list[tuple[str, str, list[str] | None]]:
+        """changed(), with diffs. Only while shut."""
+        return [*self.copy.work(), *((str(b.project / rel), how, lines) for b in self.writable for rel, how, lines in b.work())]
+
     def git_behind(self) -> list[str]:
         return [*self.copy.git_behind, *(str(b.project / rel) for b in self.writable for rel in b.git_behind)]
 
@@ -226,6 +240,8 @@ class Workshop:
         if clean:
             mounts = [Mount("empty", "", "/tmp", OWN) if m.dst == "/tmp" else m for m in mounts]
         wall.make_points(mounts)
+        if self.reading:
+            mounts = [replace(m, how="read") if m.how == "write" else m for m in mounts]
         if not clean:
             self.mounts = mounts
         return wall.args(mounts, env, self.copy.project, sandbox.bwrap_path() or "/usr/bin/bwrap")
@@ -233,7 +249,7 @@ class Workshop:
     def _argv(self) -> list[str]:
         if why := sandbox.unusable_reason(self.copy.project):
             raise ValueError(why)
-        return [*self._command(), "--", wall.own_python()[0], "-I", "-S", HELPER]
+        return [*self._command(clean=self.reading), "--", wall.own_python()[0], "-I", "-S", HELPER]
 
     # -- using it --------------------------------------------------------------------
 

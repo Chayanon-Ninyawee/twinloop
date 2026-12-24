@@ -129,6 +129,7 @@ class Done:
     reason: DoneReason = "completed"
     detail: str = ""
     model: str | None = None  # concrete model that actually ran, if the engine knows
+    temporary: bool = False  # with "error": the service or the connection failed, so trying again later can help
 
 
 @dataclass(frozen=True)

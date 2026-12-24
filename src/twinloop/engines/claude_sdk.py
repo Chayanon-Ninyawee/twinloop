@@ -22,6 +22,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import dataclasses
+import re
 import uuid
 from collections.abc import AsyncIterator
 from pathlib import Path
@@ -138,6 +139,26 @@ def _results_dir(hook_input: dict[str, Any]) -> str | None:
     return str(path.parent / sid / "tool-results")
 
 
+# Errors of the service or the connection: a goal tries again later. The CLI
+# has already retried by then. Limits, logins and what we don't know aren't
+# among them. The texts are the CLI's own (its error reference): it reports
+# them in place of a reply, so they never come from the model.
+TEMPORARY_STATUS = frozenset({408, 500, 502, 503, 504, 529})
+TEMPORARY_TEXT = re.compile(
+    r"overloaded|high load|internal server error|request timed out|no response from api|stream idle timeout|server error mid-response|"
+    r"(?:connection|socket) (?:lost|closed|is closed|dropped|refused|error|reset)|unable to connect to api|can't reach the api|"
+    r"no internet route|response stalled|stopped arriving", re.IGNORECASE)
+LASTING = frozenset({"authentication_failed", "billing_error", "rate_limit", "invalid_request"})
+
+
+def is_temporary(msg: ResultMessage, last_error: str | None) -> bool:
+    if not msg.is_error or msg.subtype != "success" or msg.stop_reason == "refusal" or last_error in LASTING:
+        return False
+    if msg.api_error_status is not None:
+        return msg.api_error_status in TEMPORARY_STATUS
+    return last_error == "server_error" or bool(TEMPORARY_TEXT.search((msg.result or "")[:500]))
+
+
 MAX_LISTED_UUIDS = 64 # a result names at most this many of the messages it covers (SDK docs)
 
 
@@ -186,6 +207,7 @@ class ClaudeSDKEngine:
         self._client: Any = None
         self._cancelled = False
         self._interrupted = False
+        self._last_error: str | None = None  # what the latest reply failed on, in this run
         # Long-lived conversation: one client, owned by one background task.
         self._session: asyncio.Task | None = None
         self._requests: asyncio.Queue | None = None
@@ -328,7 +350,7 @@ class ClaudeSDKEngine:
                 return {"content": content, "is_error": ans.error}
             return run
 
-        return create_sdk_mcp_server(SERVER, tools=[make(*s) for s in SPECS])
+        return create_sdk_mcp_server(SERVER, tools=[make(*s) for s in SPECS if self.gate.offers(s[0])])
 
     # -- Engine protocol ---------------------------------------------------
 
@@ -363,6 +385,7 @@ class ClaudeSDKEngine:
     def run(self, task: str) -> AsyncIterator[Event]:
         self.gate.start_run()
         self.active_model = None
+        self._last_error = None
         self._cancelled = False
         self._interrupted = False
         self._announced = set()
@@ -604,6 +627,8 @@ class ClaudeSDKEngine:
                 # the same id; keep the latest usage per id, sum across ids.
                 self._msg_usage[msg.message_id or id(msg)] = msg.usage
                 await self._emit_usage(emit, latest=msg.usage)
+            if not msg.parent_tool_use_id:
+                self._last_error = getattr(msg, "error", None)
             if getattr(msg, "error", None):
                 await emit(Error(f"assistant error: {msg.error}"))
             for block in msg.content:
@@ -677,5 +702,6 @@ class ClaudeSDKEngine:
         if msg.subtype == "error_max_turns":
             return Done("max_turns", detail)
         if msg.is_error:
-            return Done("error", f"{msg.subtype}: {msg.result or msg.errors or ''} {detail}".strip())
+            return Done("error", f"{msg.subtype}: {msg.result or msg.errors or ''} {detail}".strip(),
+                        temporary=is_temporary(msg, self._last_error))
         return Done("completed", detail)

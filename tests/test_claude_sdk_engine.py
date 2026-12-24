@@ -386,3 +386,25 @@ async def test_streams_text_deltas_then_full_text(project, log):
     assert [(e.kind, e.text) for e in evs if e.kind in ("text", "text_delta")] == [
         ("text_delta", "Hel"), ("text_delta", "lo"), ("text", "Hello")]  # subagent + tool-json deltas skipped
     await eng.close()
+
+
+@pytest.mark.parametrize("kw,last,want", [
+    ({"api_error_status": 529}, "server_error", True), ({"api_error_status": 500}, None, True),
+    ({"api_error_status": 401}, "authentication_failed", False), ({"api_error_status": 429}, "rate_limit", False),
+    ({"api_error_status": 400}, None, False), ({"result": "API Error: Connection error."}, None, True),
+    ({"result": "Unable to connect to API (ECONNREFUSED)"}, None, True), ({"result": "Not logged in"}, None, False),
+    ({"result": "You've hit your session limit"}, "rate_limit", False), ({"result": "something new"}, None, False), ({}, "server_error", True),
+    ({"subtype": "error_during_execution", "result": "overloaded"}, None, False), ({"stop_reason": "refusal", "result": "overloaded"}, None, False),
+    ({"is_error": False, "result": "overloaded"}, None, False),
+])
+def test_which_errors_are_temporary(kw, last, want):
+    from twinloop.engines.claude_sdk import is_temporary
+
+    msg = ResultMessage(**{"subtype": "success", "duration_ms": 1, "duration_api_ms": 1, "is_error": True, "num_turns": 1, "session_id": "s", **kw})
+    assert is_temporary(msg, last) is want
+
+
+async def test_the_reviewer_gets_only_tools_that_read(project, log):
+    gate, _ = make(project, log)
+    gate.reviewing = True
+    assert gate.offers("Read") and not gate.offers("Bash") and not gate.offers("Write")

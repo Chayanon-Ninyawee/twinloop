@@ -26,6 +26,6 @@ async def run_task(engine: Engine, task: str, log: EventLog, *, send: str | None
             yield ev
     finally:
         # Lets a later `twinloop -c` find and replay this conversation.
-        # (Memory cleanup runs in a throwaway conversation: not continued.)
-        if kind != "memory_lint":
+        # (Memory cleanup and a goal's reviewer have throwaway conversations.)
+        if kind not in ("memory_lint", "goal_review"):
             log.write("turn_end", {"engine": engine.name, "conversation_id": engine.conversation_id})
