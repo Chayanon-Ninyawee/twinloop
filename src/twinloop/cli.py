@@ -302,6 +302,8 @@ async def amain(args: argparse.Namespace) -> int:
         loop.remove_signal_handler(signal.SIGINT)
         await engine.cancel()
         await engine.close()
+        if gate.shop is not None:
+            await gate.shop.close()
         log.write("exit", {"reason": "normal"})
         log.close()
 

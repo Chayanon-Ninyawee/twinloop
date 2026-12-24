@@ -126,10 +126,10 @@ rules, where they came from, and what you allowed for this session.
 twinloop -C ~/code/myproject --box
 ```
 
-The agent works in a private copy of your project, without a network, as if in
-a virtual machine that isn't connected to anything. **Inside it nothing asks**:
-editing any file, deleting, building, testing, scripts, every git command. After each task
-twinloop brings the work to your project by itself:
+The agent works in a box: a private copy of your project, as if in a virtual
+machine that isn't connected to anything. **Inside it nothing asks**: editing any
+file, deleting, building, testing, scripts, every git command, servers that keep
+running. After each task twinloop brings the work to your project by itself:
 
 - Ordinary files are copied to your project, and `:diff` and `:undo` work as usual. A file you changed too
   keeps your version.
@@ -143,8 +143,25 @@ twinloop brings the work to your project by itself:
   leaves it for later. A `y` is for exactly what you saw.
 - Build output (`dist`, `target` ...) stays in the box.
 
-Your `.env`, keys and files under a `deny = ["Read(...)"]` rule are never
-copied in, so no command in the box can read them. Passwords in git configs are left out too.
+The box starts empty, and these are put in, nothing else:
+
+- the copy of your project, without your `.env`, keys and files under a
+  `deny = ["Read(...)"]` rule, and with passwords in git configs left out;
+- a copy of the memory notes, checked when it comes out;
+- the system's programs (`/usr`) and a few public files from `/etc`, read only;
+- tools in well-known places, read only: Homebrew, uv, node, Rust and Go
+  folders, and single programs such as `ruff`. twinloop goes by the place, and does
+  not judge what's in them. Files in there that look like secrets are empty.
+
+`:access` shows all of it, from the same list that builds the box, and what is on
+your `PATH` but not in the box. `:tools add ~/tools/mine` puts another program or
+folder in, for this project (`everywhere` at the end: for all), and `:tools remove`
+takes one out, also one twinloop found. Folders with keys, logins or settings, your
+home folder itself and system state can't be added. Only you can do this, the agent can't.
+
+A box that uses more than three quarters of the memory or 2000 processes, or
+leaves less than 2 GB on the disk, is stopped and opened again. This is checked twice a second, so
+a program can go over for a moment.
 
 Everything else is a door out of the box, each with its own risk:
 
@@ -155,10 +172,11 @@ Everything else is a door out of the box, each with its own risk:
 | PyPI and npm packages | no | strangers' code runs, in the box only. Your next `uv sync` or `npm install` runs it for real |
 | Known documentation sites | no | a page could try to trick the agent |
 | Other web pages, web search | yes | the same, from anyone, and the address or search can carry your code out |
-| Reading secrets or files outside the project | yes | they go to the model. Together with the web door they could leak |
+| A tool you add (`:tools add`) | only you can | the agent can read everything in it, and Claude's service sees what it reads |
 | `TWINLOOP_OUTSIDE=1 <command>` (`git push` ...) | yes (`a` allows the same command for the session, until code it could run changes) | full access to your computer and logins. The work comes out first, so you're shown what the command would run |
 
-`:perms` lists this for your project. The box is off unless you
+The `claude` program itself and its login stay outside the box, with its own file and shell
+tools turned off. The agent gets twinloop's, which run inside. The box is off unless you
 pass `--box`. It needs bubblewrap, and twinloop stops if it can't be used. Not
 covered yet: git in worktrees and nested repositories.
 

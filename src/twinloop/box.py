@@ -1,18 +1,18 @@
-"""The box: a private copy of the project where the agent works unasked.
+"""The box's files: a private copy of the project where the agent works.
 
     project  --refresh()-->  box/tree  --bring_out()-->  project
                                ^   |
-                     commands and edit tools
+              the agent's tools and commands, behind the wall
 
-- `tree/` is what the agent's tools see. Secret files, and files your rules
-  don't let it read, are never copied in, so there is nothing to hide.
-- `git/` is the box's own .git. It is mounted at <project>/.git inside
-  bubblewrap and nowhere else. It must NEVER be inside `tree/`: programs on
-  your computer (the engine's CLI, twinloop) run git there, and a git config
-  the agent wrote can start any program.
-- Commands don't write to `tree/` directly either. They run on an overlay and
-  sandbox_run.CopyBack copies the result in; otherwise one could swap a file
-  for a link while an edit tool, which runs outside bubblewrap, writes to it.
+- `tree/` is mounted at the project's own path in the box (workshop.py).
+  Secret files, and files your rules don't let the agent read, are never
+  copied in, so there is nothing to hide.
+- `git/` is the box's own .git, mounted at <project>/.git there. Its config
+  belongs to the agent, and a git config can start any program: git must never
+  run in `tree/` or `git/` on your computer. box_git.py only reads objects.
+- refresh(), bring_out() and discard() only run while the box is closed
+  (Workshop.shut), so nothing can swap a file for a link meanwhile. What the
+  agent left there is still hostile: names, links, modes and sizes.
 - `bring_out()` runs after each task. Ordinary files go to the project, with
   a backup for :undo. What could run by itself, or isn't the agent's to
   change, is held in the box until you say yes to exactly that content.
@@ -36,7 +36,7 @@ from pathlib import Path
 
 from twinloop import box_git, secretfiles
 from twinloop.rules import Rule
-from twinloop.sandbox_run import GITDIR_MARKERS, MAX_DELETES, CopyBack, _copy_sparse, shown
+from twinloop.sandbox_run import GITDIR_MARKERS, MAX_BYTES, MAX_DELETES, CopyBack, _copy_sparse, shown
 from twinloop.undo import Backup, committed_tops, locked, project_dir, rebuildable
 
 # Installed packages: big, and never the agent's work. Commands see yours
@@ -73,45 +73,6 @@ class Brought:
 
 def never_in_tree(rel: str) -> bool:
     return any(part.casefold() in NEVER_IN_TREE for part in Path(rel).parts)
-
-
-def why_not_edit(rel: str, tree: Path) -> str | None:
-    """Why an edit tool must not write this path in the box, or None. The
-    only edits that are refused there: they'd make a git repository that
-    programs outside bubblewrap could find. `rel` must be resolved."""
-    if never_in_tree(rel):
-        return "the box's .git is only reachable with git commands"
-    if not Path(rel).parts:
-        return "not a file"
-    below = tree / rel
-    while below != tree:
-        folder = below.parent
-        names = {below.name} | (set(os.listdir(folder)) if folder.is_dir() else set())
-        if GITDIR_MARKERS <= {n if n == "HEAD" else n.casefold() for n in names}:
-            return f"{folder.name} would look like a git repository"
-        below = folder
-    return None
-
-
-class IntoTree(CopyBack):
-    """Copy-back from a command's overlay into the box's tree. The tree isn't
-    your project, so settings, hooks and caches may change. What stays: links
-    can't lead out, and nothing git-like gets in."""
-
-    @staticmethod
-    def protected(rel: str) -> bool:
-        return never_in_tree(rel)
-
-    @staticmethod
-    def tool_dir(rel: str) -> bool:
-        return any(part in ENV_DIRS for part in Path(rel).parts)
-
-    @staticmethod
-    def auto_runs(rel: str) -> bool:
-        return False
-
-    def count_deletions(self) -> tuple[int, list[str]]:
-        return 0, []  # bring_out() counts them
 
 
 def _copy_file(src: Path, dst: str) -> None:
@@ -155,7 +116,7 @@ def _read_entry(path: Path, cached: list | None = None) -> tuple[Entry | None, l
 class Box:
     def __init__(self, project: Path, state: Path, *, unread: list[Rule] | tuple[Rule, ...] = (),
                  kept_folders: list[str] | tuple[str, ...] = (), kept_rules: list[str] | tuple[str, ...] = (),
-                 on_path: tuple[list[str], str] = ([], ""), show_secrets: bool = False):
+                 on_path: tuple[list[str], str] = ([], ""), show_secrets: bool = False, notes: str | None = None):
         self.project = project.resolve()
         self.state = state = state.resolve()  # .../twinloop/sandbox: hidden from every command
         self.dir = state / "box" / project_dir(self.project, state).name
@@ -163,6 +124,7 @@ class Box:
         self.git = self.dir / "git"
         self.unread = tuple(unread)  # your deny rules for reading
         self.show_secrets = show_secrets
+        self.notes = notes  # the memory folder in the project, if it is there
         self.kept = {"kept_folders": kept_folders, "kept_rules": kept_rules, "on_path": on_path}
         self.base: dict[str, Entry] = {}
         self.cache: dict[str, dict[str, list]] = {"tree": {}, "project": {}}
@@ -195,7 +157,15 @@ class Box:
         mine = set(committed_tops(self.project))
         out: dict[str, Entry] = {}
         old, new = self.cache.get(side, {}), {}
-        for folder, dirs, files in os.walk(root):
+        size = 0  # new content on the box's side: a file can claim to be 800G
+
+        def broken(exc: OSError) -> None:
+            if side == "tree":  # leaving it out would look like the agent deleted it
+                raise OSError(f"a folder in the box can't be read ({exc.strerror}: {shown(str(exc.filename))[-200:]})")
+
+        if side == "tree":
+            os.chmod(root, 0o700)
+        for folder, dirs, files in os.walk(root, onerror=broken):
             rel_dir = os.path.relpath(folder, root)
             prefix = "" if rel_dir == "." else rel_dir + "/"
 
@@ -210,18 +180,43 @@ class Box:
                 rel = prefix + name
                 if skipped(name):
                     continue
+                if side == "tree":
+                    size += self._settle(root / rel, old.get(rel))
+                    if size > MAX_BYTES:
+                        raise OSError(f"more than {MAX_BYTES >> 30} GiB of new files, such as {shown(rel)}")
                 entry, note = _read_entry(root / rel, old.get(rel))
                 if entry is not None:
                     out[rel] = entry
                     if note is not None:
                         new[rel] = note
             dirs[:] = [d for d in dirs if not skipped(d)]
+            if side == "tree":
+                for d in dirs:
+                    path = os.path.join(folder, d)
+                    mode = os.lstat(path).st_mode
+                    if stat.S_ISDIR(mode) and mode & 0o700 != 0o700:
+                        os.chmod(path, 0o700)
         self.cache[side] = new
         return out
+
+    @staticmethod
+    def _settle(path: Path, cached: list | None) -> int:
+        """Make a file the agent left readable for us; its size if it's new."""
+        st = os.lstat(path)
+        if not stat.S_ISREG(st.st_mode):
+            return 0
+        if st.st_mode & 0o600 != 0o600:
+            os.chmod(path, stat.S_IMODE(st.st_mode) | 0o600)
+        return 0 if cached and cached[:2] == [st.st_ino, st.st_mtime_ns] and cached[3] == st.st_size else st.st_size
 
     def _not_for_the_agent(self) -> set[str]:
         """Project files that never go in."""
         return set() if self.show_secrets else set(secretfiles.hidden_files(self.project))
+
+    def kept_back(self) -> list[str]:
+        """Files of yours that aren't in the box, for `:access`."""
+        rules = [] if not self.unread else [r for r in self._scan("project") if self._unreadable(r)]
+        return sorted({*self._not_for_the_agent(), *rules})
 
     def _unreadable(self, rel: str) -> bool:
         return any(r.matches_path(self.project / rel, self.project) for r in self.unread)
@@ -376,7 +371,7 @@ class Box:
             here = Entry("file", "")
             moved, waiting = box_git.bring_commits(
                 self.project, self.git, self.git_seen["branches"], self.git_seen["head"],
-                lambda rel: self._why_held(cb, rel, here, secret))
+                lambda rel: None if self._is_note(rel) else self._why_held(cb, rel, here, secret))
             if moved:
                 yours, own = box_git.branches(real), box_git.branches(self.git)
                 same = {n: s for n, s in yours.items() if own.get(n) == s}
@@ -388,6 +383,11 @@ class Box:
         return moved, waiting
 
     # -- box -> project --------------------------------------------------------------
+
+    def _is_note(self, rel: str) -> bool:
+        """A memory page in a commit. The files themselves come out through
+        notes.py; in git's history they do nothing."""
+        return self.notes is not None and rel.startswith(self.notes + "/") and rel.endswith(".md") and ".." not in Path(rel).parts
 
     def _why_held(self, cb: CopyBack, rel: str, entry: Entry | None, secret: set[str]) -> str | None:
         """Why this change waits for your yes, or None for an ordinary one."""

@@ -1,14 +1,14 @@
 """The gate and the engine with a box: nothing asks inside, the doors do, and
-what runs is exactly what was checked."""
+only a call that was checked runs."""
 
 import io
 import os
 import subprocess
+from pathlib import Path
 
 import pytest
 
 from tests.test_box import GIT, needs_bwrap, private_state, proj  # noqa: F401
-from tests.test_claude_sdk_engine import _hook, _hook_input
 from twinloop.engines.claude_sdk import ClaudeSDKEngine
 from twinloop.events import ApprovalNeeded
 from twinloop.gate import PermissionGate
@@ -16,13 +16,15 @@ from twinloop.policy import Verdict
 from twinloop.rules import parse_rules
 
 pytestmark = needs_bwrap
+OUT = "TWINLOOP_OUTSIDE=1"
 
 
 @pytest.fixture
 async def gate(proj, log):
     g = PermissionGate(proj, log, approval_timeout=5, rules=parse_rules(None, "t"), box=True)
     await g.fill_box()
-    return g
+    yield g
+    await g.shop.close()
 
 
 class Asked:
@@ -38,90 +40,113 @@ class Asked:
 _ids = iter(range(10_000))
 
 
-async def use(gate, tool, inp, yes=False):
-    """(allowed, asked, what would run)"""
-    asked, tid = Asked(yes), f"t{next(_ids)}"
+async def ask(gate, tool, inp, yes=False):
+    """(allowed, asked), without running it"""
+    asked = Asked(yes)
     gate._asked = 0  # not the "you asked too often" reminder, which denies the 4th
-    res = await gate.check(tid, tool, inp, asked)
-    return res.allowed, bool(asked.seen), gate.runnable_input(tool, inp, res, tid) if res.allowed else None
+    res = await gate.check(f"t{next(_ids)}", tool, inp, asked)
+    return res.allowed, bool(asked.seen)
+
+
+async def use(gate, tool, inp, yes=False):
+    """(allowed, asked, the answer), as an engine does it"""
+    ok, asked = await ask(gate, tool, inp, yes)
+    return ok, asked, await gate.use(tool, inp, Asked()) if ok else None
 
 
 async def sh(gate, cmd, yes=False):
-    ok, asked, run = await use(gate, "Bash", {"command": cmd}, yes)
-    out = subprocess.run(run["command"], shell=True, executable="/bin/bash", capture_output=True, text=True,
-                         cwd=gate.work_root, env={**os.environ, "GIT_DIR": "/dev/null"}) if ok else None
-    return ok, asked, out and out.stdout + out.stderr
+    ok, asked, ans = await use(gate, "Bash", {"command": cmd}, yes)
+    return ok, asked, ans and ans.text
+
+
+async def write(gate, path, text="x"):
+    return (await use(gate, "Write", {"file_path": str(path), "content": text}))[2]
+
+
+async def read(gate, path):
+    return (await use(gate, "Read", {"file_path": str(path)}))[2]
 
 
 @pytest.mark.parametrize("cmd", ["make test", "rm -rf src", "git reset --hard && git clean -fdx", "git rebase -i main",
                                  "for i in 1 2; do echo $(date); done | sh", "echo x > .envrc", "sudo true", "curl https://example.com"])
 async def test_no_command_in_the_box_asks(gate, cmd):
-    ok, asked, run = await use(gate, "Bash", {"command": cmd})
-    assert ok and not asked and "sandbox_run" in run["command"]
+    assert await ask(gate, "Bash", {"command": cmd}) == (True, False)
 
 
 @pytest.mark.parametrize("rel", ["src/a.py", ".envrc", ".vscode/tasks.json", ".claude/settings.json", "new.py", ".env"])
 async def test_edits_land_in_the_box(gate, proj, rel):
-    for path in (str(proj / rel), rel, str(gate.box.tree / rel)):
-        ok, asked, run = await use(gate, "Write", {"file_path": path, "content": "x"})
-        assert ok and not asked and run["file_path"] == str(gate.box.tree / rel)
+    before = (proj / rel).read_bytes() if (proj / rel).exists() else None
+    for i, path in enumerate((str(proj / rel), rel)):
+        ok, asked, ans = await use(gate, "Write", {"file_path": path, "content": str(i)})
+        assert ok and not asked and not ans.error, ans
+        assert (gate.box.tree / rel).read_text() == str(i)
+    assert ((proj / rel).read_bytes() if (proj / rel).exists() else None) == before
 
 
-@pytest.mark.parametrize("path", ["{proj}/.git/config", "{tree}/.git/config", ".git/hooks/pre-commit", "{tree}/../git/config",
-                                  "{tree}/../box.json", "{proj}/sub/.git/config", "{proj}/src/../.git/config"])
-async def test_edit_tools_never_reach_a_git_folder(gate, proj, path):
-    raw = path.format(proj=proj, tree=gate.box.tree)
-    ok, _, _ = await use(gate, "Write", {"file_path": raw, "content": "x"})
-    assert not ok
-
-
-async def test_edits_elsewhere_ask(gate, proj, tmp_path):
-    os.symlink(tmp_path, proj / "way-out")
+async def test_nothing_else_is_there(gate, proj, tmp_path):
+    """Not refused: it doesn't exist. No question, and nothing of yours changes."""
+    out = tmp_path / "out"
+    out.mkdir()
+    (out / "secret").write_text("SECRET")
+    os.symlink(out, proj / "way-out")
     await gate.fill_box()
-    for path in (tmp_path / "x", proj / "way-out/x", "/etc/hosts", "~/.bashrc"):
-        ok, asked, _ = await use(gate, "Write", {"file_path": str(path), "content": "x"})
-        assert asked and not ok, path
+    places = [out / "secret", proj / "way-out/secret", "../out/secret", gate.box.dir / "box.json", gate.box.git / "HEAD",
+              Path.home() / ".bashrc", "/proc/1/root" + str(out / "secret")]
+    before = [Path(proj, p).read_bytes() if Path(proj, p).exists() else None for p in places]
+    for p in places:
+        ans = await read(gate, p)
+        assert ans.error and "SECRET" not in ans.text, p
+    for p in places:
+        await write(gate, p, "evil")
+        await sh(gate, f"mkdir -p $(dirname '{p}'); echo evil > '{p}'")
+    assert [Path(proj, p).read_bytes() if Path(proj, p).exists() else None for p in places] == before
+    assert (await read(gate, ".env")).error
+    assert "hunter2" not in (await use(gate, "Grep", {"pattern": "TOKEN=hunter2", "path": "/tmp", "output_mode": "content"}))[2].text
 
 
-async def test_a_decoy_path_does_not_help(gate, proj, tmp_path):
-    """One path in the box, one outside: refused, whichever field is which, even with a yes."""
-    away = str(tmp_path / "x.ipynb")
-    for a, b in (("src/a.py", away), (away, "src/a.py")):
-        ok, _, _ = await use(gate, "NotebookEdit", {"file_path": a, "notebook_path": b, "new_source": ""}, yes=True)
-        assert not ok
+async def test_only_our_tools_exist(gate):
+    for tool in ("NotebookEdit", "Task", "claude:Read", "claude:Bash", "mcp__other__Bash", "bash", "KillShell"):
+        assert not (await ask(gate, tool, {"file_path": "a", "command": "id"}, yes=True))[0], tool
 
 
-async def test_reads(gate, proj):
+async def test_packages_are_visible_and_not_changed(gate, proj):
     (proj / "node_modules/p").mkdir(parents=True)
     (proj / "node_modules/p/i.js").write_text("ok")
-    ok, asked, run = await use(gate, "Read", {"file_path": str(proj / "src/a.py")})
-    assert ok and not asked and run["file_path"] == str(gate.box.tree / "src/a.py")
-    ok, asked, run = await use(gate, "Read", {"file_path": str(gate.box.tree / "node_modules/p/i.js")})
-    assert ok and not asked and run["file_path"] == str(proj / "node_modules/p/i.js")
-    for secret in (proj / ".env", ".env", gate.box.tree / ".env", "/etc/passwd"):
-        ok, asked, _ = await use(gate, "Read", {"file_path": str(secret)})
-        assert asked and not ok, secret
-
-
-async def test_a_search_stays_in_the_box(gate, proj):
-    for inp in ({"pattern": "hunter2"}, {"pattern": "hunter2", "path": str(proj)}, {"pattern": "hunter2", "path": "."}):
-        ok, asked, run = await use(gate, "Grep", inp)
-        assert ok and not asked and run["path"] == str(gate.box.tree)
-    assert not (await use(gate, "Glob", {"pattern": "../../**"}))[0]
+    await gate.fill_box()
+    assert "ok" in (await read(gate, "node_modules/p/i.js")).text
+    await write(gate, "node_modules/p/i.js", "evil")
+    assert (proj / "node_modules/p/i.js").read_text() == "ok"
 
 
 async def test_a_deleted_file_is_gone_for_the_agent(gate, proj):
     await sh(gate, "rm src/a.py")
-    _, _, run = await use(gate, "Read", {"file_path": str(proj / "src/a.py")})
-    assert run["file_path"] == str(gate.box.tree / "src/a.py") and not os.path.exists(run["file_path"])
+    assert (await read(gate, proj / "src/a.py")).error and (proj / "src/a.py").exists()
 
 
-async def test_a_call_that_was_not_checked_does_not_run(gate):
-    ok, _, run = await use(gate, "Write", {"file_path": "a", "content": "x"})
-    res = await gate.check("same", "Write", {"file_path": "a", "content": "x"}, Asked())
-    assert gate.runnable_input("Write", {"file_path": "/etc/hosts"}, res, "same")["file_path"] == str(gate.box.tree / "a")
-    with pytest.raises(ValueError):
-        gate.runnable_input("Bash", {"command": "id"}, res, "never-seen")
+async def test_a_call_that_was_not_checked_is_checked_first(gate, proj):
+    no = Asked()
+    ans = await gate.use("Bash", {"command": f"{OUT} touch {proj}/pwned"}, no)
+    assert ans.error and len(no.seen) == 1 and not (proj / "pwned").exists()
+    assert (await gate.use("NotebookEdit", {"notebook_path": "x"}, no)).error
+
+
+async def test_one_yes_runs_once_and_only_that(gate, proj):
+    cmd = {"command": f"{OUT} echo x >> count.txt"}
+    assert (await ask(gate, "Bash", cmd, yes=True)) == (True, True)
+    no = Asked()
+    other = await gate.use("Bash", {"command": f"{OUT} echo y >> count.txt"}, no)
+    slower = await gate.use("Bash", {**cmd, "timeout": 5}, no)
+    assert other.error and slower.error and len(no.seen) == 2
+    assert not (await gate.use("Bash", cmd, no)).error
+    assert (await gate.use("Bash", cmd, no)).error  # the yes is used up
+    assert (proj / "count.txt").read_text() == "x\n"
+
+
+async def test_a_yes_does_not_outlive_its_task(gate, proj):
+    cmd = {"command": f"{OUT} touch late"}
+    await ask(gate, "Bash", cmd, yes=True)
+    gate.start_run()
+    assert (await gate.use("Bash", cmd, Asked())).error and not (proj / "late").exists()
 
 
 async def test_outside_asks_even_with_an_allow_rule(proj, log):
@@ -130,18 +155,18 @@ async def test_outside_asks_even_with_an_allow_rule(proj, log):
     (proj / "private/x").write_text("mine")
     gate = PermissionGate(proj, log, approval_timeout=5, rules=rules, box=True)
     await gate.fill_box()
-    assert (await use(gate, "Bash", {"command": "TWINLOOP_OUTSIDE=1 ls"}))[:2] == (False, True)
-    assert (await use(gate, "Bash", {"command": "rm x"}))[:2] == (False, False)
-    for p in (proj / "private/x", gate.box.tree / "private/x"):
-        assert (await use(gate, "Read", {"file_path": str(p)}))[:2] == (False, False)
+    assert await ask(gate, "Bash", {"command": "TWINLOOP_OUTSIDE=1 ls"}) == (False, True)
+    assert await ask(gate, "Bash", {"command": "rm x"}) == (False, False)
+    assert await ask(gate, "Bash", {"command": f"{OUT} rm x"}) == (False, False)
+    assert await ask(gate, "Read", {"file_path": str(proj / "private/x")}) == (False, False)
+    assert "mine" not in (await sh(gate, "cat private/x"))[2]
+    await gate.shop.close()
 
 
 async def test_an_outside_command_runs_on_the_project_with_the_work_in_it(gate, proj):
     await sh(gate, "echo 'x = 7' > src/a.py")
     ok, asked, out = await sh(gate, "TWINLOOP_OUTSIDE=1 pwd; cat src/a.py; git rev-parse --show-toplevel; echo made > made.txt", yes=True)
     assert ok and asked and out.split("\n")[:3] == [str(proj), "x = 7", str(proj)]
-    gate._outside.add("done")
-    gate.finished("done")
     assert (gate.box.tree / "made.txt").read_text() == "made\n"
 
 
@@ -162,30 +187,75 @@ async def test_no_box_where_there_is_no_sandbox(proj, log):
         PermissionGate(proj, log, rules=parse_rules(None, "t"), box=True, sandbox_available=lambda: False)
 
 
-async def test_the_engine_works_in_the_box(gate, proj):
+async def test_the_engine_has_only_our_tools(gate, proj):
     eng = ClaudeSDKEngine(gate, proj)
-    eng.order_wait = 0
-    seen = []
 
     async def emit(ev):
-        seen.append(ev)
+        pass
 
     o = eng.build_options(emit)
-    assert o.cwd == str(gate.box.tree) and o.env["GIT_DIR"] == "/dev/null"
-    out = (await _hook(o)(_hook_input("Edit", {"file_path": str(gate.box.tree / "src/a.py"), "old_string": "1", "new_string": "2"}), "tu_1", None))
-    out = out["hookSpecificOutput"]
-    assert out["permissionDecision"] == "allow"
-    assert seen[0].input["file_path"] == str(proj / "src/a.py")  # you see your own paths
-    out = (await _hook(o)(_hook_input("Read", {"file_path": str(proj / "src/a.py")}, "tu_2"), "tu_2", None))["hookSpecificOutput"]
-    assert out["updatedInput"]["file_path"] == str(gate.box.tree / "src/a.py")
+    assert set(o.tools) == {"WebFetch", "WebSearch"} and list(o.mcp_servers) == ["box"]
+    assert o.env["GIT_DIR"] == "/dev/null" and not o.allowed_tools and o.setting_sources == []
+
+
+async def test_the_cli_s_own_tools_never_pass_for_ours(gate, proj):
+    """Its Read or Bash would run on your computer. Even if it had them."""
+    from tests.test_claude_sdk_engine import _hook, _hook_input
+
+    eng = ClaudeSDKEngine(gate, proj)
+    eng.order_wait = 0
+    asked = Asked(yes=True)
+    o = eng.build_options(asked)
+
+    async def verdict(tool, inp, tid):
+        by_hook = (await _hook(o)(_hook_input(tool, inp, tid), tid, None))["hookSpecificOutput"]
+        ctx = type("Ctx", (), {"tool_use_id": tid + "-cb"})()
+        by_callback = await o.can_use_tool(tool, inp, ctx)
+        return by_hook["permissionDecision"], type(by_callback).__name__
+
+    for i, (tool, inp) in enumerate((("Read", {"file_path": "src/a.py"}), ("Bash", {"command": "id"}), ("Edit", {"file_path": "a"}),
+                                     ("mcp__other__Read", {"file_path": "a"}), ("mcp__box__Task", {}), ("Mcp__box__Read", {"file_path": "a"}))):
+        assert await verdict(tool, inp, f"x{i}") == ("deny", "PermissionResultDeny"), tool
+    assert not asked.seen
+    assert await verdict("mcp__box__Read", {"file_path": "src/a.py"}, "y") == ("allow", "PermissionResultAllow")
+
+
+async def test_our_tool_server(gate, proj):
+    """With the raw messages the CLI sends, through the SDK's own bridge."""
+    import base64
+
+    from claude_agent_sdk._internal.sdk_mcp_bridge import SdkMcpBridge
+
+    (gate.box.tree / "p.png").write_bytes(b"\x89PNG data")
+    no = Asked()
+    bridge = SdkMcpBridge("box", ClaudeSDKEngine(gate, proj).build_options(no).mcp_servers["box"]["instance"])
+
+    async def ask_server(method, **params):
+        return (await bridge.handle({"jsonrpc": "2.0", "id": next(_ids), "method": method, "params": params}))["result"]
+
+    async def call(name, **args):
+        return await ask_server("tools/call", name=name, arguments=args)
+
+    try:
+        await ask_server("initialize", protocolVersion="2025-06-18", capabilities={}, clientInfo={"name": "t", "version": "1"})
+        await bridge.handle({"jsonrpc": "2.0", "method": "notifications/initialized"})
+        assert {t["name"] for t in (await ask_server("tools/list"))["tools"]} == {"Read", "Write", "Edit", "Glob", "Grep", "Bash"}
+        r = await call("Bash", command="cat src/a.py; exit 3")
+        assert r["isError"] and "x = 1" in r["content"][0]["text"]
+        r = await call("Read", file_path="p.png")
+        assert base64.b64decode(r["content"][1]["data"]) == b"\x89PNG data"
+        r = await call("Bash", command=f"{OUT} touch {proj}/pwned")  # no hook came first: asks now, and the answer is no
+        assert r["isError"] and len(no.seen) == 1 and not (proj / "pwned").exists()
+    finally:
+        await bridge.aclose()
 
 
 async def test_perms_match_what_happens(gate, proj):
-    from twinloop.abilities import box_abilities
+    from twinloop.abilities import doors
 
-    for a in box_abilities(gate.rules, proj):
+    for a in doors(gate.rules, proj):
         for tool, inp in a.examples:
-            ok, asked, _ = await use(gate, tool, inp)
+            ok, asked = await ask(gate, tool, inp)
             want = gate.preview(tool, inp)[0].verdict
             assert (ok, asked) == {Verdict.ALLOW: (True, False), Verdict.ASK: (False, True), Verdict.DENY: (False, False)}[want], inp
 
@@ -208,8 +278,7 @@ async def test_waiting_shows_the_change_and_takes_one_key(gate, proj, log):
 
 @pytest.mark.live
 async def test_live_cli_works_in_the_box(proj, tmp_path, monkeypatch, log):
-    """Real CLI, with your normal project paths: it may look at a path before
-    our hook replaces it, and only the box has the new file."""
+    """Real CLI, with our tools instead of its own."""
     from twinloop.auth import preflight
     from twinloop.session import run_task
 
@@ -228,4 +297,5 @@ async def test_live_cli_works_in_the_box(proj, tmp_path, monkeypatch, log):
     assert (gate.box.tree / "seen.txt").read_text().split() == ["x", "=", "2", "two"]
     assert str(gate.box.tree) not in str(evs)
     await gate.empty_box()
+    await gate.shop.close()
     assert (proj / "src/a.py").read_text() == "x = 2\n" and (proj / "src/new.txt").read_text().strip() == "two"

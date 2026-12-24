@@ -13,7 +13,6 @@ import contextlib
 import itertools
 import json
 import os
-import time
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -154,8 +153,9 @@ class OpenBox:
     async def _open(self) -> None:
         self._why = ""
         ready = self._waiting[0] = asyncio.get_running_loop().create_future()
+        argv = await asyncio.to_thread(self.argv)  # it looks through folders
         proc = self._proc = await asyncio.create_subprocess_exec(
-            *self.argv(), stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+            *argv, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
             limit=MAX_ANSWER, env={}, start_new_session=True)
         said: list[bytes] = []
         self._tasks = [asyncio.create_task(self._read(proc)), asyncio.create_task(self._watch(proc)),

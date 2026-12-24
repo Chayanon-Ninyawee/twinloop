@@ -29,8 +29,9 @@ THE BOX          |
   servers" in CLAUDE.md to "only twinloop's own".
 - twinloop never reads the login file, and the box never contains it.
 - `WebFetch` and `WebSearch` stay the CLI's own. They are doors and go through the gate.
-- The CLI's working folder is an empty folder, not the box: it runs git where it
-  works, and the box's git settings belong to the agent.
+- The CLI's working folder is your real project, so old conversations continue. It
+  runs git where it works, so it gets `GIT_DIR=/dev/null`; it never works in the
+  box's files, whose git settings belong to the agent.
 - The wall sits behind a small interface (start, call, pause, stop), so a VM can
   replace bubblewrap later.
 
@@ -137,20 +138,27 @@ Limits of this test: few runs, small new projects, no long conversations. Most
 of the saving is our shorter tool descriptions (about 3,600 tokens less at the start).
 They'll grow with the missing parts below.
 
+## Solved while building
+
+- Pictures and PDFs can be read, and a server left running with `&` doesn't block.
+- Memory, processes and disk are limited by looking twice a second from outside.
+  That needs no root rights, but a program can go over for a moment.
+- `/etc`: `wall.ETC`, and made-up `passwd`, `group`, `hosts` without real names.
+- Nothing on your computer may run git in the box's files (`tree/`): a
+  repository the agent made there can hold settings that run programs. They never come out.
+
 ## Not solved yet
 
-- Our tools can't read images, PDFs or notebooks, and a server left running in
-  the background blocks the command until its time limit.
-- How to limit memory and disk without root rights.
-- Whether old conversations continue when the CLI's working folder changes.
-- Which `/etc` files common tools really need.
+- Notebooks are read as plain JSON.
+- `~/go/pkg/mod` and `~/.cargo` can hold private modules. They're shown in
+  `:access`, and `:tools remove` takes them out.
 
 ## Build order
 
 Each step has tests, a break-in round and its own commits. The old way keeps
 working until step 5.
 
-1. Wall and tools: empty-start box that stays open, our tools, limits, `:access`.
+1. **Done.** Wall and tools: empty-start box that stays open, our tools, limits, `:access`.
 2. Way in and out: paused box, faster copy, commits and `:undo` together.
 3. Goal loop and report.
 4. Worktrees, nested repositories, old conversations.

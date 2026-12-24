@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import os
 import re
+import stat
 import sys
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
@@ -78,6 +79,45 @@ def accounts(folder: Path, home: Path) -> list[Mount]:
     for n, text in files.items():
         (folder / n).write_text(text)
     return [Mount("read", str(folder / n), f"/etc/{n}", OWN) for n in files]
+
+
+def make_points(mounts: Iterable[Mount]) -> None:
+    """Make the places things are mounted on, where those are inside a folder
+    the box can write to. bwrap would make them itself, but on the way it
+    follows links, and a program in the box can have left one there. Only
+    call this while the box is closed."""
+    placed: list[Mount] = []
+    for m in mounts:
+        if m.how == "link" or (m.src and not m.must and not os.path.lexists(m.src)):
+            continue
+        above = [p for p in placed if p.dst != m.dst and Path(m.dst).is_relative_to(p.dst)]
+        if above:
+            host = max(above, key=lambda p: len(p.dst))
+            if host.how == "write":
+                _real_place(Path(host.src), Path(m.dst).relative_to(host.dst), m.how == "empty" or os.path.isdir(m.src))
+        placed.append(m)
+
+
+def _real_place(root: Path, rel: Path, folder: bool) -> None:
+    from twinloop.sandbox import remove_tree
+
+    cur = root
+    for i, part in enumerate(rel.parts, 1):
+        os.chmod(cur, stat.S_IMODE(os.lstat(cur).st_mode) | 0o700)  # a real folder: root, or checked below
+        cur /= part
+        want_dir = folder or i < len(rel.parts)
+        try:
+            mode = os.lstat(cur).st_mode
+        except FileNotFoundError:
+            mode = 0
+        if mode and not (stat.S_ISDIR(mode) if want_dir else stat.S_ISREG(mode)):
+            if stat.S_ISDIR(mode):
+                remove_tree(cur)
+            else:
+                os.unlink(cur)
+            mode = 0
+        if not mode:
+            os.mkdir(cur, 0o700) if want_dir else os.close(os.open(cur, os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600))
 
 
 def args(mounts: Iterable[Mount], env: Mapping[str, str], cwd: Path, bwrap: str) -> list[str]:

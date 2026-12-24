@@ -61,6 +61,8 @@ COMMANDS = {
     f"{PREFIX}compact": "save to memory, then compact the context",
     f"{PREFIX}handoff": "write the work in progress to memory (for Claude Code or a later session)",
     f"{PREFIX}perms": "what the agent can do without asking, what asks you, what never runs",
+    f"{PREFIX}access": "with --box: everything the agent can reach",
+    f"{PREFIX}tools": "with --box: programs it may use: show · add <path> [everywhere] · remove <path> [everywhere]",
     f"{PREFIX}sites": "web sites you trust: show · add <host> · remove <host>",
     f"{PREFIX}approvals": "what asked for your approval before, and your answers (all: more)",
     f"{PREFIX}waiting": "with --box: changes that wait for your yes before they reach the project",

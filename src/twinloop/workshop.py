@@ -1,0 +1,266 @@
+"""The box as a whole: what is in it, and running the agent's tools there.
+
+    box.py       the copy of the project, and what may come out of it
+    wall.py      the list of what exists inside, as a bwrap command line
+    openbox.py   that sandbox while it's open, with box_helper.py in it
+    tooldoor.py  programs from outside /usr
+    notes.py     the copy of the memory
+    this file    puts them together
+
+The gate decides; nothing here does. What runs outside the box is only
+on_computer(), for a command you said yes to, and the package download.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import json
+import os
+import re
+import signal
+import tempfile
+from collections.abc import AsyncIterator
+from dataclasses import replace
+from pathlib import Path
+from typing import Any
+
+from twinloop import box_helper, installs, sandbox, tooldoor, wall
+from twinloop.box import Box
+from twinloop.notes import Notes
+from twinloop.openbox import Answer, Limits, OpenBox
+from twinloop.wall import MEMORY, OWN, PACKAGES, PROJECT, Mount
+
+HELPER = "/run/twinloop/helper.py"
+
+
+def _schema(required: str, **props: Any) -> dict[str, Any]:
+    kinds = {str: "string", int: "integer", bool: "boolean"}
+    return {"type": "object", "required": required.split(), "additionalProperties": False,
+            "properties": {k: v if isinstance(v, dict) else {"type": kinds[v]} for k, v in props.items()}}
+
+
+# The agent's tools: name, description, inputs, only reads. Any engine can offer these.
+SPECS: tuple[tuple[str, str, dict[str, Any], bool], ...] = (
+    ("Read", "Read a file. Text comes with numbered lines (number, tab, text), up to 2000; use offset and limit for a part of a long "
+             "file. Shows pictures (png, jpg, gif, webp) and the text of PDFs (pages: \"1-5\").",
+     _schema("file_path", file_path=str, offset=int, limit=int, pages=str), True),
+    ("Write", "Create a file, or replace all of it. To change part of a file use Edit.",
+     _schema("file_path content", file_path=str, content=str), False),
+    ("Edit", "Replace exact text in a file. old_string must match exactly, without the line numbers Read adds, and be unique unless "
+             "replace_all is true.", _schema("file_path old_string new_string", file_path=str, old_string=str, new_string=str,
+                                             replace_all=bool), False),
+    ("Glob", "Find files by name, such as **/*.py. Newest first.", _schema("pattern", pattern=str, path=str), True),
+    ("Grep", "Search file contents with a ripgrep regular expression.",
+     _schema("pattern", pattern=str, path=str, glob=str, output_mode={"type": "string", "enum": ["files_with_matches", "content", "count"]},
+             context=int, ignore_case=bool, head_limit=int), True),
+    ("Bash", "Run a bash command in the project folder. Each call starts there again. timeout is in seconds (default 120, at most 3600). "
+             "A program started with & keeps running between calls. Use Read, Edit, Glob and Grep for files instead of cat, sed, find and grep.",
+     _schema("command", command=str, timeout=int), False),
+)
+TOOLS = tuple(s[0] for s in SPECS)
+
+BASE_ENV = {**sandbox.TOOL_ENV, "TWINLOOP_SANDBOX": "1", "CARGO_NET_OFFLINE": "true", "GOPROXY": "off",
+            "GOTOOLCHAIN": "local", "COREPACK_ENABLE_NETWORK": "0"}
+
+
+class Workshop:
+    def __init__(self, copy: Box, session: int, limits: Limits = Limits()):
+        self.copy = copy  # replaced before each task: what must not change can be new
+        self.session = session
+        self.home = Path.home().resolve()
+        self.memory: list[Path] = []  # trusted memory folders
+        self.notes = Notes(copy.dir / "memory", copy.project)
+        self.remarks: list[str] = []  # what couldn't be put in, for you
+        self.mounts: list[Mount] = []  # as of the last time it opened
+        self.open = OpenBox(self._argv, copy.dir, limits)
+        self._own = copy.dir / "own"
+        self._left_running: int | None = None  # which opening of the box has a program started with &
+
+    # -- what is in it ---------------------------------------------------------------
+
+    def _empty(self) -> Path:
+        self._own.mkdir(parents=True, exist_ok=True, mode=0o700)
+        p = self._own / "empty"
+        if not p.exists():
+            p.touch(mode=0o400)
+        return p
+
+    def _ground(self) -> list[Mount]:
+        """The same for the box and for the download step."""
+        tools, notes = tooldoor.mounts(self.home, self.copy.project, self._empty())
+        self.remarks = notes
+        return [*wall.system(), *wall.accounts(self._own / "etc", self.home), *tools]
+
+    def plan(self) -> tuple[list[Mount], dict[str, str]]:
+        """Everything in the box, in order (later covers earlier), and the
+        environment. `:access` shows exactly this."""
+        project = self.copy.project
+        tmp = sandbox.session_tmp(self.copy.state, self.session)
+        ground = self._ground()
+        tools = [m for m in ground if m.group == wall.TOOLS]
+        own, cache, env = installs.prepare(self.copy.state, project, None)
+        mounts = [*(m for m in ground if m.group != wall.TOOLS),
+                  Mount("write", str(tmp), "/tmp", OWN, "its own /tmp, kept while twinloop runs"),
+                  Mount("empty", "", str(self.home), OWN, "an empty home folder"),
+                  *tools,
+                  Mount("write", str(self.copy.tree), str(project), PROJECT, "the copy of your project")]
+        if self.copy.git.is_dir():
+            mounts.append(Mount("write", str(self.copy.git), str(project / ".git"), PROJECT, "its own git"))
+        mounts += [Mount("write", src, dst, PACKAGES, "packages installed for the box") for src, dst in own]
+        mine = {dst for _, dst in own}
+        mounts += [Mount("layer", src, dst, PACKAGES, "your installed packages") for src, dst in self.copy.tool_folders() if dst not in mine]
+        mounts += [Mount("layer", src, dst, PACKAGES, "downloaded packages") for src, dst in cache]
+        for root in self.memory:
+            mounts.append(Mount("write", str(self.notes.copy_of(root)), str(root), MEMORY, "the copy of the memory notes"))
+        python, need = wall.own_python()
+        mounts += [m for m in need if not any(Path(m.dst).is_relative_to(x.dst) for x in tools)]
+        mounts.append(Mount("read", str(Path(box_helper.__file__).resolve()), HELPER, OWN, "twinloop's helper"))
+        return mounts, self._env(mounts, env)
+
+    def _env(self, mounts: list[Mount], more: dict[str, str]) -> dict[str, str]:
+        env = {k: os.environ[k] for k in sandbox.KEEP_ENV if k in os.environ}
+        path = tooldoor.path_for(mounts, sandbox.SANDBOX_PATH or os.environ.get("PATH", ""))
+        return {**env, "PATH": path, "HOME": str(self.home), **BASE_ENV, **more}
+
+    def _command(self) -> list[str]:
+        """The sandbox, without what runs in it. Only while the box is closed."""
+        mounts, env = self.plan()
+        wall.make_points(mounts)
+        self.mounts = mounts
+        return wall.args(mounts, env, self.copy.project, sandbox.bwrap_path() or "/usr/bin/bwrap")
+
+    def _argv(self) -> list[str]:
+        if why := sandbox.unusable_reason(self.copy.project):
+            raise ValueError(why)
+        return [*self._command(), "--", wall.own_python()[0], "-I", "-S", HELPER]
+
+    # -- using it --------------------------------------------------------------------
+
+    async def run(self, tool: str, args: dict[str, Any], fetch: dict[str, Any] | None = None) -> Answer:
+        """Run one of SPECS in the box. fetch: packages to download first."""
+        if fetch is not None:
+            if problem := await self._download(fetch):
+                return Answer(problem, True)
+        ans = await self.open.call(tool, args)
+        if tool == "Bash":
+            if self._left_running not in (None, self.open.opened):
+                self._left_running = None
+                ans = replace(ans, text=f"{ans.text}\n[the box was restarted since, so programs you left running in it are gone]")
+            if re.search(r"(?<![&>])&(?![&>])", str(args.get("command", ""))):
+                self._left_running = self.open.opened
+        return ans
+
+    def user_argv(self, command: str) -> list[str]:
+        """`:run`: a command you typed, in a box of its own over the same
+        files. Only while the agent's is closed."""
+        if why := sandbox.unusable_reason(self.copy.project):
+            raise ValueError(why)
+        return [*self._command(), "--", "/bin/bash", "-c", command]
+
+    @contextlib.asynccontextmanager
+    async def shut(self, wait: bool = True) -> AsyncIterator[None]:
+        async with self.open.shut(wait):
+            yield
+
+    def refresh(self) -> list[str]:
+        """What you changed goes in. Only while shut."""
+        both = self.copy.refresh()
+        self.notes.refresh(self.memory)
+        self.mounts = self.plan()[0]  # for the screen, before it first opens
+        return both
+
+    async def close(self) -> None:
+        await self.open.close()
+
+    # -- packages --------------------------------------------------------------------
+
+    async def _download(self, fetch: dict[str, Any]) -> str | None:
+        """Get packages from the registry (installs.py explains why this is
+        its own step). None, or what went wrong."""
+        async with self.open.shut():
+            said: list[str] = []
+            state, project = self.copy.state, self.copy.project
+            work = Path(await asyncio.to_thread(tempfile.mkdtemp, dir=state, prefix="run-"))
+            proc = None
+            proxy = None
+            try:
+                await asyncio.to_thread(installs.prepare, state, project, fetch, said.append)
+                argv = await asyncio.to_thread(self._download_argv, fetch, work)
+                proxy = installs.Proxy(work / "out", fetch["hosts"])
+                proc = await asyncio.create_subprocess_exec(*argv, stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE,
+                                                            stderr=asyncio.subprocess.STDOUT, env={}, start_new_session=True)
+                tail = b""
+                while data := await proc.stdout.read(65536):
+                    tail = (tail + data)[-8000:]
+                if await proc.wait() == 0:
+                    return None
+                blocked = f"\nBlocked, only the package registry is reachable: {', '.join(proxy.blocked[:5])}" if proxy.blocked else ""
+                return (f"{tail.decode('utf-8', 'replace').strip()}{blocked}\nThe packages couldn't be downloaded, so nothing was installed. "
+                        "Only PyPI and npm packages that need no build step to download are possible in the box.")
+            except (OSError, ValueError) as exc:
+                return f"not run: couldn't set up the box's own packages ({exc})"
+            finally:
+                if proc is not None and proc.returncode is None:
+                    proc.kill()
+                    await proc.wait()
+                if proxy is not None:
+                    proxy.close()
+                await asyncio.to_thread(sandbox.remove_tree, work)
+
+    def _download_argv(self, fetch: dict[str, Any], work: Path) -> list[str]:
+        """This sandbox has a way to the registry, so it holds the package
+        lists and nothing else of the project: no source, no /tmp, no notes."""
+        import shutil
+
+        from twinloop import install_relay
+
+        lists, out = work / "lists", work / "out"
+        lists.mkdir()
+        out.mkdir()
+        project = self.copy.project
+        for rel in fetch["files"]:
+            if not installs._manifest(self.copy.tree, rel):
+                raise OSError(f"{rel} changed")
+            (lists / rel).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(self.copy.tree / rel, lists / rel, follow_symlinks=False)
+        cache = installs.tools_dir(self.copy.state, project) / "cache"
+        _, _, env = installs.prepare(self.copy.state, project, None)
+        ground = self._ground()
+        python, need = wall.own_python()
+        inside = installs.INSIDE
+        mounts = [*(m for m in ground if m.group != wall.TOOLS), Mount("empty", "", "/tmp", OWN), Mount("empty", "", str(self.home), OWN),
+                  *(m for m in ground if m.group == wall.TOOLS), *need, Mount("write", str(lists), str(project), PROJECT),
+                  Mount("write", str(cache), f"{inside}/cache", PACKAGES), Mount("read", str(out), f"{inside}/out", OWN),
+                  Mount("read", str(Path(install_relay.__file__).resolve()), f"{inside}/relay.py", OWN)]
+        env = {**self._env(mounts, env), "UV_OFFLINE": "0", "npm_config_offline": "false", "PIP_NO_INDEX": "0",
+               "npm_config_ignore_scripts": "true", "npm_config_update_notifier": "false", "UV_NO_PROGRESS": "1", **fetch.get("env", {})}
+        return [*wall.args(mounts, env, project, sandbox.bwrap_path() or "/usr/bin/bwrap"), "--", python, "-I", f"{inside}/relay.py",
+                f"{inside}/out/proxy", json.dumps(fetch["steps"])]
+
+
+async def on_computer(command: str, project: Path, timeout: float = 120) -> Answer:
+    """Run a command you approved on your computer itself, in the project."""
+    with tempfile.TemporaryFile() as out:
+        proc = await asyncio.create_subprocess_exec("/bin/bash", "-c", command, cwd=project, stdin=asyncio.subprocess.DEVNULL,
+                                                    stdout=out, stderr=asyncio.subprocess.STDOUT, start_new_session=True)
+        late = False
+        try:
+            await asyncio.wait_for(proc.wait(), min(max(float(timeout), 1), 3600))
+        except TimeoutError:
+            late = True
+        finally:
+            if proc.returncode is None:
+                with contextlib.suppress(ProcessLookupError):
+                    os.killpg(proc.pid, signal.SIGKILL)
+                await proc.wait()
+        out.seek(0)
+        text = out.read(8 << 20).decode("utf-8", "replace").strip("\n")
+    text = box_helper.cut(text, box_helper.MAX_SHELL, "Send the output to a file and read parts of it.")
+    if late:
+        return Answer(f"{text}\n[stopped after {timeout:g} seconds]", True)
+    if proc.returncode:
+        return Answer(f"Exit code {proc.returncode}\n{text}", True)
+    return Answer(text or "[no output]", False)
+
+

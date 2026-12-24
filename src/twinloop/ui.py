@@ -506,6 +506,10 @@ class Repl:
         if pct is not None:
             ctx += f" · context {pct}% used"
         away = f"AWAY ({PREFIX}away off) · " if self._is_away else ""
+        if self._in_box:
+            from twinloop.access import one_line
+
+            away += f"{one_line(self.gate)} · "
         return f"{away}{self.engine.name} · {self.model_label()} · {ctx}"
 
     async def cmd_model(self, arg: str) -> None:
@@ -545,8 +549,12 @@ class Repl:
             await self.handoff()
         elif cmd == f"{PREFIX}trust":
             await self.cmd_trust()
+        elif cmd == f"{PREFIX}access" or cmd == f"{PREFIX}perms" and self._in_box:
+            await self.show_access()
         elif cmd == f"{PREFIX}perms":
             self.show_perms()
+        elif cmd == f"{PREFIX}tools":
+            await self.cmd_tools(arg)
         elif cmd == f"{PREFIX}sites":
             self.cmd_sites(arg.split())
         elif cmd == f"{PREFIX}approvals":
@@ -921,8 +929,12 @@ class Repl:
 
     # -- the box (gate.box): what goes in before a task and comes out after it -----------
 
+    @property
+    def _in_box(self) -> bool:
+        return getattr(self.gate, "box", None) is not None
+
     async def _fill_box(self) -> None:
-        if getattr(self.gate, "box", None) is None:
+        if not self._in_box:
             return
         try:
             both = await self.gate.fill_box()
@@ -939,13 +951,15 @@ class Repl:
         return ", ".join(shown(n) for n in names[:most]) + (f" (+{len(names) - most} more)" if len(names) > most else "")
 
     async def _empty_box(self, approved: dict[str, Any] | None = None) -> None:
-        if getattr(self.gate, "box", None) is None:
+        if not self._in_box:
             return
         try:
-            res, moved, waiting = await self.gate.empty_box(approved)
+            res, moved, waiting = await self.gate.empty_box(approved, wait=False)
         except (OSError, ValueError) as exc:
             self.r.warn(f"the work is still in the box, it couldn't be brought out: {clean(str(exc))}")
             return
+        for why in self.gate.notes_refused[:5]:
+            self.r.warn(f"memory change not kept: {shown(why)}")
         if moved:
             self.r.dim(f"commits: {self._some(moved)}")
         if res.conflicts:
@@ -966,7 +980,7 @@ class Repl:
 
         from twinloop.review import worth_checking
 
-        if getattr(self.gate, "box", None) is None:
+        if not self._in_box:
             self.r.dim("nothing waits: twinloop isn't running with --box")
             return
         self.gate.task_ns = time.time_ns()  # its own step for :undo
@@ -1032,9 +1046,6 @@ class Repl:
         """Run a command you typed, in the sandbox and nowhere else. The code
         is often the agent's, so secrets stay hidden from it and its output
         can't drive the terminal."""
-        import codecs
-        import time
-
         if self.gate is None:
             self.r.warn("no permission gate attached")
             return
@@ -1044,10 +1055,20 @@ class Repl:
         if command.startswith("TWINLOOP_OUTSIDE="):
             self.r.warn(f"{PREFIX}run only runs in the sandbox; use your own terminal for the rest")
             return
+        if self._in_box:
+            async with self.gate.on_box, self.gate.shop.shut():
+                await self._run_yours(command)
+        else:
+            await self._run_yours(command)
+
+    async def _run_yours(self, command: str) -> None:
+        import codecs
+        import time
+
         started = time.monotonic()
         self._sigints = 0
         try:
-            argv = self.gate.user_command(command)
+            argv = await asyncio.to_thread(self.gate.user_command, command)
             proc = await asyncio.create_subprocess_exec(*argv, stdin=asyncio.subprocess.DEVNULL,
                                                         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
         except (OSError, ValueError) as exc:
@@ -1152,6 +1173,60 @@ class Repl:
         self.r.dim(f"  latest {len(past)}: {yes} allowed, {len(past) - yes} not"
                    + ("" if arg or len(past) < 20 else f" · {PREFIX}approvals all shows more"))
 
+    async def show_access(self) -> None:
+        """Everything the agent can reach, from the list that builds the box."""
+        from twinloop.access import sections
+
+        if not self._in_box:
+            self.r.dim(f"twinloop isn't running with --box; {PREFIX}perms shows what asks")
+            return
+        async with self.gate.on_box, self.gate.shop.shut():  # so the list is of now
+            mounts, _ = await asyncio.to_thread(self.gate.shop.plan)
+            found = await asyncio.to_thread(sections, self.gate, mounts, self.gate.preview)
+        for title, lines in found:
+            self.r.line(title, "bold")
+            for text in lines:
+                self.r.line(f"  {shown(text)}")
+        extra = sorted(self.gate.session_allowed)
+        if extra:
+            self.r.line("Allowed for this session", "bold")
+            for text in extra:
+                self.r.line(f"  {shown(text)}")
+
+    async def cmd_tools(self, arg: str) -> None:
+        """The tools door. Only you open it: nothing the agent does ends here."""
+        from twinloop import tooldoor
+
+        if not self._in_box:
+            self.r.dim("only for --box: there the agent sees no programs but the system's and these")
+            return
+        words = arg.split()
+        project, home = self.gate.project_root, self.gate.shop.home
+        everywhere = len(words) > 2 and words[-1] == "everywhere"
+        path = arg.strip().partition(" ")[2].strip()
+        path = path.removesuffix("everywhere").strip() if everywhere else path
+        try:
+            if words[:1] == ["add"] and path:
+                p = await asyncio.to_thread(tooldoor.add, path, home, project, everywhere)
+                self.log.write("tools", {"add": str(p), "everywhere": everywhere})
+                self.r.line(f"  {shown(str(p))} is in the box from the next task on, read only"
+                            + (", in every project" if everywhere else ", for this project"), "green")
+                self.r.dim("  the agent can read everything in it, and Claude's service sees what it reads")
+            elif words[:1] == ["remove"] and path:
+                if await asyncio.to_thread(tooldoor.remove, path, home, project, everywhere):
+                    self.log.write("tools", {"remove": path, "everywhere": everywhere})
+                    self.r.line(f"  {shown(path)} is out of the box from the next task on", "green")
+                else:
+                    self.r.warn(f"{shown(path)} isn't in the list")
+            elif words:
+                self.r.warn(f"usage: {PREFIX}tools [add <path> [everywhere] | remove <path> [everywhere]]")
+            else:
+                for t in await asyncio.to_thread(tooldoor.listed, home, project):
+                    self.r.line(f"  {shown(t.path)}" + ("  (you added it)" if t.yours else ""))
+                self.r.dim(f"  read only, besides the system's own programs · {PREFIX}access shows what isn't in the box")
+        except (OSError, ValueError) as exc:
+            self.r.warn(clean(str(exc)))
+
     def show_perms(self) -> None:
         from twinloop.abilities import grouped
         from twinloop.policy import Verdict
@@ -1161,8 +1236,7 @@ class Repl:
         if project is None:
             self.r.warn("no permission gate attached")
             return
-        boxed = getattr(self.gate, "box", None) is not None
-        found, reasons = grouped(rules, project, self.gate.preview, boxed)
+        found, reasons = grouped(rules, project, self.gate.preview)
         for verdict, title, mark, color in ((Verdict.ALLOW, "Without your approval, the agent can", "✓", "green"),
                                             (Verdict.ASK, "Only with your approval, it can", "?", "yellow"),
                                             (Verdict.DENY, "It can never", "✗", "red")):
@@ -1172,10 +1246,7 @@ class Repl:
                     self.r.line(f"  {mark} {text}")
         for n, why in enumerate(reasons, 1):
             self.r.warn(f"  [{n}] stricter here than usual: {why}")
-        if boxed:
-            self.r.dim("  The box has no network and no secrets, and can't touch your computer. Two doors together are riskier "
-                       "than one: a web page can trick the agent, and a secret it has read can leave through the web.")
-        elif rules.sandbox != "off":
+        if rules.sandbox != "off":
             self.r.dim("  In the sandbox a command has no network, sees an empty home folder, and can change only this project.")
         self.r.dim("  No answer, an error or Ctrl+C means no. Anything twinloop doesn't recognise asks.")
         self.r.line()
@@ -1243,7 +1314,7 @@ class Repl:
                                     f"{PREFIX}away off lists {'them' if n != 1 else 'it'}")
             if self.memory is not None:
                 try:
-                    changes = self.memory.after_task(task, agent_paths)
+                    changes = self.memory.after_task(task, agent_paths | set(getattr(self.gate, "notes_out", ())))
                 except (OSError, ValueError) as exc:
                     self.r.warn(f"memory: {exc}")
                 else:
@@ -1264,9 +1335,9 @@ class Repl:
             from twinloop.rules import one_line
 
             text = one_line(rules, project, boxed=self.gate._why_no_sandbox() is None, undoable=self.gate._why_no_undo() is None)
-            if getattr(self.gate, "box", None) is not None:
+            if self._in_box:
                 text = "in a box: nothing asks inside it, and ordinary changes reach your project after each task"
-            self.r.dim(f"{text} · {PREFIX}perms for details")
+            self.r.dim(f"{text} · {PREFIX}{'access shows everything it can reach' if self._in_box else 'perms for details'}")
         self.r.dim(f"log: {self.log.path} · {PREFIX}help · Ctrl+C cancels a task · {PREFIX}q or Ctrl+D exits")
         self.flush_transcript()
         while not self.exit_requested:

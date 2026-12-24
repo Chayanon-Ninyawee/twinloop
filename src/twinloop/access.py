@@ -1,0 +1,92 @@
+"""`:access`: everything the agent can reach, from the list that builds the box
+(Workshop.plan) and from the gate's own answers. Nothing here is written by
+hand that the code could say itself, so the screen can't promise less than
+there is.
+"""
+
+from __future__ import annotations
+
+import os
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+from twinloop import sandbox, tooldoor, wall
+from twinloop.abilities import doors, grouped
+from twinloop.policy import Verdict
+from twinloop.wall import Mount
+
+Section = tuple[str, list[str]]
+TITLES = {"found": "tools twinloop found", "you added it": "tools you added"}
+
+
+def short(path: str, home: Path) -> str:
+    return "~" + path[len(str(home)):] if path == str(home) or path.startswith(f"{home}/") else path
+
+
+def _some(names: list[str], most: int = 12) -> str:
+    return ", ".join(names[:most]) + (f" (+{len(names) - most} more)" if len(names) > most else "")
+
+
+def _together(paths: list[str]) -> list[str]:
+    """Folders with their entries behind them: /a/{b,c}."""
+    by: dict[str, list[str]] = {}
+    for p in paths:
+        by.setdefault(os.path.dirname(p), []).append(os.path.basename(p))
+    return [f"{d}/{names[0]}" if len(names) == 1 else f"{d}/{{{_some(names, 20)}}}" for d, names in by.items()]
+
+
+def sections(gate: Any, mounts: list[Mount], preview: Callable) -> list[Section]:
+    """What to show, as (title, lines). Lines can hold names from files:
+    clean them to print."""
+    shop, project, home = gate.shop, gate.project_root, gate.shop.home
+    there = [m for m in mounts if m.must or os.path.exists(m.src)]
+    lines = []
+    for m in sorted(there, key=lambda m: m.group != wall.PROJECT):  # yours first
+        if m.how == "layer" and m.group == wall.TOOLS:
+            lines.append(f"changes  {short(m.dst, home)} · {TITLES.get(m.note, m.note)}; what it changes there is gone when the box closes")
+        elif m.how == "write":
+            lines.append(f"changes  {short(m.dst, home)} · {m.note}")
+        elif m.how == "layer":
+            lines.append(f"changes  {short(m.dst, home)} · {m.note}; what it changes there is gone when the box closes")
+        elif m.how == "empty":
+            lines.append(f"changes  {short(m.dst, home)} · {m.note}")
+    system = sorted(m.dst for m in there if m.group == wall.SYSTEM and m.how != "link")
+    lines.append(f"reads    {_some([p for p in system if not p.startswith('/etc/')])} · the system's programs")
+    lines.append(f"reads    /etc: {_some([p.removeprefix('/etc/') for p in system if p.startswith('/etc/')], 30)}")
+    own = sorted(m.dst for m in there if m.group == wall.OWN and m.how == "read")
+    lines.append(f"reads    {_some(own)} · twinloop's own, with no real accounts or names")
+    tools = [m for m in there if m.group == wall.TOOLS and m.note != "covered"]
+    hidden = sum(m.note == "covered" for m in there)
+    for note, title in TITLES.items():
+        paths = sorted(short(m.dst, home) for m in tools if m.note == note and m.how != "layer")
+        for text in _together(paths):
+            lines.append(f"reads    {text} · {title}")
+    if hidden:
+        lines.append(f"         {hidden} file{'s' * (hidden != 1)} in those look like secrets or are sockets, and are empty in the box")
+    out: list[Section] = [("In the box, without asking (it has no network)", lines)]
+
+    found, _ = grouped(gate.rules, project, preview, doors(gate.rules, project))
+    for verdict, title in ((Verdict.ALLOW, "Doors that open by themselves"), (Verdict.ASK, "Doors that need your yes"),
+                           (Verdict.DENY, "Never")):
+        if found[verdict]:
+            out.append((title, found[verdict]))
+
+    left = []
+    secret = shop.copy.kept_back()
+    if secret:
+        left.append(f"files that look like secrets, or that your rules don't let it read: {_some(secret)}")
+    for folder, names in tooldoor.not_in_the_box(there, sandbox.SANDBOX_PATH or os.environ.get("PATH", ""), project).items():
+        left.append(f"programs in {short(folder, home)}: {_some(names, 8)}")
+    left += [f"not added: {r}" for r in shop.remarks]
+    if left:
+        out.append(("Not in the box (:tools add PATH puts a program or folder in)", left))
+    out.append(("Always", ["Claude's service sees whatever the agent reads. The box can't change that."]))
+    return out
+
+
+def one_line(gate: Any) -> str:
+    """Under the input while you work."""
+    tools = {m.dst for m in gate.shop.mounts if m.group == wall.TOOLS and m.note != "covered"}
+    web = getattr(gate.rules, "web", "ask")
+    return f"box: this project, {len(tools)} tool{'s' * (len(tools) != 1)}" + (", web docs" if web == "docs" else "")

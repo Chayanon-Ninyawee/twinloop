@@ -9,7 +9,8 @@ Permission hardening (see CLAUDE.md):
 - No settings sources (user/project/local) are loaded, so no allow rules,
   hooks, plugins or MCP servers from settings files can pre-approve anything.
 - allowed_tools=[], permission_mode="default", no permission prompt tool,
-  no skills/agents/plugins/MCP. These are forced in harden(); caller extras
+  no skills/agents/plugins, and no MCP server but twinloop's own, which offers
+  the box's tools (and then the CLI's file and shell tools are off). These are forced in harden(); caller extras
   cannot override them.
 - can_use_tool is a second gate: allows only calls the gate already approved
   (or re-runs the gate).
@@ -38,10 +39,13 @@ from claude_agent_sdk import (
     StreamEvent,
     SystemMessage,
     TextBlock,
+    ToolAnnotations,
     ToolPermissionContext,
     ToolResultBlock,
     ToolUseBlock,
     UserMessage,
+    create_sdk_mcp_server,
+    tool,
 )
 
 from twinloop.engines._stream import stream
@@ -52,6 +56,11 @@ from twinloop.gate import MAX_READING, Emit, PermissionGate
 
 # The built-in tools twinloop exposes. Everything else is unavailable.
 TOOLS = ["Read", "Glob", "Grep", "Write", "Edit", "NotebookEdit", "Bash", "WebFetch", "WebSearch"]
+# In the box, files and commands go through twinloop's own tools (workshop.SPECS),
+# offered by the one MCP server there is: in this process, made in box_server().
+WEB_TOOLS = ["WebFetch", "WebSearch"]
+SERVER = "box"
+PREFIX = f"mcp__{SERVER}__"
 
 from twinloop.gate import AGENT_GUIDANCE
 
@@ -59,21 +68,21 @@ SYSTEM_APPEND = AGENT_GUIDANCE
 
 
 def harden(opts: ClaudeAgentOptions, *, gate_hook, after_edit, can_use_tool, project_root: Path, cli_path: Path | None,
-           hook_timeout: float, compact_window: int | None = None, no_git: bool = False) -> ClaudeAgentOptions:
+           hook_timeout: float, compact_window: int | None = None, box_server: Any = None) -> ClaudeAgentOptions:
     """Force every permission-relevant option. Applied last, so nothing a
     caller passed in can loosen the policy."""
     return dataclasses.replace(
         opts,
         cwd=str(project_root),
         cli_path=str(cli_path) if cli_path else None,
-        tools=list(TOOLS),
+        tools=list(TOOLS if box_server is None else WEB_TOOLS),
         allowed_tools=[],
         permission_mode="default",
         permission_prompt_tool_name=None,
         setting_sources=[],
         settings=None,
         add_dirs=[],
-        mcp_servers={},
+        mcp_servers={} if box_server is None else {SERVER: box_server},
         strict_mcp_config=True,
         plugins=[],
         skills=None,
@@ -88,10 +97,11 @@ def harden(opts: ClaudeAgentOptions, *, gate_hook, after_edit, can_use_tool, pro
         # paths mean what it thinks they mean.
         # CLAUDE_CODE_AUTO_COMPACT_WINDOW: the CLI's own mid-task backstop,
         # set above twinloop's between-task compaction (compaction.py).
-        # GIT_DIR: the CLI runs git where it works. In a box (box.py) those
-        # files are the agent's, so there it must never find a repository.
+        # GIT_DIR: the CLI tells the model what git says where it works. With
+        # the box that is your project, not the agent's copy, so: nothing.
+        # ENABLE_TOOL_SEARCH: offer our tools from the start, not in a search.
         env={"CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR": "1",
-             **({"GIT_DIR": "/dev/null"} if no_git else {}),
+             **({"GIT_DIR": "/dev/null", "ENABLE_TOOL_SEARCH": "false"} if box_server is not None else {}),
              **({"CLAUDE_CODE_AUTO_COMPACT_WINDOW": str(compact_window)} if compact_window else {})},
     )
 
@@ -106,6 +116,8 @@ def _result_text(content: Any) -> str:
         for item in content:
             if isinstance(item, dict) and item.get("type") == "text":
                 parts.append(str(item.get("text", "")))
+            elif isinstance(item, dict) and item.get("type") == "image":
+                parts.append("[picture]")
             else:
                 parts.append(str(item))
         return "\n".join(parts)
@@ -205,11 +217,11 @@ class ClaudeSDKEngine:
         async def announce(tid: str, tool: str, inp: dict[str, Any]) -> None:
             if tid not in self._announced:
                 self._announced.add(tid)
-                await emit(ToolRequest(tid, tool, self.gate.shown(inp)))
+                await emit(ToolRequest(tid, tool, inp))
 
         async def gate_hook(input_data: dict[str, Any], tool_use_id: str | None, context: Any) -> dict[str, Any]:
             try:
-                tool = str(input_data.get("tool_name", ""))
+                tool = self._tool_name(str(input_data.get("tool_name", "")))
                 inp = input_data.get("tool_input") or {}
                 tid = str(input_data.get("tool_use_id") or tool_use_id or f"hook-{id(input_data)}")
                 # Let the assistant message carrying this tool call reach the UI
@@ -222,12 +234,12 @@ class ClaudeSDKEngine:
                 if self.gate.limit_hit or self._cancelled:
                     asyncio.get_running_loop().create_task(self._interrupt())
                 decision, reason = ("allow", res.reason) if res.allowed else ("deny", res.reason)
-                # A sandboxed call runs the wrapped command, and in a box file
-                # tools get the box's paths. updatedInput replaces the whole
-                # input; if the CLI refuses it, the call fails instead of
-                # running unwrapped.
+                # A sandboxed call runs the wrapped command. updatedInput
+                # replaces the whole input; if the CLI refuses it, the call
+                # fails instead of running unwrapped. (In the box the input
+                # stays as it is, and gate.use() runs it.)
                 run = self.gate.runnable_input(tool, inp, res, tid) if res.allowed else inp
-                updated = run if res.allowed and (res.sandbox or run != inp) else None
+                updated = run if res.allowed and run is not inp else None
             except asyncio.CancelledError:
                 raise
             except Exception as exc:  # anything odd -> deny
@@ -253,6 +265,7 @@ class ClaudeSDKEngine:
         async def can_use_tool(tool: str, inp: dict[str, Any], ctx: ToolPermissionContext):
             try:
                 tid = getattr(ctx, "tool_use_id", None) or f"cut-{id(inp)}"
+                tool = self._tool_name(tool)
                 if self.gate.was_approved(tid):
                     res = await self.gate.check(tid, tool, inp, emit)  # "already approved", keeps sandbox flag
                 else:
@@ -282,14 +295,41 @@ class ClaudeSDKEngine:
             gate_hook=gate_hook,
             after_edit=after_edit,
             can_use_tool=can_use_tool,
-            project_root=self.gate.work_root if self.gate.box is not None else self.project_root,
-            no_git=self.gate.box is not None,
+            project_root=self.project_root,
+            box_server=self._box_server(emit) if self.gate.box is not None else None,
             cli_path=self.cli_path,
             # one call can wait for two answers: "keep going?", then its own,
             # and longer while you read the changes. Too late still blocks.
             hook_timeout=2 * self.gate.approval_timeout + MAX_READING + 30,
             compact_window=self.compact_window,
         )
+
+    def _tool_name(self, name: str) -> str:
+        """The name the gate and you see. In the box, a tool that isn't ours
+        or a web tool must never pass for one of ours."""
+        if self.gate.box is None:
+            return name
+        if name.startswith(PREFIX):
+            return name.removeprefix(PREFIX)
+        return name if name in WEB_TOOLS else f"claude:{name}"
+
+    def _box_server(self, emit: Emit) -> Any:
+        from twinloop.workshop import SPECS
+
+        def make(name: str, about: str, schema: dict[str, Any], reads: bool) -> Any:
+            @tool(name, about, schema, annotations=ToolAnnotations(readOnlyHint=reads, maxResultSizeChars=100_000))
+            async def run(args: dict[str, Any]) -> dict[str, Any]:
+                try:
+                    ans = await self.gate.use(name, args, emit)
+                except Exception as exc:
+                    return {"content": [{"type": "text", "text": f"twinloop error: {exc!r}"}], "is_error": True}
+                content: list[dict[str, Any]] = [{"type": "text", "text": ans.text}]
+                if ans.image and ans.type:
+                    content.append({"type": "image", "data": ans.image, "mimeType": ans.type})
+                return {"content": content, "is_error": ans.error}
+            return run
+
+        return create_sdk_mcp_server(SERVER, tools=[make(*s) for s in SPECS])
 
     # -- Engine protocol ---------------------------------------------------
 
@@ -573,14 +613,14 @@ class ClaudeSDKEngine:
                 elif isinstance(block, ToolUseBlock):
                     if block.id not in self._announced:
                         self._announced.add(block.id)
-                        await emit(ToolRequest(block.id, block.name, self.gate.shown(dict(block.input or {}))))
+                        await emit(ToolRequest(block.id, self._tool_name(block.name), dict(block.input or {})))
                     self._streamed_flag(block.id).set()
         elif isinstance(msg, UserMessage) and isinstance(msg.content, list):
             for block in msg.content:
                 if isinstance(block, ToolResultBlock):
                     self._tools_running.discard(block.tool_use_id)
                     self.gate.finished(block.tool_use_id)  # if the after_edit hook didn't come
-                    await emit(ToolResult(block.tool_use_id, self.gate.shown(_result_text(block.content)), bool(block.is_error)))
+                    await emit(ToolResult(block.tool_use_id, _result_text(block.content), bool(block.is_error)))
         elif isinstance(msg, ResultMessage):
             if msg.session_id:
                 self.conversation_id = msg.session_id

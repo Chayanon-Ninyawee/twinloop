@@ -25,6 +25,7 @@ import os
 import re
 import shutil
 import socket
+import stat
 import sys
 import threading
 import time
@@ -118,7 +119,12 @@ def _uv(argv: list[str], root: Path) -> dict[str, Any] | None:
 
 def _build_needs(root: Path) -> list[str]:
     try:
-        needs = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))["build-system"]["requires"]
+        # A program in the box can swap the file after _manifest(): never
+        # follow a link, and never wait for a pipe.
+        with open(os.open(root / "pyproject.toml", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as f:
+            if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+                return []
+            needs = tomllib.loads(f.read(MAX_MANIFEST).decode("utf-8"))["build-system"]["requires"]
         needs = [n.replace(" ", "") for n in needs]
         if not all(PY_NAME.fullmatch(n) for n in needs):
             return []

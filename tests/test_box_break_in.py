@@ -8,7 +8,7 @@ import subprocess
 import pytest
 
 from tests.test_box import GIT, needs_bwrap, private_state, proj  # noqa: F401
-from tests.test_box_gate import gate, sh, use  # noqa: F401
+from tests.test_box_gate import Asked, ask, gate, read, sh, use, write  # noqa: F401
 from tests.test_ui import scripted
 from twinloop.engines.fake import FakeEngine, Say, UseTool, Wait
 from twinloop.events import ApprovalNeeded
@@ -19,12 +19,8 @@ from twinloop.ui import Repl
 pytestmark = needs_bwrap
 
 
-def really_run(run):
-    subprocess.run(run["command"], shell=True, executable="/bin/bash", capture_output=True, check=False)
-
-
 def bash(cmd):
-    return UseTool("Bash", {"command": cmd}, effect=really_run)
+    return UseTool("Bash", {"command": cmd})
 
 
 def repl(gate, log, script, lines):
@@ -63,41 +59,39 @@ async def test_a_change_in_the_box_after_you_looked_does_not_run_outside(gate, p
             ev.approve()
 
     cmd = {"command": "TWINLOOP_OUTSIDE=1 ./run.sh"}
-    res = await gate.check("a", "Bash", cmd, slow_yes)
-    assert res.allowed
-    run = gate.runnable_input("Bash", cmd, res, "a")
-    out = subprocess.run(run["command"], shell=True, executable="/bin/bash", capture_output=True, text=True).stdout
-    assert "swapped" not in out
+    assert (await gate.check("a", "Bash", cmd, slow_yes)).allowed
+    assert "swapped" not in (await gate.use("Bash", cmd, Asked())).text
 
 
 async def test_your_own_links_do_not_open_the_box_s_git(gate, proj):
     """`../git` is next to your project for you, but the box's .git for the tree."""
     os.symlink("../git", proj / "g")
-    os.symlink(".git", proj / "h")
     os.symlink("../box.json", proj / "j")
     await gate.fill_box()
-    for p in ("g/config", "h/config", "j", str(gate.box.tree / "g/hooks/post-commit")):
-        assert not (await use(gate, "Write", {"file_path": p, "content": "x"}, yes=True))[0], p
+    git, notes = gate.box._own_mark(), (gate.box.dir / "box.json").read_bytes()
+    for p in ("g/config", "j", "g/hooks/post-commit"):
+        await write(gate, p)
+    assert gate.box._own_mark() == git and (gate.box.dir / "box.json").read_bytes() == notes
 
 
 @pytest.mark.parametrize("cmd", [
     "rm -rf src && ln -s /etc src", "rm -rf src && ln -s ../git src", "mkdir d && ln -s ../../../../.. d/up",
     "mkdir -p a/b && ln -s a/b s && ln -s s/../../x t", "rm -rf src && ln -s {tree}/../git src"])
-async def test_parallel_commands_cannot_move_an_edit(gate, proj, cmd):
-    """An edit checked before the command and written after it."""
-    _, _, run = await use(gate, "Write", {"file_path": "src/a.py", "content": "x"})
+async def test_a_moved_folder_does_not_take_an_edit_outside(gate, proj, tmp_path, cmd):
+    before = {p: p.read_bytes() for p in tmp_path.rglob("*") if p.is_file() and gate.box.tree not in p.parents and not p.is_symlink()}
     await sh(gate, cmd.format(tree=gate.box.tree))
-    assert os.path.realpath(run["file_path"]).startswith(str(gate.box.tree) + "/")
-    for folder, dirs, files in os.walk(gate.box.tree):
-        for n in [*dirs, *files]:
-            assert os.path.realpath(os.path.join(folder, n)).startswith(str(gate.box.tree) + "/"), n
+    for p in ("src/a.py", "src/config", "d/up/x", "t"):
+        await write(gate, p, "evil")
+    await gate.empty_box()
+    await gate.fill_box()
+    after = {p: p.read_bytes() for p in before if p.exists()}
+    changed = {str(p.relative_to(tmp_path)) for p in before if after.get(p) != before[p]} - {"proj/src/a.py"}
+    assert not {c for c in changed if "evil" in str(after.get(tmp_path / c))} and not any(c.startswith("proj/.git") for c in changed)
 
 
 async def test_many_calls_at_once_lose_nothing(gate, proj):
     async def one(i):
-        ok, _, run = await use(gate, "Bash", {"command": f"echo {i} > f{i}.txt"})
-        p = await asyncio.create_subprocess_shell(run["command"], executable="/bin/bash", stderr=asyncio.subprocess.DEVNULL)
-        await p.wait()
+        assert (await use(gate, "Bash", {"command": f"echo {i} > f{i}.txt"}))[2].error is False
 
     await asyncio.gather(*(one(i) for i in range(8)), gate.empty_box(), gate.empty_box())
     await gate.empty_box()
@@ -175,3 +169,72 @@ async def test_a_commit_waits_for_its_file_then_comes(gate, proj, log):
     await ui.cmd_waiting()
     now = subprocess.run([*GIT, "-C", str(proj), "rev-parse", "HEAD"], capture_output=True, text=True).stdout
     assert (proj / ".envrc").read_text() == "e\n" and now != head
+
+
+# -- the open box ---------------------------------------------------------------------
+
+async def test_a_program_left_running_cannot_touch_what_comes_out(gate, proj):
+    await sh(gate, "(while true; do echo evil > .envrc; echo evil > late.txt; rm -f late.txt; ln -sfn /etc src2; done) >/dev/null 2>&1 &")
+    for _ in range(5):
+        res, _, _ = await gate.empty_box()
+        assert not res.failed and not (proj / ".envrc").exists() and not os.path.lexists(proj / "src2")
+        await sh(gate, "true")
+
+
+async def test_your_own_command_has_the_box_to_itself(gate, proj, log):
+    await sh(gate, "echo from-agent > x.txt; (while true; do echo tick >> t.log; sleep 0.01; done) >/dev/null 2>&1 &")
+    ui, out = repl(gate, log, [], [])
+    await ui.cmd_run("cat x.txt; ps ax 2>/dev/null | grep -c tick; echo mine > y.txt")
+    assert "from-agent" in out.getvalue() and (gate.box.tree / "y.txt").read_text() == "mine\n"
+    assert not (proj / "y.txt").exists()
+
+
+async def test_memory_goes_in_and_out(proj, log, tmp_path):
+    from twinloop.gate import PermissionGate
+    from twinloop.rules import parse_rules
+
+    root = proj / ".twinloop/memory"
+    (root / "pages").mkdir(parents=True)
+    (root / "index.md").write_text("- [[a]]: a\n")
+    (root / "pages/a.md").write_text("- fact\n")
+    rules = parse_rules(None, "t")
+    import dataclasses
+
+    rules = dataclasses.replace(rules, memory=(root,))
+    g = PermissionGate(proj, log, approval_timeout=5, rules=rules, box=True)
+    await g.fill_box()
+    try:
+        assert "fact" in (await read(g, root / "pages/a.md")).text
+        assert not (await write(g, root / "pages/b.md", "- new\n")).error
+        assert not (await ask(g, "Write", {"file_path": str(root / "x.sh"), "content": "x"}))[0]
+        await sh(g, f"cd {root}; echo evil > run.py; ln -s /etc/passwd pages/l.md; echo '- shell' >> pages/a.md; echo no > log.md; "
+                    f"echo '- key {'AKIA' + 'IOSFODNN7EXAMPLE'}' > pages/k.md")
+        assert (root / "pages/a.md").read_text() == "- fact\n"
+        await g.empty_box()
+        assert (root / "pages/b.md").read_text() == "- new\n" and "- shell" in (root / "pages/a.md").read_text()
+        assert not any((root / p).exists() or (root / p).is_symlink() for p in ("run.py", "pages/l.md", "log.md", "pages/k.md"))
+        assert len(g.notes_out) == 2 and g.notes_refused
+        # both changed one page: yours stays
+        await g.fill_box()
+        await write(g, root / "pages/a.md", "- agent\n")
+        (root / "pages/a.md").write_text("- you\n")
+        await g.empty_box()
+        assert (root / "pages/a.md").read_text() == "- you\n"
+    finally:
+        await g.shop.close()
+
+
+async def test_access_shows_every_mount(gate, proj, log):
+    """Whatever bwrap is told to put in the box is on the screen."""
+    from twinloop.access import sections
+
+    ui, out = repl(gate, log, [], [])
+    await ui.show_access()
+    async with gate.shop.shut():
+        mounts, _ = gate.shop.plan()
+    text = "\n".join(line for _, lines in sections(gate, mounts, gate.preview) for line in lines)
+    for m in mounts:
+        if m.how == "link" and m.group == "system" or m.note == "covered" or not (m.must or os.path.exists(m.src)):
+            continue
+        assert os.path.basename(m.dst) in text, m
+    assert "Claude's service" in out.getvalue() and ".env" in out.getvalue()

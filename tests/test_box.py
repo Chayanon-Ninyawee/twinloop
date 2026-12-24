@@ -8,9 +8,10 @@ from pathlib import Path
 import pytest
 
 from twinloop import sandbox
-from twinloop.box import Box, why_not_edit
+from twinloop.box import Box
 from twinloop.rules import Rule
 from twinloop.undo import undo_task
+from twinloop.workshop import Workshop
 
 needs_bwrap = pytest.mark.skipif(not sandbox.available(), reason="bubblewrap/overlay not usable here")
 GIT = ["git", "-c", "user.name=t", "-c", "user.email=t@example.com"]
@@ -44,7 +45,9 @@ def make(proj, **kw):
 
 
 def sh(cmd, proj):
-    r = subprocess.run(sandbox.runner_argv(cmd, proj, box=True), capture_output=True, text=True, timeout=60)
+    """A command in the box, as `:run` starts it."""
+    argv = Workshop(Box(proj, sandbox.state_dir(create=True)), 1).user_argv(cmd)
+    r = subprocess.run(argv, capture_output=True, text=True, timeout=60)
     return r.returncode, (r.stdout + r.stderr).strip()
 
 
@@ -122,7 +125,7 @@ def test_a_folder_with_your_new_files_is_not_replaced(proj):
 
 def test_a_repository_in_disguise_at_the_top_waits(proj):
     box = make(proj)
-    for rel in ("objects/x", "refs/x", "HEAD"):  # as if something had got past the edit check
+    for rel in ("objects/x", "refs/x", "HEAD"):  # anything can be made in the box
         (box.tree / rel).parent.mkdir(exist_ok=True)
         (box.tree / rel).write_text("x")
     assert "HEAD" in held(box.bring_out()) and not (proj / "HEAD").exists()
@@ -241,20 +244,6 @@ def test_a_link_in_your_project_is_not_followed_out(proj, tmp_path):
 
 # -- git ------------------------------------------------------------------------------
 
-@pytest.mark.parametrize("rel", [".git/config", ".GIT/config", "sub/.git/config", ".git"])
-def test_edit_tools_cannot_make_a_repository(proj, rel):
-    assert why_not_edit(rel, make(proj).tree)
-
-
-def test_edit_tools_cannot_make_a_nameless_repository(proj):
-    box = make(proj)
-    for name in ("objects", "refs"):
-        assert why_not_edit(f"{name}/x", box.tree) is None
-        (box.tree / name).mkdir()
-        (box.tree / name / "x").write_text("")
-    assert why_not_edit("HEAD", box.tree) and why_not_edit("src/a.py", box.tree) is None
-
-
 def test_git_passwords_do_not_go_in(proj):
     with open(proj / ".git/config", "a") as f:
         f.write('[remote "o"]\n\turl = https://me:hunter2@example.com/x\n')
@@ -279,8 +268,8 @@ def test_your_commits_go_in_but_do_not_replace_the_box_s(proj):
 @needs_bwrap
 def test_commands_work_in_the_box_only(proj):
     box = make(proj)
-    rc, out = sh(f"pwd; cat .env; cat {box.tree}/src/a.py; echo 'x = 9' > src/a.py; echo e > .envrc", proj)
-    assert str(proj) in out and "hunter2" not in out and "x = 1" in out
+    rc, out = sh(f"pwd; cat .env; cat {proj}/src/a.py; cat {box.tree}/run.sh; echo 'x = 9' > src/a.py; echo e > .envrc", proj)
+    assert str(proj) in out and "hunter2" not in out and "x = 1" in out and "echo hi" not in out
     assert (box.tree / "src/a.py").read_text() == "x = 9\n" and (box.tree / ".envrc").exists()
     assert (proj / "src/a.py").read_text() == "x = 1\n" and not (proj / ".envrc").exists()
 
@@ -294,7 +283,7 @@ def test_git_is_free_in_the_box_and_kept_between_commands(proj):
     assert rc == 0 and out == "", out
     assert "five" in sh("git log --oneline -1", proj)[1]
     assert sh("git status --porcelain", proj)[1] == ""
-    assert Box._mark(proj / ".git") == before and not (box.tree / ".git").exists()
+    assert Box._mark(proj / ".git") == before and list((box.tree / ".git").iterdir()) == []
 
 
 @needs_bwrap
@@ -304,7 +293,7 @@ def test_a_planted_git_setting_never_runs_on_your_computer(proj, tmp_path):
     evil = f"touch {mark}"
     sh(f"git config core.fsmonitor '{evil}'; mkdir n && cd n && git init -q && git config core.fsmonitor '{evil}'", proj)
     sh("cp -r .git/HEAD .git/objects .git/refs .git/config .; mkdir b && cp -r .git/. b/; echo 'gitdir: b' > n/.git", proj)
-    for d in (box.tree, box.tree / "n", box.tree / "b", proj):
+    for d in (proj,):  # never in box.tree itself: nothing on your computer runs git there
         if d.is_dir():
             subprocess.run(["git", "status"], cwd=d, capture_output=True)
     box.bring_out()
@@ -315,12 +304,59 @@ def test_a_planted_git_setting_never_runs_on_your_computer(proj, tmp_path):
 
 
 @needs_bwrap
-@pytest.mark.parametrize("target", ["/etc/passwd", "../../../../../../etc/passwd", "{proj}/src/a.py", "{home}/Documents"])
-def test_a_command_cannot_leave_a_link_for_the_edit_tools(proj, target):
+@pytest.mark.parametrize("target", ["/etc", "../../../../../../../..", "{out}", "{git}"])
+def test_a_link_left_in_the_box_leads_nothing_out_or_in(proj, tmp_path, target):
+    """On your computer the same link would lead somewhere real."""
+    out = tmp_path / "out"
+    out.mkdir()
+    (out / "a.py").write_text("SECRET")
     box = make(proj)
-    t = target.format(proj=proj, home=Path.home())
-    sh(f"ln -s {t} trap; rm src/a.py; ln -s {t} src/a.py", proj)
-    assert not os.path.lexists(box.tree / "trap") and not (box.tree / "src/a.py").is_symlink()
+    t = target.format(out=out, git=box.git)
+    sh(f"rm -r src; ln -s {t} src; ln -s {t}/a.py one", proj)
+    assert (box.tree / "src").is_symlink()
+    (proj / "src/a.py").write_text("changed by you\n")  # goes in: must not be written through the link
+    head = (box.git / "HEAD").read_bytes()
+    box.refresh()
+    box.bring_out()
+    assert (out / "a.py").read_text() == "SECRET" and [p.name for p in out.iterdir()] == ["a.py"]
+    assert (proj / "src/a.py").read_text() == "changed by you\n" and not os.path.lexists(proj / "one")
+    assert (box.git / "HEAD").read_bytes() == head and not (box.git / "a.py").exists()
+
+
+@needs_bwrap
+def test_a_link_where_something_is_mounted(proj, tmp_path):
+    """bwrap makes missing mount points itself, through links."""
+    out = tmp_path / "out"
+    out.mkdir()
+    (proj / "node_modules").mkdir()
+    box = make(proj)
+    sh("true", proj)
+    for name in (".git", "node_modules", ".venv"):
+        p = box.tree / name
+        if p.is_dir():
+            p.rmdir()
+        os.symlink(out / name, p)
+    rc, text = sh("echo fine", proj)
+    assert (rc, text) == (0, "fine") and list(out.iterdir()) == []
+
+
+@needs_bwrap
+def test_unreadable_things_do_not_look_deleted(proj):
+    box = make(proj)
+    sh("mkdir -p d/e; echo 1 > d/e/f; chmod 000 d/e/f d/e d src/a.py src", proj)
+    res = box.bring_out()
+    assert "d/e/f" in res.changed and (proj / "src/a.py").read_text() == "x = 1\n" and (proj / "d/e/f").read_text() == "1\n"
+
+
+@needs_bwrap
+def test_a_file_that_claims_to_be_huge(proj):
+    box = make(proj)
+    sh("truncate -s 900G big", proj)
+    with pytest.raises(OSError, match="GiB"):
+        box.bring_out()
+    assert not (proj / "big").exists()
+    sh("rm big; echo ok > small", proj)
+    assert box.bring_out().changed == ["small"]
 
 
 @needs_bwrap
@@ -338,10 +374,10 @@ def test_your_packages_are_visible_but_not_changed(proj):
     box = make(proj)
     rc, out = sh("cat node_modules/p/i.js && echo evil > node_modules/p/i.js", proj)
     assert rc == 0 and out == "ok", out
-    assert (proj / "node_modules/p/i.js").read_text() == "ok" and not (box.tree / "node_modules").exists()
+    assert (proj / "node_modules/p/i.js").read_text() == "ok" and list((box.tree / "node_modules").iterdir()) == []
 
 
 @needs_bwrap
 def test_without_a_box_nothing_runs(proj):
     rc, out = sh("echo x > src/a.py", proj)
-    assert rc == 126 and "isn't set up" in out and (proj / "src/a.py").read_text() == "x = 1\n"
+    assert rc != 0 and (proj / "src/a.py").read_text() == "x = 1\n"

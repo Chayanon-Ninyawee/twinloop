@@ -139,8 +139,10 @@ def test_the_agent_has_no_way_to_call_it(project, log):
 
     import twinloop
 
-    users = {p.name for p in Path(twinloop.__file__).parent.rglob("*.py") if ".user_command(" in p.read_text()}
+    files = {p.name: p.read_text() for p in Path(twinloop.__file__).parent.rglob("*.py")}
+    users = {n for n, text in files.items() if ".user_command" in text}
     assert users == {"ui.py"}
+    assert {n for n, text in files.items() if "tooldoor.add" in text or "tooldoor.remove" in text} == {"ui.py"}
 
 
 @needs_box

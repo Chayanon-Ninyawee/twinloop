@@ -158,10 +158,14 @@ class FakeEngine:
                         run = self.gate.runnable_input(name, inp, verdict, tid)
                         self.executed.append(step if run is inp else UseTool(name, run, result))
                         self.sandboxed.append(verdict.sandbox)
-                        if getattr(step, "effect", None) is not None:
+                        failed = False
+                        if self.gate.box is not None and name not in ("WebFetch", "WebSearch"):
+                            ans = await self.gate.use(name, inp, emit)
+                            result, failed = ans.text, ans.error
+                        elif getattr(step, "effect", None) is not None:
                             step.effect(run)
                         self.gate.finished(tid)
-                        await emit(ToolResult(tid, result))
+                        await emit(ToolResult(tid, result, is_error=failed))
                     else:
                         await emit(ToolResult(tid, f"denied: {verdict.reason}", is_error=True))
                     if not self._cancel.is_set():  # a real model reads them with the tool results

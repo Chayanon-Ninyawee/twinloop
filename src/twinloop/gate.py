@@ -125,17 +125,19 @@ AGENT_GUIDANCE = (
 BOX_GUIDANCE = (
     "You are running inside twinloop. You work in a box: a private copy of the project in {project}, without network. "
     "Inside it nothing needs approval: edit, delete, build, test, run scripts and use git as you like, and work in a loop "
-    "on your own (change, build, test, fix) until it works. Use the project's normal paths, or relative ones. When the "
+    "on your own (change, build, test, fix) until it works. Nothing else of the user's computer is in the box: not their "
+    "home folder, and only the programs in /usr and in the tool folders on your PATH. If you need another program or "
+    "folder, say so at the end; only the user can add one (:tools add). When the "
     "task ends, twinloop copies your changes and commits to the user's project by itself, so don't try to. Files "
     "that run by themselves on the user's computer (.envrc, .vscode, .claude, git hooks ...) and commits holding them wait "
     "for the user's yes: mention them at the end. New commits only: rewriting commits the user already has isn't taken "
     "over. Files that may hold passwords or keys (.env, *.pem ...) aren't in the box: work from .env.example or the "
-    "code. Build output (dist, target, build ...) stays in the box. /tmp is kept between your commands but not "
-    "visible to your file tools; to test a server, start it and call it in the same command. Packages install "
+    "code. Build output (dist, target, build ...) stays in the box. A server started with & keeps running until the task "
+    "ends or the box restarts (installing packages restarts it). Packages install "
     "with one plain command per call: uv add <names>, uv sync, uv lock, uv pip install <names> or -r <file>, npm install "
     "<names>, npm ci (names from PyPI or npm; no URLs, paths or other indexes). Check that a package is the real, "
     "well-known one before adding it. Only what leaves the box asks the user: other web pages than documentation "
-    "sites, web search, files outside the project, and commands that start with TWINLOOP_OUTSIDE=1, which run on the user's "
+    "sites, web search, and commands that start with TWINLOOP_OUTSIDE=1, which run on the user's "
     "real computer (for the network or their login, such as git push). Avoid those unless the task needs them; keep "
     "them short, one step per call. Commit only if the user or the project's instructions want commits; never push unless asked."
 )
@@ -155,11 +157,15 @@ class PermissionGate:
         box: bool = False,
     ):
         self.project_root = project_root.resolve()
-        # box.Box: the agent works on a private copy of the project (boxed.py).
+        # box.Box: the agent works on a private copy of the project, and
+        # workshop.Workshop runs its tools there (boxed.py judges them).
         self.box: Any = None
+        self.shop: Any = None
         self.on_box = asyncio.Lock()  # one refresh or bring-out at a time
-        self._routed: dict[str, dict[str, Any]] = {}  # what each allowed call really runs on
-        self._outside: set[str] = set()  # commands running on the project itself
+        self._checked: set[str] = set()  # calls that were judged
+        self._ready: list[tuple[str, dict[str, Any], GateResult]] = []  # allowed, not run yet
+        self.notes_out: list[str] = []  # memory pages the agent changed in the box, since the task began
+        self.notes_refused: list[str] = []
         self.log = log
         self.approval_timeout = approval_timeout
         self.max_steps = max_steps
@@ -186,7 +192,10 @@ class PermissionGate:
         if box:
             if why := self._why_no_sandbox():
                 raise ValueError(why)  # never quietly without the box
+            from twinloop.workshop import Workshop
+
             self.box = self._make_box()
+            self.shop = Workshop(self.box, self.started_ns)
 
     # -- the box ---------------------------------------------------------------
 
@@ -201,55 +210,90 @@ class PermissionGate:
                    unread=[r for r in getattr(self.rules, "deny", ()) if r.tool in ("Read", "Grep") and r.pattern is not None],
                    kept_folders=[*hooks_folder(root), *in_use(root), *protected_ends(root)],
                    kept_rules=self._edit_rules(), on_path=on_path(root),
-                   show_secrets=getattr(self.rules, "secrets", "hide") == "show")
-
-    @property
-    def work_root(self) -> Path:
-        """Where the engine's own file tools work."""
-        return self.box.tree if self.box is not None else self.project_root
+                   show_secrets=getattr(self.rules, "secrets", "hide") == "show",
+                   notes=next((str(Path(m).relative_to(root)) for m in getattr(self.rules, "memory", ()) if Path(m).is_relative_to(root)),
+                              None))
 
     async def fill_box(self) -> list[str]:
         """Before a task: take in what you changed. Returns the files both of
         you changed (the box keeps the agent's version)."""
         if self.box is None:
             return []
-        async with self.on_box:
-            # What must not change can be new since last time (a new link, a hooks folder).
-            self.box = await asyncio.to_thread(self._make_box)
-            return await asyncio.to_thread(self.box.refresh)
+        async with self.on_box, self.shop.shut():
+            return await asyncio.to_thread(self._fill)
 
-    async def empty_box(self, approved: dict[str, Any] | None = None) -> tuple[Any, list[str], list[str]]:
+    def _fill(self) -> list[str]:
+        # What must not change can be new since last time (a new link, a hooks folder).
+        self._notes_leave()
+        self.box = self.shop.copy = self._make_box()
+        self.shop.memory = [Path(m) for m in getattr(self.rules, "memory", ())]
+        return self.shop.refresh()
+
+    def _notes_leave(self) -> None:
+        done, refused = self.shop.notes.bring_out(getattr(self.rules, "memory_auto", True))
+        self.notes_out += done
+        self.notes_refused += refused
+
+    async def empty_box(self, approved: dict[str, Any] | None = None, wait: bool = True) -> tuple[Any, list[str], list[str]]:
         """After a task, and before a command runs on the project itself:
-        (what came out, branches moved, commits that wait)."""
-        async with self.on_box:
-            res = await asyncio.to_thread(self.box.bring_out, "the agent's work", approved=approved,
-                                          session=self.started_ns, task=self.task_ns)
-            moved, waiting = await asyncio.to_thread(self.box.bring_commits)
+        (what came out, branches moved, commits that wait). The box is closed
+        meanwhile, so nothing in it can swap a file under us. wait: let calls
+        that are running finish first."""
+        def leave() -> tuple[Any, list[str], list[str]]:
+            self._notes_leave()
+            res = self.box.bring_out("the agent's work", approved=approved, session=self.started_ns, task=self.task_ns)
+            return res, *self.box.bring_commits()
+
+        async with self.on_box, self.shop.shut(wait):
+            res, moved, waiting = await asyncio.to_thread(leave)
         if self.log:
             self.log.write("box_out", {"changed": res.changed, "held": [h.path for h in res.held], "conflicts": res.conflicts,
                                        "failed": res.failed, "branches": moved, "commits_wait": waiting,
-                                       "approved": sorted(approved or {})})
+                                       "approved": sorted(approved or {}), "notes_refused": self.notes_refused})
         return res, moved, waiting
 
-    def shown(self, value: Any) -> Any:
-        """Tool input or output with your project's paths, not the box's."""
-        if self.box is None:
-            return value
-        from twinloop.boxed import as_project
+    async def use(self, tool: str, tool_input: dict[str, Any], emit: Emit) -> Any:
+        """Run one of the box's tools (workshop.SPECS) for an engine. Only
+        runs a call that check() allowed, once each; any other is checked
+        here first."""
+        from twinloop import installs
+        from twinloop.boxed import in_memory
+        from twinloop.openbox import Answer as Result
+        from twinloop.workshop import on_computer
 
-        return as_project(value, self.box)
+        found = next((c for c in self._ready if c[0] == tool and c[1] == tool_input), None)
+        if found is None:
+            res = await self.check(f"direct-{time.time_ns()}", tool, tool_input, emit)
+            found = next((c for c in self._ready if c[2] is res), None)
+            if found is None:
+                return Result(res.reason, True)
+        self._ready.remove(found)
+        res = found[2]
+        if tool == "Bash" and not res.sandbox:
+            try:
+                return await on_computer(str(tool_input["command"]), self.project_root, tool_input.get("timeout", 120))
+            finally:  # it may have changed the project: the box follows
+                try:
+                    await self.fill_box()
+                except (OSError, ValueError) as exc:
+                    if self.log:
+                        self.log.write("box_error", {"error": repr(exc)})
+        fetch = None
+        if tool == "Bash" and res.reason.startswith(installs.REASON):
+            fetch = installs.plan(str(tool_input["command"]), self.box.tree)
+        if tool in EDIT_TOOLS and (where := in_memory(str(tool_input.get("file_path", "")), self.shop)):
+            self.shop.notes.asked.add(where[0])
+        return await self.shop.run(tool, tool_input, fetch)
 
-    def _judge(self, tool: str, tool_input: dict[str, Any], rules: Any) -> tuple[Decision, dict[str, Any]]:
-        """The policy's answer, and the input it is about."""
-        if self.box is not None:
-            from twinloop.boxed import decide_boxed, route
+    def _judge(self, tool: str, tool_input: dict[str, Any], rules: Any) -> Decision:
+        if self.shop is not None:
+            from twinloop.boxed import decide_boxed
             from twinloop.rules import Rules
 
-            routed = route(tool, tool_input, self.box)
-            return decide_boxed(tool, routed, self.box, rules or Rules()), routed
+            return decide_boxed(tool, tool_input, self.shop, rules or Rules())
         if rules is not None:
-            return self.policy(tool, tool_input, self.project_root, rules), tool_input
-        return self.policy(tool, tool_input, self.project_root), tool_input
+            return self.policy(tool, tool_input, self.project_root, rules)
+        return self.policy(tool, tool_input, self.project_root)
 
     def start_run(self) -> None:
         self.steps = 0
@@ -260,7 +304,10 @@ class PermissionGate:
         self._approved: set[str] = set()
         self._sandboxed: set[str] = set()
         self._runnable: dict[str, dict[str, Any]] = {}
-        self._routed = {}
+        self._checked = set()
+        self._ready = []
+        self.notes_out = []
+        self.notes_refused = []
         self._pending: dict[str, asyncio.Future[Answer]] = {}
         self._keys: dict[str, str] = {}  # waiting requests that "this session" may answer: id -> key
         self._fetches: dict[str, dict[str, Any]] = {}  # waiting web fetches: id -> input
@@ -283,13 +330,6 @@ class PermissionGate:
     def finished(self, tool_id: str) -> None:
         """Engines call this right after a tool ran (or failed), so :undo can
         tell the agent's change from later ones. Safe to repeat; never raises."""
-        if tool_id in self._outside:  # it may have changed the project: the box follows
-            self._outside.discard(tool_id)
-            try:
-                self.box.refresh()
-            except Exception as exc:
-                if self.log:
-                    self.log.write("box_error", {"id": tool_id, "error": repr(exc)})
         backup = self._edits.pop(tool_id, None)
         if backup is None:
             return
@@ -337,7 +377,7 @@ class PermissionGate:
         decide anything. Also why this project is stricter than usual, if it
         is. Answers for this session aren't looked at."""
         try:
-            d, _ = self._judge(tool, tool_input, self.rules)
+            d = self._judge(tool, tool_input, self.rules)
         except Exception as exc:
             return Decision(Verdict.DENY, f"policy error: {exc!r}"), "twinloop couldn't check it"
         why = None
@@ -442,7 +482,9 @@ class PermissionGate:
         first = tool_id not in self._approved
         result = await self._check(tool_id, tool, tool_input, emit)
         if result.allowed:
-            if first and tool in EDIT_TOOLS and tool_id not in self._edits:
+            if first and self.box is not None:
+                self._ready.append((tool, dict(tool_input), result))
+            if first and self.box is None and tool in EDIT_TOOLS and tool_id not in self._edits:
                 # You or a rule allowed it: undoable when possible, but it
                 # doesn't depend on that (outside the project it never is).
                 self._back_up(tool_id, tool, tool_input, reviewed=result.reviewed)
@@ -481,7 +523,9 @@ class PermissionGate:
         if tool_id is not None and tool_id in self._runnable:
             return self._runnable[tool_id]
         if self.box is not None:
-            run = self._boxed_input(tool, tool_input, result, tool_id)
+            if tool_id not in self._checked:
+                raise ValueError("this call wasn't checked")
+            run = tool_input  # the box's own tools run it as it is: see use()
         elif not result.sandbox:
             run = tool_input
         else:
@@ -502,29 +546,6 @@ class PermissionGate:
         if tool_id is not None:
             self._runnable[tool_id] = run
         return run
-
-    def _boxed_input(self, tool: str, tool_input: dict[str, Any], result: GateResult, tool_id: str | None) -> dict[str, Any]:
-        """The checked call itself, on the paths it was checked for. Raises
-        when this very call wasn't (callers treat errors as deny)."""
-        import shlex
-
-        from twinloop import installs, sandbox
-
-        if tool_id is None or tool_id not in self._routed:
-            raise ValueError("this call wasn't checked")
-        routed = self._routed[tool_id]
-        if tool != "Bash":
-            return routed
-        cmd = routed.get("command")
-        if not isinstance(cmd, str):
-            raise ValueError("no command")
-        if result.sandbox:
-            fetch = installs.plan(cmd, self.box.tree) if (result.reason or "").startswith(installs.REASON) else None
-            return {**routed, "command": sandbox.wrap(cmd, self.project_root, fetch=fetch, session=self.started_ns, box=True)}
-        # You approved it for your computer: there it runs in the project
-        # itself. GIT_DIR is set so nothing finds a repository in the box.
-        self._outside.add(tool_id)
-        return {**routed, "command": f"cd {shlex.quote(str(self.project_root))} || exit 1; unset GIT_DIR; {cmd}"}
 
     def _sandbox_view(self) -> dict[str, Any]:
         """What every sandboxed command gets: this session's /tmp, and secret
@@ -558,7 +579,7 @@ class PermissionGate:
         if why := self._why_no_sandbox():
             raise ValueError(why)
         if self.box is not None:  # on the agent's copy, as it is now
-            return sandbox.runner_argv(command, self.project_root, session=self.started_ns, box=True)
+            return self.shop.user_argv(command)
         fetch = (installs.plan(command, self.project_root)
                  if getattr(self.rules, "installs", None) == "sandbox" else None)
         return sandbox.runner_argv(command, self.project_root, fetch=fetch, task=time.time_ns(), **self._sandbox_view())
@@ -661,8 +682,8 @@ class PermissionGate:
             rules = self.rules
             if self.results_dir and rules is not None:
                 rules = dataclasses.replace(rules, results=self.results_dir)
-            decision, routed = self._judge(tool, tool_input, rules)
-            self._routed[tool_id] = routed
+            decision = self._judge(tool, tool_input, rules)
+            self._checked.add(tool_id)
             if self.box is not None and tool == "Bash" and decision.verdict is Verdict.ASK and not decision.sandbox and not self.away:
                 # It would run on the project itself: the work goes there
                 # first, so it runs on that and you're shown what's new.

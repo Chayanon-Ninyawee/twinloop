@@ -241,24 +241,35 @@ cli.py ──> ui.Repl ──> session.run_task ──> Engine.run(task) -> asyn
      `gate.preview()`. Never write by hand what asks and what doesn't; add an
      example when a new kind of action gets a rule. `preview()` must match
      `gate.check()` and never decide anything. Tests: `test_abilities.py`.
-   - The box (`--box`, off by default; `gate.box`): `box.py` keeps a copy of
-     the project (`tree/`), `boxed.py` routes tool paths to it and decides,
-     `box_git.py` brings commits out. Inside, nothing asks; everything that
-     leaves is a door. Never loosen:
-     - The box's `.git` is never inside `tree/`, and the engine's CLI gets
-       `GIT_DIR=/dev/null`: git on the host must not find a config the agent
-       wrote.
-     - Commands never write to `tree/` directly (overlay + `IntoTree`), and no
-       link in it may lead out: the edit tools write there from the host.
+   - The box (`--box`, off by default; `gate.box`, `gate.shop`; design in
+     `docs/box-design.md`): `workshop.py` puts it together. `wall.py` is the
+     list of what exists inside, `openbox.py` the open sandbox,
+     `box_helper.py` the tools in it, `tooldoor.py` programs from outside
+     `/usr`, `notes.py` the memory copy, `box.py` the copy of the project,
+     `boxed.py` the decisions, `box_git.py` brings commits out, `access.py`
+     the screen. Inside, nothing asks; everything that leaves is a door.
+     Never loosen:
+     - Everything in the box comes from `Workshop.plan()`, and `:access` draws
+       that list. Never add a mount another way.
+     - Engines run box tools only through `gate.use()`, which runs only a
+       call `check()` allowed, once. The CLI's own file and shell tools are
+       off, and `_tool_name()` keeps them from passing for ours.
+     - Files the box can write to are read or changed from outside only
+       while it's shut (`Workshop.shut`). The exceptions (`installs.plan`)
+       never follow links or wait for pipes. `wall.make_points()` runs
+       before each opening, because bwrap follows links to mount points.
+     - What the helper answers is text for the model. Nothing outside decides
+       by it: commands in the box can fake it.
+     - Nothing outside may run git in `tree/`, or in the box's `git/`.
      - Secret files and files under `deny Read(...)` never go in.
-     - `runnable_input()` returns the input that was judged (`gate._routed`),
-       and raises for a call that wasn't.
+     - Only ui.py calls `tooldoor.add/remove`, with what the user typed.
      - `bring_out()` holds what runs by itself, with the exact content for the
        yes; your version wins a conflict; your git reads only the box's
        object files. Commits only move forward.
      - No sandbox: no command and no box, never a fallback to the project.
      Tests: `test_box.py`, `test_box_git.py`, `test_box_gate.py`,
-     `test_box_break_in.py`; add a case for every new door.
+     `test_box_break_in.py`, `test_openbox.py`, `test_workshop.py`,
+     `test_access.py`; add a case for every new door.
    - File names, notes and the agent's own words are printed with
      `policy_paths.shown()`, on one line: `clean()` keeps newlines, and a
      newline could draw a fake line next to a question.
@@ -317,8 +328,8 @@ cli.py ──> ui.Repl ──> session.run_task ──> Engine.run(task) -> asyn
 4. SDK hardening lives in `claude_sdk.harden()` and is applied LAST:
    - A PreToolUse hook with `matcher=None` and `on_failure="block"`.
    - `setting_sources=[]`, `allowed_tools=[]`, `permission_mode="default"`.
-   - No settings, skills, agents, plugins, MCP servers or permission
-     prompt tool.
+   - No settings, skills, agents, plugins or permission prompt tool, and no
+     MCP servers but twinloop's own in-process one, which exists only with the box.
    - `can_use_tool` as the second gate.
    - PostToolUse/PostToolUseFailure hooks on edit tools only call
      `gate.finished()`; they never decide anything.
