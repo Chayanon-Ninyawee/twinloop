@@ -1,2 +1,2 @@
 - [[build-and-test]]: test suites and how to run them in parallel, installed copy vs repo, SDK facts (hooks, mid-task messages, thinking, Ctrl+C)
-- [[current-work]]: the box: all six steps built, on branches `main`, `box-only` and `open-write`; two merges wait for the user; the user's decisions on the box and approvals; gotchas; what still needs the user
+- [[current-work]]: the box: all six steps built and tested live; the user reinstalls from `main` once `open-write` is merged; the user's decisions on the box and approvals; gotchas; what still needs the user
