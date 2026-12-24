@@ -105,6 +105,12 @@ progress). Then the work stays in the box: continue, bring out, or drop.
 "Always continue" skips the no-progress stop. The limits still hold.
 Errors of the service are tried again after a wait (`Done.temporary`).
 
+`:goal draft <idea>` (`draft.py`) writes the goal down first. Its engine has the
+reviewer's kind of gate and box, so it only reads. Its check is tried with
+`gate.try_check`: a fresh box where everything the box could write to is a
+throwaway layer, so neither the project, its git nor a stopped goal's work changes.
+Nothing is saved before the user's yes.
+
 A passing check proves only what it checks: the agent writes code *and* can write
 tests, so the report must make changed tests easy to see.
 

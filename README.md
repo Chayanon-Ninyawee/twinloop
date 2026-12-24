@@ -211,6 +211,18 @@ output and the project's files, but not the agent's conversation or memory notes
 or approvals. If it says the goal isn't met, its reasons go to the agent. It can't make up for a failed check.
 After 3 noes, or if it twice gives no clear answer, the goal stops with the work in the box.
 
+**A draft first:** `:goal draft <idea>` is for when you have an idea but not yet a goal with a good check.
+A separate model run reads the project (only reads: no commands, edits, web or approvals) and proposes the goal as a short list
+of requirements, a check, files to freeze, and questions where your answer would change the result. twinloop then tries the check once, in a
+fresh box whose changes are thrown away, and shows how it ends now. A check that passes already proves nothing, and the draft says so.
+
+- `y` starts it, `e` opens it in your `$EDITOR`, `a` answers the questions or asks for changes, `n` or Enter throws it away.
+  If a change brings another check, that one is tried too.
+- Nothing is saved or started before `y`. Then the check and the frozen files become the project's `:check` and `:freeze`, for later goals too.
+- If you have your own `:check` or `:freeze`, it asks separately, and Enter keeps yours.
+- What you type while it works goes into the next version of the draft. Its tokens don't count toward the goal's limit.
+- The files it reads can mislead it, so read the requirements and the check before you say yes: the goal is built on them.
+
 - `:check <command>` is kept for the project, and only you can change it. Without one
   (`:check off`) the agent proposes a check. You see it when it runs and in the report,
   but it isn't asked about: it runs in the box, like everything else.

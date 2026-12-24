@@ -233,6 +233,11 @@ cli.py ──> ui.Repl ──> session.run_task ──> Engine.run(task) -> asyn
        (`gate.why_not_check`), and never replaces yours. All rounds share
        one task id (`gate.goal`). The report always names changed tests.
        Tests: `test_goal.py`, `test_goal_limits.py`, `test_reviewer.py`.
+     - Goal drafts (`draft.py`, `:goal draft`): the engine only reads
+       (`gate.for_draft`), its check is tried only with `gate.try_check`
+       (the agent's rights, all changes thrown away). Show all of a draft; save
+       or start nothing before the user's yes, and never replace their
+       `:check` or `:freeze` without another. Tests: `test_goal_draft.py`.
      Tests: `test_box.py`, `test_box_git.py`, `test_box_gate.py`,
      `test_box_break_in.py`, `test_openbox.py`, `test_workshop.py`,
      `test_access.py`; add a case for every new door.
