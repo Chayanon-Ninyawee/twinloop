@@ -150,6 +150,8 @@ They'll grow with the missing parts below.
 
 ## Not solved yet
 
+- A goal's check uses the packages installed in the box, which the agent can change.
+  The report says so; a check with freshly installed packages would settle it.
 - Notebooks are read as plain JSON.
 - `~/go/pkg/mod` and `~/.cargo` can hold private modules. They're shown in
   `:access`, and `:tools remove` takes them out.
@@ -161,7 +163,7 @@ working until step 5.
 
 1. **Done.** Wall and tools: empty-start box that stays open, our tools, limits, `:access`.
 2. **Done.** Way in and out: paused box, faster copy, commits and `:undo` together.
-3. Goal loop and report.
+3. **Done.** Goal loop and report (`:goal`, `:check`).
 4. Worktrees, nested repositories, old conversations.
 5. Box always on, `--no-box`, old code deleted.
 6. Better doors: `:open`, web search, then `git push`.

@@ -416,6 +416,10 @@ class Renderer:
                                 vertical_overflow="crop")
             self._status.start()
 
+    def doing(self, what: str) -> None:
+        """Something of twinloop's own, on the activity line."""
+        self._doing["twinloop"] = what
+
     def usage(self, ev: Usage) -> None:
         self._usage = ev
 

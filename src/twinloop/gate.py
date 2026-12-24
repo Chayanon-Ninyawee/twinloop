@@ -92,6 +92,12 @@ CHANGED_MEANWHILE = (
     "Wait until your other commands and edits are finished, then run it again: the user will see the new changes."
 )
 
+# While a goal is worked on (goal.py).
+AFTER_THE_GOAL = (
+    "Not now: this would run outside the box, and unfinished work stays in the box until the goal's check passes. Do not retry "
+    "it, and do not look for another way to do the same thing. Go on without it; the user gets a list of what's left at the end."
+)
+
 # For every engine's system prompt: fewer, shorter approvals.
 AGENT_GUIDANCE = (
     "You are running inside twinloop, a harness where a human approves shell commands, network calls "
@@ -188,6 +194,10 @@ class PermissionGate:
         # :away. Only ever turns "ask" into "deny"; set by the user alone.
         self.away = False
         self.missed: list[Missed] = []
+        # While a goal is worked on: the task id all its rounds share, so one
+        # :undo takes back everything.
+        self.goal: int | None = None
+        self.doors: dict[str, int] = {}  # what the task reached outside the box, and how often
         self.start_run()
         if box:
             if why := self._why_no_sandbox():
@@ -252,6 +262,68 @@ class PermissionGate:
                                        "approved": sorted(approved or {}), "notes_refused": self.notes_refused})
         return res, moved, waiting
 
+    # -- a goal (goal.py): several runs of the engine that count as one task ----
+
+    def begin_goal(self) -> None:
+        self.doors = {}
+        self.goal = time.time_ns()
+
+    def end_goal(self) -> None:
+        """task_ns stays the goal's until the next task: the work comes out under it."""
+        if self.goal is not None:
+            self.task_ns, self.goal = self.goal, None
+
+    async def notes_leave(self) -> None:
+        """Between a goal's rounds only the memory notes come out."""
+        async with self.on_box, self.shop.shut(False):
+            await asyncio.to_thread(self._notes_leave)
+
+    def why_not_check(self, command: str) -> str | None:
+        """Why a check the agent proposed can't be used, or None. It gets no
+        more than the agent's own commands: the box, and your deny rules."""
+        if not command.strip() or len(command) > 2000 or not command.isprintable():
+            return "it must be one plain line"
+        try:
+            d = self._judge("Bash", {"command": command}, self.rules)
+        except Exception as exc:
+            return f"policy error: {exc!r}"
+        return None if d.verdict is Verdict.ALLOW and d.sandbox else d.reason
+
+    async def run_check(self, command: str, seconds: float) -> tuple[Any, dict[str, str]]:
+        """Run a goal's check in a fresh box: (how it ended, what the agent
+        changed so far)."""
+        async with self.on_box, self.shop.shut():
+            res = await self.shop.run_check(command, seconds)
+            changed = await asyncio.to_thread(self.box.changed)
+        if self.log:
+            self.log.write("check", {"command": command, "exit": res.code, "why": res.why, "seconds": round(res.seconds, 1)})
+        return res, changed
+
+    async def drop_box(self) -> None:
+        """You throw away what the agent did in the box. Only ui.py calls this."""
+        async with self.on_box, self.shop.shut(False):
+            await asyncio.to_thread(self.box.drop)
+            await asyncio.to_thread(self._fill)
+        if self.log:
+            self.log.write("box_dropped", {})
+
+    def _count_door(self, tool: str, tool_input: dict[str, Any], result: GateResult) -> None:
+        from twinloop import installs
+
+        if tool == "WebFetch":
+            from twinloop.sites import host_of
+
+            name = f"web page on {host_of(str(tool_input.get('url', ''))) or '?'}"
+        elif tool == "WebSearch":
+            name = f"web search: {tool_input.get('query', '')}"
+        elif tool == "Bash" and not result.sandbox:
+            name = f"on your computer: {tool_input.get('command', '')}"
+        elif tool == "Bash" and result.reason.startswith(installs.REASON):
+            name = f"packages: {tool_input.get('command', '')}"
+        else:
+            return
+        self.doors[name] = self.doors.get(name, 0) + 1
+
     async def use(self, tool: str, tool_input: dict[str, Any], emit: Emit) -> Any:
         """Run one of the box's tools (workshop.SPECS) for an engine. Only
         runs a call that check() allowed, once each; any other is checked
@@ -311,7 +383,9 @@ class PermissionGate:
         self._pending: dict[str, asyncio.Future[Answer]] = {}
         self._keys: dict[str, str] = {}  # waiting requests that "this session" may answer: id -> key
         self._fetches: dict[str, dict[str, Any]] = {}  # waiting web fetches: id -> input
-        self.task_ns = time.time_ns()  # id of this task's undo records
+        self.task_ns = self.goal or time.time_ns()  # id of this task's undo records
+        if self.goal is None:
+            self.doors = {}
         # Backups of edits that are running. Leftovers of a run that never
         # ended stay as they were first written (:undo then skips the file).
         self._edits: dict[str, EditBackup] = {}
@@ -412,7 +486,7 @@ class PermissionGate:
                 if not fut.done():
                     fut.set_result(_GONE)
 
-    def _miss(self, tool_id: str, tool: str, tool_input: dict[str, Any], reason: str, risk: str) -> GateResult:
+    def _miss(self, tool_id: str, tool: str, tool_input: dict[str, Any], reason: str, risk: str, tell: str = "") -> GateResult:
         if self.log:
             self.log.write("away", {"id": tool_id, "tool": tool, "input": tool_input, "reason": reason, "risk": risk})
         for m in self.missed:
@@ -421,7 +495,7 @@ class PermissionGate:
                 break
         else:
             self.missed.append(Missed(tool, dict(tool_input), reason, risk))
-        return GateResult(False, AWAY)
+        return GateResult(False, tell or AWAY)
 
     def _lapsed(self, key: str, tool: str, tool_input: dict[str, Any]) -> bool:
         """You allowed this command for the session, but the agent has since
@@ -484,6 +558,7 @@ class PermissionGate:
         if result.allowed:
             if first and self.box is not None:
                 self._ready.append((tool, dict(tool_input), result))
+                self._count_door(tool, tool_input, result)
             if first and self.box is None and tool in EDIT_TOOLS and tool_id not in self._edits:
                 # You or a rule allowed it: undoable when possible, but it
                 # doesn't depend on that (outside the project it never is).
@@ -593,7 +668,7 @@ class PermissionGate:
                 return False
             if step <= self._step_limit:  # a parallel call already asked
                 return True
-            if self.away:  # nobody to say yes: stop here
+            if self.away or self.goal is not None:  # nobody to say yes: stop here (a goal goes on with its check)
                 self.limit_hit = True
                 if self.log:
                     self.log.write("step_limit", {"step": step, "continued": False, "limit": self._step_limit})
@@ -647,6 +722,14 @@ class PermissionGate:
         return ([(p, summarize_diff(found[p]) if p in found else "build output") for p in order],
                 [(p, found[p]) for p in order if p in found], same, checks)
 
+    def _level(self, tool: str, tool_input: dict[str, Any]) -> str:
+        from twinloop.risk import assess
+
+        try:
+            return assess(tool, tool_input, self.project_root).level
+        except Exception:
+            return "high"
+
     def _changed_meanwhile(self, tool_input: dict[str, Any], shown_ns: int) -> list[str]:
         """Files this command could run that changed after you were shown it:
         your yes wasn't about those."""
@@ -684,7 +767,10 @@ class PermissionGate:
                 rules = dataclasses.replace(rules, results=self.results_dir)
             decision = self._judge(tool, tool_input, rules)
             self._checked.add(tool_id)
-            if self.box is not None and tool == "Bash" and decision.verdict is Verdict.ASK and not decision.sandbox and not self.away:
+            leaves = self.box is not None and tool == "Bash" and decision.verdict is Verdict.ASK and not decision.sandbox
+            if leaves and self.goal is not None:
+                return self._miss(tool_id, tool, tool_input, decision.reason, self._level(tool, tool_input), AFTER_THE_GOAL)
+            if leaves and not self.away:
                 # It would run on the project itself: the work goes there
                 # first, so it runs on that and you're shown what's new.
                 await self.empty_box()

@@ -7,15 +7,19 @@ Ctrl+C: during a run -> cancel it (pending approval = deny), back to prompt.
 from __future__ import annotations
 
 import asyncio
-import re
-import uuid
-from pathlib import Path
+import dataclasses
 import os
+import re
+import sys
+import uuid
+from collections.abc import Coroutine
+from pathlib import Path
 from typing import Any, TextIO
 
 from twinloop.engines.base import Engine, ModelInfo, describe_model
 from twinloop.events import (LIVE_ONLY, ApprovalNeeded, Done, Error, Event, MessageRead, MessageUnread, Text, TextDelta,
                              ThinkingDelta, ToolRequest, ToolResult, Usage)
+from twinloop.goal import GoalConfig, GoalLoop, Saved
 from twinloop.inputs import ALIASES, COMMANDS, INTERRUPT, PREFIX, Cmd, Kind, LineInput, parse_approval, parse_command
 from twinloop.log import EventLog
 from twinloop.policy_paths import shown
@@ -132,6 +136,8 @@ class Repl:
         self._queue: list[tuple[str, str]] = []   # (id, text) sent while running, not read by the agent yet
         self._kind = "task"                       # what run_one() is running
         self._last_done: Done | None = None
+        self.goal: Any = None  # goal.GoalLoop while one is worked on
+        self.goal_config = GoalConfig()  # [goal] (set by the CLI)
 
     # -- input -------------------------------------------------------------------
 
@@ -231,7 +237,8 @@ class Repl:
         if cmd == f"{PREFIX}exit" and parsed[0].endswith("!"):
             self.exit_requested = True
             self._interrupt.set()
-            asyncio.get_running_loop().create_task(self.engine.cancel())
+            if self._kind != "busy":
+                asyncio.get_running_loop().create_task(self.engine.cancel())
         elif cmd == f"{PREFIX}exit":
             self.r.warn(f"a task is running: Ctrl+C cancels it, {PREFIX}q! cancels it and quits")
         elif cmd in [f"{PREFIX}{c}" for c in ("help", "perms", "model", "diff", "away", "approvals")]:
@@ -264,7 +271,9 @@ class Repl:
             if self._run_proc.returncode is None:
                 self._run_proc.terminate()
             return
-        if not self.running and self._run_proc is None:
+        if self.goal is not None:
+            self.goal.stopped = True  # also between two rounds
+        elif not self.running and self._run_proc is None:
             self.exit_requested = True
             self._interrupt.set()
             return
@@ -275,7 +284,8 @@ class Repl:
             os._exit(130)
         self.r.warn("^C: cancelling (press again to force quit)")
         self._interrupt.set()
-        asyncio.get_running_loop().create_task(self.engine.cancel())
+        if self.running and self._kind != "busy":  # else the engine has nothing to cancel
+            asyncio.get_running_loop().create_task(self.engine.cancel())
 
     # -- events ----------------------------------------------------------------------
 
@@ -307,6 +317,8 @@ class Repl:
             case Usage():
                 self.r.usage(ev)
                 self.last_usage = ev
+                if self.goal is not None and self.goal.on_usage(ev):
+                    asyncio.get_running_loop().create_task(self.engine.cancel())
             case Error():
                 self.r.error(ev)
             case Done():
@@ -510,6 +522,8 @@ class Repl:
             from twinloop.access import one_line
 
             away += f"{one_line(self.gate)} · "
+        if self.goal is not None:
+            away = f"GOAL round {self.goal.round} · {away}"
         return f"{away}{self.engine.name} · {self.model_label()} · {ctx}"
 
     async def cmd_model(self, arg: str) -> None:
@@ -563,6 +577,10 @@ class Repl:
             self.cmd_away(arg.strip())
         elif cmd == f"{PREFIX}waiting":
             await self.cmd_waiting()
+        elif cmd == f"{PREFIX}goal":
+            await self.cmd_goal(arg.strip())
+        elif cmd == f"{PREFIX}check":
+            self.cmd_check(arg.strip())
         elif cmd == f"{PREFIX}run":
             await self.cmd_run(arg.strip())
         elif cmd == f"{PREFIX}diff":
@@ -950,16 +968,16 @@ class Repl:
     def _some(names: list[str], most: int = 6) -> str:
         return ", ".join(shown(n) for n in names[:most]) + (f" (+{len(names) - most} more)" if len(names) > most else "")
 
-    async def _empty_box(self, approved: dict[str, Any] | None = None) -> None:
+    async def empty_box(self, approved: dict[str, Any] | None = None) -> bool:
+        """Bring the work out. False if some of it stayed behind."""
         if not self._in_box:
-            return
+            return True
         try:
             res, moved, waiting = await self.gate.empty_box(approved, wait=False)
         except (OSError, ValueError) as exc:
             self.r.warn(f"the work is still in the box, it couldn't be brought out: {clean(str(exc))}")
-            return
-        for why in self.gate.notes_refused[:5]:
-            self.r.warn(f"memory change not kept: {shown(why)}")
+            return False
+        self._show_refused_notes()
         if moved:
             self.r.dim(f"commits: {self._some(moved)}")
         if res.conflicts:
@@ -972,6 +990,167 @@ class Repl:
             n = len(res.held)
             self.r.line(f"{n} change{'s' * (n != 1)} wait{'s' * (n == 1)} for you: {self._some([h.path for h in res.held])} · "
                         f"{PREFIX}waiting shows {'them' if n != 1 else 'it'}", "yellow")
+        return not (res.conflicts or res.failed or res.held or waiting)
+
+    def _show_refused_notes(self) -> None:
+        for why in self.gate.notes_refused[:5]:
+            self.r.warn(f"memory change not kept: {shown(why)}")
+
+    def show_doors(self) -> None:
+        """What the task reached outside the box."""
+        doors = list(getattr(self.gate, "doors", {}).items())
+        if doors:
+            more = f" (+{len(doors) - 8} more)" if len(doors) > 8 else ""
+            self.r.dim("  went out of the box: " + " · ".join(
+                cut(shown(name), 100) + (f" ({n}x)" if n > 1 else "") for name, n in doors[:8]) + more)
+
+    # -- goals (goal.py) -------------------------------------------------------------
+
+    def _saved_goal(self) -> Saved:
+        return Saved.load(self.gate.box.dir)
+
+    async def cmd_goal(self, arg: str) -> None:
+        if not self._in_box:
+            self.r.warn("goals need --box: unfinished work stays there until the check passes")
+            return
+        saved, folder = self._saved_goal(), self.gate.box.dir
+        if not arg and hasattr(self.input, "take_draft"):  # what you typed in the box is the goal
+            arg = self.input.take_draft()
+            if arg:
+                self.r.user_message(arg)
+        if arg in ("always on", "always off"):
+            self.goal_config = dataclasses.replace(self.goal_config, always_continue=arg.endswith("on"))
+            self.r.line("  goals go on even without progress" + ("" if self.goal_config.max_tokens else
+                        "; no usage limit is set ([goal] max_tokens)") if arg.endswith("on") else
+                        f"  goals stop after {self.goal_config.rounds} rounds without progress", "green")
+            return
+        if arg in ("continue", "out", "drop") and not saved.goal:
+            self.r.dim("no goal has stopped here")
+            return
+        if arg == "out":
+            saved.goal = saved.why = saved.proposed = ""
+            saved.save(folder)
+            self.gate.start_run()  # its own step for :undo
+            await self.empty_box()
+            self.show_changes()
+            return
+        if arg == "drop":
+            ans = await self.read_line("  d throw away everything in the box that isn't in your project · Enter keep it ", "approval")
+            if (ans or "").strip().lower() != "d":
+                self.r.dim("  kept")
+                return
+            try:
+                await self.gate.drop_box()
+            except (OSError, ValueError) as exc:
+                self.r.warn(f"couldn't drop it: {clean(str(exc))}")
+                return
+            saved.goal = saved.why = saved.proposed = ""
+            saved.save(folder)
+            self.r.line("  dropped: the box is a fresh copy of your project", "green")
+            return
+        if not arg:
+            self._show_goal(saved)
+            return
+        again = arg == "continue"
+        loop = GoalLoop(self, saved.goal if again else arg, saved.check or (saved.proposed if again else ""),
+                        yours=bool(saved.check), cfg=self.goal_config, folder=folder)
+        if saved.goal and not again:
+            self.r.dim("the work of the goal that stopped is still in the box, so this goes on from there")
+        if loop.check:
+            self.r.dim(f"check: {shown(loop.check)}")
+        if not await loop.run(again):
+            self._last_done = None  # unread messages go back to the box: a new task would bring the work out
+        self._maybe_lint()
+
+    def _show_goal(self, saved: Saved) -> None:
+        if saved.goal:
+            self.r.line(f"stopped: {shown(saved.why)}", "yellow")
+            self.r.line(f"  goal: {cut(shown(saved.goal), 300)}")
+            self.r.line(f"  its work is in the box: {PREFIX}goal continue · {PREFIX}goal out brings it to your project · {PREFIX}goal drop")
+        self.r.line(f"  check: {shown(saved.check) if saved.check else 'none, so the agent proposes one'} · {PREFIX}check <command> sets it")
+        cfg = self.goal_config
+        self.r.dim(f"  {PREFIX}goal <what you want> works until the check passes, and stops "
+                   + ("only when you stop it" if cfg.always_continue else f"after {cfg.rounds} rounds without progress")
+                   + (f" or {cfg.max_tokens:,} new tokens" if cfg.max_tokens else "") + f" · {PREFIX}goal always on|off")
+
+    def cmd_check(self, arg: str) -> None:
+        """The command that decides whether a goal is reached, for this project."""
+        if not self._in_box:
+            self.r.warn("goals and their check need --box")
+            return
+        saved = self._saved_goal()
+        if arg.startswith("TWINLOOP_OUTSIDE="):
+            self.r.warn("the check only runs in the box")
+            return
+        if arg:
+            saved.check = "" if arg == "off" else arg
+            saved.save(self.gate.box.dir)
+        self.r.line(f"  check: {shown(saved.check)}" if saved.check else "  no check: the agent proposes one for each goal")
+
+    def _work_stays(self, kind: str) -> bool:
+        """A goal's work leaves the box when its check passes. After a goal
+        that stopped, your next task brings it out, but a compaction or a
+        handoff doesn't."""
+        return self._in_box and (self.goal is not None or kind != "task" and bool(self._saved_goal().goal))
+
+    def _goal_is_over(self) -> None:
+        """An ordinary task brought everything out, a stopped goal's work too."""
+        saved = self._saved_goal()
+        if saved.goal:
+            saved.goal = saved.why = saved.proposed = ""
+            saved.save(self.gate.box.dir)
+
+    async def busy(self, what: str, work: Coroutine[Any, Any, Any]) -> Any:
+        """Something slow that isn't the agent, with the input box open and
+        Ctrl+C working. None if you stopped it."""
+        self.running = True
+        self._kind = "busy"  # messages wait for the next round
+        self._sigints = 0
+        self._interrupt.clear()
+        task, waiter = asyncio.ensure_future(work), asyncio.ensure_future(self._interrupt.wait())
+        if self._hosts_box:
+            self.input.live = self.r.live_rows
+            self.r.screen.above = self.input.print_above
+        self.r.start_activity(hosted=self._hosts_box)
+        self.r.doing(what)
+        self._start_typing()
+        try:
+            await asyncio.wait({task, waiter}, return_when=asyncio.FIRST_COMPLETED)
+            return await task if task.done() else None
+        finally:
+            for t in (task, waiter):
+                t.cancel()
+            await asyncio.gather(task, waiter, return_exceptions=True)
+            self.r.stop_activity()
+            await self._stop_typing()
+            self.running = False
+            self._interrupt.clear()
+
+    def take_for_round(self) -> str:
+        """Messages the agent hasn't read, for a goal's next round."""
+        text = "\n\n".join(t for _, t in self._queue)
+        self._queue.clear()
+        self._show_queue()
+        if text:
+            self.r.user_message(text)
+            if self.turns:  # yours: kept across a compaction like any other
+                self.turns[-1].events.append(MessageRead("", text))
+        return text
+
+    def show_put_off(self) -> None:
+        """Commands for your computer the goal went without."""
+        missed = self.gate.missed
+        if missed:
+            self.r.line("  not run, because it needs your computer or your approval:", "yellow")
+            self._show_missed(missed)
+            if not self._is_away:
+                self.gate.missed = []
+
+    async def tell(self, text: str) -> None:
+        """Bell and desktop notification, if you turned them on."""
+        if self.notify:
+            (self._out or sys.stdout).write("\a")
+            await desktop_notify("twinloop", text)
 
     async def cmd_waiting(self) -> None:
         """Go through what waits in the box. A yes is for exactly the
@@ -982,6 +1161,9 @@ class Repl:
 
         if not self._in_box:
             self.r.dim("nothing waits: twinloop isn't running with --box")
+            return
+        if self._saved_goal().goal:
+            self.r.warn(f"a goal stopped with its work in the box: {PREFIX}goal shows it, {PREFIX}goal out brings it out first")
             return
         self.gate.task_ns = time.time_ns()  # its own step for :undo
         res, _, _ = await self.gate.empty_box()
@@ -1003,10 +1185,10 @@ class Repl:
                 ok = self.gate.box.discard(h.path)
                 self.r.line("  dropped" if ok else "  couldn't drop it", "" if ok else "red")
         if yes:
-            await self._empty_box(yes)
-            self._show_changes()
+            await self.empty_box(yes)
+            self.show_changes()
 
-    def _show_changes(self) -> None:
+    def show_changes(self) -> None:
         """One line after a task: which files it changed."""
         from twinloop.undo import changed_by_task
 
@@ -1256,19 +1438,24 @@ class Repl:
 
     # -- loop ----------------------------------------------------------------------------
 
-    async def run_one(self, task: str, kind: str = "task") -> Done | None:
+    async def run_one(self, task: str, kind: str = "task", send: str | None = None) -> Done | None:
         """Run one task. kind "checkpoint"/"compact": twinloop's own steps
-        around a compaction (not part of the conversation's turns)."""
+        around a compaction (not part of the conversation's turns);
+        "goal_round": a goal's task goes on. send: what the agent gets, if
+        it's more than you typed."""
         self.running = True
         self._sigints = 0
         self._interrupt.clear()
         last: Done | None = None
         turn = Turn(task)
-        send = None
-        if kind == "task":
+        if kind == "goal_round" and self.turns:
+            turn = self.turns[-1]
+        elif kind == "task":
             self.turns.append(turn)
-            if self._pins_next:
-                send, self._pins_next = f"{self._pins_next}\n\n---\n\n{task}", None
+        if kind in ("task", "goal_round") and self._pins_next:
+            send, self._pins_next = f"{self._pins_next}\n\n---\n\n{send or task}", None
+        if kind == "task" and self.goal is None and self._in_box and self._saved_goal().goal:
+            self.r.dim("the work of the goal that stopped is still in the box, and comes out after this task")
         if self._lint is not None and not self._lint.done():
             self.r.dim("finishing memory cleanup first…")
             await self._wait_lint()
@@ -1281,7 +1468,7 @@ class Repl:
                 self.r.warn(f"{scope} memory changed outside twinloop since the last task: not used until "
                             f"{PREFIX}trust")
             self._sync_memory_rules()
-        self._kind = kind
+        self._kind = "task" if kind == "goal_round" else kind
         self._last_done = None
         await self._fill_box()
         if self._hosts_box:
@@ -1305,9 +1492,19 @@ class Repl:
             self._interrupt.clear()
             if self.gate is not None:
                 self.gate.end_run()
-                await self._empty_box()
-                if kind == "task":
-                    self._show_changes()
+                if self._work_stays(kind):  # only memory notes leave
+                    try:
+                        await self.gate.notes_leave()
+                    except (OSError, ValueError) as exc:
+                        self.r.warn(f"memory: {clean(str(exc))}")
+                    self._show_refused_notes()
+                else:
+                    await self.empty_box()
+                    if self._in_box:
+                        self._goal_is_over()
+                if kind == "task" and self.goal is None:
+                    self.show_changes()
+                    self.show_doors()
                     if self._is_away and self.gate.missed:
                         n = len(self.gate.missed)
                         self.r.warn(f"{n} action{'s' * (n != 1)} needed your approval while you're away · "
@@ -1340,6 +1537,8 @@ class Repl:
             self.r.dim(f"{text} · {PREFIX}{'access shows everything it can reach' if self._in_box else 'perms for details'}")
         self.r.dim(f"log: {self.log.path} · {PREFIX}help · Ctrl+C cancels a task · {PREFIX}q or Ctrl+D exits")
         self.flush_transcript()
+        if self._in_box and (saved := self._saved_goal()).goal:
+            self._show_goal(saved)
         while not self.exit_requested:
             for note in self._notes:
                 self.r.dim(note)
@@ -1371,8 +1570,10 @@ class Repl:
 
     async def _run_and_tidy(self, task: str) -> None:
         """One task, then compaction and memory cleanup if they're due."""
-        done = await self.run_one(task)
-        if (done is not None and done.reason == "completed" and self.last_usage is not None
+        await self.compact_if_due(await self.run_one(task))
+        self._maybe_lint()
+
+    async def compact_if_due(self, done: Done | None) -> None:
+        if (done is not None and done.reason in ("completed", "step_limit") and self.last_usage is not None
                 and self.context.due(self.last_usage.context_tokens, self.last_usage.context_window)):
             await self.compact()
-        self._maybe_lint()

@@ -143,7 +143,7 @@ async def test_names_and_contents_cannot_draw_on_your_terminal(gate, proj, log):
     (d / "a\x1b[2Jb\n  y yes").write_text("x\x1b]0;t\x07\n")
     ui, out = repl(gate, log, [], [""])
     await ui.cmd_waiting()
-    await ui._empty_box()
+    await ui.empty_box()
     assert not any(has_control(line) for line in out.getvalue().split("\n"))
     assert not any(line.startswith("  y yes") for line in out.getvalue().split("\n"))
 

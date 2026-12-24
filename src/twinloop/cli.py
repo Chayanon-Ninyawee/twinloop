@@ -16,6 +16,7 @@ from twinloop.auth import AuthError, preflight
 from twinloop.config import ConfigError, config_path, load_config
 from twinloop.engines import ENGINES, make_engine
 from twinloop.gate import PermissionGate
+from twinloop.goal import GoalConfig
 from twinloop.inputs import PlainInput, remember
 from twinloop.log import EventLog
 from twinloop.render import clean, cut
@@ -241,7 +242,9 @@ async def amain(args: argparse.Namespace) -> int:
 
     user_cfg = config_path()
     try:
-        context = ContextConfig.parse(load_toml(user_cfg).get("context") if user_cfg.exists() else None, str(user_cfg))
+        settings = load_toml(user_cfg) if user_cfg.exists() else {}
+        context = ContextConfig.parse(settings.get("context"), str(user_cfg))
+        goals = GoalConfig.parse(settings.get("goal"), str(user_cfg))
     except ValueError as exc:
         print(f"twinloop: {exc}", file=sys.stderr)
         log.close()
@@ -257,7 +260,7 @@ async def amain(args: argparse.Namespace) -> int:
         repl.input = PromptInput(model_names=repl.model_choices, toolbar=repl.toolbar)
     else:
         repl = Repl(engine, log, PlainInput(await _make_readline()), gate=gate, memory=memory)
-    repl.context = context
+    repl.context, repl.goal_config = context, goals
     if memory.lint and memory.auto:
         from twinloop.memory_lint import lint_rules
 

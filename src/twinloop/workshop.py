@@ -20,15 +20,16 @@ import os
 import re
 import signal
 import tempfile
+import time
 from collections.abc import AsyncIterator
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
 from twinloop import box_helper, installs, sandbox, tooldoor, wall
 from twinloop.box import Box
 from twinloop.notes import Notes
-from twinloop.openbox import Answer, Limits, OpenBox
+from twinloop.openbox import Answer, Limits, OpenBox, over_limit
 from twinloop.wall import MEMORY, OWN, PACKAGES, PROJECT, Mount
 
 HELPER = "/run/twinloop/helper.py"
@@ -62,6 +63,23 @@ TOOLS = tuple(s[0] for s in SPECS)
 
 BASE_ENV = {**sandbox.TOOL_ENV, "TWINLOOP_SANDBOX": "1", "CARGO_NET_OFFLINE": "true", "GOPROXY": "off",
             "GOTOOLCHAIN": "local", "COREPACK_ENABLE_NETWORK": "0"}
+
+
+MAX_CHECK = 1 << 20  # of a check's output: the end is kept
+
+
+@dataclass(frozen=True)
+class Checked:
+    """How a goal's check ended."""
+
+    code: int | None  # None: twinloop stopped it, see why
+    output: str
+    why: str = ""
+    seconds: float = 0
+
+    @property
+    def passed(self) -> bool:
+        return self.code == 0
 
 
 class Workshop:
@@ -118,16 +136,24 @@ class Workshop:
         mounts.append(Mount("read", str(Path(box_helper.__file__).resolve()), HELPER, OWN, "twinloop's helper"))
         return mounts, self._env(mounts, env)
 
+    def own_packages(self) -> list[str]:
+        """Package folders the agent can change for good, not only until the box closes."""
+        return [m.dst for m in self.mounts if m.group == PACKAGES and m.how == "write"]
+
     def _env(self, mounts: list[Mount], more: dict[str, str]) -> dict[str, str]:
         env = {k: os.environ[k] for k in sandbox.KEEP_ENV if k in os.environ}
         path = tooldoor.path_for(mounts, sandbox.SANDBOX_PATH or os.environ.get("PATH", ""))
         return {**env, "PATH": path, "HOME": str(self.home), **BASE_ENV, **more}
 
-    def _command(self) -> list[str]:
-        """The sandbox, without what runs in it. Only while the box is closed."""
+    def _command(self, clean: bool = False) -> list[str]:
+        """The sandbox, without what runs in it. Only while the box is
+        closed. clean: with an empty /tmp instead of the agent's."""
         mounts, env = self.plan()
+        if clean:
+            mounts = [Mount("empty", "", "/tmp", OWN) if m.dst == "/tmp" else m for m in mounts]
         wall.make_points(mounts)
-        self.mounts = mounts
+        if not clean:
+            self.mounts = mounts
         return wall.args(mounts, env, self.copy.project, sandbox.bwrap_path() or "/usr/bin/bwrap")
 
     def _argv(self) -> list[str]:
@@ -157,6 +183,42 @@ class Workshop:
         if why := sandbox.unusable_reason(self.copy.project):
             raise ValueError(why)
         return [*self._command(), "--", "/bin/bash", "-c", command]
+
+    async def run_check(self, command: str, seconds: float) -> Checked:
+        """A goal's check, in a box of its own: the same files, but none of
+        the agent's programs and an empty /tmp. Only while the agent's is
+        closed. The exit code comes from the sandbox itself, never from a
+        text the box wrote."""
+        if why := sandbox.unusable_reason(self.copy.project):
+            raise ValueError(why)
+        argv = [*await asyncio.to_thread(self._command, True), "--", "/bin/bash", "-c", command]
+        started = time.monotonic()
+        proc = await asyncio.create_subprocess_exec(*argv, stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE,
+                                                    stderr=asyncio.subprocess.STDOUT, env={}, start_new_session=True)
+        tail = b""
+
+        async def read() -> None:
+            nonlocal tail
+            while data := await proc.stdout.read(65536):
+                tail = (tail + data)[-MAX_CHECK:]
+
+        reader, ended = asyncio.ensure_future(read()), asyncio.ensure_future(proc.wait())
+        watch = asyncio.ensure_future(over_limit(proc, self.open.limits, self.copy.dir))
+        why = ""
+        try:
+            await asyncio.wait({ended, watch}, timeout=seconds, return_when=asyncio.FIRST_COMPLETED)
+            if not ended.done():
+                why = (watch.result() if watch.done() else None) or f"it took longer than {seconds / 60:g} minutes"
+        finally:
+            if proc.returncode is None:
+                with contextlib.suppress(ProcessLookupError):
+                    proc.kill()
+            await ended
+            await asyncio.wait({reader}, timeout=5)
+            for t in (reader, watch):
+                t.cancel()
+            await asyncio.gather(reader, watch, return_exceptions=True)
+        return Checked(None if why else proc.returncode, tail.decode("utf-8", "replace"), why, time.monotonic() - started)
 
     @contextlib.asynccontextmanager
     async def shut(self, wait: bool = True) -> AsyncIterator[None]:

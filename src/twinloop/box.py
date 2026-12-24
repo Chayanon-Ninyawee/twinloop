@@ -495,6 +495,25 @@ class Box:
         except OSError as exc:
             res.failed.append(f"{rel} ({exc.strerror or type(exc).__name__})")
 
+    def changed(self) -> dict[str, str]:
+        """What the agent changed and didn't come out: path -> new, changed or deleted."""
+        with locked(self.tree, self.state):
+            mine = self._scan("tree")
+        return {rel: "new" if rel not in self.base else "deleted" if rel not in mine else "changed"
+                for rel in sorted({*self.base, *mine}) if mine.get(rel) != self.base.get(rel)}
+
+    def drop(self) -> None:
+        """Throw away the agent's work: the next refresh() copies yours again."""
+        from twinloop.sandbox import remove_tree
+
+        with locked(self.tree, self.state):
+            for d in (self.tree, self.git):
+                if os.path.lexists(d):
+                    remove_tree(d)
+            self.tree.mkdir(mode=0o700)
+            self.base, self.cache, self.git_seen = {}, {"tree": {}, "project": {}}, {}
+            self._save()
+
     def diff(self, held: Held) -> list[str]:
         """What a yes to this would change. Raw lines: clean them to print."""
         import difflib

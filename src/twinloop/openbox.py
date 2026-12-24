@@ -215,20 +215,23 @@ class OpenBox:
             self._end_calls()
 
     async def _watch(self, proc: asyncio.subprocess.Process) -> None:
-        most = self.limits.max_memory()
-        while proc.returncode is None:
-            await asyncio.sleep(0.5)
-            tree = await asyncio.to_thread(_tree, proc.pid)
-            disk = os.statvfs(self.disk)
-            why = None
-            if sum(tree.values()) > most:
-                why = f"it used more than {most >> 20} MB of memory"
-            elif len(tree) > self.limits.processes:
-                why = f"it had more than {self.limits.processes} processes"
-            elif disk.f_bavail * disk.f_frsize < self.limits.disk_free:
-                why = f"less than {self.limits.disk_free >> 20} MB is left on the disk"
-            if why:
-                self._why = f"twinloop stopped the box: {why}. Programs left running in it are gone"
-                with contextlib.suppress(ProcessLookupError):
-                    proc.kill()
-                return
+        if why := await over_limit(proc, self.limits, self.disk):
+            self._why = f"twinloop stopped the box: {why}. Programs left running in it are gone"
+            with contextlib.suppress(ProcessLookupError):
+                proc.kill()
+
+
+async def over_limit(proc: asyncio.subprocess.Process, limits: Limits, disk: Path) -> str | None:
+    """Watch a sandbox until it ends (None) or goes over a limit (which)."""
+    most = limits.max_memory()
+    while proc.returncode is None:
+        await asyncio.sleep(0.5)
+        tree = await asyncio.to_thread(_tree, proc.pid)
+        free = os.statvfs(disk)
+        if sum(tree.values()) > most:
+            return f"it used more than {most >> 20} MB of memory"
+        if len(tree) > limits.processes:
+            return f"it had more than {limits.processes} processes"
+        if free.f_bavail * free.f_frsize < limits.disk_free:
+            return f"less than {limits.disk_free >> 20} MB is left on the disk"
+    return None

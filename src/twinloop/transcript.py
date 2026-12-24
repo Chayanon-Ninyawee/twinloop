@@ -6,6 +6,7 @@ never read an engine's private storage (e.g. Claude Code's ~/.claude files).
 Log records used:
   start     {"project", "engine", ...}           first line of each log file
   task      {"engine", "task", ...}              a task begins
+  goal_round {"engine", "task", ...}             the task goes on (a goal's next round)
   event     {"kind", ...}                        every event of that task
   decision  {"id", "allowed", ...}               gate decisions
   turn_end  {"engine", "conversation_id"}        a task ended in that conversation
@@ -71,11 +72,15 @@ def load_turns(log_dir: Path, conversation_id: str) -> list[Turn]:
     turns: list[Turn] = []
     for path in _log_files(log_dir):
         current: Turn | None = None
+        last: Turn | None = None  # the latest finished one in this file
         decisions: dict[str, bool] = {}
         for rec in _records(path):
             typ = rec.get("type")
             if typ == "task":
                 current, decisions = Turn(str(rec.get("task", ""))), {}
+            elif typ == "goal_round":  # the same task goes on (goal.py)
+                if last is not None:
+                    current, decisions = last, dict(last.approvals)
             elif current is None:
                 continue
             elif typ == "event":
@@ -88,6 +93,8 @@ def load_turns(log_dir: Path, conversation_id: str) -> list[Turn]:
                 if rec.get("conversation_id") == conversation_id:
                     asked = {e.id for e in current.events if isinstance(e, ApprovalNeeded)}
                     current.approvals = {k: v for k, v in decisions.items() if k in asked}
-                    turns.append(current)
+                    if current is not last:
+                        turns.append(current)
+                    last = current
                 current = None
     return turns

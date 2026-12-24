@@ -66,7 +66,9 @@ COMMANDS = {
     f"{PREFIX}sites": "web sites you trust: show · add <host> · remove <host>",
     f"{PREFIX}approvals": "what asked for your approval before, and your answers (all: more)",
     f"{PREFIX}waiting": "with --box: changes that wait for your yes before they reach the project",
-    f"{PREFIX}away":"deny what needs approval at once and list it for later (off: you're back)",
+    f"{PREFIX}goal": "with --box: work until a check passes: <goal> · continue · out · drop · always on|off",
+    f"{PREFIX}check": "with --box: the command that decides if a goal is reached (off: the agent proposes one)",
+    f"{PREFIX}away": "deny what needs approval at once and list it for later (off: you're back)",
     f"{PREFIX}trust": "review and trust changed CLAUDE.md / AGENTS.md / memory",
     f"{PREFIX}run": "run <command> yourself, in the sandbox (Ctrl+C stops it)",
     f"{PREFIX}diff": "what the last task changed",
@@ -450,6 +452,11 @@ class PromptInput:
         """Messages that weren't sent after all: into the box, before what's there."""
         rest = self._draft.text
         self._draft = Document(text + ("\n\n" + rest if rest.strip() else ""))
+
+    def take_draft(self) -> str:
+        """The unsent text, for `:goal` typed after it."""
+        text, self._draft = self._draft.text.strip(), Document("")
+        return text
 
     def print_above(self, put: Callable[[], None]) -> bool:
         """Run put(), which prints whole lines, with the open box out of the

@@ -34,13 +34,14 @@ SCRIPTS = {
              UseTool("Read", {"file_path": "a.py"}), Wait(1.0), Say("All finished.")],
     "ask": [Wait(1.0), UseTool("Bash", {"command": "git commit -qm hi"}), Say("All finished.")],
     "slow": [Think("Pondering."), Wait(30), Say("never")],
+    "goal": [UseTool("Bash", {"command": "echo n >> n.txt"}), Say("I think so.")],
 }
 
 async def main():
     project = tmp / "proj"
     project.mkdir()
     log = EventLog(tmp / "logs")
-    gate = PermissionGate(project, log, approval_timeout=20)
+    gate = PermissionGate(project, log, approval_timeout=20, box=sys.argv[2] == "goal")
     eng = FakeEngine(gate, SCRIPTS[sys.argv[2]])
     repl = Repl(eng, log, None, gate=gate)
     repl.input = PromptInput(model_names=repl.model_choices, toolbar=repl.toolbar, history_file=tmp / "history")
@@ -251,6 +252,32 @@ def test_ctrl_c_stops_a_run_command_and_twinloop_stays(start):
     t.send("\x1b")
     t.send(":q\r")
     t.until("HISTORY ['do it']")
+
+
+@pytest.mark.skipif(not sandbox.available(), reason="no bubblewrap here")
+def test_a_goal_typed_in_the_box(start):
+    t = start("goal")
+    t.until("completed")
+    t.pump(0.5)
+    t.send("\x1b")
+    t.send(":check sleep 2; test $(wc -l < n.txt) = 3\r")
+    t.until("  check: sleep 2")
+    t.pump(0.5)
+    t.send("three lines, please")
+    t.send("\x1b")
+    t.send(":goal\r")
+    t.until("GOAL round 1")
+    t.until("the check…")
+    t.send("and a hint\x13")            # while the check runs
+    t.until("round 1: not there yet")
+    t.until("❯ and a hint")
+    t.until("goal reached")
+    t.pump(0.5)
+    assert "GOAL" not in t.screen.split("╭")[-1] and "↳ queued" not in t.screen
+    t.send("\x1b")
+    t.send(":q\r")
+    t.until("three lines, please")
+    t.until("The user says: and a hint")
 
 
 def test_ctrl_c_still_works_as_a_signal(start):

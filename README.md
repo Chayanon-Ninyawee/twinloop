@@ -184,6 +184,46 @@ tools turned off. The agent gets twinloop's, which run inside. The box is off un
 pass `--box`. It needs bubblewrap, and twinloop stops if it can't be used. Not
 covered yet: git in worktrees and nested repositories.
 
+#### Goals (`:goal`, with `--box`)
+
+```
+:check uv run pytest -q
+:goal add CSV export, with tests
+```
+
+The agent works until the check passes. **twinloop runs the check itself**, in a fresh
+box over the same files: an empty `/tmp`, an empty home folder and none of the programs the agent left running.
+Exit code 0 means the goal is reached, and the agent saying so counts for nothing.
+If it fails, the agent gets the output and goes on.
+
+- `:check <command>` is kept for the project, and only you can change it. Without one
+  (`:check off`) the agent proposes a check. You see it when it runs and in the report,
+  but it isn't asked about: it runs in the box, like everything else.
+- Until the check passes, only memory notes leave the box. Commands for your computer
+  (`git push` ...) don't run and don't ask. The report lists them.
+- What you type meanwhile reaches the agent as usual. What you type during a check goes into the next round.
+- It stops when the check passes, on Ctrl+C, on an error, at your usage limit, or after 3
+  rounds in a row without progress. Progress is a result it hasn't had before:
+  fewer failures, or other ones.
+- Then the work **stays in the box**: `:goal continue`, `:goal out` (bring it to your project
+  anyway) or `:goal drop`. It's still there after a restart. An ordinary task also brings it out.
+- One report at the end: the check, what changed, what went through a door,
+  and **which test files and test settings the agent touched**. One `:undo` takes back all of it, commits too.
+
+A passing check proves only what it checks. The agent can write a test that proves
+nothing, so read the tests the report names. It finds them by their names and can miss
+one. If packages were installed in the box, the agent could have changed those as well, and the report says so.
+
+```toml
+[goal]                      # ~/.config/twinloop/config.toml
+rounds = 3                  # stop after this many rounds without progress
+always_continue = false     # true: don't stop for that (:goal always on|off for this session)
+max_tokens = 0              # new tokens for a whole goal, cached ones not counted; 0 = no limit
+check_minutes = 30          # a check that takes longer counts as failed
+```
+
+The usage limit is checked each time the engine reports its use, so a goal can go a little over it.
+
 ### Sandbox
 
 This is how it works without `--box`. Shell commands that run without asking, both the built-in read-only ones

@@ -269,6 +269,14 @@ cli.py ──> ui.Repl ──> session.run_task ──> Engine.run(task) -> asyn
        It runs none of your hooks (`box_git.QUIET`): they may call a script
        the agent just changed.
      - No sandbox: no command and no box, never a fallback to the project.
+     - Goals (`goal.py`, `:goal`): only the check's exit code, from a fresh box
+       (`Workshop.run_check`), decides that a goal is reached; never the
+       agent's words or the output. Until then only memory notes leave
+       (`gate.notes_leave`), and commands for outside are listed, not asked.
+       A check the agent proposed gets no more than its own commands
+       (`gate.why_not_check`), and never replaces yours. All rounds share
+       one task id (`gate.goal`). The report always names changed tests.
+       Tests: `test_goal.py`.
      Tests: `test_box.py`, `test_box_git.py`, `test_box_gate.py`,
      `test_box_break_in.py`, `test_openbox.py`, `test_workshop.py`,
      `test_access.py`; add a case for every new door.
