@@ -26,6 +26,9 @@ NAMES = {".envrc", ".dev.vars", ".netrc", ".pypirc", ".htpasswd", ".git-credenti
 SUFFIXES = (".env", ".pem", ".key", ".p12", ".pfx", ".jks", ".keystore")
 # .env.example and the like: made to be read.
 TEMPLATES = {"example", "sample", "template", "dist", "defaults", "schema"}
+# Outside your home folder, with / as the project: running programs (with their
+# environment), logs, and the administrator's files.
+SYSTEM_PRIVATE = ("/proc", "/run", "/var", "/root", "/sys")
 # More than this and the list no longer fits a command line.
 MAX_FILES = 300
 MAX_LOOKED = 100_000  # files and folders to look through before one search
@@ -81,10 +84,28 @@ def is_secret_name(name: str) -> bool:
     return low in NAMES or low.startswith((".env.", ".env-", ".env_")) or low.endswith(SUFFIXES)
 
 
+def in_private_place(path: Path, root: Path, holds: bool = False) -> bool:
+    """With your home folder in the project (--no-box): is this resolved path
+    under one of its dot files or folders? Shell history, cookies, tokens and
+    key rings are there under any name. The computer's own such places count
+    too. holds: also true for a folder that has such places in it."""
+    home, root = Path.home().resolve(), root.resolve()
+    if not home.is_relative_to(root):
+        return False
+    if path.is_relative_to(home):
+        rel = path.relative_to(home).parts
+        return rel[0].startswith(".") if rel else holds
+    if any(path.is_relative_to(p) for p in SYSTEM_PRIVATE if Path(p).is_relative_to(root)):
+        return True
+    return holds and home.is_relative_to(path)
+
+
 def names_secret(raw: str, root: Path) -> bool:
     """Is this path, as written or with symlinks resolved, an existing file
-    with such a name?"""
+    with such a name, or in a private place?"""
     full = resolve_path(raw, root)
+    if in_private_place(full, root) and not full.is_dir():
+        return True
     if full.name.casefold() in GIT_CONFIGS and ".git" in map(str.casefold, full.parts) and _has_password(full):
         return True
     return (is_secret_name(Path(raw).name) or is_secret_name(full.name)) and full.exists() and not full.is_dir()
@@ -162,6 +183,9 @@ def why_not_search(tool_input: dict[str, Any], raw: str, root: Path) -> str | No
     if not top.is_dir() or (tool_input.get("type") in SAFE_TYPES and not tool_input.get("glob")):
         return None
     advice = "Search a folder without them, or limit it to a file type (type: \"py\" or glob: \"*.py\")."
+    if in_private_place(top, root, holds=True):
+        return ("Not run, and the user was not asked: the dot files and folders in the home folder can hold passwords, history "
+                "and keys. Search a folder without them, or Read the one file you need (that asks the user).")
     if _too_big(top):
         return ("Not run, and the user was not asked: this folder has too many files to check for ones with passwords or "
                 "keys first. Search a smaller folder, or limit it to a file type (type: \"py\").")
@@ -203,7 +227,7 @@ def could_show(command: str, root: Path) -> bool:
             plain = [a for a in argv[1:] if not a.startswith("-")]
             if not (all(re.fullmatch(r"-[nilcovwhHEFqsx]+", f) for f in flags) and any((root / p).is_file() for p in plain[1:])):
                 folders = [root]
-        if any(_too_big(f) or hidden_files(root, f) or git_passwords(root, f) for f in folders):
+        if any(in_private_place(f, root, holds=True) or _too_big(f) or hidden_files(root, f) or git_passwords(root, f) for f in folders):
             return True
     return False
 

@@ -18,10 +18,11 @@ from typing import Any
 from urllib.parse import urlparse
 
 from twinloop.githooks import commit_runs_code
-from twinloop.secretfiles import is_secret_name
+from twinloop.homelinks import is_own
+from twinloop.secretfiles import in_private_place, is_secret_name
 from twinloop.shelldata import mask
 from twinloop.shellscan import SHELL_C, argv_of, inner_command, nested_commands, nested_in, scan, unwrap
-from twinloop.policy_paths import is_inside
+from twinloop.policy_paths import is_inside, resolve_path
 
 LEVELS = ("low", "medium", "high")
 LONG_LINES = 12
@@ -309,11 +310,31 @@ def _never_code(path: str) -> bool:
     return bool(DATA_DIRS & set(Path(path).parts)) or path.lower().endswith(DOC_SUFFIXES)
 
 
-def _edit(tool: str, inp: dict[str, Any], root: Path, a: Assessment) -> None:
+def _your_settings(raw: str, root: Path, a: Assessment, writes: bool = True) -> None:
+    """With your home folder as the project (--no-box), its dot files aren't
+    just some files in it."""
+    try:
+        full = resolve_path(raw.strip("\"'"), root)
+    except (OSError, ValueError, RuntimeError):
+        return
+    if not in_private_place(full, root):
+        return
+    if not writes:
+        a.add("medium", f"uses your own settings, history or keys: {_short(raw)}")
+    elif is_own(full):
+        a.add("high", f"changes what twinloop itself allows or remembers: {_short(raw)}")
+    elif full.is_relative_to(Path.home().resolve() / ".local" / "bin"):
+        a.add("medium", f"puts a program among those you run by name: {_short(raw)}")
+    else:
+        a.add("medium", f"changes your own settings: your programs obey this file, and some run what's in it ({_short(raw)})")
+
+
+def _edit(tool: str,inp: dict[str, Any], root: Path, a: Assessment) -> None:
     paths = [v for k, v in inp.items() if "path" in k.lower() and isinstance(v, str) and v]
     for p in paths:
         if not is_inside(p, root):
             a.add("high", f"writes outside the project: {_short(p)}")
+        _your_settings(p, root, a)
         if CODE_FILES.search(p.replace("\\", "/")):
             a.add("low", f"changes {Path(p).name}, which runs code when you build, test or install")
     body = str(inp.get("content", "")) + str(inp.get("new_string", "")) + str(inp.get("new_source", ""))
@@ -377,6 +398,7 @@ def _bash(cmd: str, root: Path, a: Assessment, depth: int = 0) -> None:
     for target in re.findall(r"(?<![<>&\d])>{1,2}\s*([^\s;&|]+)", cmd):
         if target.startswith("&") or target in ("/dev/null", "/dev/stderr", "/dev/stdout"):
             continue
+        _your_settings(target, root, a)
         if not is_inside(target, root):
             tmp = in_tmp(target, root)
             a.add("medium" if tmp else "high", f"writes outside the project: {_short(target)}")
@@ -483,6 +505,8 @@ def _bash(cmd: str, root: Path, a: Assessment, depth: int = 0) -> None:
                       f"deletes {'folders' if recursive else 'files'}: {_short(' '.join(targets)) or '?'}")
         if prog in MOVE:
             dest = _paths_in(argv)[-1:] or []
+            if dest:
+                _your_settings(dest[0], root, a)
             if dest and not is_inside(dest[0], root):
                 tmp = in_tmp(dest[0], root)
                 a.add("medium" if tmp else "high", f"{prog} to outside the project: {_short(dest[0])}")
@@ -506,6 +530,8 @@ def _bash(cmd: str, root: Path, a: Assessment, depth: int = 0) -> None:
             if why and prog not in ("echo", "printf"):
                 a.add("medium", f"{why}: {_short(t)}")
                 break
+        for t in _paths_in(argv):
+            _your_settings(t, root, a, writes=prog in ("tee", "truncate") or (prog == "sed" and any(x.startswith("-i") for x in args)))
         for t in _paths_in(argv):
             if t.startswith(("~", "/", "..")) and not is_inside(t, root) and prog not in DELETE | MOVE | PERMS:
                 if any(s in t for s in (".ssh", ".gnupg", ".aws", ".config", ".netrc", ".claude", "id_rsa", "id_ed25519",

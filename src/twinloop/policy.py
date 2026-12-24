@@ -278,6 +278,15 @@ def decide(tool: str, tool_input: dict[str, Any], project_root: Path, rules: Any
             pat = tool_input.get(pf)
             if isinstance(pat, str) and _pattern_escapes(pat):
                 return Decision(Verdict.ASK, f"{tool} pattern may leave the project: {pat}", f"{tool}:pattern:{pat}")
+        # Before "inside the project": with your home folder as the project,
+        # these are in its private places.
+        mroots = tuple(Path(m) for m in getattr(rules, "memory", ()))
+        p = Path(os.path.abspath(Path(raw).expanduser() if Path(raw).expanduser().is_absolute() else root / raw))
+        if ".." not in Path(raw).parts and (top := memory_root_of(p, mroots)) is not None and no_symlinks(
+                p, anchor_for(top, root)):
+            return Decision(Verdict.ALLOW, "read memory")
+        if tool in ("Read", "Grep") and _own_result(raw, getattr(rules, "results", None)):
+            return Decision(Verdict.ALLOW, "rest of a tool result from this conversation")
         if is_inside(raw, root):
             if (tool != "Glob" and rules.secrets == "hide"
                     and not _match(rules.allow, tool, tool_input, root, pieces, every=True)):
@@ -287,13 +296,6 @@ def decide(tool: str, tool_input: dict[str, Any], project_root: Path, rules: Any
                 if tool == "Grep" and (why := secretfiles.why_not_search(tool_input, raw, root)):
                     return Decision(Verdict.DENY, why)
             return Decision(Verdict.ALLOW, "read inside project")
-        mroots = tuple(Path(m) for m in getattr(rules, "memory", ()))
-        p = Path(os.path.abspath(Path(raw).expanduser() if Path(raw).expanduser().is_absolute() else root / raw))
-        if ".." not in Path(raw).parts and (top := memory_root_of(p, mroots)) is not None and no_symlinks(
-                p, anchor_for(top, root)):
-            return Decision(Verdict.ALLOW, "read memory")
-        if tool in ("Read", "Grep") and _own_result(raw, getattr(rules, "results", None)):
-            return Decision(Verdict.ALLOW, "rest of a tool result from this conversation")
         if r := _match(rules.allow, tool, tool_input, root, pieces, every=True):
             return Decision(Verdict.ALLOW, f"allowed by rule {r}")
         return Decision(Verdict.ASK, f"read outside project: {raw}", f"Read:{resolve_path(raw, root)}")
