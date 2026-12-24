@@ -2,9 +2,7 @@
 
 ## Where it stands
 
-- All six steps of `docs/box-design.md` are built. `main` has steps 1-4. Branch `box-only` (up to `097baaa`) has step 5 and `:open` to read. Branch `open-write`, on top of it, has the rest of step 6: `:open PATH write`, stricter web search, `:allow COMMAND`, `git push`. <!-- src: docs/box-design.md, tool · seen: 2026-12-24 -->
-- The user said yes on 2026-12-24 to the live tests and to merging `box-only` into `main` if they pass. They passed (8 of 8), but the approval for the merge got no answer. Still to run: `git switch main`, then `git merge --ff-only box-only`. <!-- src: user, tool · seen: 2026-12-24 -->
-- `open-write` needs its own yes: live tests there first (not run yet), then the merge. Its offline tests all pass. <!-- src: tool · seen: 2026-12-24 -->
+- All six steps of `docs/box-design.md` are built. `box-only` was merged into `main` on 2026-12-25. `open-write` has the rest of step 6 on top; its offline tests and all 8 live tests pass, and it is merged by fast-forward (if `git log main..open-write` shows commits, that merge still has to run). <!-- src: docs/box-design.md, tool · seen: 2026-12-25 -->
 - `:allow` (`commanddoor.py`): the agent may choose only when the command runs, so: exact text, no shell, from the home folder, nothing the agent can change, the program pinned by hash. `git push` (`pushdoor.py`): only plain forms, every other form or setting asks as an ordinary command. <!-- src: src/twinloop/commanddoor.py, src/twinloop/pushdoor.py · seen: 2026-12-24 -->
 - `:open` (`folderdoor.py`): the folder goes in as a read-only copy made by `Box`, not as a mount, so a secret or socket that appears later doesn't show up inside. Remembered per project until `:close`, shown at each start; the agent is told by a note in front of the next task. <!-- src: src/twinloop/folderdoor.py, src/twinloop/ui.py · seen: 2026-12-24 -->
 - `:open PATH write`: work comes out with the folder's own `Box`, under the same task id; its changed files have full paths, the project's relative ones (`Workshop.whose`). <!-- src: src/twinloop/workshop.py, src/twinloop/undo.py · seen: 2026-12-24 -->
