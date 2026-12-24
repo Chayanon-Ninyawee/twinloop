@@ -136,26 +136,22 @@ cli.py ──> ui.Repl ──> session.run_task ──> Engine.run(task) -> asyn
 2. Every tool call goes through `PermissionGate.check()` before it runs.
    Errors, timeouts, missing answers and Ctrl+C all mean deny.
 3. Policy (`policy.decide(tool, input, root, rules)`, pure):
-   - Defaults: reads inside the project are allowed, and so are read-only
-     shell commands inside it (`bashsafe.py`, conservative: anything it
-     can't reason about asks). Other shell commands run in the sandbox
-     without asking when `risk.assess(...).sandboxable` (nothing high risk,
-     nothing in `needs_host`: network, git writes, paths outside the
-     project, deleting protected files, ...). `assess(boxed=True)` (private
-     /tmp, own localhost) is ONLY for that question; a command that will run
-     outside is judged with `boxed=False`. `shell = "ask"`
-     or `sandbox = "off"` turns that off, and `TWINLOOP_OUTSIDE=1 ...`
-     always asks. Reads outside, risky edits, other shell commands, network
-     use and unknown tools ask. A sandbox-first decision must never become an
-     unsandboxed allow: if the sandbox is unusable the gate asks.
-   - Commits: `githooks.is_plain_commit()` (the text: only `git add <paths>`
-     and `git commit -m`, and a new branch without a start point) plus `why_commit_asks()` (the repository: no hooks,
-     programs, signing, submodules, or git data elsewhere) allow a commit
-     with `Decision.unboxed`, the ONLY case that runs outside the sandbox
-     without asking. Never set `unboxed` for anything else. Any doubt asks.
-     `git mv`/`git rm` must stay out: outside the sandbox they could rename
-     a harmless-looking file to conftest.py without an undo record or a
-     planted-code warning. The gate sends them back as plain `mv`/`rm`.
+   - Two modes. In the box (the default) `boxed.decide_boxed()` judges: nothing
+     inside asks, and `policy.decide()` is used only for the web. With
+     `--no-box` `policy.decide()` judges everything: reads and read-only
+     commands in the project are allowed (`bashsafe.py`, conservative:
+     anything it can't reason about asks), every edit and every other command
+     asks, and allow rules don't count for those. Unknown tools ask. twinloop
+     never switches modes by itself (`gate._why_no_box()`).
+   - `Decision.sandbox` / `GateResult.sandbox` mean "runs in the box". Such an
+     answer never runs without one: `gate.runnable_input()` raises, and no
+     approval turns it into a run on the computer.
+   - Reading with git can run programs (fsmonitor, filters, hooks, partial
+     clones): `githooks.reading_runs_code()`. In doubt it asks. Tests:
+     `test_git_reading.py`.
+   - The home folder as a `--no-box` project: everything under its dot files
+     and folders is private, whatever its name
+     (`secretfiles.in_private_place()`). Tests: `test_no_box_home.py`.
    - Web (`web = "docs"`, the default): exact hosts in `rules.DOC_SITES`
      over https don't ask. Never add a site where strangers can post pages.
      The model's own judgement of a page never replaces an approval.
@@ -164,34 +160,28 @@ cli.py ──> ui.Repl ──> session.run_task ──> Engine.run(task) -> asyn
      (re-checked on every load and use), and addresses that
      `may_carry_data()` still ask. Tests: `test_sites.py`.
    - Secret files (`secretfiles.py`, by name; `secrets = "hide"`, the
-     default): Read and edits ask, a Grep that could show one is denied with a
-     hint, and `gate.runnable_input()` passes `hidden_files()` to the sandbox,
-     which mounts an empty file over each. Files tracked by git aren't
-     hidden (`git diff` would print them), so `why_add_asks()` must keep a
-     plain `git add` from tracking one unasked. Tests: `test_secretfiles.py`;
+     default) never go into the box. With `--no-box`, reading one asks, a
+     command that could show one asks (`could_show()`), and a Grep that could
+     is denied with a hint. Files tracked by git aren't hidden (`git diff`
+     would print them). Tests: `test_secretfiles.py`, `test_no_box_secrets.py`;
      add a case for every new way to read a file.
    - Installs (`installs.py`): `plan()` accepts exact command forms only.
      The download step sees the package lists and nothing else of the project,
      and gets out only through `installs.Proxy` (exact registry hosts, port
-     443). Only that step may write the package cache: sandboxed commands get
+     443). Only that step may write the package cache: commands in the box get
      a throwaway layer over it, or they could hand it data to carry out.
-     Never mount the project, `/tmp` or the sandbox's `.venv` there.
+     Never mount the project, `/tmp` or the box's `.venv` there.
      The gate downloads only for `installs.REASON`, never for an `s` answer.
      Tests: `test_installs.py`, with a fake registry (`-m live`: the real ones).
    - `gate.results_dir`: set by the engine from the CLI's own hook fields
      (never from tool or model text); plain files directly in it are readable.
    - Tests for these three: `test_fewer_prompts.py`.
-   - Edits (`edits = "auto"`, the default): an ordinary edit inside the
-     project is allowed with `Decision.undoable`; `policy._why_edit_asks()`
-     lists what still asks (files that run by themselves, tool/hook folders,
-     hard links, disguised git folders, anything not low risk; raw and resolved
-     paths). The gate makes an `undo.EditBackup` BEFORE allowing it, and
-     asks if that fails or `sandbox.unusable_reason()` is set: never allow
-     an undoable edit without its backup. Other allowed edits are backed up
-     when possible. Every undo record carries the task id
-     (`gate.task_ns`), so `:undo`/`:diff` cover a whole task; only edits the
-     user approved one by one count as `reviewed` (no planted-code warning).
-     Tests: `test_edit_undo.py`, `test_policy.py`.
+   - Undo: every change to the project is backed up first, by
+     `undo.Backup` when work comes out of the box and `undo.EditBackup` for
+     an edit with `--no-box`. Every record carries the task id
+     (`gate.task_ns`), so `:undo`/`:diff` cover a whole task; only changes
+     the user approved one by one count as `reviewed` (no planted-code
+     warning). Tests: `test_edit_undo.py`, `test_box.py`, `test_old_attacks.py`.
    - `rules.py` holds user and project rules (`[permissions]`). Precedence:
      credentials deny > deny rules > protected files (always ask, with no
      session allow) > ask rules > built-in allows > allow rules > ask.
@@ -199,13 +189,12 @@ cli.py ──> ui.Repl ──> session.run_task ──> Engine.run(task) -> asyn
      skip the protected check (`.twinloop` is protected) and, after ask
      rules, are allowed or denied by `memory.write_problem` (.md only, no
      symlinks, size caps, no secrets). Tests: `test_memory.py`.
-   - Bash allow rules must match EVERY piece of a command.
    - A project `.twinloop.toml` applies only once the user trusts its exact
      content (sha256 stored outside the repo).
    - "Allow for session" keys come from `Decision.remember` and live in the
      gate, never on disk. Allowing one also answers waiting requests with the
      same key (`gate._allow_for_session`), never high-risk ones. One for a
-     command that runs outside the sandbox lapses when code it could run
+     command that runs on the computer lapses when code it could run
      changes after the approval was shown (`gate._lapsed`).
    - Red (high) must stay rare: planted code is red only for files that
      decide what runs (`risk._decides_what_runs`), else medium, and always
@@ -224,24 +213,22 @@ cli.py ──> ui.Repl ──> session.run_task ──> Engine.run(task) -> asyn
      with `soft_wrap=False`, and shorten lines with `render.cut()`.
    - In use outside the project (`homelinks.py`: linked from the home folder,
      loaded by `.envrc`, hiding a program on PATH, twinloop's own config):
-     edits ask, and copy-back leaves them out, like the hooks folder and what
-     the user's `deny`/`ask` rules for `Edit(...)` cover.
+     held in the box like the hooks folder and what the user's `deny`/`ask`
+     rules for `Edit(...)` cover, and named in the question with `--no-box`.
    - Protected names that are links (`homelinks.protected_ends()`: also links
      inside protected folders, and links behind links): the files they lead
-     to are protected too, for edits and for copy-back.
-   - A Bash command that names a protected file (`policy.names_protected`) is
-     decided before the allow rules: sandboxed or ask (with no session allow),
-     never an unsandboxed allow. Tests for both: `test_break_in.py`, round 6.
-   - `sandbox.hidden_roots()` lists what the sandbox hides. Git configs with
-     passwords (`secretfiles.git_passwords()`) are mounted with `***` instead
-     of emptied, because git needs them.
+     to are protected too. Tests: `test_break_in.py`.
+   - `copyback.CopyBack` knows what may not come out by itself: `PROTECTED`
+     names at any depth (keep `sandbox.PROTECTED` equal to
+     `policy.PROTECTED_PARTS`), `KEPT_OUT_DIRS`, files that run by themselves,
+     links that lead out. More than `MAX_DELETES` files deleted or emptied wait too.
    - `cli.amain` takes the project's folders out of PATH for twinloop itself;
-     `sandbox.SANDBOX_PATH` keeps the original for sandboxed commands.
-   - `abilities.py` (`:perms`): every line has example actions, sorted by
+     `sandbox.SANDBOX_PATH` keeps the original for commands in the box.
+   - `abilities.py` (`:access`): every line has example actions, sorted by
      `gate.preview()`. Never write by hand what asks and what doesn't; add an
      example when a new kind of action gets a rule. `preview()` must match
      `gate.check()` and never decide anything. Tests: `test_abilities.py`.
-   - The box (`--box`, off by default; `gate.box`, `gate.shop`; design in
+   - The box (the default; `--no-box` turns it off; `gate.box`, `gate.shop`; design in
      `docs/box-design.md`): `workshop.py` puts it together. `wall.py` is the
      list of what exists inside, `openbox.py` the open sandbox,
      `box_helper.py` the tools in it, `tooldoor.py` programs from outside
@@ -289,7 +276,7 @@ cli.py ──> ui.Repl ──> session.run_task ──> Engine.run(task) -> asyn
      newline could draw a fake line next to a question.
    - `:approvals` (`approvals.py`) only reads twinloop's own logs.
    - `gate.user_command()` (`:run`) skips the approval: only ui.py may call
-     it, with what the user typed, and it only ever runs in the sandbox.
+     it, with what the user typed, and it only ever runs in the box.
      `gate.set_away()` (`:away`) only turns "ask" into "deny".
    - A timeout denies, and the reason tells the agent to carry on without the
      action. Never make a timeout or error allow.
@@ -302,7 +289,7 @@ cli.py ──> ui.Repl ──> session.run_task ──> Engine.run(task) -> asyn
      `risk.nested_commands()`) is denied with `gate.SPLIT_MESSAGE`
      without asking (`long_commands = "split"`, the default).
      `gate.AGENT_GUIDANCE` goes into every engine's system prompt. `s`
-     answers with `Answer(sandbox=True)`, and the gate returns a sandboxed
+     answers with `Answer(sandbox=True)`, and the gate returns a box
      result.
      Tests: `test_risk.py`; add a case for every new risk pattern.
      `shelldata.mask()` hides words that are certainly plain text (sed
@@ -312,33 +299,17 @@ cli.py ──> ui.Repl ──> session.run_task ──> Engine.run(task) -> asyn
      Access grants (`risk.ACCESS_PATHS` / `ACCESS_COMMANDS`: SSH keys and
      config, sudoers, accounts, firewall, tunnels, remote desktop) are
      always high + host, named first; never weaken that.
-   - Sandbox: `Decision.sandbox` (policy) → `GateResult.sandbox` (gate,
-     falls back to ask/deny when bwrap is unusable) → engines run ONLY
-     `gate.runnable_input(tool, input, result, tool_id)`, the command line
-     from `sandbox.wrap()`. That starts `sandbox_run.py` by absolute path
-     (`/usr/bin/env -i <python> -I -m twinloop.sandbox_run`): never use PATH,
-     a shell snippet or any other program outside the sandbox. The project
-     is an overlay; the runner copies changes back in Python, without
-     `sandbox.PROTECTED` names at any depth (keep it equal to
-     `policy.PROTECTED_PARTS`), and copies nothing if the command was
-     killed. Before each change, copy-back saves the old path with
-     `undo.Backup` (`:undo` → `undo.undo_task()`), and it keeps nothing if
-     more than `sandbox_run.MAX_DELETES` of the user's files would be
-     deleted or emptied. The gate passes `undo.changed_since()` to
-     `risk.assess(recent=...)` so approvals warn about planted code, and
-     adds `ApprovalNeeded.changes` (summaries) and `_diff` (for `v`, never
-     logged). `githooks.commit_runs_code()` decides if a commit counts;
-     any doubt means it does.
-     Copy-back never applies changes under `sandbox_run.KEPT_OUT_DIRS`
-     (.venv, node_modules, hook folders). The sandbox hides
-     `sandbox.HIDDEN_ROOTS` and the project's neighbours. Shell parsing
-     for nesting lives in `shellscan.py` (quote-aware); add a case to
-     `test_risk.py` for every new wrapper or nesting form. The SDK engine passes it as the hook's
-     `updatedInput`. `-m live` `test_live_cli_runs_the_sandboxed_command`
-     proves the CLI really runs the wrapped command; keep it passing.
+   - Planted code: the gate passes `undo.changed_since()` to
+     `risk.assess(recent=...)` so approvals warn about it, and adds
+     `ApprovalNeeded.changes` (summaries) and `_diff` (for `v`, never
+     logged). `githooks.commit_runs_code()` decides if a commit counts; any
+     doubt means it does. Shell parsing for nesting lives in `shellscan.py`
+     (quote-aware); add a case to `test_risk.py` for every new wrapper or
+     nesting form.
    - Tests: `test_bashsafe.py` (adversarial), `test_rules.py`,
-     `test_rules_cli.py`, `test_sandbox.py`, `test_sandbox_gate.py`. Add a case there for every new safe command or
-     rule form.
+     `test_rules_cli.py`, `test_policy.py`, `test_old_attacks.py` (what
+     reviews of the earlier sandbox found, against the box). Add a case for
+     every new read-only command or rule form.
 4. SDK hardening lives in `claude_sdk.harden()` and is applied LAST:
    - A PreToolUse hook with `matcher=None` and `on_failure="block"`.
    - `setting_sources=[]`, `allowed_tools=[]`, `permission_mode="default"`.
@@ -385,9 +356,8 @@ written by twinloop only). The index:
 
 When twinloop develops itself, it runs from an installed copy
 (`uv tool install --from . twinloop`): the repo's code is not what's
-running. Shell commands run in the sandbox: `uv run pytest -q` works there.
-Commands needing the network or your login ask, and so do git writes other
-than plain commits. The live tests
+running. Commands run in the box: `uv run pytest -q` and git commits work there
+without asking. Commands needing the network or your login ask. The live tests
 need `TWINLOOP_OUTSIDE=1 uv run pytest -q -m live`. Don't install or
 reinstall twinloop yourself; the user does it after reviewing.
 CLAUDE.md/AGENTS.md reach the agent only as text the user trusted

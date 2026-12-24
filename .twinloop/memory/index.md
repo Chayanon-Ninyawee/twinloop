@@ -1,2 +1,2 @@
 - [[build-and-test]]: test suites and how to run them in parallel, installed copy vs repo, SDK facts (hooks, mid-task messages, thinking, Ctrl+C)
-- [[current-work]]: the box (`--box`, off by default): steps 1 and 2 of 6 done, step 3 (goal loop) next, live tests and reinstall pending; approvals, memory and typed-input decisions; known limits
+- [[current-work]]: the box: steps 1-4 on `main`, step 5 (box always on, `--no-box`) on branch `box-only`, step 6 (more doors) next; the user's decisions on the box and approvals; gotchas; what still needs the user

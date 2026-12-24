@@ -22,7 +22,8 @@ uv run twinloop -C ~/code/myproject          # interactive chat
 uv run twinloop -C ~/code/myproject "fix the failing test"   # one task, then exit
 ```
 
-Options: `--max-steps` (tool calls per task before twinloop asks whether to
+Options: `--no-box` (work on your real files, and ask before every change and
+command; see [below](#without-a-box---no-box)), `--max-steps` (tool calls per task before twinloop asks whether to
 keep going, default 200; `y` allows as many again, no answer stops the task),
 `--max-turns` (hard limit on model turns, default none), `--approval-timeout` (seconds, default 120), `--model`,
 `--engine fake` (scripted demo, no network).
@@ -69,61 +70,24 @@ model = "sonnet"
 Command-line flags override the config file. Future engines, such as your own
 loop or local models, get their own `[engines.<name>]` section.
 
-## Permissions
+## What the agent can do
 
-In short, with no rules set:
+twinloop has two ways of working:
 
-- **Without asking**, the agent can read and edit ordinary files in the
-  project, build, test and run scripts in the sandbox, install PyPI and npm
-  packages for the sandbox only, commit, and open known documentation sites.
-- **It asks first** to touch anything outside the project, run a command
-  outside the sandbox, use the network (`git push` too), open files with
-  passwords or keys, or change files that make other programs run things
-  (`.git`, `.envrc`, `.claude` ...).
-- **Never**: your Claude login.
+- **In a box**, the default. The agent works in a private copy of your project and nothing asks inside it.
+  Your computer isn't in there. What leaves the box goes through a few doors, listed below.
+- **`--no-box`**, only when you ask for it. The agent works on your real files, and every change and
+  every command asks, except simple reading. See "Without a box".
 
-`:perms` shows this list for the project you're in, with your settings
-applied. twinloop works it out by asking its own policy about an example of
-each action, so it matches what really happens.
+twinloop never switches from one to the other by itself. `:access` shows what the agent can reach, what it can do
+without asking, and what asks, for the project you're in. twinloop works that out by asking its
+own policy about an example of each action, so it matches what really happens. It also lists your rules
+and what you allowed for this session.
 
-The details:
-
-| Action                                         | Result |
-|------------------------------------------------|--------|
-| Read / Glob / Grep inside project              | allowed |
-| Read or edit of a file with passwords or keys (`.env`, `*.pem` ...) | asks |
-| Read-only shell command inside project         | allowed (sandboxed) |
-| Shell command that needs nothing outside the project (build, test, `mkdir`, `cp`, `sed -i`, deleting files or folders, its own `/tmp` and localhost ...) | allowed, in the sandbox |
-| `git add <paths>`, `git commit -m "..."` and a new branch (`git switch -c name`), if they can't run hooks or other programs (see Commits below) | allowed |
-| Plain package installs from PyPI (`uv`) and npm | allowed, for the sandbox only |
-| Shell command that needs more: network, `git push`, other git changes, files outside the project, `sudo`, containers ... | asks |
-| Read outside project                           | asks (except the rest of a long tool result the engine saved to a file) |
-| Ordinary edit inside the project               | allowed, `:undo` reverts it |
-| Edit outside the project, of a file that runs by itself (`*.pth`, `sitecustomize.py`), in a tool or hook folder (`.venv`, `node_modules`, `.husky`, git's `core.hooksPath` ...), or one that can't be backed up | asks |
-| Edit of a project file that is in use outside it: your home folder links to it, `.envrc` loads it, or it would hide a program on your `PATH` | asks |
-| Web fetch from a known documentation site, or one you trust (`:sites`) | allowed |
-| Other web fetch, web search                    | asks (`a` allows the site for the session) |
-| Unknown tool                                   | asks |
-| Edit of `.twinloop.toml`, `.git/`, `.claude/`, `.envrc`, other tools' settings (`.vscode`, `.cursor`, `mise.toml` ...), or twinloop's own config and records | asks every time, whatever the rules say |
-| Edit of a file such a name is a link to (`.vscode -> tools/vscode`, `.git/hooks/pre-commit -> ../../scripts/check`) | asks every time, whatever the rules say |
-| Shell command that names one of those          | runs in the sandbox, which drops changes to them; asks if it plainly writes or deletes one, or can't be sandboxed |
-| Claude credential files                        | denied, whatever the rules say |
-| No answer, error, Ctrl+C at prompt             | denied |
-
-The read-only shell commands are `ls`, `pwd`, `cat`, `head`, `tail`, `wc`,
-`grep`, `rg`, `find` (without `-exec`/`-delete`), `git status/diff/log/show/
-branch` and a few more (see `bashsafe.py`). They can be chained with `;`,
-`&&`, `||` and `|`. Any redirection, `$`, backtick, `cd` or path outside the
-project means it isn't one of these: like a test run, it then goes to the
-sandbox if it needs nothing outside the project, and asks if it does.
-
-The line under the banner sums this up at startup. `:perms` also lists your
-rules, where they came from, and what you allowed for this session.
-
-### The box (`--box`, new)
+### The box
 
 ```sh
-twinloop -C ~/code/myproject --box
+twinloop -C ~/code/myproject
 ```
 
 The agent works in a box: a private copy of your project, as if in a virtual
@@ -141,7 +105,7 @@ running. After each task twinloop brings the work to your project by itself:
   committed since, or any branch while you have staged changes, stays as it is, and it says so.
 - Files that run by themselves (`.envrc`, `.vscode`, `.claude`, git hooks ...),
   files named like secrets, links that lead out of the project, whatever your `deny` and `ask` rules for
-  `Edit(...)` cover, and more than 25 deletions **wait**, and so do commits
+  `Edit(...)` cover, and more than 25 files deleted or emptied **wait**, and so do commits
   holding them. Nothing stops for it: one line says so, and `:waiting` shows
   each change when you want: `y` puts it in the project, `n` drops it, Enter
   leaves it for later. A `y` is for exactly what you saw.
@@ -180,8 +144,8 @@ Everything else is a door out of the box, each with its own risk:
 | `TWINLOOP_OUTSIDE=1 <command>` (`git push` ...) | yes (`a` allows the same command for the session, until code it could run changes) | full access to your computer and logins. The work comes out first, so you're shown what the command would run |
 
 The `claude` program itself and its login stay outside the box, with its own file and shell
-tools turned off. The agent gets twinloop's, which run inside. The box is off unless you
-pass `--box`. It needs bubblewrap, and twinloop stops if it can't be used.
+tools turned off. The agent gets twinloop's, which run inside. The box
+needs bubblewrap, and twinloop stops if it can't be used.
 
 **Git in the box.** Each repository in the project has its own copy of its git data in the box: the
 project itself, submodules, worktrees and other repositories inside it (up to 50). Commits of each
@@ -196,7 +160,7 @@ come out by the rules above. A commit that moves a submodule comes out if you ha
   a `deny` rule too, if it was ever committed. A repository inside a folder the rule covers is left out completely.
 - Tags, stashes and new submodules stay in the box.
 
-#### Goals (`:goal`, with `--box`)
+#### Goals (`:goal`)
 
 ```
 :check uv run pytest -q
@@ -236,329 +200,212 @@ check_minutes = 30          # a check that takes longer counts as failed
 
 The usage limit is checked each time the engine reports its use, so a goal can go a little over it.
 
-### Sandbox
+#### Where there's no box
 
-This is how it works without `--box`. Shell commands that run without asking, both the built-in read-only ones
-and ones your rules allow, run inside a bubblewrap sandbox (`bwrap`,
-preinstalled on Fedora). Inside it:
+twinloop refuses to start, and says why, when a box can't protect you: the project is `/` or your home folder
+(or contains it), is inside `~/.ssh`, `~/.config` and similar, is used as a whole by your home folder through a link
+(`~/.config/nvim` -> the project), or contains twinloop's own code or Python. The same if bubblewrap doesn't work here.
 
-- The command works on an overlay of the project: it sees the project and
-  can change it, but its changes go to a private layer first. When it
-  exits, twinloop copies the changes into the project, leaving out anything
-  under `.git`, `.claude`, `.envrc`, `.twinloop.toml`, `.vscode`, `.idea` or
-  `.mcp.json`, or the settings of other tools (`.cursor`, `.zed`,
-  `.devcontainer`, `.codex`, `.gemini`, `mise.toml` ...; the full list is
-  `PROTECTED` in `sandbox.py`), at any depth, and never following symlinks
-  out of the project.
-  If the command is killed or times out, nothing is copied.
-- Also left out: anything that would run code without anyone reading it
-  (`*.pth`, `sitecustomize.py`, `__pycache__`/`*.pyc`), folders that git
-  would treat as a repository even under another name, symlinks that
-  point out of the project or into a folder that is left out, the folder git
-  takes its hooks from (`core.hooksPath`), files in use outside the project
-  (see the table above), and whatever your own `deny` and `ask` rules for
-  `Edit(...)` cover. Files you change in the project while the
-  command runs keep your version. If the changes are huge (over 4 GiB,
-  200,000 files or 200 folders deep), nothing is copied. What was left out
-  is listed in the command's output.
-- The runner that does this is started by absolute path with an empty
-  environment, so nothing a command plants (a fake `rm` in `.venv/bin`, ...)
-  ever runs outside the sandbox.
-- Everything outside the project is read-only, and user data is hidden:
-  every home folder (yours is replaced by an empty one with just toolchain
-  folders like `~/.local/bin`, `~/.cargo/bin` and uv's Pythons), `/root`,
-  `/var` (logs, the journal), `/mnt`, `/media`, `/srv`, any other folder of
-  yours at the top of the disk (`/data`, `/nas` ...), and the folders
-  next to the project. The OS (`/usr`, `/etc`, `/opt`) stays visible, so a
-  command can read system files like `/etc/os-release`.
-- Changes inside tool and hook folders (`.venv`, `node_modules`, `.husky`,
-  `.githooks`, `.cargo`, `.direnv`, ...) are never copied back: code there
-  runs later outside the sandbox, and nobody reviews it.
-- `/tmp` is the sandbox's own, kept between the commands of one twinloop
-  session and deleted once unused for two days. The real `/tmp` is never
-  touched.
-- Localhost is the sandbox's own too: a command can start a server and test
-  it, but can't reach servers running on your computer.
-- There's no network, no D-Bus or ssh-agent, a cleared environment, and no
-  way to type into your terminal.
-- Package managers run offline (`uv run pytest` works if the project's `.venv`
-  is set up, or the agent installed the packages: see Installing packages).
+#### Good to know
 
-So `allow = ["Bash(uv run pytest*)"]` lets tests run on their own, and
-hostile test code still can't leak your keys or plant git hooks. Set
-`sandbox = "all"` to sandbox commands you approve too, or `sandbox = "off"`
-to turn it off. If bubblewrap can't run, commands that would have been
-sandboxed ask you instead.
+- `/tmp` in the box is its own, kept for one twinloop session and deleted once unused for two days. So is
+  localhost: the agent can start a server and test it, but can't reach servers on your computer.
+- There's no network, no D-Bus or ssh-agent, a cleared environment, and no way to type into your terminal.
+- Empty folders aren't copied in, like with a git clone.
+- Folders more than 200 deep, or more than 4 GiB of new files, can't come out: twinloop says so and the work stays in the box.
+- Installed packages (`.venv`, `node_modules`) are visible in the box, and changes to them stay there.
 
-The sandbox is refused, so those commands ask you instead, when the project
-is `/` or your home folder (or contains it), or sits inside `~/.ssh`,
-`~/.config` and similar, or your home folder uses all of it through a link
-(`~/.config/nvim` -> the project), or contains twinloop's own code or Python (so
-working on twinloop's own repo means commands ask: the sandbox runner
-would be loading code the command could change). All tool and engine output is shown with control
-characters made visible, so command output can't clear the screen, fake an
-approval or write your clipboard.
+**Installing packages.** Plain installs from PyPI and npm don't ask, because they only reach the box: `uv add`,
+`uv sync`, `uv lock`, `uv pip install`, `npm install` and `npm ci`, with package names only. An install runs
+strangers' code, so it happens in two steps:
+1. *Download*, in a box of its own that holds nothing of yours but the package lists (`pyproject.toml`,
+   `package.json`, lock files). It can reach the package registry and nothing else, and package code isn't run.
+2. *Install*, by the agent's own command in the normal box: install scripts run here, with no network.
+
+The packages go into the box's copy of `.venv` or `node_modules`. Yours don't change, and if you change yours the
+copy is dropped. What does change is `pyproject.toml` or `package.json` and the lock file, so **your own next
+`uv sync` or `npm install` installs those packages for real, on your computer**: look at `:diff` first.
+
+Other installs fail in the box, which has no network: URLs, git, other registries, `cargo`, system packages, and
+packages that can't be downloaded ready-made. `installs = "ask"` asks about all of them.
+
+**Running something yourself.** `:run <command>`, such as `:run pytest -q`, runs it in the box, on your files as they
+are now with the agent's work in them. Installs work too. The agent doesn't see the output, and what the command
+changes stays in the box until the next task brings it out. Ctrl+C stops it. Programs that need the
+keyboard don't work, and you can't open a server started this way in your browser: use your own terminal for
+those. It waits until no task is running, and with `--no-box` it isn't there.
+
+### Without a box (`--no-box`)
+
+```sh
+twinloop -C ~ --no-box        # for example to change your own settings
+```
+
+The agent works on your real files, with your real programs, logins and network. The status line says
+`NO BOX: real computer` the whole time.
+
+| Action | Result |
+|---|---|
+| Read or search files in the project | allowed |
+| `ls`, `cat`, `grep`, `git status/diff/log` and other simple reading in the project | allowed |
+| Known documentation sites, or ones you trust (`:sites`) | allowed |
+| Its own memory notes | allowed |
+| Read a file that may hold passwords or keys, or run a command that could show one | asks |
+| Read outside the project | asks |
+| **Every** other change and command | asks, whatever your `allow` rules say |
+| Files that make other programs run things (`.git`, `.envrc`, `.claude`, `.vscode` ...), and twinloop's own settings | asks every time, not once per session |
+| Claude credential files | denied, whatever the rules say |
+
+- The simple commands can be joined with `;`, `&&`, `||` and `|`. Any redirection, `$`, backtick, `cd`, wildcard or path outside
+  the project makes it an ordinary command, which asks (the list is in `bashsafe.py`).
+- **Your home folder as the project.** Its dot files and folders hold shell history, cookies, tokens and key rings
+  under any name, so reading any of them asks, and searches don't cover them. Listing names doesn't ask. The question says when a file is one your programs
+  obey, a program you run by name, or twinloop's own.
+- Git can be set up to run programs even for `git status`. If this repository is, reading with git asks too.
+- `:diff` and `:undo` cover edits made with the file tools. **What a command changes can't be undone.**
+- Goals, `:run`, `:waiting` and `:tools` need the box.
+
+### Web pages
+
+A page can contain text written to trick the agent, and no model catches all of it. A tricked agent could then
+leak your code just by opening an address with the code in it. So only a fixed list of documentation sites
+(`DOC_SITES` in `rules.py`), where strangers can't post, is fetched without asking. Add your own by answering `t`
+when a page asks, or with `:sites add docs.example.org`; `:sites` lists them and `:sites remove` takes one out.
+They count in every project, and the list is kept outside your projects, so a repository can't add to it.
+To keep that safe:
+- only that exact host is trusted, over https, never its subdomains;
+- `t` isn't offered for sites where strangers can post or host pages (GitHub, Reddit, PyPI, `*.vercel.app` ...;
+  the list in `sites.py` can't be complete, so trust only sites whose owner writes the pages);
+- addresses that could carry data out (a `?query`, long or random-looking parts) still ask, even on a site you trust.
+
+`allow = ["WebFetch(example.org)"]` in the settings is looser: any address there, subdomains included.
+`web = "ask"` asks for every site. Web searches ask each time; `a` allows them for the session.
+
+### Passwords and keys
+
+What the agent reads goes to the model. Files that usually hold secrets (`.env`, `.env.local`, `*.pem`, `*.key`,
+`credentials.json` ...; the list is in `secretfiles.py`) never go into the box. If your tests need the real one, the agent
+has to ask to run them on your computer. With `--no-box`, reading one asks, and a search that could show one is sent back to the agent.
+`.env.example` and the like are ordinary files.
+
+A password or token in a git config (`https://me:TOKEN@host/...`) is `***` in the box, submodules included.
+
+It goes by name, so a password in `config.py` isn't noticed. Files already committed to git aren't
+kept back, because git's history shows them anyway. `secrets = "show"` turns all of this off.
+
+### Undo
+
+Before the work comes out of the box, and before each edit with `--no-box`, twinloop keeps the old versions (outside the
+project, sparse, up to 8 GiB per project; those of your current session are never dropped, older ones after 7 days).
+`:undo` puts back everything the last task changed, commits from the box included; run it again to go one task further back.
+Files you changed since are left alone. Not covered:
+- commands you approved to run on your computer (use git for those);
+- memory notes, which have `:memory undo`.
+
+A change that can't be backed up (a huge file) isn't made.
 
 ### Answering approvals
 
-Each approval box starts with what the action does, worked out by
-twinloop from the action itself (`risk.py`), never from the agent's own
-description of it: "deletes outside the project: ~/x", "pipes something
-downloaded into a shell", "force-pushes". The riskiest points come first, so a danger buried on line
-40 of a long script is the first thing you read. Long commands, files and
-diffs are cut to a few lines; `v` shows all of it.
-
-Most shell commands don't ask at all: if a command needs nothing outside
-the project, it runs in the sandbox without asking (`shell = "sandbox"`, the
-default; `shell = "ask"` asks instead). Its changes land in the project, and
-the output lists what changed, flagging files like `Makefile` or
-`conftest.py` that run code later. If a sandboxed command fails because of
-the sandbox, the agent is told to run it again starting with
-`TWINLOOP_OUTSIDE=1`, which always asks you. Note that this means shell
-commands can change project files without asking, even with `edits =
-"ask"`; use `:diff` to review, or set `shell = "ask"`.
-
-**Edits.** Ordinary edits inside the project don't ask either
-(`edits = "auto"`, the default), because you can review and undo them: after
-each task one line lists the changed files, `:diff` shows what changed, and
-`:undo` reverts it. Edits that could do more than change a file still ask
-(see the table above), and so does any edit twinloop can't back up first, or
-every edit if the project is your home folder or holds twinloop's own running
-code. `edits = "ask"` asks about every edit; `edits = "allow"` never asks
-inside the project, except for protected files.
-
-Build and test files (`Makefile`, `conftest.py`, `package.json`, CI files
-...) are edited like any other. What they run is sandboxed too; running them
-outside the sandbox, or pushing changed CI files, asks with a red note.
-
-**Commits.** The agent can build, test, fix and commit on its own: plain
-`git add` and `git commit -m "..."` run without asking, because they only
-write the project's own `.git` and you can take them back
-(`git reset --soft HEAD~1`; `:undo` reverts files, not commits). They still
-ask when a commit could do more:
-- the repository has git hooks, or its config runs other programs or signs
-  commits;
-- it has submodules, or its git data is outside the project;
-- any other option is used (`--amend`, `--no-verify`, `-F`, ...).
-
-A new branch from where you are follows the same rules. Switching to an
-existing branch asks. `git mv` and `git rm` are sent back to the agent to do
-as plain `mv` and `rm` in the sandbox, which `:undo` covers.
-
-Pushing always asks. To be asked about commits too, set
-`ask = ["Bash(git commit*)"]`.
-
-**Web pages.** A page can contain text written to trick the agent, and no
-model catches all of it. A tricked agent could then leak your code just by
-opening an address with the code in it. So only a fixed list of
-documentation sites (`DOC_SITES` in `rules.py`), where strangers can't post,
-is fetched without asking. Add your own by answering `t` when a page asks, or
-with `:sites add docs.example.org`; `:sites` lists them and `:sites remove`
-takes one out. They count in every project, and the list is kept outside
-your projects, so a repository can't add to it. To keep that safe:
-- only that exact host is trusted, over https, never its subdomains;
-- `t` isn't offered for sites where strangers can post or host pages
-  (GitHub, Reddit, PyPI, `*.vercel.app` ...; the list in `sites.py` can't be
-  complete, so trust only sites whose owner writes the pages);
-- addresses that could carry data out (a `?query`, long or random-looking
-  parts) still ask, even on a site you trust.
-
-`allow = ["WebFetch(example.org)"]` in the settings is looser: any address
-there, subdomains included. `web = "ask"` asks for every site. Web searches
-ask each time; `a` allows them for the session.
-
-**Passwords and keys.** What the agent reads goes to the model, so files in
-the project that usually hold secrets (`.env`, `.env.local`, `*.pem`,
-`*.key`, `credentials.json` ...; the list is in `secretfiles.py`) are kept from it:
-- reading or changing one asks; `.env.example` and the like don't;
-- sandboxed commands see an empty file in its place, and can't delete it. If
-  your tests need the real one, the agent has to ask to run them outside;
-- a search that could show one is sent back to the agent, without asking you;
-- a `git add` that would put one into git asks. Add it to `.gitignore`.
-
-A password or token in a git config, submodules included (`https://me:TOKEN@host/...`) is kept back
-too: reading the file asks, and sandboxed commands see `***` in its place.
-
-For other files it goes by name, so a password in `config.py` isn't noticed. Files already
-committed to git aren't hidden from searches and sandboxed commands, because
-git's history shows them anyway. `secrets = "show"` turns all of this off, and
-`allow = ["Read(.env)"]` lets the agent read just that file.
-
-**Installing packages.** Plain installs from PyPI and npm don't ask, because
-they only reach the sandbox: `uv add`, `uv sync`, `uv lock`, `uv pip install`,
-`npm install` and `npm ci`, with package names only. An install runs
-strangers' code, so it happens in two steps:
-1. *Download*, in a sandbox that holds nothing of yours but the package lists
-   (`pyproject.toml`, `package.json`, lock files). It can reach the package
-   registry and nothing else, and package code isn't run.
-2. *Install*, by the agent's own command in the normal sandbox: install
-   scripts run here, with no network.
-
-The packages go into the sandbox's own copy of `.venv` or `node_modules`,
-which its later commands use. Yours don't change, and if you change yours the
-copy is dropped. What does change is `pyproject.toml` or `package.json` and
-the lock file, so **your own next `uv sync` or `npm install` installs those
-packages for real, outside the sandbox**: look at `:diff` first.
-
-Everything else asks as before: URLs, git, local paths, other registries,
-`-g`, `uv tool install`, `pip`, `cargo`, system packages. So does a package that can't
-be downloaded ready-made. `installs = "ask"` asks about all of them.
-
-**Undo.** Before an edit, or before a sandboxed command's changes are copied
-into the project, twinloop keeps the old versions (outside the project,
-sparse, up to 8 GiB per project; runs from your current session are never
-dropped, older ones after 7 days). `:undo` puts back everything the last
-task changed; run it again to go one task further back. Files you changed
-since are left alone. Not covered:
-- commands you approved to run outside the sandbox (use git for those);
-- build output and caches at the top of the project that a command changed
-  (a `build` or `dist` folder you committed to git is covered);
-- memory notes, which have `:memory undo`.
-
-A sandboxed change that can't be backed up (a huge file) isn't made.
-
-**Mass deletions.** If a sandboxed command would delete or empty more than
-25 of your files (build output and caches don't count), none of its
-changes are kept, and the agent is told to ask you.
-
-**Access to this computer.** Anything that would let someone in from outside
-is flagged at the top of the approval as `GRANTS ACCESS`. That covers:
-- SSH keys or config (`authorized_keys`, `sshd_config`) and sudoers;
-- user accounts and passwords, firewall changes, remote-login services;
-- Tailscale SSH/serve/funnel, tunnels (`ssh -R`, ngrok, cloudflared, ...)
-  and remote desktops;
-- autostart entries, and GitHub keys or logins.
-
-These are always high risk, never run in the sandbox, and never allowed
-"for the session", so you decide each one.
-
-**Planted code.** If an approval would run code (tests, builds, scripts,
-`git commit` hooks) after files changed without your approval
-(by a sandboxed command or an edit that didn't ask), the approval box says
-so at the top and lists the changed files with how much changed in each. That
-includes changes from before a restart, for as long as `:undo` keeps them.
-Once you've said yes to a run, the next box lists only what changed since. It's
-red only if a file that decides what gets run changed (build and test setup,
-scripts, hooks, installed tools): red after every normal edit would teach
-you to ignore it. `v` shows the exact changes. `s` runs it in the sandbox
-instead; the prompt says when it likely fails there (no network, no login).
-Documentation and test caches don't count, files that are back to how they
-were don't either, and `git commit` counts only if it runs hooks or other
-programs.
-
-**Checking the code before you say yes.** Such a run has full access to your
-computer, so the box helps you check what changed:
-- *Lines worth checking*: the changed lines that use the network, start other
-  programs, touch your home folder, logins or keys, delete files, build code
-  at run time or hide text, with file and line number. twinloop finds them
-  itself by searching for known patterns; the agent has no say in it. **It can
-  miss things**, so finding nothing doesn't mean the code is safe, and it
-  never lowers the risk shown.
-- `v` shows the changes in parts, files with such lines first and the lines
-  marked `▶`. Press `v` again for the next part. Each `v` gives you at least
-  5 more minutes (30 extra in all); no answer still means no.
-- If the code changes while you're reading, your yes doesn't count: nothing
-  runs, and you're asked again with the new changes.
-
-`:diff` marks the same lines in what the last task changed.
-
-**Fewer prompts.** After three prompts in one task, the next one is sent back
-to the agent once: do everything else first, and check it's really needed.
-If it is, the agent runs it again and you're asked. Nothing is ever allowed
-or blocked for good because of the count.
-
-Long commands are avoided rather than reviewed. The agent is told to run
-shell commands as short, one-line steps. If it still sends a long one
-(several lines, more than 4 chained commands, or commands nested in other
-commands: `$(...)`, backticks, `sh -c`, `eval`, `xargs`, `find -exec` ...;
-length alone doesn't count) that
-would need your approval, twinloop sends it back to the agent to split,
-without asking you. The read-only steps then run on their own, and what's
-left to approve is one short line. Set `long_commands = "ask"` in
-`[permissions]` to be asked about long commands instead.
+Each approval box starts with what the action does, worked out by twinloop from the action itself (`risk.py`),
+never from the agent's own description of it: "deletes outside the project: ~/x", "pipes something downloaded into a
+shell", "force-pushes". The riskiest points come first. Long commands, files and diffs are cut to a few lines; `v` shows all of it.
 
 The keys:
 
 - `y` allows it once.
-- `s` runs it in the sandbox instead (shell commands only): you can allow a
-  script you don't want to read, knowing it can't reach the network, your
-  home folder or protected files.
-- `a` allows the same thing for the rest of this twinloop session: the same
-  exact command, the same file, or the same web host. Identical requests
-  that are already waiting are allowed with it. A command that runs outside
-  the sandbox asks again once the agent changes code it could run. Protected files and
-  high-risk actions don't offer this.
+- `s` runs it in the box instead (commands only, not with `--no-box`): you can allow a script you don't want to
+  read, knowing it can't reach the network or your files.
+- `a` allows the same thing for the rest of this twinloop session: the same exact command, the same file, or the
+  same web host. Identical requests that are already waiting are allowed with it. A command on your computer
+  asks again once the agent changes code it could run. Protected files and high-risk actions don't offer this.
 - `t` allows a web page and trusts its site from now on, in every project.
 - `n` (or Enter) denies it.
-- `e` denies it and asks you for a reason, which is sent to the agent, for
-  example "use pytest -x instead".
+- `e` denies it and asks you for a reason, which is sent to the agent, for example "use pytest -x instead".
 - `v` shows the whole action, then asks again.
 
-When an approval is waiting, the terminal bell rings. If you haven't
-answered after 10 seconds, you also get a desktop notification. If nobody
-answers within `approval_timeout` (2 minutes by default), the action is
-denied, and the agent is told you're away and should carry on with the rest
-of the task and list what still needs your approval at the end. So a
-missing answer never runs anything, and it doesn't stall the task either.
+When an approval is waiting, the terminal bell rings. If you haven't answered after 10 seconds, you also get a
+desktop notification. If nobody answers within `approval_timeout` (2 minutes by default), the action is denied, and
+the agent is told to carry on with the rest of the task and list what still needs your approval at the
+end. So a missing answer never runs anything, and it doesn't stall the task either.
 
-**Running something yourself.** `:run <command>`, such as `:run pytest -q`,
-runs it in the same sandbox the agent's commands get: no network, an empty home
-folder, secret files look empty. If the sandbox can't be used, it doesn't run.
-Its changes to the project are kept, and `:undo` reverts them as a step of their
-own. Ctrl+C stops it, and then none of its changes are kept. The agent doesn't
-see the output. Programs that need the keyboard don't work, and a server
-started this way can't be opened in your browser (the sandbox has its own
-localhost): use your own terminal for those. It waits until no task is running.
+**Access to this computer.** Anything that would let someone in from outside is flagged at the top as `GRANTS ACCESS`:
+- SSH keys or config (`authorized_keys`, `sshd_config`) and sudoers;
+- user accounts and passwords, firewall changes, remote-login services;
+- Tailscale SSH/serve/funnel, tunnels (`ssh -R`, ngrok, cloudflared, ...) and remote desktops;
+- autostart entries, and GitHub keys or logins.
 
-**Leaving for a while?** `:away` (also while a task runs) denies whatever
-needs your approval at once, instead of waiting for you each time, and lists
-it. Everything that runs without asking still does. The status line says
-`AWAY` until you type `:away off`, which shows the list. Nothing on it ran,
-and coming back approves nothing: tell the agent to go on, and it asks again
-for what it still needs. If the task reaches its step limit while you're away,
-it stops there.
+These are always high risk and never allowed "for the session", so you decide each one.
 
-`:approvals` shows the latest 20 approvals in this project, also from earlier
-sessions: what asked, why, your answer and how long it took. `:approvals all`
-shows up to 200. It only reads twinloop's logs.
+**Planted code.** If a command would run code on your computer (tests, builds, scripts, `git commit` hooks) after files changed
+without your approval, the box says so at the top and lists the changed files with how much changed in each.
+That includes changes from before a restart, for as long as `:undo` keeps them. Once you've said yes to a run, the next box
+lists only what changed since. It's red only if a file that decides what gets run changed (build and test
+setup, scripts, hooks, installed tools): red after every normal edit would teach you to ignore it.
+Documentation and test caches don't count, and files that are back to how they were don't either.
+
+**Checking the code before you say yes.** Such a run has full access to your computer, so the box helps you check what changed:
+- *Lines worth checking*: the changed lines that use the network, start other programs, touch your home folder,
+  logins or keys, delete files, build code at run time or hide text, with file and line number. twinloop finds
+  them itself by searching for known patterns; the agent has no say in it. **It can miss things**, so finding
+  nothing doesn't mean the code is safe, and it never lowers the risk shown.
+- `v` shows the changes in parts, files with such lines first and the lines marked `▶`. Press `v` again for the
+  next part. Each `v` gives you at least 5 more minutes (30 extra in all); no answer still means no.
+- If the code changes while you're reading, your yes doesn't count: nothing runs, and you're asked again.
+
+`:diff` marks the same lines in what the last task changed.
+
+**Fewer prompts.** After three prompts in one task, the next one is sent back to the agent once: do everything else
+first, and check it's really needed. If it is, the agent runs it again and you're asked. Nothing is ever allowed or
+blocked for good because of the count.
+
+Long commands that would need your approval (several lines, more than 4 chained commands, or commands nested in
+other commands: `$(...)`, `sh -c`, `eval`, `xargs`, `find -exec` ...) are sent back to the agent to split, without asking
+you, so what's left to approve is one short line. `long_commands = "ask"` asks about them as they are.
+
+**Leaving for a while?** `:away` (also while a task runs) denies whatever needs your approval at once, instead of
+waiting for you each time, and lists it. Everything that runs without asking still does. The status line says `AWAY`
+until you type `:away off`, which shows the list. Nothing on it ran, and coming back approves nothing: tell the
+agent to go on, and it asks again for what it still needs. If the task reaches its step limit while you're away, it stops there.
+
+`:approvals` shows the latest 20 approvals in this project, also from earlier sessions: what asked, why, your answer and
+how long it took. `:approvals all` shows up to 200. It only reads twinloop's logs.
+
+All tool and engine output is shown with control characters made visible, so it can't clear the
+screen, fake an approval or write your clipboard.
 
 ### Rules
 
-You can put rules in your own config, `~/.config/twinloop/config.toml`,
-and/or in a project's `.twinloop.toml`:
+You can put rules in your own config, `~/.config/twinloop/config.toml`, and/or in a project's `.twinloop.toml`:
 
 ```toml
 [permissions]
-edits = "auto"             # "auto" = ordinary ones don't ask | "ask" | "allow" (see Edits above)
 web   = "docs"             # "docs" = known documentation sites don't ask | "ask" | "allow" | "deny"
-secrets = "hide"           # "hide" = reading .env, *.pem ... asks, the sandbox hides them | "show"
-installs = "sandbox"       # "sandbox" = PyPI and npm packages, for the sandbox only, don't ask | "ask"
+secrets = "hide"           # "hide" = .env, *.pem ... stay out of the box, and ask with --no-box | "show"
+installs = "sandbox"       # "sandbox" = PyPI and npm packages, for the box only, don't ask | "ask"
+long_commands = "split"    # | "ask"
 approval_timeout = 120     # seconds; then deny and carry on
 notify = true              # bell + desktop notification
-allow = ["Bash(python3 -m unittest*)", "Bash(npm test)", "WebFetch(docs.python.org)"]
-ask   = ["Bash(git commit*)"]
-deny  = ["Bash(git push*)"]
+allow = ["WebFetch(docs.example.org)"]
+ask   = ["Edit(migrations/**)"]
+deny  = ["Bash(git push*)", "Read(private/**)"]
 ```
 
 - Rules are written `Tool` or `Tool(pattern)`.
-- `Bash(glob)` is matched against each piece of a command, so an allow
-  covers `npm test && git status` but never `npm test; rm -rf ~`.
-- `Read(glob)` and `Edit(glob)` take paths relative to the project or
-  absolute paths. `Edit` also covers Write, and sandboxed commands can't
-  change files that a `deny` or `ask` rule for `Edit` covers. `Read` covers
-  only the Read tool: `deny = ["Read(notes/*)"]` doesn't stop `cat` or a
-  search of the folder above it.
+- `Bash(glob)` is matched against each piece of a command, so `deny = ["Bash(git push*)"]` also stops
+  `npm test && git push`. It goes by the text, and a script can do the same thing under another name.
+- `Read(glob)` and `Edit(glob)` take paths relative to the project or absolute paths. `Edit` also covers Write.
+  In the box, a `deny` rule for `Read` keeps the file out of it, and a `deny` or `ask` rule for `Edit` makes the change
+  wait in `:waiting`. With `--no-box`, `deny = ["Read(notes/*)"]` covers only the Read tool: it doesn't stop `cat` or a search of the folder above it.
 - `WebFetch(domain)` covers that domain and its subdomains.
 - When rules disagree, `deny` beats `ask`, and `ask` beats `allow`.
-- Project lists are added to yours. Project values (`edits`, `web`, ...)
-  override yours.
+- `allow` rules are about reading and the web. In the box nothing else asks, and with `--no-box` every change and command does.
+- Project lists are added to yours. Project values (`web`, ...) override yours.
+- `edits`, `shell` and `sandbox` are from before the box and do nothing. twinloop says so at start if you have them.
 
-A project file can loosen permissions, so twinloop shows you its rules and
-asks before using them. The trust is stored in
-`~/.local/state/twinloop/trusted.json` and ties to the file's exact
-content: if the file changes, you're asked again. Without a terminal, an
-untrusted file is ignored. Rules are read once, at startup. Every
-auto-allowed action is logged with the rule that allowed it.
+A project file can loosen permissions, so twinloop shows you its rules and asks before using them. The trust is
+stored in `~/.local/state/twinloop/trusted.json` and ties to the file's exact content: if the file changes, you're
+asked again. Without a terminal, an untrusted file is ignored. Rules are read once, at startup. Every action
+allowed without asking is logged with the reason.
 
 ### Typing (vim-style)
 
@@ -569,7 +416,7 @@ fire off a half-written task.
 |---|---|
 | **INSERT** (where you start) | Type normally. Enter = new line. **Ctrl+S sends.** Esc = normal mode. |
 | **NORMAL** | vim motions and edits (`h j k l w b 0 $ dd x u p` ...). `i`/`a`/`o` back to typing. Enter just moves down. `:` opens the command line. |
-| **Command line** | Shown on its own line under the box. `:w` sends, `:q` quits, `:model`, `:new`, `:diff`, `:undo`, `:perms`, `:help`. Tab completes, Esc cancels. |
+| **Command line** | Shown on its own line under the box. `:w` sends, `:q` quits, `:model`, `:new`, `:diff`, `:undo`, `:access`, `:help`. Tab completes, Esc cancels. |
 
 The status line shows the current mode. Running a command keeps your
 unsent text, so `:model sonnet` in the middle of writing a task is fine.
@@ -597,7 +444,7 @@ The box stays open, so you can type to the agent without stopping it:
   Then it moves up into the conversation, above the reply to it.
 - If the task finishes first, your queued messages become the next task. If
   you cancel it or it fails, they go back into the box instead.
-- `:help`, `:perms`, `:model` (from the next task), `:diff`, `:away` and
+- `:help`, `:access`, `:model` (from the next task), `:diff`, `:away` and
   `:approvals` work meanwhile.
   `:q!` cancels the task and quits. Other commands wait until it's done.
 
@@ -656,8 +503,8 @@ What keeps it safe:
 - Writes that look like keys or tokens are refused.
 - Your deny and ask rules still apply.
 - Everything else under `.twinloop/` is a protected file.
-- Shell commands can't change memory: sandboxed ones are never copied back
-  into `.twinloop`, and commands that name it run in the sandbox or ask.
+- Shell commands on your computer can't change it without your yes. In the box the agent
+  works on a copy of the notes, checked by the same rules when it comes out.
 - Project memory that changed outside twinloop (a `git pull`, someone
   else's notes, a command the agent ran) isn't shown to the agent and isn't
   writable until you trust it: twinloop asks at start, or use `:trust`.
@@ -738,10 +585,8 @@ agent.
 
 ## Working on twinloop with twinloop
 
-Run an installed copy, not the repo: the copy runs the sandbox and
-the permission checks, so the agent can't change the code that is
-guarding it. Run from the repo itself, twinloop turns the sandbox off and
-asks for every shell command and edit (and says so at start).
+Run an installed copy, not the repo: the copy runs the box and the permission checks, so the
+agent can't change the code that is guarding it. Run from the repo itself, twinloop refuses to start with a box.
 
 ```sh
 uv tool install --force --from ~/git/twinloop twinloop   # a stable copy in ~/.local/share/uv/tools
@@ -751,11 +596,10 @@ twinloop -C ~/git/twinloop
 - Changes the agent makes take effect when you reinstall (same command)
   and restart. Do that yourself after reviewing; if the agent tries, it
   asks (network, outside the project).
-- `uv run pytest -q` runs in the sandbox without asking: the whole offline
-  suite passes there, including the sandbox's own tests.
+- The agent runs the test suite in the box, without asking.
 - The live tests need your login and the network, so they ask:
   `TWINLOOP_OUTSIDE=1 uv run pytest -q -m live`.
-- Plain commits don't ask; pushing and other git changes do.
+- Commits happen in the box and come to your repo after the task. Pushing asks.
 - At first start, trust `CLAUDE.md`: it holds the architecture and the
   rules the agent must follow.
 

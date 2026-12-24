@@ -1,6 +1,6 @@
 # The box: design
 
-Status: **agreed, being built.** What exists today (`--box`) is described in the README.
+Status: **steps 1 to 5 are built**, step 6 is next. The README describes what exists.
 
 ## The rule
 
@@ -153,6 +153,7 @@ They'll grow with the missing parts below.
 - A goal's check uses the packages installed in the box, which the agent can change.
   The report says so; a check with freshly installed packages would settle it.
 - Notebooks are read as plain JSON.
+- Empty folders aren't copied into the box, like with a git clone.
 - `~/go/pkg/mod` and `~/.cargo` can hold private modules. They're shown in
   `:access`, and `:tools remove` takes them out.
 
@@ -165,7 +166,7 @@ working until step 5.
 2. **Done.** Way in and out: paused box, faster copy, commits and `:undo` together.
 3. **Done.** Goal loop and report (`:goal`, `:check`).
 4. **Done.** Worktrees, submodules, nested repositories, old conversations.
-5. Box always on, `--no-box`, old code deleted.
+5. **Done.** Box always on, `--no-box`, old code deleted.
 6. Better doors: `:open`, web search, then `git push`.
 
 ## To decide
