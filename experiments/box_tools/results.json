@@ -1,0 +1,572 @@
+[
+ {
+  "way": "own",
+  "task": "warm-up",
+  "calls": {},
+  "failed_calls": 0,
+  "passed": false,
+  "error": null,
+  "tools": [
+   "Bash",
+   "Edit",
+   "Glob",
+   "Grep",
+   "Read",
+   "Write"
+  ],
+  "model": "claude-opus-5-5",
+  "turns": 1,
+  "cost": 0.06457600000000001,
+  "api_seconds": 1.4,
+  "new": 8063,
+  "cached": 0,
+  "written": 4,
+  "seconds": 2.8,
+  "file_tool_ms": null
+ },
+ {
+  "way": "box",
+  "task": "warm-up",
+  "calls": {},
+  "failed_calls": 0,
+  "passed": false,
+  "error": null,
+  "tools": [
+   "mcp__box__Bash",
+   "mcp__box__Edit",
+   "mcp__box__Glob",
+   "mcp__box__Grep",
+   "mcp__box__Read",
+   "mcp__box__Write"
+  ],
+  "model": "claude-opus-5-5",
+  "turns": 1,
+  "cost": 0.035632,
+  "api_seconds": 1.3,
+  "new": 4445,
+  "cached": 0,
+  "written": 4,
+  "seconds": 2.6,
+  "file_tool_ms": null
+ },
+ {
+  "way": "own",
+  "task": "bugfix",
+  "calls": {
+   "Bash": 3
+  },
+  "failed_calls": 0,
+  "passed": true,
+  "error": null,
+  "tools": [
+   "Bash",
+   "Edit",
+   "Glob",
+   "Grep",
+   "Read",
+   "Write"
+  ],
+  "model": "claude-opus-5-5",
+  "turns": 4,
+  "cost": 0.051565900000000005,
+  "api_seconds": 10.4,
+  "new": 4144,
+  "cached": 31062,
+  "written": 605,
+  "seconds": 10.5,
+  "file_tool_ms": null
+ },
+ {
+  "way": "box",
+  "task": "bugfix",
+  "calls": {
+   "Bash": 3
+  },
+  "failed_calls": 0,
+  "passed": true,
+  "error": null,
+  "tools": [
+   "mcp__box__Bash",
+   "mcp__box__Edit",
+   "mcp__box__Glob",
+   "mcp__box__Grep",
+   "mcp__box__Read",
+   "mcp__box__Write"
+  ],
+  "model": "claude-opus-5-5",
+  "turns": 4,
+  "cost": 0.046401300000000006,
+  "api_seconds": 11.2,
+  "new": 3835,
+  "cached": 16699,
+  "written": 614,
+  "seconds": 11.2,
+  "file_tool_ms": null
+ },
+ {
+  "way": "own",
+  "task": "rename",
+  "calls": {
+   "Grep": 2,
+   "Bash": 3,
+   "Read": 4,
+   "Write": 1,
+   "Edit": 3
+  },
+  "failed_calls": 0,
+  "passed": true,
+  "error": null,
+  "tools": [
+   "Bash",
+   "Edit",
+   "Glob",
+   "Grep",
+   "Read",
+   "Write"
+  ],
+  "model": "claude-opus-5-5",
+  "turns": 14,
+  "cost": 0.11909950000000001,
+  "api_seconds": 31.3,
+  "new": 6855,
+  "cached": 74725,
+  "written": 2462,
+  "seconds": 30.5,
+  "file_tool_ms": null
+ },
+ {
+  "way": "box",
+  "task": "rename",
+  "calls": {
+   "Grep": 1,
+   "Bash": 4,
+   "Read": 2,
+   "Write": 1
+  },
+  "failed_calls": 0,
+  "passed": true,
+  "error": null,
+  "tools": [
+   "mcp__box__Bash",
+   "mcp__box__Edit",
+   "mcp__box__Glob",
+   "mcp__box__Grep",
+   "mcp__box__Read",
+   "mcp__box__Write"
+  ],
+  "model": "claude-opus-5-5",
+  "turns": 9,
+  "cost": 0.08731169999999999,
+  "api_seconds": 22.1,
+  "new": 5691,
+  "cached": 24726,
+  "written": 1837,
+  "seconds": 21.7,
+  "file_tool_ms": 0.34
+ },
+ {
+  "way": "own",
+  "task": "feature",
+  "calls": {
+   "Read": 1,
+   "Edit": 3,
+   "Bash": 1
+  },
+  "failed_calls": 0,
+  "passed": true,
+  "error": null,
+  "tools": [
+   "Bash",
+   "Edit",
+   "Glob",
+   "Grep",
+   "Read",
+   "Write"
+  ],
+  "model": "claude-opus-5-5",
+  "turns": 6,
+  "cost": 0.1353405,
+  "api_seconds": 18.9,
+  "new": 11723,
+  "cached": 44526,
+  "written": 1627,
+  "seconds": 18.9,
+  "file_tool_ms": null
+ },
+ {
+  "way": "box",
+  "task": "feature",
+  "calls": {
+   "Read": 1,
+   "Edit": 3,
+   "Bash": 2
+  },
+  "failed_calls": 0,
+  "passed": true,
+  "error": null,
+  "tools": [
+   "mcp__box__Bash",
+   "mcp__box__Edit",
+   "mcp__box__Glob",
+   "mcp__box__Grep",
+   "mcp__box__Read",
+   "mcp__box__Write"
+  ],
+  "model": "claude-opus-5-5",
+  "turns": 7,
+  "cost": 0.13759359999999998,
+  "api_seconds": 20.9,
+  "new": 11672,
+  "cached": 43574,
+  "written": 1770,
+  "seconds": 21.2,
+  "file_tool_ms": 0.45
+ },
+ {
+  "way": "own",
+  "task": "bugfix",
+  "calls": {
+   "Bash": 3
+  },
+  "failed_calls": 0,
+  "passed": true,
+  "error": null,
+  "tools": [
+   "Bash",
+   "Edit",
+   "Glob",
+   "Grep",
+   "Read",
+   "Write"
+  ],
+  "model": "claude-opus-5-5",
+  "turns": 4,
+  "cost": 0.056638299999999996,
+  "api_seconds": 13.0,
+  "new": 4325,
+  "cached": 31189,
+  "written": 785,
+  "seconds": 13.1,
+  "file_tool_ms": null
+ },
+ {
+  "way": "box",
+  "task": "bugfix",
+  "calls": {
+   "Bash": 3,
+   "Edit": 1
+  },
+  "failed_calls": 0,
+  "passed": true,
+  "error": null,
+  "tools": [
+   "mcp__box__Bash",
+   "mcp__box__Edit",
+   "mcp__box__Glob",
+   "mcp__box__Grep",
+   "mcp__box__Read",
+   "mcp__box__Write"
+  ],
+  "model": "claude-opus-5-5",
+  "turns": 5,
+  "cost": 0.048621300000000006,
+  "api_seconds": 11.6,
+  "new": 4005,
+  "cached": 16699,
+  "written": 657,
+  "seconds": 11.6,
+  "file_tool_ms": 0.38
+ },
+ {
+  "way": "own",
+  "task": "rename",
+  "calls": {
+   "Grep": 1,
+   "Glob": 1,
+   "Read": 2,
+   "Write": 1,
+   "Bash": 2
+  },
+  "failed_calls": 0,
+  "passed": true,
+  "error": null,
+  "tools": [
+   "Bash",
+   "Edit",
+   "Glob",
+   "Grep",
+   "Read",
+   "Write"
+  ],
+  "model": "claude-opus-5-5",
+  "turns": 8,
+  "cost": 0.07716250000000001,
+  "api_seconds": 17.6,
+  "new": 5084,
+  "cached": 41860,
+  "written": 1401,
+  "seconds": 17.3,
+  "file_tool_ms": null
+ },
+ {
+  "way": "box",
+  "task": "rename",
+  "calls": {
+   "Grep": 1,
+   "Bash": 4,
+   "Read": 2,
+   "Write": 1,
+   "Edit": 1
+  },
+  "failed_calls": 0,
+  "passed": true,
+  "error": null,
+  "tools": [
+   "mcp__box__Bash",
+   "mcp__box__Edit",
+   "mcp__box__Glob",
+   "mcp__box__Grep",
+   "mcp__box__Read",
+   "mcp__box__Write"
+  ],
+  "model": "claude-opus-5-5",
+  "turns": 10,
+  "cost": 0.0912643,
+  "api_seconds": 21.4,
+  "new": 6226,
+  "cached": 34229,
+  "written": 1726,
+  "seconds": 21.4,
+  "file_tool_ms": 0.33
+ },
+ {
+  "way": "own",
+  "task": "feature",
+  "calls": {
+   "Read": 1,
+   "Edit": 3,
+   "Bash": 2
+  },
+  "failed_calls": 0,
+  "passed": true,
+  "error": null,
+  "tools": [
+   "Bash",
+   "Edit",
+   "Glob",
+   "Grep",
+   "Read",
+   "Write"
+  ],
+  "model": "claude-opus-5-5",
+  "turns": 7,
+  "cost": 0.14234670000000002,
+  "api_seconds": 21.2,
+  "new": 11920,
+  "cached": 61517,
+  "written": 1729,
+  "seconds": 21.4,
+  "file_tool_ms": null
+ },
+ {
+  "way": "box",
+  "task": "feature",
+  "calls": {
+   "Bash": 3
+  },
+  "failed_calls": 0,
+  "passed": true,
+  "error": null,
+  "tools": [
+   "mcp__box__Bash",
+   "mcp__box__Edit",
+   "mcp__box__Glob",
+   "mcp__box__Grep",
+   "mcp__box__Read",
+   "mcp__box__Write"
+  ],
+  "model": "claude-opus-5-5",
+  "turns": 4,
+  "cost": 0.11412270000000001,
+  "api_seconds": 17.6,
+  "new": 10137,
+  "cached": 28277,
+  "written": 1363,
+  "seconds": 17.4,
+  "file_tool_ms": null
+ },
+ {
+  "way": "own",
+  "task": "bugfix",
+  "calls": {
+   "Bash": 3
+  },
+  "failed_calls": 0,
+  "passed": true,
+  "error": null,
+  "tools": [
+   "Bash",
+   "Edit",
+   "Glob",
+   "Grep",
+   "Read",
+   "Write"
+  ],
+  "model": "claude-opus-5-5",
+  "turns": 4,
+  "cost": 0.0530067,
+  "api_seconds": 12.3,
+  "new": 4202,
+  "cached": 31051,
+  "written": 654,
+  "seconds": 11.1,
+  "file_tool_ms": null
+ },
+ {
+  "way": "box",
+  "task": "bugfix",
+  "calls": {
+   "Bash": 3,
+   "Edit": 1
+  },
+  "failed_calls": 0,
+  "passed": true,
+  "error": null,
+  "tools": [
+   "mcp__box__Bash",
+   "mcp__box__Edit",
+   "mcp__box__Glob",
+   "mcp__box__Grep",
+   "mcp__box__Read",
+   "mcp__box__Write"
+  ],
+  "model": "claude-opus-5-5",
+  "turns": 5,
+  "cost": 0.0499087,
+  "api_seconds": 12.8,
+  "new": 4074,
+  "cached": 16776,
+  "written": 693,
+  "seconds": 13.0,
+  "file_tool_ms": 0.34
+ },
+ {
+  "way": "own",
+  "task": "rename",
+  "calls": {
+   "Grep": 1,
+   "Bash": 3,
+   "Read": 2,
+   "Write": 1,
+   "Edit": 3
+  },
+  "failed_calls": 0,
+  "passed": true,
+  "error": null,
+  "tools": [
+   "Bash",
+   "Edit",
+   "Glob",
+   "Grep",
+   "Read",
+   "Write"
+  ],
+  "model": "claude-opus-5-5",
+  "turns": 11,
+  "cost": 0.1058965,
+  "api_seconds": 25.4,
+  "new": 6202,
+  "cached": 64190,
+  "written": 2168,
+  "seconds": 25.2,
+  "file_tool_ms": null
+ },
+ {
+  "way": "box",
+  "task": "rename",
+  "calls": {
+   "Grep": 2,
+   "Bash": 3,
+   "Read": 2,
+   "Write": 1
+  },
+  "failed_calls": 0,
+  "passed": true,
+  "error": null,
+  "tools": [
+   "mcp__box__Bash",
+   "mcp__box__Edit",
+   "mcp__box__Glob",
+   "mcp__box__Grep",
+   "mcp__box__Read",
+   "mcp__box__Write"
+  ],
+  "model": "claude-opus-5-5",
+  "turns": 9,
+  "cost": 0.0775833,
+  "api_seconds": 19.8,
+  "new": 5134,
+  "cached": 24664,
+  "written": 1574,
+  "seconds": 19.7,
+  "file_tool_ms": 0.37
+ },
+ {
+  "way": "own",
+  "task": "feature",
+  "calls": {
+   "Read": 1,
+   "Edit": 3,
+   "Bash": 1
+  },
+  "failed_calls": 0,
+  "passed": true,
+  "error": null,
+  "tools": [
+   "Bash",
+   "Edit",
+   "Glob",
+   "Grep",
+   "Read",
+   "Write"
+  ],
+  "model": "claude-opus-5-5",
+  "turns": 6,
+  "cost": 0.1379945,
+  "api_seconds": 20.8,
+  "new": 11745,
+  "cached": 44516,
+  "written": 1751,
+  "seconds": 20.5,
+  "file_tool_ms": null
+ },
+ {
+  "way": "box",
+  "task": "feature",
+  "calls": {
+   "Read": 1,
+   "Bash": 2,
+   "Edit": 3
+  },
+  "failed_calls": 0,
+  "passed": true,
+  "error": null,
+  "tools": [
+   "mcp__box__Bash",
+   "mcp__box__Edit",
+   "mcp__box__Glob",
+   "mcp__box__Grep",
+   "mcp__box__Read",
+   "mcp__box__Write"
+  ],
+  "model": "claude-opus-5-5",
+  "turns": 7,
+  "cost": 0.13556069999999998,
+  "api_seconds": 20.1,
+  "new": 11643,
+  "cached": 30727,
+  "written": 1808,
+  "seconds": 20.4,
+  "file_tool_ms": 0.4
+ }
+]

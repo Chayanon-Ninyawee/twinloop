@@ -1,0 +1,166 @@
+# The box: design
+
+Status: **for review, not built.** What exists today (`--box`) is described in the README.
+
+## The rule
+
+> Inside the box the agent does anything, without asking. It can reach nothing
+> except the project. Everything else is a door, and every door is shown.
+
+Two things can't be closed: Claude's API (the agent needs it, so Claude sees what
+the agent reads) and the system's programs (read-only).
+
+## Overview
+
+```
+YOUR COMPUTER
+  you - UI - goal loop - gate (doors) - log, undo
+                 |
+  claude CLI + its login file: thinks, talks to the API,
+  has no file or shell tools of its own
+=================|================ the wall (bubblewrap) ===
+THE BOX          |
+  helper: Read, Write, Edit, Glob, Grep, Bash
+  copy of the project with its own git, copy of the memory notes
+```
+
+- The CLI's own file and shell tools are switched off (`tools=`). Ours reach the
+  helper through **one** in-process SDK server. This changes the rule "no MCP
+  servers" in CLAUDE.md to "only twinloop's own".
+- twinloop never reads the login file, and the box never contains it.
+- `WebFetch` and `WebSearch` stay the CLI's own. They are doors and go through the gate.
+- The CLI's working folder is an empty folder, not the box: it runs git where it
+  works, and the box's git settings belong to the agent.
+- The wall sits behind a small interface (start, call, pause, stop), so a VM can
+  replace bubblewrap later.
+
+## What the box contains
+
+It starts **empty**. One list adds things, and the access screen is drawn from
+that same list.
+
+| In the box | How |
+|---|---|
+| Copy of the project | read, write. Without files that look like secrets |
+| Copy of the memory notes | read, write. Checked on the way out |
+| `/usr`, a few files from `/etc` | read only |
+| Tool folders you list, such as a compiler in your home folder | read only, shown |
+| `/tmp`, its own localhost | private |
+
+Today's sandbox does the opposite: it shows the whole computer read-only and hides parts.
+
+One box stays open per conversation. It needs limits for memory, number of processes and disk.
+
+## Doors
+
+| Door | Rule | What it adds to the risk |
+|---|---|---|
+| Project into the box | automatic, no secrets | secrets are recognised by name only, so one can slip in |
+| Work out of the box | at the goal, checked, one `:undo` | code you later run yourself |
+| Files that run by themselves (`.envrc`, hooks, editor tasks) | wait in `:waiting`, never interrupt | they'd run outside the box without you starting them |
+| Packages (PyPI, npm) | automatic, exact hosts | a bad package runs, but only in the box |
+| Trusted sites | automatic, exact hosts | pages can try to trick the agent |
+| Other sites, web search | ask | the address or search text can carry data out |
+| Another folder | only you open it: `:open PATH`, read-only unless you add `write` | its contents reach Claude |
+| Your computer, `git push` | ask, every time | full access |
+
+The agent can ask for a door, never open one. The access screen warns about
+combinations: private files together with an open way out.
+
+## What you see (`:access`)
+
+A short version at the start, one line under the input while working, the full
+screen with `:access` (replaces `:perms`), and the doors used in the final report.
+
+## The goal loop
+
+1. You give a goal and, if you like, a check command. Without one, the agent
+   proposes one and you see it.
+2. The agent works and commits as it likes.
+3. When it says it's done, **twinloop** runs the check in a fresh box over the
+   same files. The agent's word doesn't count.
+4. Failed: the result goes back to the agent. Passed: the work comes out.
+5. One report: what changed, the check's result, doors used, what waits, and
+   **whether tests or the check itself were changed**. One `:undo`, commits included.
+
+It stops when the goal is reached, when you stop it, at a usage limit you set, or
+after 3 rounds without progress (fewer failures or a new failure counts as
+progress). Then the work stays in the box: continue, bring out, or drop.
+"Always continue" skips the no-progress stop. The usage limit still holds if you set one.
+
+A passing check proves only what it checks: the agent writes code *and* can write
+tests, so the report must make changed tests easy to see.
+
+## No-box mode
+
+`twinloop --no-box`, for changing the system or your dotfiles. Real files,
+questions before every change or command except simple reading, and a permanent
+`NO BOX: real computer` label. twinloop never switches to it by itself. Folders
+where the box can't work (home, `~/.config`) are refused with a hint.
+
+## What goes away
+
+Sandbox-first commands on the real project, the automatic-edit rules
+(`_why_edit_asks`), commits outside the sandbox (`why_commit_asks`), path rewriting
+for the CLI's file tools, a new overlay per command, `:perms`. `bashsafe.py` stays
+for no-box mode, and `risk.py` / `review.py` for commands on your computer.
+
+## Attacks each part must survive
+
+- **Wall:** reading `/etc/passwd`, the home folder or `/proc/1/root`; links and `..`
+  that lead out; network; other users' processes; filling memory or disk.
+- **Tools:** calls to any tool not ours; an answer that is huge, malformed or
+  forged. Commands share the box with the helper and can fake its answers, so an
+  answer is only ever text for the model, and nothing outside decides by it.
+- **Way out:** files swapped while they are read (the box is paused first), links,
+  names that draw fake lines, git settings or hooks, mass deletion, your own newer changes.
+- **Check:** the agent changing tests, the check, or leaving a program running that
+  affects it.
+- **Doors:** data in web addresses, package names from elsewhere, a door opened by the agent.
+
+## Measured (2026-12-24, `experiments/box_tools/`)
+
+Three small tasks, three runs each, real Claude (claude-opus-5-5):
+
+| Average per task | Claude's tools | Ours, in the box |
+|---|---|---|
+| Solved | 9 of 9 | 9 of 9 |
+| Steps | 7.1 | 6.7 |
+| New / cached tokens | 7,356 / 47,182 | 6,935 / 26,263 |
+| Cost if billed per use | $0.098 | $0.088 |
+| Time | 18.7 s | 17.5 s |
+
+One file tool call takes 0.37 ms. Copying 20,000 small files in takes 5 s the first
+time with today's box, then about 1 s; plain `cp` takes 1 s, so there's room to improve.
+
+Limits of this test: few runs, small new projects, no long conversations. Most
+of the saving is our shorter tool descriptions (about 3,600 tokens less at the start).
+They'll grow with the missing parts below.
+
+## Not solved yet
+
+- Our tools can't read images, PDFs or notebooks, and a server left running in
+  the background blocks the command until its time limit.
+- How to limit memory and disk without root rights.
+- Whether old conversations continue when the CLI's working folder changes.
+- Which `/etc` files common tools really need.
+
+## Build order
+
+Each step has tests, a break-in round and its own commits. The old way keeps
+working until step 5.
+
+1. Wall and tools: empty-start box that stays open, our tools, limits, `:access`.
+2. Way in and out: paused box, faster copy, commits and `:undo` together.
+3. Goal loop and report.
+4. Worktrees, nested repositories, old conversations.
+5. Box always on, `--no-box`, old code deleted.
+6. Better doors: `:open`, web search, then `git push`.
+
+## To decide
+
+1. Use our own tools in the box, with "only twinloop's own MCP server" as the new rule?
+   Suggested: yes.
+2. Stop after 3 rounds without progress, unless "always continue" is on? Suggested: yes.
+3. Tool folders in your home (compilers, Node versions): listed by you once, or found
+   automatically and shown? Suggested: found automatically, read-only, shown at the start.
