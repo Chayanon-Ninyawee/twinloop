@@ -245,6 +245,8 @@ cli.py ──> ui.Repl ──> session.run_task ──> Engine.run(task) -> asyn
        (the agent's rights, all changes thrown away). Show all of a draft; save
        or start nothing before the user's yes, and never replace their
        `:check` or `:freeze` without another. Tests: `test_goal_draft.py`.
+     - Goal queue (`goalqueue.py`, `aside.py`): only `:queue start` starts it. Unfinished or held work is set aside
+       whole; never pick files, and never delete it without the user. Tests: `test_goal_queue.py`.
      Tests: `test_box.py`, `test_box_git.py`, `test_box_gate.py`,
      `test_box_break_in.py`, `test_openbox.py`, `test_workshop.py`,
      `test_access.py`; add a case for every new door.

@@ -114,6 +114,23 @@ Nothing is saved before the user's yes.
 A passing check proves only what it checks: the agent writes code *and* can write
 tests, so the report must make changed tests easy to see.
 
+### The goal queue
+
+`goalqueue.py` runs several goals, `aside.py` moves work out of the way.
+
+- `queue.json` and `goal.json` lie next to the box, never in it. Each goal has its
+  own check and frozen files there, its own task id (so its own `:undo`) and conversation.
+- A queued goal's memory notes are held (`Notes.hold`): they leave with its
+  work, not between rounds.
+- What must not reach the next goal moves to `aside/<id>/` as a whole: the files, git,
+  opened folders, notes, the box's packages and its `/tmp`. Picking single files
+  would miss copies the agent made. This holds for a skipped goal, and for
+  one that passed but left something behind (held files, conflicts, commits).
+- The moves are renames, written down first (`moving.json`). `gate._fill()` finishes them
+  after a crash, before anything else touches the box.
+- `:waiting` and `:queue out` run the usual `bring_out()` on that place
+  (`gate.kept_shop`), with all its rules. Nothing ever runs there.
+
 ## No-box mode
 
 `twinloop --no-box`, for changing the system or your dotfiles. Real files,
