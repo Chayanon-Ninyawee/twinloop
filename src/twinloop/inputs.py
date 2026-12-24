@@ -74,6 +74,7 @@ COMMANDS = {
     f"{PREFIX}approvals": "what asked for your approval before, and your answers (all: more)",
     f"{PREFIX}waiting": "changes that wait for your yes before they reach the project",
     f"{PREFIX}goal": "work until a check passes: <goal> · draft <idea> · continue [your answer] · also <more> · out · drop · always on|off",
+    f"{PREFIX}queue": "goals to work on one after another: show · add <goal> · move <n> <to> · remove <n> · start · aside · continue|out|drop <n>",
     f"{PREFIX}check": "the command that decides if a goal is reached (off: the agent proposes one)",
     f"{PREFIX}freeze": "files the agent can't change during a goal: <files or folders> · off",
     f"{PREFIX}away": "deny what needs approval at once and list it for later (off: you're back)",

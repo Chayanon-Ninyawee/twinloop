@@ -254,6 +254,10 @@ class PermissionGate:
             return await asyncio.to_thread(self._fill)
 
     def _fill(self) -> list[str]:
+        from twinloop import aside
+
+        if aside.finish(self.box.dir):  # twinloop ended while it moved the work of a goal
+            self.shop.notes = self._new_notes()
         # What must not change can be new since last time (a new link, a hooks folder).
         self._notes_leave()
         self.box = self.shop.copy = self._make_box()
@@ -261,19 +265,23 @@ class PermissionGate:
         self.shop.folders, self.shop.folder_notes = self._open_folders()
         return self.shop.refresh()
 
-    def _notes_leave(self) -> None:
-        done, refused = self.shop.notes.bring_out(getattr(self.rules, "memory_auto", True))
+    def _notes_leave(self, shop: Any = None) -> None:
+        done, refused = (shop or self.shop).notes.bring_out(getattr(self.rules, "memory_auto", True))
         self.notes_out += done
         self.notes_refused += refused
 
-    async def empty_box(self, approved: dict[str, Any] | None = None, wait: bool = True) -> tuple[Any, list[str], list[str]]:
+    async def empty_box(self, approved: dict[str, Any] | None = None, wait: bool = True,
+                        kept: str | None = None) -> tuple[Any, list[str], list[str]]:
         """After a task, and before a command runs on the project itself:
         (what came out, branches moved, commits that wait). The box is closed
         meanwhile, so nothing in it can swap a file under us. wait: let calls
-        that are running finish first."""
+        that are running finish first. kept: not the box's work but what was
+        set aside under this name."""
         def leave() -> tuple[Any, list[str], list[str]]:
-            self._notes_leave()
-            return self.shop.bring_out(approved, self.started_ns, self.task_ns)
+            shop = self.kept_shop(kept) if kept else self.shop
+            shop.notes.release()
+            self._notes_leave(shop)
+            return shop.bring_out(approved, self.started_ns, self.task_ns)
 
         async with self.on_box, self.shop.shut(wait):
             res, moved, waiting = await asyncio.to_thread(leave)
@@ -357,6 +365,105 @@ class PermissionGate:
             await asyncio.to_thread(self._fill)
         if self.log:
             self.log.write("box_dropped", {})
+
+    # -- work set aside (aside.py), for the goal queue ---------------------------
+    # Only ui.py and goalqueue.py call these, for what you typed or a queue you started.
+
+    def _new_notes(self) -> Any:
+        from twinloop.notes import Notes
+
+        return Notes(self.box.dir / "memory", self.box.project)
+
+    async def hold_notes(self) -> None:
+        """The memory notes of the goal that starts now stay with its work."""
+        async with self.on_box, self.shop.shut():
+            await asyncio.to_thread(self.shop.notes.hold)
+
+    async def left_over(self) -> list[str]:
+        """Work in the box that isn't in your project."""
+        async with self.on_box, self.shop.shut(False):
+            return await asyncio.to_thread(self.shop.left_behind)
+
+    async def set_aside(self, key: str, info: dict[str, Any]) -> None:
+        """Everything of the agent's leaves the box, for a place it can't
+        reach, and the box starts again as a copy of your project."""
+        from twinloop import aside
+
+        def move() -> None:
+            folders = [str(b.project) for b in self.shop.writable if b.left_behind()]
+            aside.out(self.box, self.started_ns, key, {**info, "folders": folders})
+            self.shop.notes.forget()  # its file went along
+            self._fill()
+
+        async with self.on_box, self.shop.shut(False):
+            self.shop._left_running = None
+            await asyncio.to_thread(move)
+        if self.log:
+            self.log.write("set_aside", {"id": key})
+
+    async def back_in(self, key: str) -> None:
+        """Work that was set aside is the box's again. Nothing else may be in
+        the box: ValueError."""
+        from twinloop import aside
+
+        def move() -> None:
+            if self.shop.left_behind():
+                raise ValueError("there is other work in the box")
+            self._kept_folders(key)
+            self.shop.notes.forget()
+            aside.back(self.box, self.started_ns, key)
+            self.shop.notes = self._new_notes()
+            self._fill()
+
+        async with self.on_box, self.shop.shut(False):
+            await asyncio.to_thread(move)
+        if self.log:
+            self.log.write("back_in", {"id": key})
+
+    def _kept_folders(self, key: str) -> list[Any]:
+        """The folders you opened to change that hold some of that work."""
+        from twinloop import aside, folderdoor
+
+        found = [f for f in folderdoor.listed(self.shop.home, self.project_root)[0] if f.write]
+        if gone := [x for x in aside.info(self.box.dir, key).get("folders", []) if x not in [f.path for f in found]]:
+            raise ValueError(f"some of the work is in a folder that isn't open any more: :open {gone[0]} write")
+        return found
+
+    def kept_shop(self, key: str) -> Any:
+        """The work that was set aside, to bring it out from there. Nothing
+        runs in it."""
+        from twinloop import aside, folderdoor
+        from twinloop.workshop import Workshop
+
+        if not aside.kept(self.box.dir, key):
+            raise ValueError("nothing is kept there")
+        place = aside.place(self.box.dir, key)
+        shop = Workshop(self._make_box(place=place), self.started_ns)
+        shop.writable = [self._make_box(Path(f.path), at) for f in self._kept_folders(key) if (at := folderdoor.place(place, f)).is_dir()]
+        shop.notes.given = [Path(m) for m in getattr(self.rules, "memory", ())]
+        return shop
+
+    async def tidy_aside(self, key: str) -> list[str]:
+        """What is still only there. If nothing is, its place goes too."""
+        from twinloop import aside
+
+        def look() -> list[str]:
+            left = self.kept_shop(key).left_behind()
+            if not left:
+                aside.drop(self.box.dir, key)
+            return left
+
+        async with self.on_box:
+            return await asyncio.to_thread(look)
+
+    async def drop_aside(self, key: str) -> None:
+        """You throw away work that was set aside."""
+        from twinloop import aside
+
+        async with self.on_box:
+            await asyncio.to_thread(aside.drop, self.box.dir, key)
+        if self.log:
+            self.log.write("aside_dropped", {"id": key})
 
     async def left_in(self, folder: Any) -> list[str]:
         """The agent's work in a folderdoor.Folder that isn't in your folder

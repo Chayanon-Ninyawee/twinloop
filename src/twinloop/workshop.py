@@ -220,7 +220,12 @@ class Workshop:
     def git_behind(self) -> list[str]:
         return [*self.copy.git_behind, *(str(b.project / rel) for b in self.writable for rel in b.git_behind)]
 
+    def left_behind(self) -> list[str]:
+        """The agent's work that isn't in your project or folders yet. Only while shut."""
+        return [*self.copy.left_behind(), *(str(b.project / x) for b in self.writable for x in b.left_behind())]
+
     def drop(self) -> None:
+        self.notes.forget()
         for box in (self.copy, *self.writable):
             box.drop()
 

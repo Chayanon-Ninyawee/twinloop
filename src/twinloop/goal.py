@@ -54,6 +54,7 @@ class GoalConfig:
     max_minutes: int = 0            # the same, waiting included; 0: no limit
     review: bool = True             # a second model looks at the work once the check passes
     review_model: str = ""          # empty: the agent's model
+    queue: str = "stop"             # when a goal of the queue fails (goalqueue.py): "stop", or "skip" to the next one
 
     @classmethod
     def parse(cls, data: Any, source: str) -> GoalConfig:
@@ -72,6 +73,8 @@ class GoalConfig:
                 raise ValueError(f"{source}: goal.{name} must be true or false")
         if not isinstance(data.get("review_model", ""), str):
             raise ValueError(f"{source}: goal.review_model must be a model name")
+        if data.get("queue", "stop") not in ("stop", "skip"):
+            raise ValueError(f'{source}: goal.queue must be "stop" or "skip"')
         return cls(**data)
 
 
@@ -86,13 +89,16 @@ class Saved:
     also: list[str] = field(default_factory=list)  # what you added to that goal since
     told: int = 0       # how many of those the agent has been told
     freeze: list[str] = field(default_factory=list)  # files the agent can't change during a goal (:freeze)
+    queued: str = ""    # the stopped goal is this one of the queue (goalqueue.py), with a check and frozen files of its own:
+    own_check: str = ""
+    own_freeze: list[str] = field(default_factory=list)
 
     @classmethod
     def load(cls, folder: Path) -> Saved:
         try:
             data = json.loads((folder / "goal.json").read_text())
-            texts = {k: str(data.get(k, "")) for k in ("check", "goal", "why", "proposed")}
-            lists = {k: [str(x) for x in v] if isinstance(v := data.get(k), list) else [] for k in ("also", "freeze")}
+            texts = {k: str(data.get(k, "")) for k in ("check", "goal", "why", "proposed", "queued", "own_check")}
+            lists = {k: [str(x) for x in v] if isinstance(v := data.get(k), list) else [] for k in ("also", "freeze", "own_freeze")}
             told = data.get("told")
             return cls(**texts, **lists, told=told if isinstance(told, int) else 0)
         except (OSError, ValueError, AttributeError):
@@ -100,8 +106,8 @@ class Saved:
 
     def over(self) -> None:
         """No goal is stopped here any more. The check and :freeze stay."""
-        self.goal = self.why = self.proposed = ""
-        self.also, self.told = [], 0
+        self.goal = self.why = self.proposed = self.queued = self.own_check = ""
+        self.also, self.told, self.own_freeze = [], 0, []
 
     def save(self, folder: Path) -> None:
         folder.mkdir(parents=True, exist_ok=True, mode=0o700)  # before the first task there's no box yet
@@ -321,6 +327,8 @@ class GoalLoop:
         self.stopped = False               # Ctrl+C, set by the Repl
         self.conclusion = ""               # the agent's latest, and of which round
         self._concluded = 0
+        self.queued = ""                   # its id in the queue, if it's from there
+        self.hints = True                  # say what you can do with unfinished work (the queue does that itself)
         self._why_not = ""                # why the latest proposal can't be used
 
     # -- limits: the Repl reports every Usage event here
@@ -371,8 +379,12 @@ class GoalLoop:
         """Until the goal is reached (True) or it stops. again: go on with a
         goal that stopped, so first see how things are."""
         self._started = time.monotonic()
+        from twinloop import goalqueue
+
         gate, why = self.ui.gate, "it was interrupted"
         self._save("twinloop ended while it worked on it")
+        if self.queued:
+            goalqueue.began(self)
         gate.begin_goal()
         self.ui.goal = self
         self.ui.log.write("goal", {"goal": self.goal, "also": self.also, "check": self.check, "yours": self.yours, "frozen": self.frozen,
@@ -382,6 +394,8 @@ class GoalLoop:
         finally:
             self.ui.goal = None
             gate.end_goal()
+            if self.queued:
+                goalqueue.ended(self, why)
             self._save(why)
             self.ui.log.write("goal_end", {"reached": not why, "why": why, "rounds": self.round, "tokens": self.tokens})
         await self._report(why, time.monotonic() - self._started)
@@ -393,6 +407,8 @@ class GoalLoop:
         if why:
             saved.goal, saved.why, saved.also, saved.told = self.goal, why, list(self.also), self.told
             saved.proposed = "" if self.yours else self.check
+            if self.queued:
+                saved.queued, saved.own_check, saved.own_freeze = self.queued, self.check, list(self.frozen)
         saved.save(self.folder)
 
     async def _rounds(self, again: bool) -> str:
@@ -626,11 +642,12 @@ class GoalLoop:
         ui.show_put_off()
         if why:
             self._report_conclusion()
-            if self.gave_up and self.gave_up[0] == "needs you":
+            if self.hints and self.gave_up and self.gave_up[0] == "needs you":
                 r.line("  answer with :goal continue <your answer>", "bold")
-            r.line("  the work stays in the box: :goal continue · :goal out brings it to your project anyway · :goal drop throws it away")
+            if self.hints:
+                r.line("  the work stays in the box: :goal continue · :goal out brings it to your project anyway · :goal drop throws it away")
         else:
-            whole = await ui.empty_box()
+            whole = await (ui.empty_with_notes(self.goal) if self.queued else ui.empty_box())
             ui.show_changes()
             if not whole:
                 r.warn("  so your project isn't exactly what the check ran on")

@@ -16,6 +16,7 @@ from collections.abc import Callable, Coroutine
 from pathlib import Path
 from typing import Any, TextIO
 
+from twinloop import goalqueue
 from twinloop.engines.base import Engine, ModelInfo, describe_model
 from twinloop.events import (LIVE_ONLY, ApprovalNeeded, Done, Error, Event, MessageRead, MessageUnread, Text, TextDelta,
                              ThinkingDelta, ToolRequest, ToolResult, Usage)
@@ -150,6 +151,8 @@ class Repl:
         self._kind = "task"                       # what run_one() is running
         self._last_done: Done | None = None
         self.goal: Any = None  # goal.GoalLoop while one is worked on
+        self.queue_run: Any = None  # goalqueue.Run while the queue runs
+        self.last_out: tuple[Any, list[str]] | None = None  # what the latest empty_box() did, None if it couldn't
         self.goal_config = GoalConfig()  # [goal] (set by the CLI)
         self.review_engine = None  # () -> Engine for a goal's reviewer (set by the CLI); None: no review
         self.draft_engine = None  # () -> Engine for `:goal draft` (set by the CLI)
@@ -272,6 +275,8 @@ class Repl:
             await self.command(line)
         elif cmd == f"{PREFIX}goal" and self.goal is not None and parsed[1].split()[:1] == ["also"]:
             self._add_to_goal(parsed[1].removeprefix("also").strip())
+        elif cmd == f"{PREFIX}queue" and (parsed[1].split() or ["show"])[0] in ("show", "add", "move", "remove"):
+            await goalqueue.command(self, parsed[1])
         else:
             self.r.warn(f"{cmd or line}: not while a task is running")
 
@@ -315,9 +320,11 @@ class Repl:
             if self._run_proc.returncode is None:
                 self._run_proc.terminate()
             return
+        if self.queue_run is not None:
+            self.queue_run.stopped = True  # also between two goals
         if self.goal is not None:
             self.goal.stopped = True  # also between two rounds
-        elif not self.running and self._run_proc is None:
+        elif self.queue_run is None and not self.running and self._run_proc is None:
             self.exit_requested = True
             self._interrupt.set()
             return
@@ -575,6 +582,8 @@ class Repl:
             away = f"NO BOX: real computer · {away}"
         if self.goal is not None:
             away = f"GOAL round {self.goal.round} · {away}"
+        if self.queue_run is not None:
+            away = f"QUEUE {self.queue_run.at} · {away}"
         return f"{away}{self.engine.name} · {self.model_label()} · {ctx}"
 
     async def cmd_model(self, arg: str) -> None:
@@ -602,12 +611,7 @@ class Repl:
         if cmd == f"{PREFIX}model":
             await self.cmd_model(arg.strip())
         elif cmd == f"{PREFIX}new":
-            await self.engine.reset()
-            self.turns = []
-            self.last_usage = None
-            self._pins_next = None
-            self._folders_told, self._commands_told = [], []
-            self.log.write("reset", {})
+            await self.new_conversation()
             self.r.line("new conversation: previous context cleared", "bold")
         elif cmd == f"{PREFIX}compact":
             await self.compact(manual=True)
@@ -633,6 +637,8 @@ class Repl:
             await self.cmd_waiting()
         elif cmd == f"{PREFIX}goal":
             await self.cmd_goal(arg.strip())
+        elif cmd == f"{PREFIX}queue":
+            await goalqueue.command(self, arg)
         elif cmd == f"{PREFIX}check":
             self.cmd_check(arg.strip())
         elif cmd == f"{PREFIX}freeze":
@@ -658,6 +664,16 @@ class Repl:
         else:
             self.r.warn(f"unknown command {cmd}; try {PREFIX}help")
         return True
+
+    async def new_conversation(self) -> None:
+        await self.engine.reset()
+        self.turns = []
+        self.last_usage = None
+        self._pins_next = None
+        self._folders_told, self._commands_told = [], []
+        if self.gate is not None:
+            self.gate.results_dir = None
+        self.log.write("reset", {})
 
     def _rules(self):
         from twinloop.rules import Rules
@@ -1034,15 +1050,29 @@ class Repl:
     def _some(names: list[str], most: int = 6) -> str:
         return ", ".join(shown(n) for n in names[:most]) + (f" (+{len(names) - most} more)" if len(names) > most else "")
 
-    async def empty_box(self, approved: dict[str, Any] | None = None) -> bool:
-        """Bring the work out. False if some of it stayed behind."""
+    async def empty_with_notes(self, task: str, kept: str | None = None) -> bool:
+        """empty_box() for work whose memory notes were held back."""
+        if self.memory is not None:
+            for scope in self.memory.before_task():
+                self.r.warn(f"{scope} memory changed outside twinloop since the last task: not used until {PREFIX}trust")
+            self._sync_memory_rules()
+        self.gate.notes_out, self.gate.notes_refused = [], []
+        whole = await self.empty_box(kept=kept)
+        self._memory_after(task, set())
+        return whole
+
+    async def empty_box(self, approved: dict[str, Any] | None = None, kept: str | None = None) -> bool:
+        """Bring the work out (kept: what was set aside under that name).
+        False if some of it stayed behind."""
+        self.last_out = None
         if not self._in_box:
             return True
         try:
-            res, moved, waiting = await self.gate.empty_box(approved, wait=False)
+            res, moved, waiting = await self.gate.empty_box(approved, wait=False, **({"kept": kept} if kept else {}))
         except (OSError, ValueError) as exc:
             self.r.warn(f"the work is still in the box, it couldn't be brought out: {clean(str(exc))}")
             return False
+        self.last_out = res, waiting
         self._show_refused_notes()
         if moved:
             self.r.dim(f"commits: {self._some(moved)}")
@@ -1094,10 +1124,12 @@ class Repl:
             self.r.dim("no goal has stopped here")
             return
         if arg == "out":
+            goalqueue.mark(folder, saved.queued, "out")
+            task = saved.goal
             saved.over()
             saved.save(folder)
             self.gate.start_run()  # its own step for :undo
-            await self.empty_box()
+            await self.empty_with_notes(task)
             self.show_changes()
             return
         if arg == "drop":
@@ -1110,6 +1142,7 @@ class Repl:
             except (OSError, ValueError) as exc:
                 self.r.warn(f"couldn't drop it: {clean(str(exc))}")
                 return
+            goalqueue.mark(folder, saved.queued, "dropped")
             saved.over()
             saved.save(folder)
             self.r.line("  dropped: the box is a fresh copy of your project", "green")
@@ -1130,9 +1163,15 @@ class Repl:
         await self._work_on_goal(saved, saved.goal if again else arg, again, answer)
 
     async def _work_on_goal(self, saved: Saved, goal: str, again: bool = False, answer: str = "") -> None:
-        loop = GoalLoop(self, goal, saved.check or (saved.proposed if again else ""),
-                        yours=bool(saved.check), cfg=self.goal_config, folder=self.gate.box.dir, also=[*saved.also, *([answer] if answer else [])] if again else [],
-                        told=saved.told if again else 0, frozen=saved.freeze)
+        own = bool(again and saved.queued)  # from the queue: it keeps its own check and frozen files
+        check = saved.own_check if own else saved.check
+        loop = GoalLoop(self, goal, check or (saved.proposed if again else ""),
+                        yours=bool(check), cfg=self.goal_config, folder=self.gate.box.dir, also=[*saved.also, *([answer] if answer else [])] if again else [],
+                        told=saved.told if again else 0, frozen=saved.own_freeze if own else saved.freeze)
+        if own:
+            loop.queued = saved.queued
+        elif saved.queued:
+            goalqueue.mark(self.gate.box.dir, saved.queued, "failed", "its work went on into another goal")
         if saved.goal and not again:
             self.r.dim("the work of the goal that stopped is still in the box, so this goes on from there")
         if loop.check:
@@ -1222,6 +1261,8 @@ class Repl:
         if saved.goal:
             self.r.line(f"stopped: {shown(saved.why)}", "yellow")
             self.r.line(f"  goal: {cut(shown(" ".join(saved.goal.split())), 300)}")
+            if saved.queued:
+                self.r.line(f"  from the queue, with its own check: {shown(saved.own_check)} · frozen: {self._some(saved.own_freeze) or 'nothing'}")
             for text in saved.also:
                 self.r.line(f"  also: {cut(shown(text), 300)}")
             self.r.line(f"  its work is in the box: {PREFIX}goal continue · {PREFIX}goal out brings it to your project · {PREFIX}goal drop")
@@ -1258,6 +1299,7 @@ class Repl:
         """An ordinary task brought everything out, a stopped goal's work too."""
         saved = self._saved_goal()
         if saved.goal:
+            goalqueue.mark(self.gate.box.dir, saved.queued, "out")
             saved.over()
             saved.save(self.gate.box.dir)
 
@@ -1316,36 +1358,45 @@ class Repl:
     async def cmd_waiting(self) -> None:
         """Go through what waits in the box. A yes is for exactly the
         content shown: bring_out() compares it again."""
-        import time
-
-        from twinloop.review import worth_checking
-
         if not self._in_box:
             self.r.dim("nothing waits: there is no box (you started with --no-box)")
             return
         if self._saved_goal().goal:
             self.r.warn(f"a goal stopped with its work in the box: {PREFIX}goal shows it, {PREFIX}goal out brings it out first")
-            return
+            some = True
+        else:
+            await self.fill_box()  # also makes it, before the first task
+            some = await self._answer_held()
+        for item in goalqueue.answerable(self.gate.box.dir):  # held when their goal passed
+            self.r.line(f"from the queue: {cut(shown(" ".join(item.goal.split())), 200)}", "bold")
+            some = await self._answer_held(item.id) or some
+            await goalqueue.tidy(self, item.id)
+        if not some:
+            self.r.dim("nothing waits for you")
+
+    async def _answer_held(self, kept: str | None = None) -> bool:
+        """False: nothing waited. kept: in work that was set aside."""
+        import time
+
+        from twinloop.review import worth_checking
+
         self.gate.task_ns = time.time_ns()  # its own step for :undo
-        await self.fill_box()  # also makes it, before the first task
         try:
-            res, _, _ = await self.gate.empty_box()
+            res, _, _ = await (self.gate.empty_box(kept=kept) if kept else self.gate.empty_box())
+            shop = self.gate.kept_shop(kept) if kept else self.gate.shop
         except (OSError, ValueError) as exc:
             self.r.warn(f"couldn't look into the box: {clean(str(exc))}")
-            return
-        if not res.held:
-            self.r.dim("nothing waits for you")
-            return
+            return True
         yes: dict[str, Any] = {}
         for h in res.held:
-            box, rel = self.gate.shop.whose(h.path)
+            box, rel = shop.whose(h.path)
             lines = box.diff(dataclasses.replace(h, path=rel))
             files = [(h.path, lines)]
             checks = worth_checking(files)
             self.r.line(f"{shown(h.path)}: {clean(h.why)}", "bold")
             self._print_diff(files, 200, checks)
             self.r.worth_checking(checks)
-            where = "the project" if box is self.gate.box else "that folder"
+            where = "the project" if box is shop.copy else "that folder"
             ans = (await self.read_line(f"  y put it in {where} · n drop it · Enter decide later ", "approval") or "").strip().lower()
             if ans == "y":
                 yes[h.path] = h.entry
@@ -1353,8 +1404,9 @@ class Repl:
                 ok = box.discard(rel)
                 self.r.line("  dropped" if ok else "  couldn't drop it", "" if ok else "red")
         if yes:
-            await self.empty_box(yes)
+            await self.empty_box(yes, kept)
             self.show_changes()
+        return bool(res.held)
 
     def show_changes(self) -> None:
         """One line after a task: which files it changed."""
@@ -1831,20 +1883,25 @@ class Repl:
                         n = len(self.gate.missed)
                         self.r.warn(f"{n} action{'s' * (n != 1)} needed your approval while you're away · "
                                     f"{PREFIX}away off lists {'them' if n != 1 else 'it'}")
-            if self.memory is not None:
-                try:
-                    changes = self.memory.after_task(task, agent_paths | set(getattr(self.gate, "notes_out", ())))
-                except (OSError, ValueError) as exc:
-                    self.r.warn(f"memory: {exc}")
-                else:
-                    for scope, rels in self.memory.outside_changes:
-                        self.r.warn(f"{scope} memory was changed by something other than the agent's file tools "
-                                    f"({', '.join(rels[:4])}): not used until {PREFIX}trust")
-                    self._sync_memory_rules()
-                    if changes:
-                        self.log.write("memory", {"changes": [f"{s}:{m}{r}" for s, m, r in changes]})
-                    self._show_memory_changes(changes)
+            self._memory_after(task, agent_paths)
         return last
+
+    def _memory_after(self, task: str, agent_paths: set[str]) -> None:
+        """What a task changed in memory: shown, logged, and undoable."""
+        if self.memory is None:
+            return
+        try:
+            changes = self.memory.after_task(task, agent_paths | set(getattr(self.gate, "notes_out", ())))
+        except (OSError, ValueError) as exc:
+            self.r.warn(f"memory: {exc}")
+            return
+        for scope, rels in self.memory.outside_changes:
+            self.r.warn(f"{scope} memory was changed by something other than the agent's file tools "
+                        f"({', '.join(rels[:4])}): not used until {PREFIX}trust")
+        self._sync_memory_rules()
+        if changes:
+            self.log.write("memory", {"changes": [f"{s}:{m}{r}" for s, m, r in changes]})
+        self._show_memory_changes(changes)
 
     async def loop(self) -> None:
         await self.models()
@@ -1872,6 +1929,8 @@ class Repl:
         self.flush_transcript()
         if self._in_box and (saved := self._saved_goal()).goal:
             self._show_goal(saved)
+        if self._in_box:
+            goalqueue.at_start(self)
         while not self.exit_requested:
             for note in self._notes:
                 self.r.dim(note)

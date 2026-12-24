@@ -3,11 +3,17 @@
 In the box any command can change the copy. What comes out goes through the
 same checks as always (memory.write_problem): .md files only, sizes, nothing
 that looks like a key. A page you changed meanwhile stays yours.
+
+While a goal from the queue is worked on they are held: they come out with its
+work, or stay with it when it's set aside. notes.json, next to the copies, says
+what they began with, so that a restart changes nothing.
 """
 
 from __future__ import annotations
 
+import base64
 import hashlib
+import json
 import os
 from pathlib import Path
 
@@ -19,6 +25,31 @@ class Notes:
         self.folder, self.project = folder, project
         self.base: dict[Path, dict[str, bytes]] = {}  # what each copy began with
         self.asked: set[Path] = set()  # pages you said yes to, when memory.auto is off
+        self.given: list[Path] = []  # the folders that are in the box now
+        self._file = folder.with_name("notes.json")
+        self.held = False
+        try:
+            self.base = {Path(root): {rel: base64.b64decode(x) for rel, x in pages.items()} for root, pages in json.loads(self._file.read_text()).items()}
+            self.held = True
+        except (OSError, ValueError, AttributeError, TypeError):
+            self.base = {}
+
+    def hold(self) -> None:
+        """Nothing leaves until release()."""
+        self.held = True
+        self.folder.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        tmp = self._file.with_suffix(".tmp")
+        tmp.write_text(json.dumps({str(root): {rel: base64.b64encode(x).decode() for rel, x in pages.items()} for root, pages in self.base.items()}))
+        os.replace(tmp, self._file)
+
+    def release(self) -> None:
+        self.held = False
+        self._file.unlink(missing_ok=True)
+
+    def forget(self) -> None:
+        """What was changed in the copies doesn't come out."""
+        self.release()
+        self.base = {}
 
     def copy_of(self, root: Path) -> Path:
         return self.folder / hashlib.sha256(str(root).encode()).hexdigest()[:16]
@@ -27,10 +58,13 @@ class Notes:
         """New copies of these folders. Only trusted ones are ever given."""
         from twinloop.sandbox import remove_tree
 
-        self.base = {}
+        kept = self.base if self.held else {}
+        self.given, self.base = list(roots), dict(kept)
         self.asked = set()
         for root in roots:
             copy = self.copy_of(root)
+            if root in kept and copy.is_dir() and not copy.is_symlink():
+                continue
             if os.path.lexists(copy):
                 os.unlink(copy) if copy.is_symlink() or not copy.is_dir() else remove_tree(copy)
             copy.mkdir(parents=True, mode=0o700)
@@ -39,13 +73,19 @@ class Notes:
                 (copy / rel).parent.mkdir(parents=True, exist_ok=True)
                 (copy / rel).write_bytes(data)
             self.base[root] = pages
+        if self.held and self.base.keys() != kept.keys():
+            self.hold()
 
     def bring_out(self, auto: bool = True) -> tuple[list[str], list[str]]:
         """(pages written or deleted, what was refused and why). The box must
         be closed. auto: memory changes don't need a yes."""
         done: list[str] = []
         refused: list[str] = []
+        if self.held:
+            return done, refused
         for root, base in self.base.items():
+            if root not in self.given or not self.copy_of(root).is_dir():  # not trusted any more, or gone
+                continue
             new, yours = snapshot(self.copy_of(root)), snapshot(root)
             anchor = anchor_for(root, self.project)
             for mark, rel in diff(base, new):

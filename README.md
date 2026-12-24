@@ -261,10 +261,49 @@ max_rounds = 50             # stop after this many rounds; 0 = no limit
 max_minutes = 0             # stop after this long, waiting included; 0 = no limit
 review = true               # false: no reviewer, the check alone decides
 review_model = ""           # empty: the agent's model
+queue = "stop"              # when a goal of the queue fails or needs you; "skip": go on with the next one
 ```
 
 The reviewer's tokens count too. The token and time limits are checked between steps and each time the engine reports its use, so a
 goal can go a little over them. `:goal continue` starts all limits again.
+
+#### The goal queue (`:queue`)
+
+Line up several goals, start them, and go away. They run one after another, each in a conversation of its own, and nothing
+in between waits for you.
+
+```
+:queue add add a --json option, documented in the README
+check: uv run pytest -q tests/test_json.py && uv run pytest -q
+freeze: tests/conftest.py pyproject.toml
+```
+
+- **Its own check and frozen files.** The last lines `check:` and `freeze:` are for this goal only (`freeze: none` freezes nothing).
+  Without them it gets a copy of the project's `:check` and `:freeze` as they are now, and shows them. Changing those later
+  doesn't change it, and it doesn't change those. Without any check, it isn't queued. `:queue add` alone takes the text in the input box.
+- `:queue` shows the list. `:queue move 3 1` and `:queue remove 2` change it. These and `add` also work while it runs.
+- `:queue start` works on it. Each goal that passes comes out at once, with its report and **its own `:undo`**: undoing the last goal
+  leaves the ones before it. What was still in the box before the first goal comes out first, as its own step.
+- At the end, one summary lists every goal: passed, failed, needs you (and why), or not started.
+
+**When a goal fails or needs you**, the queue stops. The goal's work stays in the box: `:goal continue [answer]` works on that goal,
+`:queue start` does too and then goes on with the rest, `:goal out` and `:goal drop` are as always, and `:queue aside` sets the work
+aside so that you can start the next goal.
+
+With `queue = "skip"` it sets the work aside by itself and goes on. The next goal starts from your project as it is, and gets
+nothing of the failed one: no files, commits, memory notes or packages, nothing in `/tmp`, and no program still running. A goal
+that needed the failed one probably fails too. Ctrl+C always stops the queue, and so do two goals in a row that end with an error of the agent or the service.
+
+**Work that was set aside** is kept outside the box, also after a restart, until you decide. twinloop never deletes it by itself.
+`:queue continue 2 [answer]` puts it back in the box and goes on with its own check, `:queue out 2` brings it to your project
+as it is, and `:queue drop 2` throws it away (it asks).
+
+**Files that need your yes** (`.envrc`, git hooks ...) don't stop the queue. They stay out of your project and out of the next
+goal, and the summary names them. `:waiting` goes through them later. The same goes for a file you changed too: yours stays, and
+the summary says where the goal's version is.
+
+**After a restart** the queue is still there, also if twinloop ended in the middle of a goal, but nothing runs until you type
+`:queue start`. The agent can't reach the list: no tool changes it, and nothing it says or writes is read as a command.
 
 #### Where there's no box
 
@@ -329,7 +368,7 @@ The agent works on your real files, with your real programs, logins and network.
   obey, a program you run by name, or twinloop's own.
 - Git can be set up to run programs even for `git status`. If this repository is, reading with git asks too.
 - `:diff` and `:undo` cover edits made with the file tools. **What a command changes can't be undone.**
-- Goals, `:run`, `:waiting`, `:tools`, `:open` and `:allow` need the box.
+- Goals, `:queue`, `:run`, `:waiting`, `:tools`, `:open` and `:allow` need the box.
 
 ### Web pages
 
