@@ -35,6 +35,7 @@ SCRIPTS = {
     "ask": [Wait(1.0), UseTool("Bash", {"command": "git commit -qm hi"}), Say("All finished.")],
     "slow": [Think("Pondering."), Wait(30), Say("never")],
     "view": [UseTool("Bash", {"command": "ls"}, "\\n".join(f"row {i}" for i in range(1, 101))), Wait(2), Say("All finished.")],
+    "review": [UseTool("Bash", {"command": "echo n >> n.txt"}), Say("Made it.")],
     "run": [Say("Hi.")],
     "long": [UseTool("Bash", {"command": "ls"}, "\\n".join(f"row {i}" for i in range(1, 101))), Wait(2.5), Say("Next."),
              UseTool("Bash", {"command": "git commit -qm hi"}), Say("All finished.")],
@@ -45,9 +46,21 @@ async def main():
     project = tmp / "proj"
     project.mkdir()
     log = EventLog(tmp / "logs")
-    gate = PermissionGate(project, log, approval_timeout=20, box=sys.argv[2] in ("goal", "run"))
+    gate = PermissionGate(project, log, approval_timeout=20, box=sys.argv[2] in ("goal", "run", "review"))
     eng = FakeEngine(gate, SCRIPTS[sys.argv[2]])
     repl = Repl(eng, log, None, gate=gate)
+    if sys.argv[2] == "review":
+        def reviewer():
+            r = FakeEngine(gate.for_review(20), [])
+            run = r.run
+            def go(text):
+                mark = text.rsplit("VERDICT ", 1)[1].split(":")[0]
+                r.script = [Think("Let me look."), Wait(2), UseTool("Read", {"file_path": "n.txt"}), Say("Point one is fine."), Wait(4),
+                            Say(f"SUMMARY: All there.\\nVERDICT {mark}: MET")]
+                return run(text)
+            r.run = go
+            return r
+        repl.review_engine = reviewer
     repl.input = PromptInput(model_names=repl.model_choices, toolbar=repl.toolbar, history_file=tmp / "history")
     asyncio.get_running_loop().add_signal_handler(signal.SIGINT, repl.on_sigint)
     await repl.loop()
@@ -358,3 +371,36 @@ def test_ctrl_c_in_the_view_cancels_the_task(start):
     t.until("▾ Bash")
     t.send("\x03")
     t.until("cancelled")
+
+
+@pytest.mark.skipif(not sandbox.available(), reason="no bubblewrap here")
+def test_watching_the_reviewer(start):
+    t = start("review")
+    t.until("completed")
+    t.pump(0.5)
+    assert "Ctrl+O to watch" not in t.screen
+    t.send("\x1b")
+    t.send(":check test -e n.txt\r")
+    t.pump(0.5)
+    t.send("one line")
+    t.send("\x1b")
+    t.send(":goal\r")
+    t.until("Ctrl+O to watch")
+    assert re.search(r" main │ . reviewer · \d steps? · \d+s", t.screen)
+    t.send("\x0f")
+    t.until("Point one is fine.")
+    assert "Read  n.txt" in t.screen and "←→ tab" in t.screen
+    t.send("\x1b[D")
+    assert "Point one" not in t.screen and "nothing yet" in t.screen
+    t.send("\x1b[C")
+    assert "Point one is fine." in t.screen
+    t.until("✓ reviewer")  # the review is over, and you're still there
+    t.pump(0.5)
+    assert "All there." in t.screen
+    t.send("q")
+    t.until("goal reached")
+    t.pump(0.5)
+    assert "Ctrl+O to watch" not in t.screen.split("╭")[-1]
+    t.send("\x1b")
+    t.send(":q\r")
+    t.until("HISTORY")

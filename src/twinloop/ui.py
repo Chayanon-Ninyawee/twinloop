@@ -24,6 +24,7 @@ from twinloop.inputs import ALIASES, COMMANDS, INTERRUPT, PREFIX, Cmd, Kind, Lin
 from twinloop.log import EventLog
 from twinloop.policy_paths import shown
 from twinloop.render import Renderer, clean, cut, has_control, safe_event, summarize_input
+from twinloop.runs import Runs
 from twinloop.session import run_task
 from twinloop.transcript import Turn
 
@@ -128,6 +129,7 @@ class Repl:
         self._out = out
         self.log = log
         self.r = Renderer(out)
+        self.runs = Runs()  # the reviewer, a draft, memory cleanup: to watch with Ctrl+O
         self.input = input
         self.running = False
         self.exit_requested = False
@@ -162,7 +164,7 @@ class Repl:
     def input(self, value: LineInput) -> None:
         self._input = value
         if self._hosts_box:  # Ctrl+O works in its box, with or without a task
-            value.folds, value.before_view = self.r.folds, self.r.flush
+            value.folds, value.runs, value.before_view = self.r.folds, self.runs, self.r.flush
             self.r.screen.above = value.print_above
             self.r.unfold = "Ctrl+O"
 
@@ -734,7 +736,8 @@ class Repl:
             try:
                 if self._in_box:  # it works on the box's copy of the notes: what you wrote since goes in
                     await self.gate.fill_box()
-                changes, summary = await memory_lint.run(self.lint_engine, self.memory, self.log, why)
+                with self.runs.start("memory cleanup") as run:
+                    changes, summary = await memory_lint.run(self.lint_engine, self.memory, self.log, why, run.event)
             except asyncio.CancelledError:
                 raise
             except Exception as exc:

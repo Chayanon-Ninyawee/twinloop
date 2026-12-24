@@ -240,6 +240,10 @@ class Drafting:
         if eng is not None:
             await reviewer.end(eng)
 
+    async def _turn(self, text: str) -> tuple[str, Any, str]:
+        with self.ui.runs.start("draft") as run:
+            return await reviewer.turn(self.eng, text, self.ui.log, "goal_draft", self._usage, run.event)
+
     async def _ask(self, text: str) -> None:
         """A new draft. If that fails, the one before stays."""
         ui = self.ui
@@ -249,7 +253,7 @@ class Drafting:
                 if self.draft is not None:  # the conversation is gone, so it needs all of it
                     text = "\n\n".join([first_prompt(self.idea, "", []), f"Your draft so far:\n{json.dumps(asdict(self.draft))}", text])
             try:
-                got = await ui.busy("the draft (it only reads)", reviewer.turn(self.eng, text, ui.log, "goal_draft", self._usage))
+                got = await ui.busy("the draft (it only reads)", self._turn(text))
             except (OSError, ValueError) as exc:
                 got = "", None, str(exc)
             self._spent, self._now = self._spent + self._now, 0

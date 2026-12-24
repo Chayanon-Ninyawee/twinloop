@@ -510,7 +510,8 @@ class GoalLoop:
                 mark = reviewer.new_mark()
                 text = reviewer.prompt(whole(self.goal, self.also), self.check, self.yours, self.last.output, await ui.gate.goal_work(),
                                        self.frozen, mark)
-                return await reviewer.run(ui.review_engine, text, mark, ui.log, self.on_usage)
+                with ui.runs.start("reviewer") as run:
+                    return await reviewer.run(ui.review_engine, text, mark, ui.log, self.on_usage, run.event)
 
             try:
                 got = await ui.busy("the review", look())

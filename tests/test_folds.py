@@ -102,7 +102,7 @@ def test_the_viewer_moves_and_unfolds():
     assert "  │ a2" in text()
     f.items.remove(a)  # too old
     assert v.where(40) == 0 and "first" not in text()
-    assert "no long output yet" in "".join(s for _, s in Viewer(Folds()).text(40, 5))
+    assert "nothing yet" in "".join(s for _, s in Viewer(Folds()).text(40, 5))
 
 
 def test_what_a_model_says_cannot_pass_for_twinloops_words():

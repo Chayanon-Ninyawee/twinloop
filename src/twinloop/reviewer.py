@@ -23,7 +23,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
-from twinloop.events import ApprovalNeeded, Done, Text, Usage
+from twinloop.events import ApprovalNeeded, Done, Event, Text, Usage
 from twinloop.policy_paths import shown
 
 STEPS = 100       # tool calls
@@ -119,15 +119,18 @@ VERDICT {mark}: MET
 VERDICT {mark}: NOT MET"""
 
 
-async def turn(eng: Any, text: str, log: Any, kind: str, on_usage: Callable[[Usage], bool]) -> tuple[str, Done | None, str]:
+async def turn(eng: Any, text: str, log: Any, kind: str, on_usage: Callable[[Usage], bool],
+               watch: Callable[[Event], None] = lambda ev: None) -> tuple[str, Done | None, str]:
     """One run of an engine that only reads: (what it said last, how it
-    ended, why that is no answer). on_usage: True stops it."""
+    ended, why that is no answer). on_usage: True stops it. watch: gets
+    every event, for the screen only."""
     from twinloop.session import run_task
 
     said, done = "", None
     try:
         async with asyncio.timeout(SECONDS):
             async for ev in run_task(eng, text, log, kind=kind):
+                watch(ev)
                 if isinstance(ev, ApprovalNeeded):
                     ev.deny("nobody is asked here: only reading files is possible")
                 elif isinstance(ev, Text):
@@ -154,11 +157,12 @@ async def end(eng: Any) -> None:
             await shop.close()
 
 
-async def run(make_engine: Callable[[], Any], text: str, mark: str, log: Any, on_usage: Callable[[Usage], bool]) -> Review:
+async def run(make_engine: Callable[[], Any], text: str, mark: str, log: Any, on_usage: Callable[[Usage], bool],
+              watch: Callable[[Event], None] = lambda ev: None) -> Review:
     """One review with a throwaway engine. on_usage: True stops it."""
     eng = make_engine()
     try:
-        said, done, why = await turn(eng, text, log, "goal_review", on_usage)
+        said, done, why = await turn(eng, text, log, "goal_review", on_usage, watch)
     finally:
         await end(eng)
     if why:

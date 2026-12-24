@@ -16,7 +16,7 @@ from collections.abc import Callable
 from typing import Any
 
 from twinloop import memory as M
-from twinloop.events import ApprovalNeeded, Done, Text, ToolRequest
+from twinloop.events import ApprovalNeeded, Done, Event, Text, ToolRequest
 
 STALE_LIMIT = 10
 FULL = 0.8  # share of a size cap that counts as "near full"
@@ -82,7 +82,8 @@ def lint_rules(rules: Any) -> Any:
     return dataclasses.replace(rules, web="deny", allow=())
 
 
-async def run(make_engine: Callable[[], Any], store: M.Store, log: Any, why: list[str]) -> tuple[list, str]:
+async def run(make_engine: Callable[[], Any], store: M.Store, log: Any, why: list[str],
+              watch: Callable[[Event], None] = lambda ev: None) -> tuple[list, str]:
     """Tidy memory. Returns (changes, the engine's one-line summary)."""
     from twinloop.session import run_task
 
@@ -97,6 +98,7 @@ async def run(make_engine: Callable[[], Any], store: M.Store, log: Any, why: lis
         written: set[str] = set()
         try:
             async for ev in run_task(eng, prompt(store, why), log, kind="memory_lint"):
+                watch(ev)
                 if isinstance(ev, ToolRequest):
                     from twinloop.ui import memory_write_paths
 

@@ -28,7 +28,8 @@ from prompt_toolkit.document import Document
 from prompt_toolkit.lexers import Lexer
 
 from twinloop.folds import Folds
-from twinloop.viewer import Viewer
+from twinloop.runs import Runs
+from twinloop.viewer import Screen, tab_names
 
 # "busy": the task box while a task runs (only inputs with busy_box = True).
 Kind = Literal["task", "busy", "approval", "reason"]
@@ -240,6 +241,8 @@ STYLE = {
     # Ctrl+O (viewer.py)
     "view.title": "ansicyan",
     "view.error": "ansired",
+    "tab": "#8a8a8a",
+    "tab.on": "bold ansicyan",
     "view.here": "bg:#3a3a3a bold",
 }
 
@@ -317,7 +320,8 @@ class PromptInput:
         self.answer_now = False     # Tab was pressed
         self.folds: Folds | None = None  # what Ctrl+O shows
         self.before_view: Callable[[], None] = lambda: None
-        self._viewer: Viewer | None = None  # until you go back from it, also while it has to close for a moment
+        self.runs = Runs()         # its other tabs; while one works, a line under the box says so
+        self._viewer: Screen | None = None  # until you go back from it, also while it has to close for a moment
         self._view_open = False
         self._late: list[Callable[[], None]] = []
 
@@ -413,6 +417,9 @@ class PromptInput:
         container = self.tasks.layout.container
         container.children.insert(1, ConditionalContainer(self._cmd_window,
                                                           filter=Condition(lambda: self._cmd_active)))
+        container.children.insert(2, ConditionalContainer(
+            Window(FormattedTextControl(lambda: [*tab_names(self.runs, only_active=True), ("class:status.hint", "  Ctrl+O to watch")]), height=1),
+            filter=~is_done & Condition(lambda: bool(self.runs.active))))
         self._add_status_line(self.tasks)
         self._completions_below_box(self.tasks)
         container.children.insert(0, ConditionalContainer(  # last: the others count from the box
@@ -537,7 +544,7 @@ class PromptInput:
         size = self.tasks.app.output.get_size()
         box = min(self.tasks.default_buffer.document.line_count, size.rows // 3)
         parts: list[tuple[str, str]] = []
-        for i, row in enumerate(self.live(size.columns, max(4, size.rows - box - 8))):
+        for i, row in enumerate(self.live(size.columns, max(4, size.rows - box - 8 - bool(self.runs.active)))):
             parts += [("", "\n")] if i else []
             parts += [(f"class:live.{kind}" if kind else "", text) for kind, text in row]
         return FormattedText(parts)
@@ -708,7 +715,7 @@ class PromptInput:
                     placeholder=FormattedText([("class:placeholder", hint)]),
                     show_frame=True,  # prompt_async defaults this to False, not None
                     prompt_continuation=lambda width, line_number, wrap_count: "   ",
-                    refresh_interval=0.1 if self._busy else 0,  # the live rows move
+                    refresh_interval=0.1 if self._busy else 1 if self.runs.active else 0,  # the live rows move
                     pre_run=lambda: self._restore_draft(mode, cmd),
                     handle_sigint=False,
                 )
@@ -720,7 +727,7 @@ class PromptInput:
             self._message = ""
             if result is _VIEW:
                 self.before_view()
-                self._viewer = Viewer(self.folds)
+                self._viewer = Screen(self.folds, self.runs)
                 return await self.read(prompt, kind)
             if kind == "busy" and not isinstance(result, Cmd):
                 return result  # shown as queued, then printed once the agent reads it
