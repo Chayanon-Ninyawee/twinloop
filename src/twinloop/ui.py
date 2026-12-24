@@ -127,8 +127,8 @@ class Repl:
         self.notify_after = notify_after
         self._out = out
         self.log = log
-        self.input = input
         self.r = Renderer(out)
+        self.input = input
         self.running = False
         self.exit_requested = False
         self._sigints = 0
@@ -153,6 +153,18 @@ class Repl:
         self.draft_engine = None  # () -> Engine for `:goal draft` (set by the CLI)
 
     # -- input -------------------------------------------------------------------
+
+    @property
+    def input(self) -> LineInput:
+        return self._input
+
+    @input.setter
+    def input(self, value: LineInput) -> None:
+        self._input = value
+        if self._hosts_box:  # Ctrl+O works in its box, with or without a task
+            value.folds, value.before_view = self.r.folds, self.r.flush
+            self.r.screen.above = value.print_above
+            self.r.unfold = "Ctrl+O"
 
     async def read_line(self, prompt: str, kind: Kind, abort: asyncio.Future | None = None) -> str | None:
         """A line, or None on EOF / Ctrl+C / abort (e.g. approval already timed out)."""
@@ -254,7 +266,7 @@ class Repl:
                 asyncio.get_running_loop().create_task(self.engine.cancel())
         elif cmd == f"{PREFIX}exit":
             self.r.warn(f"a task is running: Ctrl+C cancels it, {PREFIX}q! cancels it and quits")
-        elif cmd in [f"{PREFIX}{c}" for c in ("help", "access", "model", "diff", "away", "approvals")]:
+        elif cmd in [f"{PREFIX}{c}" for c in ("help", "access", "model", "diff", "away", "approvals", "show")]:
             await self.command(line)
         elif cmd == f"{PREFIX}goal" and self.goal is not None and parsed[1].split()[:1] == ["also"]:
             self._add_to_goal(parsed[1].removeprefix("also").strip())
@@ -326,7 +338,12 @@ class Repl:
         ev = safe_event(ev)  # never let engine/tool text drive the terminal
         match ev:
             case Text(text):
-                self.r.text(text)
+                if self.goal is not None and self._kind == "task":
+                    text = self.goal.without_conclusion(text)
+                if text:
+                    self.r.text(text)
+                else:
+                    self.r.text_over()
             case TextDelta(text):
                 self.r.text_delta(text)
             case ThinkingDelta(text):
@@ -620,6 +637,8 @@ class Repl:
             await self.cmd_freeze(arg.strip())
         elif cmd == f"{PREFIX}run":
             await self.cmd_run(arg.strip())
+        elif cmd == f"{PREFIX}show":
+            self.cmd_show(arg.strip())
         elif cmd == f"{PREFIX}diff":
             self.diff()
         elif cmd == f"{PREFIX}undo":
@@ -1373,6 +1392,16 @@ class Repl:
                 self.r.dim(f"  only in this project, because its .twinloop.toml or your .twinloop.local.toml asked and you said yes: {', '.join(only)}")
             self.r.dim("  used without asking in every project, besides the built-in documentation sites"
                        + ("" if rules.web == "docs" else f' (not now: web = "{rules.web}")'))
+
+    def cmd_show(self, arg: str) -> None:
+        """A folded output in full: the latest, or the nth latest."""
+        folds = self.r.folds.items
+        if arg and not (arg.isascii() and arg.isdigit() and int(arg)):
+            self.r.warn(f"usage: {PREFIX}show [1 for the latest long output, 2 for the one before ...]")
+        elif int(arg or 1) > len(folds):
+            self.r.dim(f"there {'is' if len(folds) == 1 else 'are'} only {len(folds)}" if folds else "no long output yet")
+        else:
+            self.r.show_fold(folds[-int(arg or 1)])
 
     async def cmd_run(self, command: str) -> None:
         """Run a command you typed, in the box and nowhere else. The code

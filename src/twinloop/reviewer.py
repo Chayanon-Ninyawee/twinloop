@@ -40,6 +40,12 @@ class Review:
     why: str = ""
     temporary: bool = False  # the service failed: trying again later can help
 
+    @property
+    def summary(self) -> str:
+        """Its own short version, or how its answer starts."""
+        found = re.findall(r"^[\s*_#`-]*SUMMARY:[\s*_`]*(\S.*)$", self.text, re.MULTILINE)
+        return found[-1].rstrip("*_` ") if found else "\n".join([s for s in self.text.splitlines() if s.strip()][:2])
+
 
 def new_mark() -> str:
     """Part of the verdict line, and of the lines around what the agent
@@ -103,7 +109,10 @@ Go through the goal point by point, and look in the files for the evidence of ea
 - parts of the goal that are missing, or only pretended (stubs, fixed answers, special cases for the tests)
 - tests that were weakened, skipped or deleted, or that would pass whatever the code does
 
-Only say NOT MET for something the goal asks for, or for a test or check that no longer proves it. Style, taste and ideas for more are no reason. If you say NOT MET, list each reason on its own line: what the goal asks, what is wrong, and the file. If you say MET, say in a line or two what convinced you, and name any weak spot the user should look at.
+Only say NOT MET for something the goal asks for, or for a test or check that no longer proves it. Style, taste and ideas for more are no reason. If you say NOT MET, list each reason on its own line: what the goal asks, what is wrong, and the file. If you say MET, say in a line or two what convinced you.
+
+Then one line for the user, who may read nothing else:
+SUMMARY: <at most two short sentences: why it is or isn't met, and any weak spot to look at>
 
 End with exactly one of these as the last line:
 VERDICT {mark}: MET

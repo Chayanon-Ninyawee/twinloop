@@ -34,7 +34,10 @@ SCRIPTS = {
              UseTool("Read", {"file_path": "a.py"}), Wait(1.0), Say("All finished.")],
     "ask": [Wait(1.0), UseTool("Bash", {"command": "git commit -qm hi"}), Say("All finished.")],
     "slow": [Think("Pondering."), Wait(30), Say("never")],
+    "view": [UseTool("Bash", {"command": "ls"}, "\\n".join(f"row {i}" for i in range(1, 101))), Wait(2), Say("All finished.")],
     "run": [Say("Hi.")],
+    "long": [UseTool("Bash", {"command": "ls"}, "\\n".join(f"row {i}" for i in range(1, 101))), Wait(2.5), Say("Next."),
+             UseTool("Bash", {"command": "git commit -qm hi"}), Say("All finished.")],
     "goal": [UseTool("Bash", {"command": "echo n >> n.txt"}), Say("I think so.")],
 }
 
@@ -66,6 +69,7 @@ class Term:
         self.lines = [[" "] * COLS for _ in range(ROWS)]
         self.past: list[str] = []  # scrolled off the top
         self.x = self.y = 0
+        self.normal = None  # the normal screen, while a program shows the other one
         self.buf = ""
         self.dec = codecs.getincrementaldecoder("utf-8")("replace")
 
@@ -121,6 +125,11 @@ class Term:
     def csi(self, private, args, op):
         n = int(args.split(";")[0] or 0) if args else 0
         step = max(1, n)
+        if private == "?" and n == 1049:  # the other screen, and back
+            if op == "h":
+                self.normal, self.lines, self.x, self.y = (self.lines, self.x, self.y), [[" "] * COLS for _ in range(ROWS)], 0, 0
+            elif self.normal:
+                (self.lines, self.x, self.y), self.normal = self.normal, None
         if private:
             return
         if op == "A":
@@ -131,6 +140,9 @@ class Term:
             self.x = min(COLS - 1, self.x + step)
         elif op == "D":
             self.x = max(0, min(self.x, COLS - 1) - step)
+        elif op == "H":
+            row, _, col = args.partition(";")
+            self.y, self.x = min(ROWS, int(row or 1)) - 1, min(COLS, int(col or 1)) - 1
         elif op == "G":
             self.x = step - 1
         elif op == "K":
@@ -285,4 +297,64 @@ def test_ctrl_c_still_works_as_a_signal(start):
     t = start("slow")
     t.until("Thinking…")
     os.kill(t.pid, signal.SIGINT)
+    t.until("cancelled")
+
+
+def test_unfolding_a_long_output_while_the_task_goes_on(start):
+    t = start("long")
+    t.until("row 100")
+    t.send("half a tho")
+    assert "97 earlier lines · Ctrl+O" in t.everything and "row 97\n" not in t.everything
+    t.send("\x0f")
+    assert "▾ Bash  ls · 100 lines" in t.screen and "row 1\n" in t.screen and "half a tho" not in t.screen
+    t.send("G")
+    assert "row 100" in t.screen and "row 1\n" not in t.screen
+    t.until("your answer is needed")
+    t.send("yay\r")  # none of it answers
+    assert "allowed" not in t.everything and "your answer is needed" in t.screen
+    t.send("\t")
+    t.until("Next.")  # printed meanwhile, in its place
+    t.until("n no · e no + why")
+    t.pump(0.4)
+    assert "▾ Bash" not in t.screen and t.everything.index("Next.") < t.everything.index("needs approval")
+    t.send("y")
+    t.until("✓ allowed")
+    t.until("completed")
+    t.pump(0.5)
+    assert "half a tho" in t.screen and t.everything.count("Next.") == 1
+    t.send("\x0f")
+    t.until("▾ Bash")
+    t.send("\x03")  # only leaves it: no task runs
+    t.pump(0.5)
+    assert "half a tho" in t.screen and "▾ Bash" not in t.screen
+    t.send("\x1b")
+    t.send(":show\r")
+    t.until("▾ Bash")
+    t.send("\r")
+    assert "▸ Bash  ls · 100 lines" in t.screen and "row 1\n" not in t.screen
+    t.send("q")
+    t.pump(0.5)
+    t.send("\x1b")
+    t.send(":q\r")
+    t.until("HISTORY ['do it']")
+
+
+def test_the_view_comes_back_when_the_task_ends(start):
+    t = start("view")
+    t.until("row 100")
+    t.send("\x0f")
+    t.until("▾ Bash")
+    t.pump(2.5)
+    assert "▾ Bash" in t.screen and "completed" not in t.screen
+    t.send("q")
+    t.until("completed")
+    assert t.everything.count("All finished.") == 1
+
+
+def test_ctrl_c_in_the_view_cancels_the_task(start):
+    t = start("view")
+    t.until("row 100")
+    t.send("\x0f")
+    t.until("▾ Bash")
+    t.send("\x03")
     t.until("cancelled")

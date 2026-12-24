@@ -330,8 +330,7 @@ class Drafting:
                 r.warn(f"    it fails now (exit {res.code}), and it looks like a command in it can't run here")
             else:
                 r.line(f"    it fails now (exit {res.code}). For the right reason?")
-            for line in COLOUR.sub("", res.output).strip().splitlines()[-8:]:
-                r.dim(f"      {shown(line)[:300]}")
+            r.output(f"check  {d.check}", COLOUR.sub("", res.output))
         r.line(f"  freeze: {', '.join(shown(f) for f in d.freeze)}" if d.freeze else "  freeze: nothing")
         if self.missing:
             r.warn(f"    left out, not in the project: {', '.join(shown(f) for f in self.missing)}")

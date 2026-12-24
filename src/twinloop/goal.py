@@ -117,6 +117,9 @@ RULES = ("Work until the goal is reached, in as many steps as you need. Don't we
          "<your question> (something only the user can decide or provide), or STOP: impossible, <why> (the goal can't be reached).")
 WITH_CHECK = "When you stop, twinloop runs this check itself, in a fresh box over your files: {check}\nExit code 0 means the goal is " \
              "reached. Otherwise you get the output and go on."
+CONCLUDE = ("End your reply with a line CONCLUSION: and below it a short conclusion for the user, who reads that and maybe nothing else: what "
+            "works now and how to try it, what you decided for them, and what is missing or worth a look. About the whole goal, not only the "
+            "latest round. Plain words, at most 10 short lines. A STOP or CHECK line comes after it.")
 PROPOSE = ("When you stop, twinloop runs a check itself, in a fresh box over your files, and exit code 0 means the goal is reached. The "
            "user gave no check, so end your last reply with one line, CHECK: <command>. One shell command on one line, that fails as long as "
            "the goal isn't reached (usually the tests that cover it).")
@@ -135,12 +138,12 @@ def _frozen(frozen: list[str]) -> str:
 
 
 def first_prompt(goal: str, check: str, frozen: list[str] | None = None) -> str:
-    return (f"{goal}\n\n---\n\ntwinloop: this is a goal. {RULES}{_frozen(frozen or [])}\n"
+    return (f"{goal}\n\n---\n\ntwinloop: this is a goal. {RULES}\n{CONCLUDE}{_frozen(frozen or [])}\n"
             f"{WITH_CHECK.format(check=check) if check else PROPOSE}")
 
 
 def _go_on(goal: str, said: str, frozen: list[str] | None) -> list[str]:
-    return [*([f"The user says: {said}"] if said else []), f"Go on with the goal: {goal}\n{RULES}{_frozen(frozen or [])}"]
+    return [*([f"The user says: {said}"] if said else []), f"Go on with the goal: {goal}\n{RULES}\n{CONCLUDE}{_frozen(frozen or [])}"]
 
 
 def next_prompt(goal: str, check: str, res: Any, stuck: int, said: str = "", frozen: list[str] | None = None) -> str:
@@ -205,6 +208,21 @@ def proposal(text: str) -> str | None:
     elif cmd.endswith("`") and cmd.count("`") == 1:  # `CHECK: ...` as a whole
         cmd = cmd[:-1].strip()
     return cmd or None
+
+
+CONCLUSION = re.compile(r"^[ \t>*_#`-]*CONCLUSION:[ \t*_`]*", re.MULTILINE)
+
+
+def conclusion(text: str) -> tuple[str, str]:
+    """(the rest of a reply, its conclusion). STOP and CHECK lines are for
+    twinloop, so they belong to the rest."""
+    ours = [s for s in text.splitlines() if STOP_LINE.fullmatch(s) or CHECK_LINE.match(s)]
+    found = list(CONCLUSION.finditer(text))
+    if not found:
+        return text, ""
+    said = "\n".join(s for s in text[found[-1].end():].splitlines() if s not in ours).strip()
+    before = text[:found[-1].start()].rstrip()
+    return ("\n\n".join([before, *(s for s in ours if s not in before.splitlines())]).strip(), said) if said else (text, "")
 
 
 # -- progress ---------------------------------------------------------------------
@@ -301,6 +319,8 @@ class GoalLoop:
         self._over = ""                    # which of your limits is used up
         self._started = time.monotonic()
         self.stopped = False               # Ctrl+C, set by the Repl
+        self.conclusion = ""               # the agent's latest, and of which round
+        self._concluded = 0
         self._why_not = ""                # why the latest proposal can't be used
 
     # -- limits: the Repl reports every Usage event here
@@ -330,6 +350,14 @@ class GoalLoop:
     @property
     def _halted(self) -> bool:
         return self.stopped or self.ui.exit_requested
+
+    def without_conclusion(self, text: str) -> str:
+        """The Repl prints a reply without its conclusion: that comes once,
+        in the report."""
+        rest, said = conclusion(text)
+        if said:
+            self.conclusion, self._concluded = said, self.round
+        return rest
 
     # -- one goal
 
@@ -461,7 +489,7 @@ class GoalLoop:
             if not review.met:
                 self.noes += 1
                 ui.r.line(f"the reviewer says it isn't met ({self.noes} of {MAX_NOES}):", "yellow")
-                self._show_review(40)
+                ui.r.quote("the reviewer's reasons", review.text or "(it gave none)", 12)
                 if self.noes >= MAX_NOES:
                     self._end = f"the reviewer said no {MAX_NOES} times"
                     return None
@@ -507,13 +535,6 @@ class GoalLoop:
             unclear = 1
             ui.r.warn(f"no answer from the reviewer ({shown(got.why)}): once more")
 
-    def _show_review(self, most: int) -> None:
-        lines = [s for s in self.review.text.splitlines() if s.strip()]
-        for line in lines[:most]:
-            self.ui.r.dim(f"    {shown(line)[:500]}")
-        if len(lines) > most:
-            self.ui.r.dim(f"    (+{len(lines) - most} more lines)")
-
     async def _wait(self, n: int, why: str) -> bool:
         """The service failed: wait before trying again. False: you stopped it."""
         minutes = RETRY_WAITS[n] / 60
@@ -550,7 +571,12 @@ class GoalLoop:
         if done is None or done.reason in ("cancelled", "error") or ui.exit_requested:
             return f"the agent stopped with an error{': ' + done.detail if done.detail else ''}" if done and done.reason == "error" \
                 else "you stopped it"
-        said = "\n".join(e.text for e in ui.turns[-1].events[before:] if isinstance(e, Text))
+        texts = [e.text for e in ui.turns[-1].events[before:] if isinstance(e, Text)]
+        said = "\n".join(texts)
+        if self._concluded != self.round and texts:  # it wrote none: its last words, unless they're only for twinloop
+            last = "\n".join(s for s in texts[-1].splitlines() if not STOP_LINE.fullmatch(s) and not CHECK_LINE.match(s)).strip()
+            if last:
+                self.conclusion, self._concluded = last, self.round
         await ui.compact_if_due(done)
         self._run_over()
         if self._over:
@@ -585,11 +611,10 @@ class GoalLoop:
         for old in self.earlier[-3:]:
             r.warn(f"  the agent used another check before: {shown(old)}")
         if why and self.last is not None and not self.last.passed:
-            for line in COLOUR.sub("", self.last.output).strip().splitlines()[-8:]:
-                r.dim(f"    {shown(line)[:300]}")
+            r.output(f"check  {self.check}", COLOUR.sub("", self.last.output))
         if not why and self.review is not None and self.review.met:
             r.line("  a reviewer who saw only the goal and the project agrees:")
-            self._show_review(8)
+            r.quote("the reviewer", self.review.summary, 6, whole=self.review.text)
         elif not why:
             r.dim("  not reviewed: only the check says so")
         if not why and self.gave_up:
@@ -599,6 +624,7 @@ class GoalLoop:
         ui.show_doors()
         ui.show_put_off()
         if why:
+            self._report_conclusion()
             if self.gave_up and self.gave_up[0] == "needs you":
                 r.line("  answer with :goal continue <your answer>", "bold")
             r.line("  the work stays in the box: :goal continue · :goal out brings it to your project anyway · :goal drop throws it away")
@@ -607,7 +633,15 @@ class GoalLoop:
             ui.show_changes()
             if not whole:
                 r.warn("  so your project isn't exactly what the check ran on")
+            self._report_conclusion()
         await ui.tell(f"goal {'not reached' if why else 'reached'}")
+
+    def _report_conclusion(self) -> None:
+        if self.conclusion:
+            r = self.ui.r
+            r.line()
+            r.line("the agent's own conclusion" + (f", from round {self._concluded}" if self._concluded != self.round else "") + ":", "bold")
+            r.quote("the agent's conclusion", self.conclusion, 20)
 
     def _report_changes(self) -> None:
         r, n = self.ui.r, len(self.changed)

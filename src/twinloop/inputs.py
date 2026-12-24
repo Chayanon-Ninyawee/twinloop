@@ -27,6 +27,9 @@ from prompt_toolkit.completion import Completer, Completion
 from prompt_toolkit.document import Document
 from prompt_toolkit.lexers import Lexer
 
+from twinloop.folds import Folds
+from twinloop.viewer import Viewer
+
 # "busy": the task box while a task runs (only inputs with busy_box = True).
 Kind = Literal["task", "busy", "approval", "reason"]
 
@@ -43,6 +46,7 @@ def parse_approval(text: str | None) -> str:
     t = text.strip().lower()
     return APPROVAL_KEYS.get(t) or APPROVAL_WORDS.get(t) or "deny"
 INTERRUPT = object()
+_VIEW = object()  # Ctrl+O: the box makes room for the viewer
 
 
 @dataclass(frozen=True)
@@ -74,6 +78,7 @@ COMMANDS = {
     f"{PREFIX}away": "deny what needs approval at once and list it for later (off: you're back)",
     f"{PREFIX}trust": "review and trust changed CLAUDE.md / AGENTS.md / memory",
     f"{PREFIX}run": "run <command> yourself, in the box (Ctrl+C stops it)",
+    f"{PREFIX}show": "unfold long output (Ctrl+O) · <n> prints the nth latest here",
     f"{PREFIX}diff": "what the last task changed",
     f"{PREFIX}undo": "undo what the last task changed (again: one further back)",
     f"{PREFIX}memory": "memory: show · review · undo · edit [page] · trust",
@@ -232,6 +237,10 @@ STYLE = {
     "live.count": "bold",
     "live.error": "ansired",
     "status.waiting": "bold ansiyellow",
+    # Ctrl+O (viewer.py)
+    "view.title": "ansicyan",
+    "view.error": "ansired",
+    "view.here": "bg:#3a3a3a bold",
 }
 
 HINTS = {
@@ -264,6 +273,9 @@ class PromptInput:
     approval comes, the UI asks composing(): typed text must never answer it,
     so while you're typing it sets `waiting` and only Tab (`answer_now`)
     hands over the keyboard. Unsent text survives all of this.
+
+    Ctrl+O shows the folded outputs (viewer.py) in place of the box. What is
+    printed meanwhile waits in _late until that screen closes.
     """
 
     commands_in_text = False  # commands come from the command line, as Cmd
@@ -303,6 +315,11 @@ class PromptInput:
         self.live: Callable[[int, int], list] | None = None  # (width, height) -> render.LiveRow list
         self.waiting = False        # an approval waits for Tab
         self.answer_now = False     # Tab was pressed
+        self.folds: Folds | None = None  # what Ctrl+O shows
+        self.before_view: Callable[[], None] = lambda: None
+        self._viewer: Viewer | None = None  # until you go back from it, also while it has to close for a moment
+        self._view_open = False
+        self._late: list[Callable[[], None]] = []
 
         self.cmd = Buffer(
             completer=SlashCompleter(model_names),
@@ -351,6 +368,10 @@ class PromptInput:
         @kb.add("backspace", filter=in_cmd & Condition(lambda: self.cmd.text == PREFIX), eager=True)
         def _(event):  # vim: backspace over the ":" leaves the command line
             self._close_cmd(event.app)
+
+        @kb.add("c-o", eager=True)
+        def _(event):
+            self._open_view(event.app)
 
         @kb.add("tab", filter=Condition(lambda: self.waiting), eager=True)
         def _(event):
@@ -430,6 +451,9 @@ class PromptInput:
         if text in SEND_COMMANDS:
             self._send(app)
             return
+        if text == f"{PREFIX}show":
+            self._open_view(app)
+            return
         # Any other command: return it, and keep the unsent text for later.
         self._draft = self.tasks.default_buffer.document
         app.exit(result=Cmd(text))
@@ -441,6 +465,35 @@ class PromptInput:
             return
         buf.validate_and_handle()  # saves history, ends the prompt with the text
 
+    # -- Ctrl+O -------------------------------------------------------------------
+
+    def _open_view(self, app) -> None:
+        if self.folds is None:
+            return
+        self._keep_draft()
+        app.exit(result=_VIEW)
+
+    async def _view(self) -> bool:
+        """The viewer, until you go back (True: with Ctrl+C). If it's
+        cancelled, because the task ended or a question comes, the next box
+        opens it again, unless you went to answer with Tab."""
+        def tab() -> None:
+            self.answer_now = True
+
+        self._view_open, self.answer_now = True, False
+        try:
+            stopped = await self._viewer.run(waiting=lambda: self.waiting, tab=tab, pressed=lambda: self._key_pressed(None), style=_style(),
+                                             input=self.tasks.app.input, output=self.tasks.app.output)
+            self._viewer = None
+            return stopped
+        finally:
+            self._view_open = False
+            if self.answer_now:
+                self._viewer = None
+            late, self._late = self._late, []
+            for put in late:
+                put()
+
     # -- while a task runs ----------------------------------------------------------
 
     def _key_pressed(self, _processor) -> None:
@@ -449,7 +502,7 @@ class PromptInput:
     def composing(self) -> bool:
         """Is the user in the middle of typing? Then a single key could be
         part of a word, not an answer."""
-        return bool(self.tasks.default_buffer.text.strip() or self._cmd_active
+        return bool(self._view_open or self.tasks.default_buffer.text.strip() or self._cmd_active
                     or time.monotonic() - self._last_key < TYPING_PAUSE)
 
     def put_back(self, text: str) -> None:
@@ -465,6 +518,9 @@ class PromptInput:
     def print_above(self, put: Callable[[], None]) -> bool:
         """Run put(), which prints whole lines, with the open box out of the
         way. False if no box is open."""
+        if self._view_open:
+            self._late.append(put)
+            return True
         app = self.tasks.app
         if not app.is_running:
             return False
@@ -637,6 +693,8 @@ class PromptInput:
                 )
                 self._echo("bold ansiyellow", prompt, answer)
                 return answer
+            if self._viewer is not None and await self._view() and kind == "busy":
+                return INTERRUPT  # without a task, Ctrl+C only leaves the viewer
             draft, mode, cmd = self._draft, self._draft_mode, self._draft_cmd
             self._draft, self._draft_mode, self._draft_cmd = Document(), None, ""
             self._cmd_active = False
@@ -660,6 +718,10 @@ class PromptInput:
             finally:
                 self._busy = False
             self._message = ""
+            if result is _VIEW:
+                self.before_view()
+                self._viewer = Viewer(self.folds)
+                return await self.read(prompt, kind)
             if kind == "busy" and not isinstance(result, Cmd):
                 return result  # shown as queued, then printed once the agent reads it
             if isinstance(result, Cmd):

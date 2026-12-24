@@ -24,11 +24,15 @@ from rich.text import Text
 from twinloop.engines.base import ModelInfo
 from twinloop.events import (ApprovalNeeded, Done, Error, Event, MessageRead, Text as TextEv, ToolRequest, ToolResult,
                              Usage)
+from twinloop.folds import Fold, Folds
 from twinloop.policy_paths import shown as shown_name
 from twinloop.review import HIDDEN as HIDES_TEXT
 
 THEME = "ansi_dark"
-MAX_PREVIEW_LINES = 8
+MAX_PREVIEW_LINES = 8     # of an output that is an error
+FEW_LINES = 3             # of any other one: Ctrl+O has the rest
+COUNT_ONLY = ("Read", "Grep", "Glob")  # what the agent looked at: how much is enough
+ENDS_MATTER = ("Bash",)   # the result of a command is at its end
 MAX_APPROVAL_LINES = 40
 COLLAPSED_LINES = 8  # long actions: show this much; the summary covers the rest
 MAX_CHANGED_FILES = 10  # in the approval box; v lists all
@@ -157,10 +161,22 @@ def _result_of(run: list[_Call]) -> ToolResult | None:
     return run[0].result
 
 
-def _result_rows(ev: ToolResult) -> tuple[list[str], str]:
-    body, more = _clip(ev.output.rstrip() or "(no output)", MAX_PREVIEW_LINES)
-    rows = [("  ⎿ " if i == 0 else "    ") + row[:200] for i, row in enumerate(body.splitlines() or [""])]
-    return rows, f"    … {more} more lines" if more else ""
+def preview(text: str, most: int, end: bool = False, prefix: str = "    ") -> tuple[list[str], str]:
+    """The first or last lines, and what to say about the rest (or "").
+    One line more is shown rather than announced."""
+    lines = text.splitlines() or [""]
+    few = lines if len(lines) <= most + 1 else lines[-most:] if end else lines[:most]
+    note = f"… {len(lines) - len(few)} {'earlier' if end else 'more'} lines" if len(few) < len(lines) else \
+        "… long lines are cut" if any(len(s) > 200 for s in few) else ""
+    return [prefix + (s if len(s) <= 200 else s[:200] + "…") for s in few], note
+
+
+def _result_rows(name: str, ev: ToolResult) -> tuple[list[str], str]:
+    text = ev.output.rstrip() or "(no output)"
+    if name in COUNT_ONLY and not ev.is_error and (n := len(text.splitlines())) > 1:
+        return ["  ⎿ "], f"{n} lines"
+    rows, note = preview(text, MAX_PREVIEW_LINES if ev.is_error else FEW_LINES, name in ENDS_MATTER)
+    return ["  ⎿ " + rows[0][4:], *rows[1:]], note
 
 
 LIVE_STYLE = {"reply": "", "thinking": "dim italic", "activity": "cyan", "detail": "dim", "queued": "dim",
@@ -178,6 +194,9 @@ class Renderer:
         self.console = Console(file=self.screen, highlight=False, soft_wrap=True, emoji=False)  # type: ignore[arg-type]
         self.queued: list[str] = []  # your messages the agent hasn't read yet
         self._held: list[_Call] = []  # the latest tool calls, while the same one may follow
+        self._printed: dict[str, _Call] = {}  # calls printed before their result came
+        self.folds = Folds()
+        self.unfold = ":show"  # how you see the rest of a folded output
 
     # -- primitives ------------------------------------------------------------
 
@@ -198,6 +217,11 @@ class Renderer:
         self._thinking_over()
         self.flush()
         self.console.print(_Markdown(keep_line_breaks(clean(text))))
+
+    def text_over(self) -> None:
+        """Reply text ended that isn't printed."""
+        self._partial = ""
+        self._thinking_over()
 
     def user_message(self, text: str) -> None:
         self.line("❯ " + clean(text), "bold cyan")
@@ -239,7 +263,8 @@ class Renderer:
             self._doing.pop(ev.id, None)
         call = next((c for c in self._held if c.id == ev.id), None)
         if call is None:  # its request is printed already
-            self._print_result(ev)
+            call = self._printed.pop(ev.id, None) or _Call(ev.id, "", "output")
+            self._print_result(call, ev)
             return
         call.result = ev
         # A different outcome than the calls before it: those are complete.
@@ -262,16 +287,64 @@ class Renderer:
             t.append(f"  ×{len(run)}", style="bold")
         self.console.print(t)
         if (result := _result_of(run)) is not None:
-            self._print_result(result)
+            self._print_result(run[0], result)
+        for c in run:
+            if c.result is None:
+                self._printed[c.id] = c
 
-    def _print_result(self, ev: ToolResult) -> None:
-        rows, more = _result_rows(ev)
+    def _print_result(self, call: _Call, ev: ToolResult) -> None:
+        rows, note = _result_rows(call.name, ev)
         t = Text()
-        for row in rows:
+        for row in self._with_note(call.name, rows, note):
             t.append(row + "\n", style="red" if ev.is_error else "dim")
-        if more:
-            t.append(more + "\n", style="dim italic")
         self.console.print(t, end="")
+        if note:
+            self.folds.add(f"{call.name}  {call.what}".strip(), ev.output, ev.is_error)
+
+    def _with_note(self, name: str, rows: list[str], note: str) -> list[str]:
+        if not note:
+            return rows
+        if rows == ["  ⎿ "]:
+            return [f"  ⎿ {note} · {self.unfold}"]
+        note = f"{note} · {self.unfold}"
+        return ["  ⎿ " + note, "    " + rows[0][4:], *rows[1:]] if name in ENDS_MATTER else [*rows, "    " + note]
+
+    def output(self, title: str, text: str, most: int = MAX_PREVIEW_LINES) -> None:
+        """The end of a command's output, for a report. The rest is folded."""
+        rows, note = preview(clean(text).strip(), most, end=True)
+        if note:
+            self.dim(f"    {note} · {self.unfold}")
+            self.folds.add(title, text)
+        for row in rows:
+            self.dim(row)
+
+    def quote(self, title: str, text: str, most: int = MAX_PREVIEW_LINES, whole: str = "") -> None:
+        """What a model says, inside a report of twinloop's own: a bar in
+        front of every line on the screen, so none of it can pass for
+        twinloop's words. whole: what unfolding shows, if that's more."""
+        self.flush()
+        opts = self.console.options.update(width=max(20, self.console.width - 5), no_wrap=False, overflow="fold")
+        md = _Markdown(keep_line_breaks(clean(text).strip()), hyperlinks=False)
+        lines = self.console.render_lines(md, opts, pad=False)
+        while lines and not "".join(s.text for s in lines[-1]).strip():
+            lines.pop()
+        while lines and not "".join(s.text for s in lines[0]).strip():
+            lines.pop(0)
+        few = lines if len(lines) <= most + 1 else lines[:most]
+        for line in few:
+            row = Text.assemble(*((seg.text, seg.style or "") for seg in line if not seg.control))
+            row.rstrip()
+            self.console.print(Text.assemble(("  │ ", "dim"), row))
+        whole = whole or text
+        if len(few) < len(lines) or whole.strip() != text.strip():
+            note = f"… {len(lines) - len(few)} more lines" if len(few) < len(lines) else "… all of it"
+            self.dim(f"    {note} · {self.unfold}")
+            self.folds.add(title, whole)
+
+    def show_fold(self, fold: Fold) -> None:
+        self.line(fold.title, "bold red" if fold.error else "bold cyan")
+        for row in fold.rows(max(20, self.console.width - 5)):
+            self.console.print(Text("  │ ", style="dim").append(row, style=""))
 
     def _held_rows(self, width: int, room: int) -> list[LiveRow]:
         """The held tool calls, looking as they will when they're printed."""
@@ -281,10 +354,9 @@ class Renderer:
             what = _fit(f"  {run[0].what}", max(0, width - len(name) - len(count) - 1))
             out.append([("toolname", name), ("tool", what), ("count", count)])
             if (result := _result_of(run)) is not None:
-                rows, more = _result_rows(result)
+                rows = self._with_note(run[0].name, *_result_rows(run[0].name, result))
                 kind = "error" if result.is_error else "detail"
                 out += [[(kind, _fit(row, width - 1))] for row in rows]
-                out += [[("detail", more)]] if more else []
         return out[:max(0, room)]
 
     def approval(self, ev: ApprovalNeeded, hidden_chars: bool = False, full: bool = False) -> None:
