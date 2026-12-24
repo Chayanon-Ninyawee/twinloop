@@ -77,6 +77,7 @@ class Saved:
             return cls()
 
     def save(self, folder: Path) -> None:
+        folder.mkdir(parents=True, exist_ok=True, mode=0o700)  # before the first task there's no box yet
         tmp = folder / "goal.json.tmp"
         tmp.write_text(json.dumps(asdict(self)))
         os.replace(tmp, folder / "goal.json")
@@ -257,6 +258,8 @@ class GoalLoop:
         ui = self.ui
         send = None if again and self.check else first_prompt(self.goal, self.check)
         asked = False
+        if send is None:  # the first check runs before any task: take in what you changed meanwhile
+            await ui.fill_box()
         while True:
             if send is not None:
                 if why := await self._work(send):

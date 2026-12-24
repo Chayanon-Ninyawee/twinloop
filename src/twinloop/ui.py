@@ -951,7 +951,7 @@ class Repl:
     def _in_box(self) -> bool:
         return getattr(self.gate, "box", None) is not None
 
-    async def _fill_box(self) -> None:
+    async def fill_box(self) -> None:
         if not self._in_box:
             return
         try:
@@ -1166,7 +1166,12 @@ class Repl:
             self.r.warn(f"a goal stopped with its work in the box: {PREFIX}goal shows it, {PREFIX}goal out brings it out first")
             return
         self.gate.task_ns = time.time_ns()  # its own step for :undo
-        res, _, _ = await self.gate.empty_box()
+        await self.fill_box()  # also makes it, before the first task
+        try:
+            res, _, _ = await self.gate.empty_box()
+        except (OSError, ValueError) as exc:
+            self.r.warn(f"couldn't look into the box: {clean(str(exc))}")
+            return
         if not res.held:
             self.r.dim("nothing waits for you")
             return
@@ -1238,6 +1243,7 @@ class Repl:
             self.r.warn(f"{PREFIX}run only runs in the sandbox; use your own terminal for the rest")
             return
         if self._in_box:
+            await self.fill_box()  # on your files as they are now
             async with self.gate.on_box, self.gate.shop.shut():
                 await self._run_yours(command)
         else:
@@ -1470,7 +1476,7 @@ class Repl:
             self._sync_memory_rules()
         self._kind = "task" if kind == "goal_round" else kind
         self._last_done = None
-        await self._fill_box()
+        await self.fill_box()
         if self._hosts_box:
             self.input.live = self.r.live_rows
             self.r.screen.above = self.input.print_above

@@ -395,6 +395,33 @@ async def test_memory_notes_leave_between_rounds_and_stay_trusted(gate, proj, lo
     assert "outside twinloop" not in out.getvalue() and "other than the agent" not in out.getvalue()
 
 
+@needs_bwrap
+async def test_continue_checks_your_files_as_they_are_now(gate, proj, log):
+    ui, out = make(gate, log, [Say("hm")], rounds=1)
+    await ui.command(":check test -e mine.txt")
+    await ui.command(":goal x")
+    (proj / "mine.txt").write_text("I did it myself\n")
+    rounds = len(ui.engine.history)
+    await ui.command(":goal continue")
+    assert "goal reached" in out.getvalue() and len(ui.engine.history) == rounds
+
+
+@needs_bwrap
+@pytest.mark.parametrize("first", [":check test -e a", ":check"])
+async def test_a_goal_can_be_the_first_thing_in_a_project(proj, log, first):
+    from twinloop.gate import PermissionGate
+    from twinloop.rules import parse_rules
+
+    g = PermissionGate(proj, log, approval_timeout=5, rules=parse_rules(None, "t"), box=True)
+    ui, out = make(g, log, [bash("echo > a"), Say("CHECK: test -e a")])
+    try:
+        for line in (first, ":goal x") if first == ":check" else (":goal", ":goal out", ":run cat src/a.py", ":waiting", first, ":goal x"):
+            await ui.command(line)
+    finally:
+        await g.shop.close()
+    assert "goal reached" in out.getvalue() and (proj / "a").exists()
+
+
 @pytest.mark.live
 async def test_live_goal(proj, log):
     """Real CLI: a goal whose check fails before the work, without one question."""
