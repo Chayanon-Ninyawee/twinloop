@@ -114,13 +114,13 @@ def tab_names(runs: Runs, current: Run | None = None, only_active: bool = False)
     every = (runs.active if only_active else runs.items)[::-1]  # the latest first
     first = max(0, min(every.index(current) - 1, len(every) - TABS)) if current in every else 0
     if first:
-        out.append(("class:status.hint", f"│ {first} newer "))
+        out.append(("class:status.hint", f"│ ‹{first} "))
     for run in every[first:first + TABS]:
         mark = SPINNER[int(time.monotonic() * 5) % len(SPINNER)] if not run.how else "✓" if run.how == "done" else "■"
         about = f" · {run.steps} step{'s' * (run.steps != 1)} · {_elapsed(run.seconds)}" if run is current or not run.how else ""
         out += [("class:status.hint", "│"), ("class:tab.on" if run is current else "class:tab", f" {mark} {run.name}{about} ")]
     if (rest := len(every) - first - TABS) > 0:
-        out.append(("class:status.hint", f"│ {rest} earlier "))
+        out.append(("class:status.hint", f"│ {rest}› "))
     return out
 
 

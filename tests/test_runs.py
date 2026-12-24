@@ -114,7 +114,7 @@ def test_many_tabs_fit():
         with runs.start("reviewer"):
             pass
     s = Screen(Folds(), runs)
-    assert names(runs).startswith(" main │ ■ reviewer 6 ") and "3 earlier" in names(runs)
+    assert names(runs).startswith(" main │ ■ reviewer 6 ") and "3›" in names(runs)
     seen = []
     for _ in range(7):
         s.switch(1)
