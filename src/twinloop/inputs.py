@@ -68,7 +68,7 @@ COMMANDS = {
     f"{PREFIX}sites":"web sites you trust: show · add <host> · remove <host>",
     f"{PREFIX}approvals": "what asked for your approval before, and your answers (all: more)",
     f"{PREFIX}waiting": "changes that wait for your yes before they reach the project",
-    f"{PREFIX}goal": "work until a check passes: <goal> · continue [your answer] · also <more> · out · drop · always on|off",
+    f"{PREFIX}goal": "work until a check passes: <goal> · draft <idea> · continue [your answer] · also <more> · out · drop · always on|off",
     f"{PREFIX}check": "the command that decides if a goal is reached (off: the agent proposes one)",
     f"{PREFIX}freeze": "files the agent can't change during a goal: <files or folders> · off",
     f"{PREFIX}away": "deny what needs approval at once and list it for later (off: you're back)",

@@ -278,7 +278,14 @@ async def amain(args: argparse.Namespace) -> int:
         return make_engine(engine_name, gate.for_review(reviewer.STEPS), project, cli_path=cli_path, max_turns=reviewer.STEPS,
                            model=goals.review_model or engine.model)
 
-    repl.review_engine = make_review_engine
+    def make_draft_engine():
+        from twinloop import draft
+
+        dgate = gate.for_draft(draft.STEPS)
+        dgate.prompt_sections.append(lambda: instructions.prompt_section(project))
+        return make_engine(engine_name, dgate, project, cli_path=cli_path, max_turns=draft.STEPS, model=engine.model)
+
+    repl.review_engine, repl.draft_engine = make_review_engine, make_draft_engine
     loop = asyncio.get_running_loop()
     loop.add_signal_handler(signal.SIGINT, repl.on_sigint)
     cid = None

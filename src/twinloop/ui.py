@@ -12,7 +12,7 @@ import os
 import re
 import sys
 import uuid
-from collections.abc import Coroutine
+from collections.abc import Callable, Coroutine
 from pathlib import Path
 from typing import Any, TextIO
 
@@ -150,6 +150,7 @@ class Repl:
         self.goal: Any = None  # goal.GoalLoop while one is worked on
         self.goal_config = GoalConfig()  # [goal] (set by the CLI)
         self.review_engine = None  # () -> Engine for a goal's reviewer (set by the CLI); None: no review
+        self.draft_engine = None  # () -> Engine for `:goal draft` (set by the CLI)
 
     # -- input -------------------------------------------------------------------
 
@@ -266,15 +267,30 @@ class Repl:
         approve anything. Then the box says so, and Tab hands over."""
         if self._typing is None:
             return
+        await self._not_composing(lambda: ev._future is not None and ev._future.done())
+        await self._stop_typing()
+
+    async def _not_composing(self, over: Callable[[], bool] = lambda: False) -> None:
+        """Wait until the user isn't typing in the open box, or hands over with Tab."""
+        if self._typing is None:
+            return
         self.input.answer_now = False
         try:
             while (self.input.composing() and not self.input.answer_now and not self._typing.done()
-                   and not self._interrupt.is_set() and not (ev._future is not None and ev._future.done())):
+                   and not self._interrupt.is_set() and not over()):
                 self.input.waiting = True
                 await asyncio.sleep(0.05)
         finally:
             self.input.waiting = False
-        await self._stop_typing()
+
+    async def when_free(self, work: Coroutine[Any, Any, Any], ready: str) -> Any:
+        """For busy(), when a question comes next: the box stays open while
+        the user types in it, so a letter meant for it can't answer."""
+        got = await work
+        if self._typing is not None and self.input.composing():
+            self.r.line(ready, "yellow")
+        await self._not_composing()
+        return got
 
     # -- signals -------------------------------------------------------------------
 
@@ -1082,12 +1098,18 @@ class Repl:
         if arg == "also" or arg.startswith("also "):
             self._add_to_goal(arg[4:].strip())
             return
+        if arg == "draft" or arg.startswith("draft "):
+            await self._draft_goal(arg[5:].strip())
+            return
         again, answer = arg == "continue", ""
         if saved.goal and arg.startswith("continue "):  # with your answer, which the reviewer sees too
             again, answer = True, arg.removeprefix("continue ").strip()
-            self.r.dim(f"going on with: {cut(shown(saved.goal), 200)}")
-        loop = GoalLoop(self, saved.goal if again else arg, saved.check or (saved.proposed if again else ""),
-                        yours=bool(saved.check), cfg=self.goal_config, folder=folder, also=[*saved.also, *([answer] if answer else [])] if again else [],
+            self.r.dim(f"going on with: {cut(shown(" ".join(saved.goal.split())), 200)}")
+        await self._work_on_goal(saved, saved.goal if again else arg, again, answer)
+
+    async def _work_on_goal(self, saved: Saved, goal: str, again: bool = False, answer: str = "") -> None:
+        loop = GoalLoop(self, goal, saved.check or (saved.proposed if again else ""),
+                        yours=bool(saved.check), cfg=self.goal_config, folder=self.gate.box.dir, also=[*saved.also, *([answer] if answer else [])] if again else [],
                         told=saved.told if again else 0, frozen=saved.freeze)
         if saved.goal and not again:
             self.r.dim("the work of the goal that stopped is still in the box, so this goes on from there")
@@ -1098,6 +1120,40 @@ class Repl:
         if not await loop.run(again):
             self._last_done = None  # unread messages go back to the box: a new task would bring the work out
         self._maybe_lint()
+
+    async def _draft_goal(self, idea: str) -> None:
+        """`:goal draft`: draft.py proposes, and only your yes starts it."""
+        from twinloop.draft import Drafting
+
+        if not idea and hasattr(self.input, "take_draft"):
+            idea = self.input.take_draft()
+            if idea:
+                self.r.user_message(idea)
+        if not idea:
+            self.r.warn(f"usage: {PREFIX}goal draft <what you want, roughly>")
+            return
+        if self.draft_engine is None:
+            self.r.warn("drafts aren't available here")
+            return
+        await self.fill_box()
+        if self._saved_goal().goal:
+            self.r.dim("the work of the goal that stopped is still in the box, so the draft sees it. Starting a new goal goes on from there.")
+        accepted = await Drafting(self, idea).run()
+        self._last_done = None  # unread messages go back to the box
+        if accepted is None:
+            self.r.dim("  nothing was saved or started")
+        else:
+            await self._work_on_goal(self._saved_goal(), accepted.text())
+
+    def freezable(self, raw: str) -> str | None:
+        """The name of a file or folder in the project that the agent sees, or None."""
+        from twinloop.box import is_frozen
+
+        name = os.path.normpath(raw)
+        if os.path.isabs(name):
+            name = os.path.relpath(name, self.gate.project_root)
+        ok = name not in (".", "..") and not name.startswith("../") and any(is_frozen(f, [name]) for f in self.gate.box.base)
+        return name if ok else None
 
     def _add_to_goal(self, text: str) -> None:
         """`:goal also`: one more thing the goal asks for."""
@@ -1127,10 +1183,7 @@ class Repl:
             files = self.gate.box.base
             new: list[str] = []
             for raw in [] if arg == "off" else arg.split():
-                name = os.path.normpath(raw)
-                if os.path.isabs(name):
-                    name = os.path.relpath(name, self.gate.project_root)
-                if name == "." or name.startswith("../") or name == ".." or not any(is_frozen(f, [name]) for f in files):
+                if (name := self.freezable(raw)) is None:
                     self.r.warn(f"nothing changed: {shown(raw)} isn't a file or folder of the project that the agent sees")
                     return
                 new.append(name)
@@ -1146,7 +1199,7 @@ class Repl:
     def _show_goal(self, saved: Saved) -> None:
         if saved.goal:
             self.r.line(f"stopped: {shown(saved.why)}", "yellow")
-            self.r.line(f"  goal: {cut(shown(saved.goal), 300)}")
+            self.r.line(f"  goal: {cut(shown(" ".join(saved.goal.split())), 300)}")
             for text in saved.also:
                 self.r.line(f"  also: {cut(shown(text), 300)}")
             self.r.line(f"  its work is in the box: {PREFIX}goal continue · {PREFIX}goal out brings it to your project · {PREFIX}goal drop")

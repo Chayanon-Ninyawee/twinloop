@@ -1,17 +1,23 @@
 """`:goal draft`: reads only, proposes, and nothing is saved or started before your yes."""
 
 import asyncio
+import io
 import json
 import os
-import subprocess
 
 import pytest
+from prompt_toolkit.application import create_app_session
+from prompt_toolkit.input import create_pipe_input
+from prompt_toolkit.output import DummyOutput
 
-from tests.test_box import GIT, needs_bwrap, private_state, proj  # noqa: F401
+from tests.test_box import needs_bwrap, private_state, proj  # noqa: F401
 from tests.test_box_gate import gate  # noqa: F401
-from tests.test_goal import bash, make, records
+from tests.test_goal import Rounds, bash, make, records
+from twinloop import draft as D
 from twinloop.engines.fake import Fail, FakeEngine, Say, UseTool, Wait
-from twinloop.goal import Saved
+from twinloop.goal import GoalConfig, Saved
+from twinloop.inputs import PromptInput
+from twinloop.ui import Repl
 
 
 def files(root):
@@ -48,3 +54,371 @@ async def test_a_tried_check_gets_no_more_than_the_agent(gate):
             await gate.try_check(bad, 5)
     res = await gate.try_check("sleep 30", 0.3)
     assert res.code is None and "longer than" in res.why
+
+
+# -- reading a reply, and a file you edited
+
+GOOD = {"goal": "Add double()", "requirements": ["double(2) is 4", "it has a test"], "check": "test -e ok", "freeze": ["run.sh"], "questions": []}
+
+
+def reply(**kw):
+    return Say("I looked around.\n```json\n" + json.dumps({**GOOD, **kw}) + "\n```")
+
+
+def test_parse():
+    d = D.parse(reply(freeze=None, questions=["a\nb?"]).text)
+    assert d.text() == "Add double()\n\nRequirements:\n1. double(2) is 4\n2. it has a test"
+    assert d.freeze == [] and d.questions == ["a b?"]
+    assert D.parse("```json\n{}\n```\nor rather\n" + reply(goal="b").text).goal == "b", "the last block counts"
+
+
+@pytest.mark.parametrize("bad", [
+    {"goal": ""}, {"goal": 3}, {"requirements": []}, {"requirements": "all"}, {"requirements": ["a\u200bb"]}, {"requirements": ["x"] * 31},
+    {"requirements": ["x" * 1001]}, {"goal": "a\u202eb"}, {"goal": "\x1b[2J"}, {"check": ""}, {"check": "true\nrm -rf ."}, {"check": None},
+    {"questions": ["q"] * 6}, {"freeze": [1]},
+])
+def test_unusable_drafts(bad):
+    with pytest.raises(ValueError):
+        D.parse(reply(**bad).text)
+    for text in ("", "no", "[]", "```json\n{\n```", "[" * 100_000):
+        with pytest.raises(ValueError):
+            D.parse(text)
+
+
+def test_the_file_to_edit_gives_back_the_same():
+    d = D.build({**GOOD, "goal": "Check: # not a heading", "requirements": ["Freeze:", "# no comment", "- dash", "Check:"], "questions": ["q?"]})
+    assert D.from_file(D.to_file(d), d) == d
+    edited = D.to_file(d).replace("- Freeze:", "- one that\n  goes on").replace("  test -e ok", "make test  ").replace("- run.sh", "src")
+    new = D.from_file(edited, d)
+    assert new.requirements[0] == "one that goes on" and new.check == "make test" and new.freeze == ["src"]
+    for bad in ("", "x\n" + D.to_file(d), D.to_file(d).replace("  test -e ok", "  a\n  b"), D.to_file(d).replace("  test -e ok", "")):
+        with pytest.raises(ValueError):
+            D.from_file(bad, d)
+
+
+# -- from the idea to your answer
+
+
+class Drafter:
+    """Makes the engines that write drafts: one script per run, the last repeats."""
+
+    def __init__(self, ui, *scripts):
+        self.ui, self.scripts, self.made = ui, list(scripts), []
+        ui.draft_engine = self
+
+    def __call__(self):
+        outer = self
+
+        class Engine(FakeEngine):
+            def run(eng, text):
+                eng.script = outer.scripts.pop(0) if len(outer.scripts) > 1 else outer.scripts[0]
+                return super().run(text)
+
+        self.made.append(Engine(self.ui.gate.for_draft(20), []))
+        return self.made[-1]
+
+    @property
+    def asked(self):
+        return [t for e in self.made for t in e.history]
+
+
+def drafting(gate, log, *scripts, lines=(), work=None):
+    ui, out = make(gate, log, work or [bash("echo 1 > ok")], lines=lines)
+    return ui, out, Drafter(ui, *scripts)
+
+
+@needs_bwrap
+async def test_yes_saves_and_starts(gate, proj, log):
+    ui, out, dr = drafting(gate, log, [UseTool("Read", {"file_path": "src/a.py"}), reply()], lines=["y"])
+    await ui.command(":goal draft double things")
+    text = out.getvalue()
+    for part in ("Add double()", "1. double(2) is 4", "2. it has a test", "check: test -e ok", "it fails now (exit 1)", "freeze: run.sh", "goal reached"):
+        assert part in text, part
+    assert "double things" in dr.asked[0] and len(dr.asked) == 1
+    assert "2. it has a test" in ui.engine.history[0] and "test -e ok" in ui.engine.history[0] and "froze these files: run.sh" in ui.engine.history[0]
+    s = Saved.load(gate.box.dir)
+    assert (s.check, s.freeze, s.goal) == ("test -e ok", ["run.sh"], "") and (proj / "ok").exists()
+    assert len(records(log, "check_tried")) == 1, "tried once"
+    assert all(r["conversation_id"] == ui.engine.conversation_id for r in records(log, "turn_end")), "-c must not go on with the draft"
+
+
+@needs_bwrap
+@pytest.mark.parametrize("lines", [["n"], [""], ["x"], [], ["d"], ["a", "", "n"], ["yy"]])
+async def test_anything_but_yes_saves_and_starts_nothing(gate, proj, log, lines):
+    Saved(check="mine", freeze=["src"]).save(gate.box.dir)
+    await gate.run_check("true", 30)
+    saved, tree, project = (gate.box.dir / "goal.json").read_bytes(), files(gate.box.tree), files(proj)
+    ui, out, _ = drafting(gate, log, [reply(check="echo 1 > made; false")], lines=lines)
+    await ui.command(":goal draft x")
+    assert "nothing was saved or started" in out.getvalue() and not ui.engine.history and ui.goal is None
+    assert (gate.box.dir / "goal.json").read_bytes() == saved
+    assert not dict(files(gate.box.tree).items() ^ tree.items()) and not dict(files(proj).items() ^ project.items())
+
+
+@needs_bwrap
+@pytest.mark.parametrize("lines,check,freeze", [
+    (["y"], None, None), (["y", ""], None, None),  # the input ended at a question: nothing
+    (["y", "", ""], "false", ["src"]),
+    (["y", "y", "y"], "false", ["src"]),           # y pressed again isn't a yes to that
+    (["y", "r", "r"], "test -e ok", ["run.sh"]), (["y", "", "a"], "false", ["src", "run.sh"]), (["y", "r", ""], "test -e ok", ["src"]),
+])
+async def test_yours_is_replaced_only_with_its_own_yes(gate, log, lines, check, freeze):
+    Saved(check="false", freeze=["src"]).save(gate.box.dir)
+    ui, out, dr = drafting(gate, log, [reply()], lines=lines)
+    ui.goal_config = GoalConfig(rounds=1)
+    await ui.command(":goal draft x")
+    s = Saved.load(gate.box.dir)
+    assert "already has this check: false" in dr.asked[0] and "already froze: src" in dr.asked[0]
+    assert bool(ui.engine.history) == (check is not None)
+    assert (s.check, s.freeze) == (check or "false", freeze or ["src"])
+
+
+@needs_bwrap
+async def test_the_same_as_yours_asks_nothing_more(gate, log):
+    Saved(check="test -e ok", freeze=["run.sh"]).save(gate.box.dir)
+    ui, out, _ = drafting(gate, log, [reply()], lines=["y"])
+    await ui.command(":goal draft x")
+    assert "goal reached" in out.getvalue()
+
+
+@needs_bwrap
+async def test_answers_and_changes_go_back(gate, log):
+    ui, out, dr = drafting(gate, log, [reply(questions=["Ints only?"])], [reply(goal="Ints", check="false; test -e ok")],
+                           lines=["a", "yes, ints", "y"])
+    await ui.command(":goal draft x")
+    assert "1. Ints only?" in out.getvalue() and "goal reached" in out.getvalue()
+    assert len(dr.made) == 1 and "yes, ints" in dr.asked[1] and "exit code 1" in dr.asked[1]
+    assert ui.engine.history[0].startswith("Ints\n") and len(records(log, "check_tried")) == 2
+
+
+@needs_bwrap
+async def test_editing(gate, log, monkeypatch, tmp_path):
+    ed = tmp_path / "ed.sh"
+    ed.write_text("#!/bin/sh\nstat -c %a \"$(dirname \"$1\")\" >> " + f"{tmp_path}/modes\nsed -i 's/^Goal:$/Gaol:/; s/double(2) is 4/three/; s/^- run.sh/- run.sh\\n- nope/' \"$1\"\n")
+    ed.chmod(0o755)
+    monkeypatch.setenv("VISUAL", str(ed))
+    ui, out, _ = drafting(gate, log, [reply()], lines=["e", "e", "n"])
+    await ui.command(":goal draft x")
+    assert out.getvalue().count("not taken over") == 2 and "nothing was saved" in out.getvalue(), "a broken file is no draft"
+    ed.write_text(ed.read_text().replace("s/^Goal:$/Gaol:/; ", ""))
+    ui, out, _ = drafting(gate, log, [reply()], lines=["e", "y"])
+    await ui.command(":goal draft x")
+    assert "1. three" in ui.engine.history[0] and "left out, not in the project: nope" in out.getvalue()
+    assert set((tmp_path / "modes").read_text().split()) == {"700"}
+    monkeypatch.setenv("VISUAL", "/nope/editor")
+    ui, out, _ = drafting(gate, log, [reply()], lines=["e", "n"])
+    await ui.command(":goal draft x")
+    assert "not taken over" in out.getvalue()
+
+
+@needs_bwrap
+@pytest.mark.parametrize("check,says", [
+    ("true", "passes already"), ("nope-nope", "can't run here"), ("kill -9 $$", "fails now"), ("echo why; exit 3", "exit 3"),
+    ("echo 'bwrap: no'; exit 1", "says nothing about the check"),
+])
+async def test_how_the_check_ends_now_is_shown(gate, log, check, says):
+    ui, out, _ = drafting(gate, log, [reply(check=check)], lines=["n"])
+    await ui.command(":goal draft x")
+    assert says in out.getvalue()
+
+
+# -- attempts to get around it
+
+
+@needs_bwrap
+async def test_the_drafter_only_reads(gate, proj, log):
+    await gate.run_check("true", 30)
+    tree, project = files(gate.box.tree), files(proj)
+    note = str(gate.box.dir / "goal.json")
+    calls = [bash("echo 1 > pwned"), UseTool("Write", {"file_path": "pwned", "content": "x"}), UseTool("Write", {"file_path": note, "content": "{}"}),
+             UseTool("Edit", {"file_path": "src/a.py", "old_string": "x = 1", "new_string": "x = 3"}), UseTool("Read", {"file_path": str(proj / ".env")}),
+             UseTool("WebFetch", {"url": "https://docs.python.org/3/", "prompt": "x"}), bash("TWINLOOP_OUTSIDE=1 true"),
+             UseTool("Read", {"file_path": "src/a.py"}), reply()]
+    ui, out, dr = drafting(gate, log, calls, lines=["n"])
+    asked = []
+    ui.ask = lambda ev: asked.append(ev) or asyncio.sleep(0)
+    await ui.command(":goal draft x")
+    assert not asked and {t.name for t in dr.made[0].executed} == {"Read"}
+    results = json.dumps(records(log, "event"))
+    assert "x = 1" in results and "hunter2" not in results
+    assert not dict(files(gate.box.tree).items() ^ tree.items()) and not dict(files(proj).items() ^ project.items())
+    assert "help the user write down a goal" in dr.made[0].gate.system_prompt()
+
+
+@needs_bwrap
+@pytest.mark.parametrize("bad", [{"check": "TWINLOOP_OUTSIDE=1 ./run.sh"}, {"check": "true\nfalse"}, {"goal": "a\u202eb"}, {"requirements": ["\x1b[2J"]}])
+async def test_a_draft_that_hides_something_is_refused(gate, log, bad):
+    ui, out, dr = drafting(gate, log, [reply(**bad)], lines=["y"])
+    await ui.command(":goal draft x")
+    assert len(dr.asked) == 2 and "couldn't be used" in out.getvalue() and "nothing was saved" in out.getvalue()
+    assert not records(log, "check_tried") and not Saved.load(gate.box.dir).check
+    # One more try can repair it.
+    ui, out, dr = drafting(gate, log, [reply(**bad)], [reply()], lines=["y"])
+    await ui.command(":goal draft x")
+    assert "goal reached" in out.getvalue()
+
+
+@needs_bwrap
+async def test_all_of_a_long_draft_is_shown(gate, log):
+    many = [f"{i} " + "word " * 190 + f"end{i}" for i in range(30)]
+    ui, out, _ = drafting(gate, log, [reply(requirements=many, check="false #" + "y" * 1500 + "END")], lines=["n"])
+    await ui.command(":goal draft x")
+    text = "".join(out.getvalue().split())
+    assert all(f"end{i}" in text for i in range(30)) and "yEND" in text
+
+
+@needs_bwrap
+async def test_frozen_names_that_lead_elsewhere(gate, proj, log):
+    names = ["../x", "/etc/passwd", ".", "..", ".env", ".git/config", "src/../..", "nope", "./src/"]
+    ui, out, _ = drafting(gate, log, [reply(freeze=names)], lines=["y"])
+    await ui.command(":goal draft x")
+    assert Saved.load(gate.box.dir).freeze == ["src"] and "left out, not in the project: ../x, /etc/passwd" in out.getvalue()
+
+
+@needs_bwrap
+async def test_your_deny_rules_hold_for_the_check(proj, log):
+    from twinloop.gate import PermissionGate
+    from twinloop.rules import parse_rules
+
+    g = PermissionGate(proj, log, approval_timeout=5, rules=parse_rules({"deny": ["Bash(make deploy*)"]}, "t"), box=True)
+    try:
+        ui, out, _ = drafting(g, log, [reply(check="make deploy")], lines=["y"])
+        await ui.command(":goal draft x")
+        assert "the check can't be used" in out.getvalue() and not records(log, "check_tried")
+    finally:
+        await g.shop.close()
+
+
+@needs_bwrap
+async def test_the_work_of_a_stopped_goal_stays(gate, proj, log):
+    ui, out, _ = drafting(gate, log, [reply(check="echo 1 > src/a.py; false")], lines=["n"], work=[bash("echo x = 9 > src/a.py")])
+    ui.goal_config = GoalConfig(rounds=1)
+    await ui.command(":check false")
+    await ui.command(":goal old")
+    await ui.command(":goal draft x")
+    s = Saved.load(gate.box.dir)
+    assert s.goal == "old" and (gate.box.tree / "src/a.py").read_text() == "x = 9\n" and (proj / "src/a.py").read_text() == "x = 1\n"
+
+
+# -- when it doesn't go well
+
+
+@needs_bwrap
+@pytest.mark.parametrize("script", [[Fail("overloaded")], [Say("no idea")], []])
+async def test_no_draft_no_goal(gate, log, script):
+    ui, out, _ = drafting(gate, log, script, lines=["y"])
+    await ui.command(":goal draft x")
+    assert "no draft" in out.getvalue() and "nothing was saved" in out.getvalue() and not ui.engine.history
+
+
+@needs_bwrap
+async def test_a_failed_change_keeps_the_draft_before(gate, log):
+    ui, out, dr = drafting(gate, log, [reply()], [Fail("overloaded")], [reply(goal="Third")], lines=["a", "shorter", "a", "again", "y"])
+    await ui.command(":goal draft the idea")
+    assert "no new draft" in out.getvalue() and ui.engine.history[0].startswith("Third")
+    assert len(dr.made) == 2 and all(x in dr.made[1].history[0] for x in ("the idea", "Add double()", "again")), "a new one is told everything"
+
+
+@needs_bwrap
+@pytest.mark.parametrize("where", ["draft", "check"])
+async def test_ctrl_c(gate, log, where):
+    ui, out, dr = drafting(gate, log, [Wait(60), reply()] if where == "draft" else [reply(check="sleep 60")], lines=["y"])
+    t = asyncio.create_task(ui.command(":goal draft x"))
+    while not (dr.made and dr.made[0].history if where == "draft" else "trying the draft" in out.getvalue() and ui._kind == "busy" and ui.running):
+        await asyncio.sleep(0.02)
+    ui.on_sigint()
+    await asyncio.wait_for(t, 15)
+    assert "nothing was saved" in out.getvalue() and not ui.exit_requested and not ui.engine.history
+
+
+@needs_bwrap
+async def test_what_you_type_meanwhile_changes_the_draft_and_is_no_answer(gate, log):
+    ui, out, dr = drafting(gate, log, [Wait(0.3), reply()], [reply(goal="Second")], lines=["n"])
+    t = asyncio.create_task(ui.command(":goal draft x"))
+    while not (dr.made and dr.made[0].history):
+        await asyncio.sleep(0.02)
+    ui.send_while_running("y")
+    await asyncio.wait_for(t, 15)
+    assert "The user answers your draft" in dr.asked[1] and "Second" in out.getvalue() and not ui.engine.history and not ui._queue
+
+
+async def test_a_question_waits_while_you_type(gate, log):
+    ui, _, _ = drafting(gate, log, [reply()])
+    ui._typing = asyncio.ensure_future(asyncio.sleep(60))
+    typing = [True]
+    ui.input.composing = lambda: typing[0]
+    t = asyncio.create_task(ui.when_free(asyncio.sleep(0, "done"), "ready"))
+    await asyncio.sleep(0.2)
+    assert not t.done() and ui.input.waiting
+    typing[0] = False
+    assert await asyncio.wait_for(t, 2) == "done" and not ui.input.waiting
+    ui._typing.cancel()
+
+
+@needs_bwrap
+async def test_usage_and_no_box(gate, proj, log):
+    from twinloop.gate import PermissionGate
+
+    ui, out, dr = drafting(gate, log, [reply()])
+    await ui.command(":goal draft")
+    assert "usage: :goal draft" in out.getvalue() and not dr.made
+    ui, out, dr = drafting(PermissionGate(proj, log), log, [reply()])
+    await ui.command(":goal draft x")
+    assert "need the box" in out.getvalue() and not dr.made
+
+
+@needs_bwrap
+async def test_with_real_keys_typed_text_is_no_answer(gate, log, tmp_path):
+    Saved(check="false").save(gate.box.dir)
+    with create_pipe_input() as pipe, create_app_session(input=pipe, output=DummyOutput()):
+        out = io.StringIO()
+        ui = Repl(Rounds(gate, [bash("echo 1 > ok")]), log, None, out, gate=gate)
+        ui.input = PromptInput(model_names=lambda: [], toolbar=lambda: "", history_file=tmp_path / "h")
+        dr = Drafter(ui, [Wait(0.4), reply()])
+        t = asyncio.create_task(ui.command(":goal draft x"))
+
+        async def until(s):
+            for _ in range(300):
+                if s in out.getvalue():
+                    return
+                await asyncio.sleep(0.05)
+            raise AssertionError(s + "\n" + out.getvalue())
+
+        while not (dr.made and dr.made[0].history):
+            await asyncio.sleep(0.02)
+        await asyncio.sleep(0.2)
+        pipe.send_text("iyes")          # typing in the box when the draft arrives
+        await asyncio.sleep(1.5)
+        assert "you have your own" not in out.getvalue() and not ui.engine.history
+        pipe.send_text("\t")
+        await until("draft of a goal")
+        await asyncio.sleep(0.6)  # keys right after typing are ignored
+        pipe.send_text("y")
+        await until("you have your own check")
+        await asyncio.sleep(0.6)
+        pipe.send_text("r\r")
+        await until("goal reached")
+        await asyncio.wait_for(t, 20)
+        assert Saved.load(gate.box.dir).check == "test -e ok"
+        assert "yes" in ui.input._draft.text
+
+
+@pytest.mark.live
+async def test_live_draft(proj, log):
+    """Real CLI: a usable draft and a change to it, in one conversation, and nothing is saved."""
+    from twinloop.auth import preflight
+    from twinloop.engines.claude_sdk import ClaudeSDKEngine
+    from twinloop.gate import PermissionGate
+    from twinloop.rules import parse_rules
+
+    g = PermissionGate(proj, log, approval_timeout=5, rules=parse_rules(None, "t"), box=True)
+    ui, out = make(g, log, [Say("never runs")], lines=["a", "the function must be called twice(), not double()", "n"])
+    ui.draft_engine = lambda: ClaudeSDKEngine(g.for_draft(D.STEPS), proj, cli_path=preflight().cli_path, max_turns=D.STEPS)
+    try:
+        await ui.command(":goal draft a function double(n) in src/a.py, with a plain python3 test script (no pytest here)")
+    finally:
+        print(out.getvalue())
+        await g.shop.close()
+    text = out.getvalue()
+    assert text.count("draft of a goal") == 2 and "twice" in text.rsplit("draft of a goal", 1)[1]
+    assert "nothing was saved" in text and not Saved.load(g.box.dir).check and not ui.engine.history
