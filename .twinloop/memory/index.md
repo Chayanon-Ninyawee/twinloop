@@ -1,2 +1,3 @@
 - [[build-and-test]]: test suites and how to run them in parallel, installed copy vs repo, SDK facts (hooks, mid-task messages, thinking, Ctrl+C)
 - [[current-work]]: the box and the project doors (`.twinloop.toml`, `.twinloop.local.toml`): built and in use; the user's decisions on the box and approvals; gotchas; what still needs the user
+- [[subagents]]: read-only sub-agents: what is open, why the main box shuts, a test gotcha
