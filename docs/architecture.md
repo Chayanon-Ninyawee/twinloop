@@ -85,6 +85,10 @@ Moved out of `CLAUDE.md`, which has to stay short enough to reach the agent whol
      input, emit)` before EVERY tool runs, and run the tool only if the
      result is allowed. Call `gate.finished(id)` right after it ran or
      failed (it completes the undo record). Stop on `gate.limit_hit`.
+     With the box, offer the tools in `gate.specs()` and run them only with
+     `gate.use()`. Sub-agents come with that: they are runs of your engine with
+     another gate (`box-design.md`, "Sub-agents"). `cancel()` must call `gate.deny_pending()`.
+     Send `Usage` while the task runs, not only at the end: token limits go by it.
   3. Implement `add_message(id, text)` (give it to the model with the next
      tool results, then emit `MessageRead`; forget it at `Done`).
      Implement `compact(instructions)` (summarize the history, run no

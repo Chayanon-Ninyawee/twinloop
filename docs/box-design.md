@@ -131,6 +131,33 @@ tests, so the report must make changed tests easy to see.
 - `:waiting` and `:queue out` run the usual `bring_out()` on that place
   (`gate.kept_shop`), with all its rules. Nothing ever runs there.
 
+## Sub-agents
+
+`subagents.py`, one tool: `Subagents(tasks: [...])`. The main agent hands out questions and goes on when all have ended.
+
+- **Ours, not the SDK's.** The CLI passes in a way to make an engine for a gate, so it works
+  for every engine, and `harden()` keeps the SDK's agents off. The tool is offered by
+  `gate.specs()`, and only if `gate.subagents` is set: for the main agent in the box, never for
+  the reviewer, a draft, memory cleanup or a sub-agent. `check()` denies it anywhere else.
+- **Their gate** (`gate.for_subagent`) is the reviewer's kind: only Read, Grep and Glob. What
+  would ask is denied. They get their task and `SUBAGENT_GUIDANCE`, nothing else;
+  `task_only` also turns the CLI's own memory off.
+- **One box, only while the main one is shut.** bwrap follows links to mount points, so
+  a box may only open while nothing can write to the files. So `_enter()` takes `gate.on_box`
+  and shuts the main box; then all that run share one read-only box; the last one closes it. Refreshing,
+  bringing out, checks and commands for outside need the same two locks, so they wait.
+  The price: programs left running with `&` end.
+- **No queue.** Places are taken before the first `await`, over all calls together. Too many: all of
+  the call is refused, with the limit and what to do. A waiting line would hide how long it takes.
+- **Ending.** Each call runs in a task of its own and is cancelled at most once, so closing
+  the box is never broken off. Ctrl+C, a limit or an error end in
+  `gate.end_subagents()`, which returns when all are gone; new ones need a new task.
+- **Answers** are text for the model, cut at 8,000 characters, each between marks made up for that
+  call, so one can't pass for another's.
+- **Tokens** go to the goal's limit as they are used, not into the size of the main conversation.
+  Their log records have a type of their own, so continuing and `:approvals` leave them out.
+- The CLI may move a long tool call to the background; `CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS=0` turns that off.
+
 ## No-box mode
 
 `twinloop --no-box`, for changing the system or your dotfiles. Real files,
@@ -156,6 +183,8 @@ for no-box mode, and `risk.py` / `review.py` for commands on your computer.
   names that draw fake lines, git settings or hooks, mass deletion, your own newer changes.
 - **Check:** the agent changing tests, the check, or leaving a program running that
   affects it.
+- **Sub-agents:** editing, running or asking anyway; starting more than allowed over several calls; an answer that
+  poses as another's; outliving the task; files that change under their box.
 - **Doors:** data in web addresses, package names from elsewhere, a door opened by the agent.
 
 ## Measured (2026-12-24, `experiments/box_tools/`)

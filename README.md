@@ -268,7 +268,7 @@ review_model = ""           # empty: the agent's model
 queue = "stop"              # when a goal of the queue fails or needs you; "skip": go on with the next one
 ```
 
-The reviewer's tokens count too. The token and time limits are checked between steps and each time the engine reports its use, so a
+The tokens of the reviewer and of sub-agents count too. The token and time limits are checked between steps and each time the engine reports its use, so a
 goal can go a little over them. `:goal continue` starts all limits again.
 
 #### The goal queue (`:queue`)
@@ -612,10 +612,9 @@ Ctrl+O (or `:show`) opens the long outputs of this session on their own screen, 
 or folds one, `n` and `p` go to the next and previous one, `q` goes back. twinloop keeps the latest 200 (fewer if they're
 very long), and the middle of an output over a million characters is left out. `:show 2` prints the second latest here instead.
 
-**The reviewer, a goal's draft and memory cleanup have tabs there.** They run beside the main conversation, and while one works, a line under
+**Sub-agents, the reviewer, a goal's draft and memory cleanup have tabs there.** They run beside the main conversation, and while one works, a line under
 the box shows its steps and time. Ctrl+O then opens its tab, which follows what it reads, thinks and says; `←` and `→` switch tabs.
-It's only for watching: what you type still goes to the main agent. twinloop keeps the latest 10 runs.
-The agent itself can't start other agents.
+It's only for watching: what you type still goes to the main agent. twinloop keeps the latest 10 runs, and never drops one that still works.
 
 If an approval comes meanwhile, that screen says so; only Tab goes to it.
 
@@ -628,6 +627,34 @@ Ctrl+D at the prompt exits.
 
 If `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` or `CLAUDE_CODE_OAUTH_TOKEN`
 is set, twinloop warns and stops.
+
+### Sub-agents
+
+The agent can start several helpers at the same time, for example to look at four parts of a project at once. They read a lot and
+give back a short answer, so the main conversation stays small. The agent decides when to use them; you can also ask for it
+("use sub-agents to compare the three parsers").
+
+- **They only read.** Each has Read, Grep and Glob, on the box's copy of your project, in a box where nothing can be changed. No edits, no
+  commands, no web, no sub-agents of their own, and they never ask you anything. Your deny rules and hidden files with passwords or keys hold for them too.
+- **They know only their task**, as the agent wrote it: not your conversation, the memory notes or `CLAUDE.md` as instructions.
+- The agent waits until all have ended. If one fails or reaches a limit, the agent is told which and why, and still gets the other answers.
+- **Watch them with Ctrl+O:** each has a tab with its task, what it reads and how it ended. Ctrl+C stops all of them with the task.
+- **Their box needs the agent's box shut.** A program the agent left running with `&`, such as a server, ends when sub-agents start. The agent is told.
+- Their use counts toward your usage and toward a goal's `max_tokens`. Their answers can be wrong, like any model's.
+
+They work with every engine, but only in the box: not with `--no-box`.
+
+```toml
+[subagents]                 # ~/.config/twinloop/config.toml only: a project file can't change these
+at_once = 4                 # how many may run at the same time, 0 to 10; 0: the agent can't start any
+steps = 40                  # tool calls for each
+max_tokens = 100000         # new tokens for each, cached ones not counted
+model = ""                  # empty: the model the main agent uses at that moment
+```
+
+If the agent asks for more than `at_once`, none of them starts, and it's told to combine the work into fewer. Each also ends after 20 minutes, and an
+answer longer than 8,000 characters is cut and says so. The token limit is checked each time the engine reports its use, so
+one can go a little over it. A wrong value stops twinloop at the start, with the reason.
 
 ## Memory
 
