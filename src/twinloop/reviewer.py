@@ -110,35 +110,49 @@ VERDICT {mark}: MET
 VERDICT {mark}: NOT MET"""
 
 
-async def run(make_engine: Callable[[], Any], text: str, mark: str, log: Any, on_usage: Callable[[Usage], bool]) -> Review:
-    """One review with a throwaway engine. on_usage: True stops it."""
+async def turn(eng: Any, text: str, log: Any, kind: str, on_usage: Callable[[Usage], bool]) -> tuple[str, Done | None, str]:
+    """One run of an engine that only reads: (what it said last, how it
+    ended, why that is no answer). on_usage: True stops it."""
     from twinloop.session import run_task
 
-    eng = make_engine()
     said, done = "", None
     try:
         async with asyncio.timeout(SECONDS):
-            async for ev in run_task(eng, text, log, kind="goal_review"):
+            async for ev in run_task(eng, text, log, kind=kind):
                 if isinstance(ev, ApprovalNeeded):
-                    ev.deny("the reviewer can't ask for approval")
+                    ev.deny("nobody is asked here: only reading files is possible")
                 elif isinstance(ev, Text):
                     said = ev.text
                 elif isinstance(ev, Usage) and on_usage(ev):
-                    return Review(None, why="your limit was reached")
+                    return said, None, "your limit was reached"
                 elif isinstance(ev, Done):
                     done = ev
     except TimeoutError:
-        return Review(None, why=f"it took longer than {SECONDS / 60:g} minutes")
-    finally:
-        try:
-            await eng.cancel()
-            await eng.close()
-        finally:
-            shop = getattr(getattr(eng, "gate", None), "shop", None)
-            if shop is not None:
-                await shop.close()
+        return said, None, f"it took longer than {SECONDS / 60:g} minutes"
     if done is None or done.reason != "completed":
-        why = f"it stopped ({done.reason}{': ' + done.detail if done.detail else ''})" if done else "it stopped"
+        return said, done, f"it stopped ({done.reason}{': ' + done.detail if done.detail else ''})" if done else "it stopped"
+    return said, done, ""
+
+
+async def end(eng: Any) -> None:
+    """Close such an engine and its own box."""
+    try:
+        await eng.cancel()
+        await eng.close()
+    finally:
+        shop = getattr(getattr(eng, "gate", None), "shop", None)
+        if shop is not None:
+            await shop.close()
+
+
+async def run(make_engine: Callable[[], Any], text: str, mark: str, log: Any, on_usage: Callable[[Usage], bool]) -> Review:
+    """One review with a throwaway engine. on_usage: True stops it."""
+    eng = make_engine()
+    try:
+        said, done, why = await turn(eng, text, log, "goal_review", on_usage)
+    finally:
+        await end(eng)
+    if why:
         return Review(None, why=why, temporary=bool(done and done.temporary))
     met = verdict(said, mark)
     if met is None:

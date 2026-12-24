@@ -233,15 +233,18 @@ class Workshop:
         path = tooldoor.path_for(mounts, sandbox.SANDBOX_PATH or os.environ.get("PATH", ""))
         return {**env, "PATH": path, "HOME": str(self.home), **BASE_ENV, **more}
 
-    def _command(self, clean: bool = False) -> list[str]:
+    def _command(self, clean: bool = False, keep: bool = True) -> list[str]:
         """The sandbox, without what runs in it. Only while the box is
-        closed. clean: with an empty /tmp instead of the agent's."""
+        closed. clean: with an empty /tmp instead of the agent's. keep=False:
+        everything can be written to, and is as before once it ends."""
         mounts, env = self.plan()
         if clean:
             mounts = [Mount("empty", "", "/tmp", OWN) if m.dst == "/tmp" else m for m in mounts]
         wall.make_points(mounts)
         if self.reading:
             mounts = [replace(m, how="read") if m.how == "write" else m for m in mounts]
+        elif not keep:
+            mounts = [replace(m, how="layer") if m.how == "write" else m for m in mounts]
         if not clean:
             self.mounts = mounts
         return wall.args(mounts, env, self.copy.project, sandbox.bwrap_path() or "/usr/bin/bwrap")
@@ -274,14 +277,14 @@ class Workshop:
             raise ValueError(why)
         return [*self._command(), "--", "/bin/bash", "-c", command]
 
-    async def run_check(self, command: str, seconds: float) -> Checked:
+    async def run_check(self, command: str, seconds: float, keep: bool = True) -> Checked:
         """A goal's check, in a box of its own: the same files, but none of
         the agent's programs and an empty /tmp. Only while the agent's is
         closed. The exit code comes from the sandbox itself, never from a
-        text the box wrote."""
+        text the box wrote. keep=False: what it writes is thrown away."""
         if why := sandbox.unusable_reason(self.copy.project):
             raise ValueError(why)
-        argv = [*await asyncio.to_thread(self._command, True), "--", "/bin/bash", "-c", command]
+        argv = [*await asyncio.to_thread(self._command, True, keep), "--", "/bin/bash", "-c", command]
         started = time.monotonic()
         proc = await asyncio.create_subprocess_exec(*argv, stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE,
                                                     stderr=asyncio.subprocess.STDOUT, env={}, start_new_session=True)
