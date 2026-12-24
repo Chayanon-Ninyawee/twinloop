@@ -3,6 +3,7 @@
 Sources (merged, project after user):
   ~/.config/twinloop/config.toml   [permissions]   your own defaults (trusted)
   <project>/.twinloop.toml         [permissions]   per project (projectfile.py)
+  <project>/.twinloop.local.toml   [permissions]   the same, only yours (localfile.py)
 
     [permissions]
     web   = "docs"           # "docs": known documentation sites (DOC_SITES) don't ask, the
@@ -45,6 +46,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 PROJECT_FILE = ".twinloop.toml"
+LOCAL_FILE = ".twinloop.local.toml"  # the same, for you alone (localfile.py)
 # web = "docs": pages here are fetched without asking. Exact hosts, and only
 # sites whose pages their owners write: no user content (GitHub, docs.rs,
 # Stack Overflow, wikis) that could carry instructions for the agent.

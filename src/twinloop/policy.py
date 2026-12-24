@@ -87,11 +87,11 @@ def _pattern_escapes(pattern: str) -> bool:
 # asks, every time, whatever the rules say.
 # Same list as the box's (twinloop.sandbox.PROTECTED), at any depth:
 # sub/.git/config is as dangerous as .git/config.
-PROTECTED_PARTS = (".git", ".claude", ".twinloop.toml", ".twinloop", ".envrc", ".vscode", ".idea", ".mcp.json",
+PROTECTED_PARTS = (".git", ".claude", ".twinloop.toml", ".twinloop.local.toml", ".twinloop", ".envrc", ".vscode", ".idea", ".mcp.json",
                    ".cursor", ".zed", ".devcontainer", ".codex", ".gemini", ".mise.toml", "mise.toml", ".mise",
                    "mise.local.toml", ".mise.local.toml", ".windsurf", ".continue", ".kiro", ".roo", ".opencode",
                    "opencode.json", "opencode.jsonc", ".exrc", ".nvimrc", ".nvim.lua")
-PROTECTED_MARKERS = (".twinloop.toml", ".twinloop/", ".envrc", ".git/", ".claude/", ".vscode/", ".idea/", ".mcp.json",
+PROTECTED_MARKERS = (".twinloop.toml", ".twinloop.local.toml", ".twinloop/", ".envrc", ".git/", ".claude/", ".vscode/", ".idea/", ".mcp.json",
                      ".cursor/", ".zed/", ".devcontainer/", ".codex/", ".gemini/", "mise.toml", ".mise/", "mise.local.toml",
                      ".windsurf/", ".continue/", ".kiro/", ".roo/", ".opencode/", "opencode.json", ".exrc", ".nvimrc",
                      ".nvim.lua")

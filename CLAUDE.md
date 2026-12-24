@@ -199,6 +199,11 @@ cli.py ──> ui.Repl ──> session.run_task ──> Engine.run(task) -> asyn
      `sites.set_here`, never around them; what is gone from the file closes.
      An ask rule must never soften a deny (`policy.decide`). Tests:
      `test_projectfile.py`; add a case for every new setting or door.
+   - `.twinloop.local.toml` (`localfile.py`) is the same for one user, and no
+     more trusted: it only asks. Never use one that git tracks or that is a
+     link; it's hidden from the box like a secret. `.git/info/exclude` is
+     written only in a repository `box_git.find()` accepts, and never through
+     a link. `access.who_asked()` reads the door stores, not the files.
    - "Allow for session" keys come from `Decision.remember` and live in the
      gate, never on disk. Allowing one also answers waiting requests with the
      same key (`gate._allow_for_session`), never high-risk ones. One for a

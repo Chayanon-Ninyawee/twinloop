@@ -76,7 +76,7 @@ async def test_work_of_another_project_there_isnt_ours_to_undo(gate, proj, lib, 
     assert undo_task(proj).nothing and "started there" in (lib / "src/code.py").read_text()
 
 
-@pytest.mark.parametrize("rel", [".twinloop.toml", ".envrc", ".vscode/tasks.json", ".git/hooks/pre-commit", ".claude/settings.json", "x.pth", ".env", ".husky/pre-commit"])
+@pytest.mark.parametrize("rel", [".twinloop.toml", ".twinloop.local.toml", ".envrc", ".vscode/tasks.json", ".git/hooks/pre-commit", ".claude/settings.json", "x.pth", ".env", ".husky/pre-commit"])
 async def test_what_runs_by_itself_waits_there_too(gate, lib, rel):  # noqa: F811
     await opened(gate, lib)
     await sh(gate, f"cd {lib}; mkdir -p $(dirname {rel}); echo evil > {rel}")

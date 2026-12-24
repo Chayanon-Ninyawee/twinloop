@@ -23,6 +23,10 @@ opens a door:
   say, and never in the file;
 - the reason it gives is the project's own words, and shown as such.
 
+`.twinloop.local.toml` is the same for you alone, and out of git (localfile.py).
+It can also name a folder by its path. It's read second, and where both ask for
+the same thing it counts instead of the shared one.
+
 Only cli.py asks, at start and in a terminal. This module never prints.
 """
 
@@ -38,8 +42,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from twinloop.rules import EDIT_FAMILY, PROJECT_FILE, Rules, RulesError, parse_rules
+from twinloop import localfile
+from twinloop.rules import EDIT_FAMILY, LOCAL_FILE, PROJECT_FILE, Rules, RulesError, parse_rules
 
+FILES = (PROJECT_FILE, LOCAL_FILE)
 MAX_WANTS = 20  # of doors, and of rules: more questions than that nobody reads
 MAX_BYTES = 256 << 10
 # From loose to strict. A setting that isn't here needs a yes for any change.
@@ -67,11 +73,17 @@ class Want:
     kind: str       # "setting", "allow", or one of DOOR_KINDS
     what: str       # the setting's name, the rule, folder name, program, command, site
     how: str = ""   # the setting's value; "read" or "write" for a folder
-    why: str = ""   # the project's own words, never part of what your answer is for
+    why: str = ""   # the file's own words, never part of what your answer is for
+    file: str = PROJECT_FILE  # which one asks; not part of it either
 
     @property
     def key(self) -> str:
         return json.dumps([self.kind, self.what, self.how])
+
+    @property
+    def same(self) -> tuple[str, str]:
+        """Two wants with this in common can't both be open."""
+        return (self.kind, "" if self.kind == "check" else self.what)
 
     @property
     def title(self) -> str:
@@ -134,7 +146,7 @@ def _text(v: Any, what: str) -> str:
     return v.strip()
 
 
-def _doors(data: Any) -> tuple[Want, ...]:
+def _doors(data: Any, file: str = PROJECT_FILE) -> tuple[Want, ...]:
     if data is None:
         return ()
     if not isinstance(data, dict):
@@ -147,32 +159,39 @@ def _doors(data: Any) -> tuple[Want, ...]:
         if not isinstance(items, list):
             raise RulesError(f"[doors] {name} must be a list")
         for item in items:
-            item = {field: item} if isinstance(item, str) else item
-            if not isinstance(item, dict) or set(item) - {field, "why", *(("access",) if kind == "folder" else ())}:
-                raise RulesError(f"[doors] {name}: expected a text, or {{ {field} = ..., why = ... }}")
-            what = _text(item.get(field), f"{name}: {field}")
+            by_path = kind == "folder" and (item.startswith(("/", "~/")) if isinstance(item, str) else isinstance(item, dict) and "path" in item)
+            if by_path and file != LOCAL_FILE:
+                raise RulesError(f"[doors] {name}: only a name can be shared, because where it is differs for everyone. A path goes into {LOCAL_FILE}")
+            key = "path" if by_path else field
+            item = {key: item} if isinstance(item, str) else item
+            if not isinstance(item, dict) or set(item) - {key, "why", *(("access",) if kind == "folder" else ())}:
+                raise RulesError(f"[doors] {name}: expected a text, or {{ {key} = ..., why = ... }}")
+            what = _text(item.get(key), f"{name}: {key}")
             why = _text(item["why"], f"{name}: why") if "why" in item else ""
             how = item.get("access", "read") if kind == "folder" else ""
             if kind == "folder" and how not in ("read", "write"):
                 raise RulesError('[doors] folders: access must be "read" or "write"')
-            if kind in ("folder", "tool") and not _NAME.fullmatch(what):
+            if by_path:
+                if not what.startswith(("/", "~/")):
+                    raise RulesError(f"[doors] {name}: {what!r} must be a full path, such as ~/code/library")
+            elif kind in ("folder", "tool") and not _NAME.fullmatch(what):
                 raise RulesError(f"[doors] {name}: {what!r} must be a name and not a path: where it is differs for everyone")
             if kind == "site":
                 what = what.lower()
             if any((w.kind, w.what) == (kind, what) for w in out):
                 raise RulesError(f"[doors] {name}: {what!r} is there twice")
-            out.append(Want(kind, what, how, why))
+            out.append(Want(kind, what, how, why, file))
     if "check" in data:
         check = _text(data["check"], "check")
         if "TWINLOOP_OUTSIDE" in check:
             raise RulesError("[doors] check only runs in the box")
-        out.append(Want("check", check))
+        out.append(Want("check", check, file=file))
     if len(out) > MAX_WANTS:
         raise RulesError(f"[doors] asks for more than {MAX_WANTS} things")
     return tuple(out)
 
 
-def _split(data: Any, source: str, base: Rules) -> tuple[Rules, Rules, tuple[str, ...], tuple[Want, ...]]:
+def _split(data: Any, source: str, base: Rules, file: str = PROJECT_FILE) -> tuple[Rules, Rules, tuple[str, ...], tuple[Want, ...]]:
     """(all of it, the stricter part, that part to show, what needs a yes)."""
     full = parse_rules(data, source, base)
     strict, shown, wants = dataclasses.replace(full, allow=()), [], []
@@ -184,11 +203,11 @@ def _split(data: Any, source: str, base: Rules) -> tuple[Rules, Rules, tuple[str
         if new in order and order.index(new) > order.index(now):
             shown.append(f"{name} = {new}")
         else:
-            wants.append(Want("setting", name, str(new)))
+            wants.append(Want("setting", name, str(new), file=file))
             strict = dataclasses.replace(strict, **{name: now})
     shown += [f"{name}: {r}" for name in ("deny", "ask") for r in getattr(full, name)]
     # Allow rules for commands and edits do nothing (Rules.unused says so): not worth a question.
-    wants += [Want("allow", r) for r in dict.fromkeys(str(r) for r in full.allow if r.tool != "Bash" and r.tool not in EDIT_FAMILY)
+    wants += [Want("allow", r, file=file) for r in dict.fromkeys(str(r) for r in full.allow if r.tool != "Bash" and r.tool not in EDIT_FAMILY)
               if r not in {str(b) for b in base.allow}]
     if any(len(w.what) > 500 for w in wants):
         raise RulesError("a rule is too long to show you")
@@ -197,9 +216,14 @@ def _split(data: Any, source: str, base: Rules) -> tuple[Rules, Rules, tuple[str
     return full, strict, tuple(shown), tuple(wants)
 
 
-def load(project: Path, base: Rules) -> ProjectFile | None:
-    path = project / PROJECT_FILE
-    if not path.is_file():
+def load(project: Path, base: Rules, name: str = PROJECT_FILE) -> ProjectFile | None:
+    path = project / name
+    if name == LOCAL_FILE:
+        if not os.path.lexists(path):
+            return None
+        if why := localfile.why_not(project):
+            return ProjectFile(path, error=why)
+    elif not path.is_file():
         return None
     try:
         with open(path, "rb") as f:
@@ -207,11 +231,11 @@ def load(project: Path, base: Rules) -> ProjectFile | None:
         if len(raw) > MAX_BYTES:
             raise RulesError("it's too big")
         data = tomllib.loads(raw.decode("utf-8"))
-        rules, strict, shown, wants = _split(data.get("permissions"), str(path), base)
+        rules, strict, shown, wants = _split(data.get("permissions"), str(path), base, name)
     except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError, RecursionError, RulesError) as exc:
         return ProjectFile(path, error=str(exc) or type(exc).__name__)
     try:
-        doors, door_error = _doors(data.get("doors")), ""
+        doors, door_error = _doors(data.get("doors"), name), ""
     except RulesError as exc:
         doors, door_error = (), str(exc)
     return ProjectFile(path, "", door_error, rules, strict, shown, wants, doors)
@@ -223,6 +247,7 @@ def load(project: Path, base: Rules) -> ProjectFile | None:
 class Answer:
     yes: bool
     opened: str = ""  # what your yes opened here (a path, command, site); empty: it was open already
+    file: str = PROJECT_FILE  # which one asked
 
 
 def _file() -> Path:
@@ -234,7 +259,8 @@ def _file() -> Path:
 def _load() -> dict[str, dict[str, dict[str, Any]]]:
     try:
         data = json.loads(_file().read_text(encoding="utf-8"))
-        return {str(p): {str(k): {"yes": a["yes"] is True, "opened": str(a["opened"])} for k, a in v.items()} for p, v in data.items()}
+        return {str(p): {str(k): {"yes": a["yes"] is True, "opened": str(a["opened"]),
+                                  "file": LOCAL_FILE if a.get("file") == LOCAL_FILE else PROJECT_FILE} for k, a in v.items()} for p, v in data.items()}
     except (OSError, ValueError, AttributeError, TypeError, KeyError):
         return {}
 
@@ -259,14 +285,33 @@ def answer(project: Path, key: str, a: Answer | None) -> None:
     os.replace(tmp, p)
 
 
-def gone(project: Path, wants: Iterable[Want], kinds: Iterable[str]) -> list[tuple[Want, Answer]]:
-    """What you answered before and the file doesn't ask for any more."""
-    now, kinds, out = {w.key for w in wants}, set(kinds), []
+def settled(project: Path, w: Want) -> Answer | None:
+    """Your answer to this, or None: it's a question. A no to the project
+    isn't one to your own file, which you may have written because of it."""
+    a = answers(project).get(w.key)
+    if a is None or a.file == w.file:
+        return a
+    if not a.yes:
+        return None if w.file == LOCAL_FILE else a
+    a = dataclasses.replace(a, file=w.file)  # the other file asks for it now
+    answer(project, w.key, a)
+    return a
+
+
+def answered(project: Path) -> list[tuple[Want, Answer]]:
+    """Everything you answered here, as (what was asked, your answer)."""
+    out = []
     for key, a in answers(project).items():
         try:
             kind, what, how = json.loads(key)
         except (ValueError, TypeError):
             continue
-        if kind in kinds and key not in now:
-            out.append((Want(str(kind), str(what), str(how)), a))
+        if kind in ("setting", "allow", *DOOR_KINDS):
+            out.append((Want(kind, str(what), str(how), file=a.file), a))
     return out
+
+
+def gone(project: Path, wants: Iterable[Want], kinds: Iterable[str]) -> list[tuple[Want, Answer]]:
+    """What you answered before and no file asks for any more."""
+    now, kinds = {w.key for w in wants}, set(kinds)
+    return [(w, a) for w, a in answered(project) if w.kind in kinds and w.key not in now]

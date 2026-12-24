@@ -171,7 +171,7 @@ def test_build_output_stays_in_the_box(proj):
 
 @pytest.mark.parametrize("rel", [
     ".envrc", ".vscode/tasks.json", ".claude/settings.json", "sub/.mcp.json", ".VSCode/tasks.json",
-    ".husky/pre-commit", "sitecustomize.py", "x.pth", ".env", "deploy.pem", ".twinloop.toml",
+    ".husky/pre-commit", "sitecustomize.py", "x.pth", ".env", "deploy.pem", ".twinloop.toml", ".twinloop.local.toml",
 ])
 def test_files_that_run_by_themselves_wait(proj, rel):
     box = make(proj)

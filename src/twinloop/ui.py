@@ -1252,7 +1252,7 @@ class Repl:
             from twinloop.sites import here
 
             if only := here(project):
-                self.r.dim(f"  only in this project, because its .twinloop.toml asked and you said yes: {', '.join(only)}")
+                self.r.dim(f"  only in this project, because its .twinloop.toml or your .twinloop.local.toml asked and you said yes: {', '.join(only)}")
             self.r.dim("  used without asking in every project, besides the built-in documentation sites"
                        + ("" if rules.web == "docs" else f' (not now: web = "{rules.web}")'))
 
@@ -1592,6 +1592,12 @@ class Repl:
                 self.r.line(title, f"bold {color}")
                 for text in found[verdict]:
                     self.r.line(f"  {mark} {text}")
+        from twinloop.access import who_asked
+
+        for title, lines in who_asked(self.gate):
+            self.r.line(title, "bold")
+            for text in lines:
+                self.r.line(f"  {shown(text)}")
         for n, why in enumerate(reasons, 1):
             self.r.warn(f"  [{n}] stricter here than usual: {why}")
         self.r.dim("  No answer, an error or Ctrl+C means no. Anything twinloop doesn't recognise asks.")

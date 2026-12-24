@@ -22,7 +22,8 @@ from twinloop.policy_paths import resolve_path
 
 NAMES = {".envrc", ".dev.vars", ".netrc", ".pypirc", ".htpasswd", ".git-credentials", "credentials", "credentials.json",
          "service-account.json", "service_account.json", "secrets.json", "secrets.yaml", "secrets.yml", "secrets.toml",
-         "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", "terraform.tfstate"}
+         "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", "terraform.tfstate",
+         ".twinloop.local.toml"}  # the last one: where folders of yours are (localfile.py)
 SUFFIXES = (".env", ".pem", ".key", ".p12", ".pfx", ".jks", ".keystore")
 # .env.example and the like: made to be read.
 TEMPLATES = {"example", "sample", "template", "dist", "defaults", "schema"}

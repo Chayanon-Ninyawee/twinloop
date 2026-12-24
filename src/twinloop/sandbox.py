@@ -16,7 +16,7 @@ from twinloop.homelinks import whole_project
 
 # Never changed in your project without your yes, at any depth. Code that
 # runs by itself (git hooks/config, direnv, Claude/IDE settings) lives here.
-PROTECTED = (".git", ".claude", ".twinloop.toml", ".twinloop", ".envrc", ".vscode", ".idea", ".mcp.json",
+PROTECTED = (".git", ".claude", ".twinloop.toml", ".twinloop.local.toml", ".twinloop", ".envrc", ".vscode", ".idea", ".mcp.json",
              ".cursor", ".zed", ".devcontainer", ".codex", ".gemini", ".mise.toml", "mise.toml", ".mise",
              "mise.local.toml", ".mise.local.toml", ".windsurf", ".continue", ".kiro", ".roo", ".opencode",
              "opencode.json", "opencode.jsonc", ".exrc", ".nvimrc", ".nvim.lua")

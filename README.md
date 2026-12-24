@@ -466,8 +466,24 @@ Anyone who can change the repository can write this file, so **nothing in it ope
 - What you opened or closed yourself stays that way, and your own `:check` counts before the project's. After an `n`, you can still open the door yourself.
 - If the agent changes the file, the change waits in `:waiting`.
 
+`:access` lists what is open for this project with who asked for it (you, `.twinloop.toml` or `.twinloop.local.toml`), and what you said no to.
+
+**Only for you: `.twinloop.local.toml`.** The same file, for what the others shouldn't be asked. Here a folder can also be a path:
+
+```toml
+[doors]
+folders = [{ path = "~/notes/myapp", access = "read" }]
+```
+
+- It only asks too, because a zip or a script can bring such a file. A path shows where it really leads before your yes.
+- It's read second: a stricter rule counts at once, and one that loosens the project's needs your yes. Where both files ask for the same
+  folder, program, command or site, or both name a check, yours counts. A no to the project's file isn't a no to yours.
+- When the file is there, twinloop adds it to `.git/info/exclude`, git's ignore list for your clone only, and tells you if that doesn't work.
+  If git tracks the file anyway, twinloop ignores it and says so.
+- It stays out of the box, like `.env` (and like that, `secrets = "show"` lets it in). If the agent writes one, that waits in `:waiting`.
+
 Your answers are in `~/.local/state/twinloop/project_answers.json`, by the project's path, and never in the project. With `--no-box`
-only rules and sites are asked about. An `allow` or `why` in the file is limited to 500 characters, and the file to 20 looser rules and 20 doors.
+only rules and sites are asked about. An `allow` or `why` in the file is limited to 500 characters, and each file to 20 looser rules and 20 doors.
 
 ### Typing (vim-style)
 

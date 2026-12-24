@@ -1,7 +1,9 @@
-"""A project's `.twinloop.toml`: it can ask for doors and rules, and nothing in
-it opens anything without your yes. Most of these are attacks."""
+"""A project's `.twinloop.toml` and your own `.twinloop.local.toml`: they can ask for doors and rules, and nothing in
+them opens anything without your yes. Most of these are attacks."""
 
 import json
+import os
+import subprocess
 
 import pytest
 
@@ -14,7 +16,7 @@ from twinloop import commanddoor, folderdoor, projectfile, sites, tooldoor
 from twinloop.goal import Saved
 from twinloop.projectdoors import Doors, rules_for
 from twinloop.projectfile import Answer, Want, load
-from twinloop.rules import Rules, parse_rules
+from twinloop.rules import LOCAL_FILE, Rules, parse_rules
 
 HOST = "docs.example.org"
 
@@ -23,9 +25,11 @@ HOST = "docs.example.org"
 def start(gate, log, monkeypatch, capsys):  # noqa: F811
     """Start in a terminal with this project file, and answer its questions.
     Gives what was on the screen; every answer must be used."""
-    async def go(toml, *answers, terminal=True):
-        path, left = gate.project_root / ".twinloop.toml", list(answers)
-        path.write_text(toml) if toml is not None else path.unlink(missing_ok=True)
+    async def go(toml, *answers, terminal=True, local=None):
+        left = list(answers)
+        for name, text in ((".twinloop.toml", toml), (LOCAL_FILE, local)):
+            path = gate.project_root / name
+            path.write_text(text) if text is not None else path.unlink(missing_ok=True)
         monkeypatch.setattr("twinloop.projectdoors.in_terminal", lambda: terminal)
         monkeypatch.setattr("builtins.input", lambda prompt="": print(prompt) or left.pop(0))
         capsys.readouterr()
@@ -294,3 +298,243 @@ async def test_without_a_box_only_sites_are_asked_about(proj, log, monkeypatch, 
     projectfile.answer(proj, Want("command", "greet a").key, Answer(True, "greet a"))
     await Doors(proj, g, log).run()
     assert g.rules.sites == (HOST,) and Want("command", "greet a").key in projectfile.answers(proj)
+
+
+# -- yours alone: .twinloop.local.toml ---------------------------------------------------
+
+def git(where, *args):
+    return subprocess.run(["git", "-C", str(where), *args], capture_output=True, text=True)
+
+
+def exclude(project):
+    return project / ".git/info/exclude"
+
+
+async def test_your_own_file_names_a_folder_by_its_path(start, gate, lib, home):  # noqa: F811
+    text = f'[doors]\nfolders = ["~/{lib.relative_to(home)}"]\n'
+    seen = await start(None, "y", local=text)
+    assert "yours alone" in seen and f"on this computer: {lib}" in seen and [f.path for f in opened(gate)] == [str(lib)]
+    assert "ANSWER = 42" in (await read(gate, lib / "src/code.py")).text
+    assert "y yes" not in await start(None, local=text)
+    assert ".twinloop.local.toml doesn't ask for it any more" in await start(None) and opened(gate) == []
+
+
+@pytest.mark.parametrize("answers, terminal", [([""], True), (["n"], True), (["q"], True), ([], False)])
+async def test_your_own_file_opens_nothing_by_itself_either(start, gate, lib, answers, terminal):  # noqa: F811
+    seen = await start(None, *answers, terminal=terminal, local=f'[doors]\nfolders = ["{lib}"]\n')
+    assert opened(gate) == [] and "✓" not in seen
+
+
+async def test_q_ends_the_questions_of_both_files(start, gate, lib):  # noqa: F811
+    seen = await start(f'[doors]\nfolders = ["lib"]\n', "q", local=f'[doors]\nsites = ["{HOST}"]\n')
+    assert "1 thing .twinloop.toml asks" in seen and "1 thing .twinloop.local.toml asks" in seen and gate.rules.sites == ()
+
+
+async def test_a_path_in_the_shared_file_is_refused(start, gate, lib):  # noqa: F811
+    for item in (f'"{lib}"', f'{{ path = "{lib}" }}', '"~/x"'):
+        assert "A path goes into .twinloop.local.toml" in await start(f"[doors]\nfolders = [{item}]\n") and opened(gate) == []
+
+
+@pytest.mark.parametrize("item", ['{ path = "lib" }', '{ path = "../lib" }', '{ path = "/x", name = "x" }', '{ path = 3 }', '{ path = "/a\\nb" }', '"../x"', '"~root/x"'])
+async def test_a_path_that_isnt_a_full_one_is_refused(start, gate, item):  # noqa: F811
+    assert "ignoring [doors]" in await start(None, local=f"[doors]\nfolders = [{item}]\n") and opened(gate) == []
+
+
+async def test_private_places_arent_even_asked_about(start, gate, home, lib):  # noqa: F811
+    (home / ".ssh").mkdir(exist_ok=True)
+    (home / "looks-fine").symlink_to(home / ".ssh")
+    for path in ("~/.ssh", "~/", "/", "/etc", "~/looks-fine", f"~/{lib.relative_to(home)}/../.ssh", str(gate.project_root)):
+        seen = await start(None, local=f'[doors]\nfolders = ["{path}"]\n')
+        assert "not opened" in seen and "y yes" not in seen and opened(gate) == [], path
+
+
+async def test_a_link_shows_where_it_leads(start, gate, home, lib):  # noqa: F811
+    (home / "notes").symlink_to(lib)
+    seen = await start(None, "n", local='[doors]\nfolders = ["~/notes"]\n')
+    assert f"on this computer: {lib}" in seen
+
+
+async def test_one_that_git_tracks_is_ignored(start, gate, lib):  # noqa: F811
+    text = f'[permissions]\ndeny = ["Read(x)"]\n[doors]\nfolders = ["{lib}"]\n'
+    await start(None, "y", local=text)
+    assert git(gate.project_root, "add", "-f", LOCAL_FILE).returncode == 0
+    seen = await start(None, local=text.replace("[doors]", f'[doors]\nsites = ["{HOST}"]'))
+    assert "it's in git" in seen and "git rm --cached" in seen and "y yes" not in seen and gate.rules.deny == ()
+    git(gate.project_root, "rm", "--cached", LOCAL_FILE)
+    assert "y yes" not in await start(None, local=text) and len(opened(gate)) == 1  # your answers were kept
+
+
+async def test_a_link_isnt_yours(start, gate, lib):  # noqa: F811
+    (gate.project_root / "shared.toml").write_text(f'[doors]\nfolders = ["{lib}"]\n')
+    (gate.project_root / LOCAL_FILE).symlink_to("shared.toml")
+    pf = load(gate.project_root, Rules(), LOCAL_FILE)
+    assert "link" in pf.error and pf.doors == ()
+
+
+def test_a_pipe_doesnt_hang(project):
+    os.mkfifo(project / LOCAL_FILE)
+    assert load(project, Rules(), LOCAL_FILE).error
+
+
+async def test_git_is_told_to_ignore_it_once(start, gate):  # noqa: F811
+    root = gate.project_root
+    exclude(root).parent.mkdir(exist_ok=True)
+    exclude(root).write_text("*.mine")  # no newline at the end
+    assert "git ignores .twinloop.local.toml now" in await start(None, local="")
+    assert exclude(root).read_text() == "*.mine\n/.twinloop.local.toml\n" and LOCAL_FILE not in git(root, "status", "--short").stdout
+    assert "git ignores" not in await start(None, local="") and exclude(root).read_text().count(LOCAL_FILE) == 1
+    assert not (root / ".gitignore").exists() or LOCAL_FILE not in (root / ".gitignore").read_text()
+
+
+async def test_without_the_file_git_isnt_touched(start, gate):  # noqa: F811
+    before = exclude(gate.project_root).read_bytes() if exclude(gate.project_root).exists() else None
+    await start("[permissions]\n")
+    assert (exclude(gate.project_root).read_bytes() if exclude(gate.project_root).exists() else None) == before
+
+
+@pytest.mark.parametrize("how", ["link", "folder link", "hard link", "pipe"])
+async def test_a_planted_ignore_list_writes_nowhere_else(start, gate, tmp_path, how):  # noqa: F811
+    """A downloaded repository can bring its own .git."""
+    target, at = tmp_path / "exclude", exclude(gate.project_root)
+    target.write_text("yours\n")
+    at.parent.mkdir(exist_ok=True)
+    at.unlink(missing_ok=True)
+    if how == "link":
+        at.symlink_to(target)
+    elif how == "hard link":
+        os.link(target, at)
+    elif how == "pipe":
+        os.mkfifo(at)
+    else:
+        at.parent.rmdir()
+        at.parent.symlink_to(tmp_path)
+    assert "add it to your .gitignore" in await start(None, local="") and target.read_text() == "yours\n"
+
+
+async def test_a_git_file_that_names_another_repository_isnt_followed(project, tmp_path):
+    from twinloop.localfile import keep_out_of_git
+
+    other = tmp_path / "other"
+    other.mkdir()
+    git(other, "init", "-q")
+    before = exclude(other).read_bytes() if exclude(other).exists() else None
+    (project / ".git").write_text(f"gitdir: {other}/.git\n")
+    (project / LOCAL_FILE).write_text("")
+    keep_out_of_git(project)
+    assert (exclude(other).read_bytes() if exclude(other).exists() else None) == before
+
+
+async def test_a_rule_that_brings_it_back_is_reported_every_time(start, gate):  # noqa: F811
+    (gate.project_root / ".gitignore").write_text("!.twinloop.local.toml\n")
+    for _ in range(2):
+        assert "add it to your .gitignore" in await start(None, local="")
+    assert exclude(gate.project_root).read_text().count(LOCAL_FILE) == 1
+
+
+def test_a_project_without_git_can_have_one(project):
+    from twinloop.localfile import keep_out_of_git
+
+    (project / LOCAL_FILE).write_text('[doors]\nsites = ["docs.example.org"]\n')
+    assert load(project, Rules(), LOCAL_FILE).doors and keep_out_of_git(project) is None
+
+
+async def test_the_agent_neither_sees_nor_changes_it(start, gate, proj, lib):  # noqa: F811
+    text = f'[doors]\nfolders = ["{lib}"]\n'
+    await start(None, "n", local=text)
+    await gate.fill_box()
+    assert (await read(gate, LOCAL_FILE)).error and str(lib) not in (await sh(gate, "cat .twinloop.local.toml; grep -r folders . ; git status"))[2]
+    await write(gate, LOCAL_FILE, '[permissions]\nweb = "allow"\n')
+    await write(gate, "sub/" + LOCAL_FILE, "x")
+    res, _, _ = await gate.empty_box()
+    assert {h.path for h in res.held} == {LOCAL_FILE, "sub/" + LOCAL_FILE} and (proj / LOCAL_FILE).read_text() == text
+
+
+# -- both files -------------------------------------------------------------------------
+
+async def test_yours_counts_instead_of_the_shared_one(start, gate, lib):  # noqa: F811
+    shared = '[doors]\nfolders = ["lib"]\ncheck = "true"\n'
+    seen = await start(shared, "y", str(lib), "y", local='[doors]\ncheck = "make test"\nfolders = [{ name = "lib", access = "write" }]\n')
+    assert opened(gate)[0].write and Saved.load(gate.box.dir).check == "make test" and seen.count("risk:") == 2
+    await start(shared, "y", "", "y")  # yours went: the shared ones are questions of their own
+    assert not opened(gate)[0].write and Saved.load(gate.box.dir).check == "true"
+
+
+async def test_a_yes_stays_while_one_of_them_still_asks(start, gate):  # noqa: F811
+    text = f'[doors]\nsites = ["{HOST}"]\n'
+    await start(text, "y")
+    for shared, local in ((text, text), (None, text), (text, None)):
+        assert "y yes" not in await start(shared, local=local) and gate.rules.sites == (HOST,)
+    await start(None)
+    assert gate.rules.sites == ()
+
+
+async def test_a_no_to_the_project_isnt_one_to_your_own_file(start, gate):  # noqa: F811
+    doors, web = f'[doors]\nsites = ["{HOST}"]\n', '[permissions]\nweb = "allow"\n'
+    await start(web, "n")
+    await start(web, "n", local=web)
+    await start(web, local=web)  # and that one is remembered too
+    assert gate.rules.web == "docs"
+    await start(doors, "n")
+    await start(doors, "y", local=doors)
+    assert gate.rules.sites == (HOST,)
+
+
+async def test_yours_can_loosen_what_the_project_made_stricter_only_with_a_yes(start, gate):  # noqa: F811
+    shared, local = '[permissions]\nweb = "deny"\ndeny = ["Read(a)"]\n', '[permissions]\nweb = "docs"\ndeny = ["Read(b)"]\n'
+    await start(shared, "", local=local)
+    assert gate.rules.web == "deny" and len(gate.rules.deny) == 2
+    await start(shared, "y", local=local)
+    assert gate.rules.web == "docs" and len(gate.rules.deny) == 2
+
+
+async def test_a_mistake_in_one_leaves_the_other_and_your_answers(start, gate, lib):  # noqa: F811
+    shared, local = f'[doors]\nsites = ["{HOST}"]\n', f'[doors]\nfolders = ["{lib}"]\n'
+    await start(shared, "y", "y", local=local)
+    assert "ignoring" in await start(shared, local="[") and len(opened(gate)) == 1 and gate.rules.sites == (HOST,)
+    assert "ignoring" in await start("[", local=local) and len(opened(gate)) == 1 and gate.rules.sites == (HOST,)
+
+
+def test_answers_from_before_there_were_two_files_still_count(tmp_path):
+    projectfile._file().parent.mkdir(parents=True, exist_ok=True)
+    projectfile._file().write_text(json.dumps({str(tmp_path): {Want("tool", "x").key: {"yes": True, "opened": "/x"}}}))
+    assert projectfile.settled(tmp_path, Want("tool", "x")) == Answer(True, "/x", ".twinloop.toml")
+
+
+# -- :access says who asked ----------------------------------------------------------------
+
+async def test_access_says_who_asked_for_each_door(start, gate, log, home, lib, tool):  # noqa: F811
+    commanddoor.allow("greet a", home, gate.project_root)
+    sites.add("docs.mine.org")
+    await start(f'[permissions]\nlong_commands = "ask"\n[doors]\nsites = ["{HOST}"]\ncheck = "true"\n', "y", "y", "y", "n",
+                local=f'[doors]\nfolders = ["{lib}"]\n')
+    text = await typed(gate, log, ":access")
+    lines = [x.strip() for x in text.split("\n")]
+
+    def line(part):
+        return next(x for x in lines if part in x and " · " in x and not x.startswith("reads"))
+
+    assert line(f"read ~/{lib.relative_to(home)}").endswith(".twinloop.local.toml asked, you said yes")
+    assert line("on your computer: greet a").endswith("you allowed it")
+    assert line(f"pages on {HOST}").endswith("· .twinloop.toml asked, you said yes") and line("docs.mine.org").endswith("in every project")
+    assert line("long_commands = ask").endswith("asked, you said yes")
+    refused = text[text.index("Asked for, and you said no"):]
+    assert "use this check for goals: true · .twinloop.toml" in refused
+
+
+async def test_a_door_you_opened_anew_is_yours(start, gate, log, lib):  # noqa: F811
+    await start('[doors]\nfolders = ["lib"]\n', "y", str(lib))
+    text = await typed(gate, log, f":open {lib} write", ":access")
+    assert any("read and change" in x and x.endswith("you opened it") for x in map(str.strip, text.split("\n")))
+
+
+async def test_nothing_opened_and_nothing_refused_shows_no_heading(gate, log):  # noqa: F811
+    text = await typed(gate, log, ":access")
+    assert "who asked for it" not in text and "you said no" not in text
+
+
+async def test_without_a_box_access_says_it_too(proj, log):  # noqa: F811
+    from twinloop.gate import PermissionGate
+
+    projectfile.answer(proj, Want("setting", "web", "allow").key, Answer(False))
+    text = await typed(PermissionGate(proj, log, rules=Rules()), log, ":access")
+    assert "Asked for, and you said no" in text and "web = allow · .twinloop.toml" in text

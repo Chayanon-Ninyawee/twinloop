@@ -11,8 +11,9 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from twinloop import commanddoor, sandbox, tooldoor, wall
+from twinloop import commanddoor, folderdoor, projectfile, sandbox, sites, tooldoor, wall
 from twinloop.abilities import doors, grouped
+from twinloop.goal import Saved
 from twinloop.policy import Verdict
 from twinloop.wall import Mount
 
@@ -34,6 +35,46 @@ def _together(paths: list[str]) -> list[str]:
     for p in paths:
         by.setdefault(os.path.dirname(p), []).append(os.path.basename(p))
     return [f"{d}/{names[0]}" if len(names) == 1 else f"{d}/{{{_some(names, 20)}}}" for d, names in by.items()]
+
+
+def who_asked(gate: Any) -> list[Section]:
+    """What you opened for this project, by your own command or by a yes to a
+    project file, and what you said no to."""
+    project, rules = gate.project_root, gate.rules
+    answers = projectfile.answered(project)
+    lines: list[str] = []
+    now: set[str] = set()
+
+    def add(kind: str, what: str, text: str, else_: str = "you opened it", how: str = "") -> None:
+        file = next((a.file for w, a in answers if a.yes and (w.kind, w.how, a.opened) == (kind, how, what)), None)
+        lines.append(f"{text} · {f'{file} asked, you said yes' if file else else_}")
+        now.add(what)
+
+    if gate.shop is not None:
+        home = gate.shop.home
+        for f in folderdoor.listed(home, project)[0]:
+            add("folder", f.path, f"{'read and change' if f.write else 'read'} {short(f.path, home)}", how="write" if f.write else "read")
+        for t in tooldoor.listed(home, project):
+            if t.yours:
+                add("tool", t.path, f"use {short(t.path, home)} in the box", "you added it")
+        for c in commanddoor.listed(project):
+            add("command", c, f"run on your computer: {c}", "you allowed it")
+        if check := Saved.load(gate.box.dir).check:
+            add("check", check, f"check for goals: {check}", "you set it")
+    every = sites.load()
+    for host in rules.sites if rules else ():
+        if host in every:
+            lines.append(f"open pages on {host} · you trust it in every project")
+            now.add(host)
+        else:
+            add("site", host, f"open pages on {host}")
+    for w, a in answers:
+        if a.yes and rules and (w.kind == "setting" and str(getattr(rules, w.what, None)) == w.how
+                                or w.kind == "allow" and w.what in map(str, rules.allow)):
+            lines.append(f"{w.title} · {a.file} asked, you said yes")
+    no = [f"{w.title} · {a.file}" for w, a in answers if not a.yes and w.what not in now]
+    return [(title, found) for title, found in (("What you opened, and who asked for it", lines),
+                                                ("Asked for, and you said no", no)) if found]
 
 
 def sections(gate: Any, mounts: list[Mount], preview: Callable) -> list[Section]:
@@ -73,6 +114,8 @@ def sections(gate: Any, mounts: list[Mount], preview: Callable) -> list[Section]
                            (Verdict.DENY, "Never")):
         if found[verdict]:
             out.append((title, found[verdict]))
+
+    out += who_asked(gate)
 
     left = []
     secret = shop.copy.kept_back()

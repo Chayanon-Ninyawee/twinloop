@@ -76,7 +76,7 @@ def test_an_edit_without_a_path_asks_every_time(root):
 
 
 @pytest.mark.parametrize("path", [
-    ".git/config", ".GIT/config", "sub/.git/hooks/x", ".envrc", "a/.envrc", ".claude/settings.json", ".twinloop.toml",
+    ".git/config", ".GIT/config", "sub/.git/hooks/x", ".envrc", "a/.envrc", ".claude/settings.json", ".twinloop.toml", ".twinloop.local.toml",
     ".vscode/tasks.json", "src/../.envrc", "~/x/.git/config", "../.envrc"])
 def test_protected_files_ask_every_time(root, path):
     if ".GIT" in path and not (root / ".git").exists():
