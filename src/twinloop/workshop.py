@@ -30,7 +30,7 @@ from twinloop import box_helper, installs, sandbox, tooldoor, wall
 from twinloop.box import Box
 from twinloop.notes import Notes
 from twinloop.openbox import Answer, Limits, OpenBox, over_limit
-from twinloop.wall import MEMORY, OWN, PACKAGES, PROJECT, Mount
+from twinloop.wall import FOLDERS, MEMORY, OWN, PACKAGES, PROJECT, Mount
 
 HELPER = "/run/twinloop/helper.py"
 
@@ -89,6 +89,8 @@ class Workshop:
         self.home = Path.home().resolve()
         self.memory: list[Path] = []  # trusted memory folders
         self.notes = Notes(copy.dir / "memory", copy.project)
+        self.folders: list[Box] = []  # copies of folders you opened (folderdoor.py)
+        self.folder_notes: list[str] = []  # why one of those isn't in the box
         self.remarks: list[str] = []  # what couldn't be put in, for you
         self.mounts: list[Mount] = []  # as of the last time it opened
         self.open = OpenBox(self._argv, copy.dir, limits)
@@ -134,7 +136,22 @@ class Workshop:
         python, need = wall.own_python()
         mounts += [m for m in need if not any(Path(m.dst).is_relative_to(x.dst) for x in tools)]
         mounts.append(Mount("read", str(Path(box_helper.__file__).resolve()), HELPER, OWN, "twinloop's helper"))
+        mounts += self._opened(mounts)
         return mounts, self._env(mounts, env)
+
+    def _opened(self, others: list[Mount]) -> list[Mount]:
+        """The folders you opened. They never cover something else in the box."""
+        out: list[Mount] = []
+        for box in list(self.folders):
+            at = box.project
+            if clash := next((m.dst for m in others if m.how not in ("empty", "link") and m.dst != "/tmp"  # never opened, see why_not()
+                              and (at.is_relative_to(m.dst) or Path(m.dst).is_relative_to(at))), None):
+                self.folders.remove(box)
+                self.folder_notes.append(f"{at}: {clash} is in the box already, and overlaps it")
+                continue
+            out.append(Mount("read", str(box.tree), str(at), FOLDERS, "a copy; you opened it"))
+            out += [Mount("read", str(there), str(at / rel / ".git"), FOLDERS, "its git") for rel, there in box.gits().items()]
+        return out
 
     def own_packages(self) -> list[str]:
         """Package folders the agent can change for good, not only until the box closes."""
@@ -229,8 +246,29 @@ class Workshop:
         """What you changed goes in. Only while shut."""
         both = self.copy.refresh()
         self.notes.refresh(self.memory)
+        self._refresh_folders()
         self.mounts = self.plan()[0]  # for the screen, before it first opens
         return both
+
+    def _refresh_folders(self) -> None:
+        """One that can't be copied is left out: the project still works."""
+        from twinloop.folderdoor import too_big
+
+        ready = []
+        for box in self.folders:
+            try:
+                if why := too_big(box.project):
+                    raise OSError(why)
+                box.refresh()
+                ready.append(box)
+            except (OSError, ValueError) as exc:
+                self.folder_notes.append(f"{box.project}: {exc}")
+        self.folders = ready
+        # Copies of folders you closed.
+        kept = {b.dir for b in ready}
+        for old in (self.copy.dir / "open").glob("*"):
+            if old not in kept:
+                sandbox.remove_tree(old)
 
     async def close(self) -> None:
         await self.open.close()

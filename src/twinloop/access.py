@@ -51,6 +51,8 @@ def sections(gate: Any, mounts: list[Mount], preview: Callable) -> list[Section]
             lines.append(f"changes  {short(m.dst, home)} · {m.note}; what it changes there is gone when the box closes")
         elif m.how == "empty":
             lines.append(f"changes  {short(m.dst, home)} · {m.note}")
+    opened = [m for m in there if m.group == wall.FOLDERS and m.how == "read" and not m.dst.endswith("/.git")]
+    lines += [f"reads    {short(m.dst, home)} · {m.note} (:close takes it out)" for m in opened]
     system = sorted(m.dst for m in there if m.group == wall.SYSTEM and m.how != "link")
     lines.append(f"reads    {_some([p for p in system if not p.startswith('/etc/')])} · the system's programs")
     lines.append(f"reads    /etc: {_some([p.removeprefix('/etc/') for p in system if p.startswith('/etc/')], 30)}")
@@ -76,12 +78,20 @@ def sections(gate: Any, mounts: list[Mount], preview: Callable) -> list[Section]
     secret = shop.copy.kept_back()
     if secret:
         left.append(f"files that look like secrets, or that your rules don't let it read: {_some(secret)}")
+    for box in shop.folders:
+        if hidden_there := box.kept_back():
+            left.append(f"the same in {short(str(box.project), home)}: {_some(hidden_there)}")
+        left += [f"not added: {short(str(box.project), home)}: {why}" for why in box.git_left_out]
     for folder, names in tooldoor.not_in_the_box(there, sandbox.SANDBOX_PATH or os.environ.get("PATH", ""), project).items():
         left.append(f"programs in {short(folder, home)}: {_some(names, 8)}")
-    left += [f"not added: {r}" for r in [*shop.remarks, *shop.copy.git_left_out]]
+    left += [f"not added: {r}" for r in [*shop.remarks, *shop.folder_notes, *shop.copy.git_left_out]]
     if left:
-        out.append(("Not in the box (:tools add PATH puts a program or folder in)", left))
-    out.append(("Always", ["Claude's service sees whatever the agent reads. The box can't change that."]))
+        out.append(("Not in the box (:tools add PATH puts a program in, :open PATH a folder to read)", left))
+    always = ["Claude's service sees whatever the agent reads. The box can't change that."]
+    if opened:
+        always.append("What it reads in the folders you opened can leave through every door above: a web address, a search, a "
+                      "command on your computer, and files it writes in your project.")
+    out.append(("Always", always))
     return out
 
 
@@ -89,4 +99,5 @@ def one_line(gate: Any) -> str:
     """Under the input while you work."""
     tools = {m.dst for m in gate.shop.mounts if m.group == wall.TOOLS and m.note != "covered"}
     web = getattr(gate.rules, "web", "ask")
-    return f"box: this project, {len(tools)} tool{'s' * (len(tools) != 1)}" + (", web docs" if web == "docs" else "")
+    n = len(gate.shop.folders)
+    return f"box: this project, " + (f"{n} open folder{'s' * (n != 1)}, " if n else "") + f"{len(tools)} tool{'s' * (len(tools) != 1)}" + (", web docs" if web == "docs" else "")

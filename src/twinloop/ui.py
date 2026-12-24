@@ -141,6 +141,7 @@ class Repl:
 
         self.context = ContextConfig()   # [context]: when to compact (set by the CLI)
         self._pins_next: str | None = None  # your messages, sent in front of the next task after a compaction
+        self._folders_told: list[str] = []  # opened folders the agent knows of in this conversation
         self._typing: asyncio.Task | None = None  # the box that stays open while a task runs
         self._queue: list[tuple[str, str]] = []   # (id, text) sent while running, not read by the agent yet
         self._kind = "task"                       # what run_one() is running
@@ -566,6 +567,7 @@ class Repl:
             self.turns = []
             self.last_usage = None
             self._pins_next = None
+            self._folders_told = []
             self.log.write("reset", {})
             self.r.line("new conversation: previous context cleared", "bold")
         elif cmd == f"{PREFIX}compact":
@@ -578,6 +580,8 @@ class Repl:
             await self.show_access()
         elif cmd == f"{PREFIX}tools":
             await self.cmd_tools(arg)
+        elif cmd in (f"{PREFIX}open", f"{PREFIX}close"):
+            await self.cmd_open(arg.strip(), close=cmd == f"{PREFIX}close")
         elif cmd == f"{PREFIX}sites":
             self.cmd_sites(arg.split())
         elif cmd == f"{PREFIX}approvals":
@@ -764,6 +768,7 @@ class Repl:
         if done is None or done.reason != "completed":
             self.r.warn("compaction didn't finish; the conversation is unchanged")
             return
+        self._folders_told = []  # the summary may have left it out
         self._pins_next = pins([text for t in self.turns
                                 for text in (t.task, *(e.text for e in t.events if isinstance(e, MessageRead)))])
         self.last_usage = None
@@ -1443,6 +1448,57 @@ class Repl:
         except (OSError, ValueError) as exc:
             self.r.warn(clean(str(exc)))
 
+    async def cmd_open(self, arg: str, close: bool = False) -> None:
+        """The folders door. Only you open it, like the tools door."""
+        from twinloop import folderdoor
+
+        if not self._in_box:
+            self.r.dim("there is no box (you started with --no-box): reading in another folder asks you")
+            return
+        project, home = self.gate.project_root, self.gate.shop.home
+        try:
+            if close and arg:
+                if gone := await asyncio.to_thread(folderdoor.close, arg, home, project):
+                    self.log.write("folder", {"close": gone})
+                    self.r.line(f"  {shown(gone)} is closed", "green")
+                    self.r.dim("  what the agent already read stays in the conversation")
+                    await self.fill_box()
+                else:
+                    self.r.warn(f"{shown(arg)} isn't open")
+            elif arg:
+                p = await asyncio.to_thread(folderdoor.open_, arg, home, project)
+                self.log.write("folder", {"open": str(p)})
+                await self.fill_box()
+                box = next((b for b in self.gate.shop.folders if b.project == p), None)
+                if box is None:
+                    self.r.warn("it can't be put in the box now: " + clean("; ".join(self.gate.shop.folder_notes)))
+                    return
+                self.r.line(f"  {shown(str(p))} is open: the agent can read a copy of it, in this project, until {PREFIX}close", "green")
+                hidden = await asyncio.to_thread(box.kept_back)
+                if hidden:
+                    self.r.dim(f"  not in the copy, because they look like secrets or your rules say so: {self._some(hidden)}")
+                self.r.dim("  Claude's service sees what the agent reads there")
+            else:
+                found, notes = await asyncio.to_thread(folderdoor.listed, home, project)
+                for f in found:
+                    self.r.line(f"  {shown(f.path)}  read only")
+                for why in notes:
+                    self.r.warn(f"not in the box: {shown(why)}")
+                self.r.dim(f"  {PREFIX}open <folder> lets the agent read another folder · {PREFIX}close <folder>" if found or notes else
+                           f"  only the project is in the box · {PREFIX}open <folder> lets the agent read another one")
+        except (OSError, ValueError) as exc:
+            self.r.warn(shown(str(exc)))
+
+    def _folder_news(self) -> str:
+        """For the agent, when you opened or closed a folder since it last heard."""
+        from twinloop.folderdoor import for_the_agent
+
+        now = [str(b.project) for b in self.gate.shop.folders] if self._in_box else []
+        if now == self._folders_told:
+            return ""
+        self._folders_told = now
+        return for_the_agent(now)
+
     def _show_no_box(self) -> None:
         """`:access` without a box: there is no list of what it can reach,
         because a command you approve can reach everything."""
@@ -1506,6 +1562,8 @@ class Repl:
         self._kind = "task" if kind == "goal_round" else kind
         self._last_done = None
         await self.fill_box()
+        if kind in ("task", "goal_round") and (note := self._folder_news()):
+            send = f"{note}\n\n{send or task}"
         if self._hosts_box:
             self.input.live = self.r.live_rows
             self.r.screen.above = self.input.print_above
@@ -1569,6 +1627,10 @@ class Repl:
             if self._in_box:
                 self.r.dim("in a box: nothing asks inside it, and ordinary changes reach your project after each task · "
                            f"{PREFIX}access shows everything it can reach")
+                if opened := [str(b.project) for b in self.gate.shop.folders]:
+                    self.r.line(f"also open, to read: {self._some(opened)} · {PREFIX}close <folder>", "yellow")
+                for why in self.gate.shop.folder_notes:
+                    self.r.warn(f"not in the box: {shown(why)}")
             else:
                 self.r.line(clean(no_box_line(rules, project)), "bold red")
                 self.r.dim(f"{PREFIX}access shows what asks")

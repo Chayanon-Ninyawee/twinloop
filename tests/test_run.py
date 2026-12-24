@@ -135,7 +135,8 @@ def test_the_agent_has_no_way_to_call_it():
     import twinloop
 
     files = {p.name: p.read_text() for p in Path(twinloop.__file__).parent.rglob("*.py")}
-    for name in (".user_command", ".user_packages", ".drop_box", "tooldoor.add", "tooldoor.remove"):
+    for name in (".user_command", ".user_packages", ".drop_box", "tooldoor.add", "tooldoor.remove", "folderdoor.open_",
+                 "folderdoor.close"):
         assert {n for n, text in files.items() if name + "(" in text or name + "," in text} == {"ui.py"}, name
 
 

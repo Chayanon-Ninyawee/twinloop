@@ -167,7 +167,8 @@ working until step 5.
 3. **Done.** Goal loop and report (`:goal`, `:check`).
 4. **Done.** Worktrees, submodules, nested repositories, old conversations.
 5. **Done.** Box always on, `--no-box`, old code deleted.
-6. Better doors: `:open`, web search, then `git push`.
+6. Better doors. **Done:** `:open PATH` to read (a copy, like the project's, not a window onto
+   your folder). Next: `:open PATH write`, web search, one exact allowed command, then `git push`.
 
 ## To decide
 

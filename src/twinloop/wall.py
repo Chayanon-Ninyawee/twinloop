@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 SYSTEM, TOOLS, PROJECT, MEMORY, PACKAGES, OWN = "system", "tools", "project", "memory", "packages", "twinloop"
+FOLDERS = "folders"  # copies of other folders you opened (folderdoor.py)
 
 
 @dataclass(frozen=True)
@@ -93,7 +94,7 @@ def make_points(mounts: Iterable[Mount]) -> None:
         above = [p for p in placed if p.dst != m.dst and Path(m.dst).is_relative_to(p.dst)]
         if above:
             host = max(above, key=lambda p: len(p.dst))
-            if host.how == "write":
+            if host.how == "write" or host.group == FOLDERS:  # twinloop's own copies: never your files
                 _real_place(Path(host.src), Path(m.dst).relative_to(host.dst), m.how == "empty" or os.path.isdir(m.src))
         placed.append(m)
 

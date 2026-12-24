@@ -117,7 +117,7 @@ BOX_GUIDANCE = (
     "Inside it nothing needs approval: edit, delete, build, test, run scripts and use git as you like, and work in a loop "
     "on your own (change, build, test, fix) until it works. Nothing else of the user's computer is in the box: not their "
     "home folder, and only the programs in /usr and in the tool folders on your PATH. If you need another program or "
-    "folder, say so at the end; only the user can add one (:tools add). When the "
+    "folder, say so at the end; only the user can add one (:tools add PATH for a program, :open PATH for a folder to read). When the "
     "task ends, twinloop copies your changes and commits to the user's project by itself, so don't try to. Files "
     "that run by themselves on the user's computer (.envrc, .vscode, .claude, git hooks ...) and commits holding them wait "
     "for the user's yes: mention them at the end. New commits only: rewriting commits the user already has isn't taken "
@@ -201,13 +201,26 @@ class PermissionGate:
         from twinloop.homelinks import in_use, on_path, protected_ends
 
         root = self.project_root
-        return Box(root, sandbox.state_dir(create=True),
-                   unread=[r for r in getattr(self.rules, "deny", ()) if r.tool in ("Read", "Grep") and r.pattern is not None],
+        return Box(root, sandbox.state_dir(create=True), unread=self._unread(),
                    kept_folders=[*hooks_folder(root), *in_use(root), *protected_ends(root)],
                    kept_rules=self._edit_rules(), on_path=on_path(root),
                    show_secrets=getattr(self.rules, "secrets", "hide") == "show",
                    notes=next((str(Path(m).relative_to(root)) for m in getattr(self.rules, "memory", ()) if Path(m).is_relative_to(root)),
                               None))
+
+    def _unread(self) -> list[Any]:
+        return [r for r in getattr(self.rules, "deny", ()) if r.tool in ("Read", "Grep") and r.pattern is not None]
+
+    def _open_folders(self) -> tuple[list[Any], list[str]]:
+        """Copies of the folders you opened (folderdoor.py), and why others aren't there."""
+        from twinloop import folderdoor, sandbox
+        from twinloop.box import Box
+
+        found, notes = folderdoor.listed(self.shop.home, self.project_root)
+        # Your deny rules count in there too, relative ones from the folder's own top.
+        return [Box(Path(f.path), sandbox.state_dir(create=True), unread=self._unread(),
+                    show_secrets=getattr(self.rules, "secrets", "hide") == "show", place=folderdoor.place(self.box.dir, f))
+                for f in found], notes
 
     async def fill_box(self) -> list[str]:
         """Before a task: take in what you changed. Returns the files both of
@@ -222,6 +235,7 @@ class PermissionGate:
         self._notes_leave()
         self.box = self.shop.copy = self._make_box()
         self.shop.memory = [Path(m) for m in getattr(self.rules, "memory", ())]
+        self.shop.folders, self.shop.folder_notes = self._open_folders()
         return self.shop.refresh()
 
     def _notes_leave(self) -> None:

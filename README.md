@@ -127,6 +127,14 @@ folder in, for this project (`everywhere` at the end: for all), and `:tools remo
 takes one out, also one twinloop found. Folders with keys, logins or settings, your
 home folder itself and system state can't be added. Only you can do this, the agent can't.
 
+`:open ~/code/library` lets the agent **read another folder**, and `:close` ends it. It gets a copy, made by
+the same rules as the project's: no files that look like secrets, nothing your `deny` rules cover, no sockets, and links
+out of the folder lead nowhere. The copy is renewed before each task. It can't be changed, so your folder stays as it is.
+
+- It stays open for this project until you close it, and twinloop shows it at each start.
+- Folders up to 200,000 files or 5 GiB. Your home folder, `~/.config`, `~/.ssh` and similar can't be opened.
+- Installed packages in it (`.venv`, `node_modules`) are left out. If it's a git repository, its history is in the copy.
+
 A box that uses more than three quarters of the memory or 2000 processes, or
 leaves less than 2 GB on the disk, is stopped and opened again. This is checked twice a second, so
 a program can go over for a moment.
@@ -141,6 +149,7 @@ Everything else is a door out of the box, each with its own risk:
 | Known documentation sites | no | a page could try to trick the agent |
 | Other web pages, web search | yes | the same, from anyone, and the address or search can carry your code out |
 | A tool you add (`:tools add`) | only you can | the agent can read everything in it, and Claude's service sees what it reads |
+| A folder you open (`:open`) | only you can | the same, and what it read can leave through every other door |
 | `TWINLOOP_OUTSIDE=1 <command>` (`git push` ...) | yes (`a` allows the same command for the session, until code it could run changes) | full access to your computer and logins. The work comes out first, so you're shown what the command would run |
 
 The `claude` program itself and its login stay outside the box, with its own file and shell
@@ -263,7 +272,7 @@ The agent works on your real files, with your real programs, logins and network.
   obey, a program you run by name, or twinloop's own.
 - Git can be set up to run programs even for `git status`. If this repository is, reading with git asks too.
 - `:diff` and `:undo` cover edits made with the file tools. **What a command changes can't be undone.**
-- Goals, `:run`, `:waiting` and `:tools` need the box.
+- Goals, `:run`, `:waiting`, `:tools` and `:open` need the box.
 
 ### Web pages
 

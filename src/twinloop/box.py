@@ -123,10 +123,13 @@ def _read_entry(path: Path | str,cached: list | None = None) -> tuple[Entry | No
 class Box:
     def __init__(self, project: Path, state: Path, *, unread: list[Rule] | tuple[Rule, ...] = (),
                  kept_folders: list[str] | tuple[str, ...] = (), kept_rules: list[str] | tuple[str, ...] = (),
-                 on_path: tuple[list[str], str] = ([], ""), show_secrets: bool = False, notes: str | None = None):
+                 on_path: tuple[list[str], str] = ([], ""), show_secrets: bool = False, notes: str | None = None,
+                 place: Path | None = None):
+        """place: where to keep it, for a folder opened next to a project
+        (folderdoor.py): it can be a project of its own, with its own box."""
         self.project = project.resolve()
         self.state = state = state.resolve()  # .../twinloop/sandbox: hidden from every command
-        self.dir = state / "box" / project_dir(self.project, state).name
+        self.dir = place or state / "box" / project_dir(self.project, state).name
         self.tree = self.dir / "tree"
         self.git = self.dir / "git"
         self.unread = tuple(unread)  # your deny rules for reading
