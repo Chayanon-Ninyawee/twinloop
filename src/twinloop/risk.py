@@ -206,7 +206,11 @@ def assess(tool: str, inp: dict[str, Any], project: Path,
         host = urlparse(str(inp.get("url", ""))).hostname or "?"
         a.add("medium", f"fetches a web page from {host}; its text goes to the model")
     elif tool == "WebSearch":
+        from twinloop.sites import search_may_carry_data
+
         a.add("low", f"searches the web for: {_short(str(inp.get('query', '')))}")
+        if why := search_may_carry_data(inp, root):
+            a.add("medium", f"the text could carry something out of your project ({why}): read all of it")
     elif tool in ("Read", "Glob", "Grep", "NotebookRead"):
         raw = str(inp.get("file_path") or inp.get("path") or inp.get("notebook_path") or "")
         if is_secret_name(Path(raw).name):

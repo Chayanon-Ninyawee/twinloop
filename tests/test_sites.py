@@ -19,6 +19,36 @@ HOST = "docs.example.org"
 PAGE = f"https://{HOST}/guide/getting-started.html"
 
 
+@pytest.mark.parametrize("query", ["python asyncio cancel task", "TypeError: 'NoneType' object is not subscriptable", "rust 1.89 release notes", "กำหนดการ python 3.15"])
+def test_for_the_session_covers_ordinary_searches(project, query):
+    d = decide("WebSearch", {"query": query}, project, Rules())
+    assert d.verdict is Verdict.ASK and d.remember == "WebSearch"
+
+
+@pytest.mark.parametrize("inp", [{"query": "x " * 101}, {"query": "what is 9f8a7b6c5d4e3f2a1b0c9d8e"}, {"query": "a\nb"}, {"query": "a\x1b[2Kb"},
+                                 {"query": "x", "allowed_domains": ["c2VjcmV0IGtleSBpcyA0Mg12.example.com"]}, {"query": "error in {project}/a.py"}])
+def test_a_search_that_could_carry_data_out_asks_each_time(project, inp):
+    from twinloop.risk import assess
+
+    inp = {**inp, "query": inp["query"].replace("{project}", str(project))}
+    d = decide("WebSearch", inp, project, Rules())
+    assert d.verdict is Verdict.ASK and d.remember is None and "carry data out" in d.reason
+    assert any("could carry something out" in n for n in assess("WebSearch", inp, project).notes)
+
+
+async def test_allowing_searches_for_the_session_doesnt_cover_those(project):
+    gate = PermissionGate(project, rules=parse_rules({}, "t"))
+    asked = []
+
+    async def emit(ev):
+        asked.append(ev.can_remember)
+        ev.approve(remember=True)
+
+    for n, query in enumerate(["python docs", "more python docs", "9f8a7b6c5d4e3f2a1b0c9d8e", "9f8a7b6c5d4e3f2a1b0c9d8e"]):
+        await gate.check(str(n), "WebSearch", {"query": query}, emit)
+    assert asked == [True, False, False]
+
+
 @pytest.mark.parametrize("host", [HOST, "requests.readthedocs.io", "flask.palletsprojects.com", "go.dev"])
 def test_ordinary_sites_can_be_trusted(host):
     assert sites.why_not(host) is None and sites.add(host) == (host,) and sites.load() == (host,)

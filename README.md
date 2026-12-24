@@ -141,6 +141,15 @@ with twinloop's own code, can only be opened to read.
 - Folders up to 200,000 files or 5 GiB. Your home folder, `~/.config`, `~/.ssh` and similar can't be opened.
 - Installed packages in it (`.venv`, `node_modules`) are left out, except with `write`: then the box has them like the project's. If it's a git repository, its history is in the copy.
 
+`:allow systemctl --user restart myapp` lets the agent run **exactly that command on your computer** without asking, for this
+project, also during a goal or while you're away. It can only choose when, and how often. Any other wording asks.
+
+- It's one program with fixed words, started without a shell, from your home folder. It can't name the project or a folder
+  the agent can change, and `sudo`, shells, `git`, programs that start other programs and high-risk commands can't be allowed.
+- If the program's file changes, also by an update, the command asks again until you `:allow` it once more.
+- twinloop can't see what the program loads or starts. If `myapp` runs from this project's files, restarting it runs the agent's code.
+- `:allow` shows the list, `:allow remove <command>` takes one out, and twinloop shows them at each start.
+
 A box that uses more than three quarters of the memory or 2000 processes, or
 leaves less than 2 GB on the disk, is stopped and opened again. This is checked twice a second, so
 a program can go over for a moment.
@@ -157,6 +166,7 @@ Everything else is a door out of the box, each with its own risk:
 | A tool you add (`:tools add`) | only you can | the agent can read everything in it, and Claude's service sees what it reads |
 | A folder you open (`:open`) | only you can | the same, and what it read can leave through every other door |
 | The same to change (`:open ... write`) | only you can | also: whatever else uses that folder then runs the agent's code |
+| One exact command (`:allow`) | only you can | the agent and Claude's service see what it prints, and it runs whenever the agent likes |
 | `TWINLOOP_OUTSIDE=1 <command>` (`git push` ...) | yes (`a` allows the same command for the session, until code it could run changes) | full access to your computer and logins. The work comes out first, so you're shown what the command would run |
 
 The `claude` program itself and its login stay outside the box, with its own file and shell
@@ -279,7 +289,7 @@ The agent works on your real files, with your real programs, logins and network.
   obey, a program you run by name, or twinloop's own.
 - Git can be set up to run programs even for `git status`. If this repository is, reading with git asks too.
 - `:diff` and `:undo` cover edits made with the file tools. **What a command changes can't be undone.**
-- Goals, `:run`, `:waiting`, `:tools` and `:open` need the box.
+- Goals, `:run`, `:waiting`, `:tools`, `:open` and `:allow` need the box.
 
 ### Web pages
 
@@ -295,7 +305,8 @@ To keep that safe:
 - addresses that could carry data out (a `?query`, long or random-looking parts) still ask, even on a site you trust.
 
 `allow = ["WebFetch(example.org)"]` in the settings is looser: any address there, subdomains included.
-`web = "ask"` asks for every site. Web searches ask each time; `a` allows them for the session.
+`web = "ask"` asks for every site. Web searches ask each time; `a` allows them for the session, except ones that
+could carry something out (over 200 characters, text that looks like a key, or one of your folders). That check can miss things.
 
 ### Passwords and keys
 

@@ -44,6 +44,9 @@ class Decision:
     remember: str | None = None
     # It runs in the box (only boxed.py sets this).
     sandbox: bool = False
+    # A command you allowed with :allow; it runs as commanddoor.py says (only
+    # boxed.py sets this).
+    door: bool = False
 
 
 # tool name -> input field holding the path it reads ("" = optional, defaults to cwd)
@@ -357,6 +360,10 @@ def decide(tool: str, tool_input: dict[str, Any], project_root: Path, rules: Any
                 return Decision(Verdict.ASK, f"web fetch: {host} is a site you trust, but this address could carry "
                                              "data out", f"WebFetch:{host}")
             return Decision(Verdict.ASK, f"web fetch: {host}", f"WebFetch:{host}")
+        from twinloop.sites import search_may_carry_data
+
+        if why := search_may_carry_data(tool_input, root):  # "for this session" is about ordinary searches
+            return Decision(Verdict.ASK, f"web search that could carry data out ({why}), so it asks each time")
         return Decision(Verdict.ASK, "web search", "WebSearch")
 
     if tool in SHELL_TOOLS:

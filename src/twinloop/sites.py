@@ -17,6 +17,7 @@ import json
 import os
 import re
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlparse
 
 # Anyone can write or host pages here (or it forwards anywhere). Subdomains
@@ -88,6 +89,24 @@ def _random_looking(part: str) -> bool:
     """A run of 20+ letters and digits mixed (hex, base64), as in tokens."""
     return any(re.search(r"\d", run) and re.search(r"[A-Za-z]", run) for run in re.findall(r"[A-Za-z0-9]{20,}", part)) \
         or re.search(r"[A-Za-z0-9]{40,}", part) is not None
+
+
+MAX_SEARCH = 200
+
+
+def search_may_carry_data(tool_input: dict[str, Any], project: Path) -> str | None:
+    """Why this search isn't an ordinary one, or None. It can't find all: a
+    few words always fit, and one search can follow another."""
+    text = " ".join(str(v) for v in tool_input.values())
+    if len(text) > MAX_SEARCH:
+        return "it's long"
+    if not text.isprintable():
+        return "it has hidden characters or several lines"
+    if _random_looking(text):
+        return "part of it looks like a key or encoded text"
+    if str(project) in text or str(Path.home()) in text:
+        return "it names a folder of yours"
+    return None
 
 
 def trusted_url(url: str, sites: tuple[str, ...]) -> bool:
