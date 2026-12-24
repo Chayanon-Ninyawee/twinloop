@@ -1,2 +1,2 @@
 - [[build-and-test]]: test suites and how to run them in parallel, installed copy vs repo, SDK facts (hooks, mid-task messages, thinking, Ctrl+C)
-- [[current-work]]: the box (`--box`) is built and committed, off by default; live tests and reinstall pending; next steps for it; known limits; decisions on approvals, memory and typed input
+- [[current-work]]: the box (`--box`) is built and committed, off by default; decided: it replaces the old way, with a goal loop; plan and three open decisions; live tests and reinstall pending; known limits; decisions on approvals, memory and typed input
