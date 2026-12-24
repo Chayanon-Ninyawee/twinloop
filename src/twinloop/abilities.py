@@ -69,7 +69,11 @@ def abilities(rules: Any, project: Path) -> list[Ability]:
 
 def doors(rules: Any, project: Path) -> list[Ability]:
     """What leaves the box or comes into it (`:access`). Inside it nothing asks."""
+    from twinloop import commanddoor
+
     return [
+        *(Ability(f"exactly this command on your computer, from your home folder: {c}", _sh(f"{OUTSIDE_PREFIX} {c}"))
+          for c in commanddoor.listed(project)),
         Ability("ordinary files and new commits go to your project when the task ends (:diff, :undo)", verdict=Verdict.ALLOW),
         Ability("packages from PyPI (uv) and npm, for the box only", _sh(f"uv pip install {EXAMPLE}")),
         Ability("known documentation sites" + (f", and the sites you trust: {', '.join(rules.sites)}" if rules.sites else ""),

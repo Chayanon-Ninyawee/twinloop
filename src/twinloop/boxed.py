@@ -12,7 +12,7 @@ import os
 from pathlib import Path
 from typing import Any
 
-from twinloop import installs
+from twinloop import commanddoor, installs
 from twinloop.memory import memory_root_of, write_problem
 from twinloop.policy import (EDIT_TOOLS, NETWORK_TOOLS, OUTSIDE_PREFIX, READ_TOOLS, Decision, Verdict, _match, _mentions_credentials,
                              _rough_pieces, decide)
@@ -50,8 +50,17 @@ def decide_boxed(tool: str, tool_input: dict[str, Any], shop: Workshop, rules: R
     if tool == "Bash" and cmd.startswith(OUTSIDE_PREFIX):
         if _mentions_credentials(tool_input):
             return Decision(Verdict.DENY, "touches Claude login credentials")
-        # Out of the box: always your decision, whatever the rules allow.
-        return Decision(Verdict.ASK, "runs outside the box, on your computer", f"Bash:{cmd}")
+        # Out of the box: always your decision, whatever the rules allow. You
+        # can have made it before, for exactly this command (:allow).
+        why = "runs outside the box, on your computer"
+        found = commanddoor.look(commanddoor.plain(cmd), shop.home, project, [b.project for b in shop.writable])
+        if isinstance(found, str):
+            why += f" (you allowed it with :allow, but it asks again: {found})"
+        elif found and (r := _match(rules.ask, tool, tool_input, project, pieces)):
+            why += f" (rule {r} always asks)"
+        elif found:
+            return Decision(Verdict.ALLOW, "you allowed exactly this command on your computer (:allow)", door=True)
+        return Decision(Verdict.ASK, why, f"Bash:{cmd}")
     if r := _match(rules.ask, tool, tool_input, project, pieces):
         return Decision(Verdict.ASK, f"rule {r} always asks", sandbox=True)
 

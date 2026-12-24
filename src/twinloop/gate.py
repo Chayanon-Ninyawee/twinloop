@@ -50,6 +50,7 @@ class GateResult:
     reason: str
     sandbox: bool = False  # it runs in the box (gate.use), never as it is on the computer
     reviewed: bool = False  # you approved this very action (not "this session")
+    door: bool = False  # a command you allowed with :allow (commanddoor.py)
 
 
 def _sandbox_available() -> bool:
@@ -118,7 +119,7 @@ BOX_GUIDANCE = (
     "on your own (change, build, test, fix) until it works. Nothing else of the user's computer is in the box: not their "
     "home folder, and only the programs in /usr and in the tool folders on your PATH. If you need another program or "
     "folder, say so at the end; only the user can add one (:tools add PATH for a program, :open PATH for a folder to read, "
-    ":open PATH write to change it too). When the "
+    ":open PATH write to change it too, :allow COMMAND for one exact command on their computer without asking). When the "
     "task ends, twinloop copies your changes and commits to the user's project by itself, so don't try to. Files "
     "that run by themselves on the user's computer (.envrc, .vscode, .claude, git hooks ...) and commits holding them wait "
     "for the user's yes: mention them at the end. New commits only: rewriting commits the user already has isn't taken "
@@ -342,7 +343,7 @@ class PermissionGate:
         """Run one of the box's tools (workshop.SPECS) for an engine. Only
         runs a call that check() allowed, once each; any other is checked
         here first."""
-        from twinloop import installs
+        from twinloop import commanddoor, installs
         from twinloop.boxed import in_memory
         from twinloop.openbox import Answer as Result
         from twinloop.workshop import on_computer
@@ -355,6 +356,16 @@ class PermissionGate:
                 return Result(res.reason, True)
         self._ready.remove(found)
         res = found[2]
+        if res.door:
+            # Looked at again: it may have changed since it was judged.
+            ready = commanddoor.look(commanddoor.plain(str(tool_input["command"])), self.shop.home, self.project_root,
+                                     [b.project for b in self.shop.writable])
+            if not isinstance(ready, commanddoor.Ready):
+                return Result(f"Not run: {ready or 'the user no longer allows it'}", True)
+            try:
+                return await on_computer(ready, self.shop.home, tool_input.get("timeout", 120))
+            except OSError as exc:
+                return Result(f"it couldn't be started: {exc}", True)
         if tool == "Bash" and not res.sandbox:
             try:
                 return await on_computer(str(tool_input["command"]), self.project_root, tool_input.get("timeout", 120))
@@ -774,7 +785,7 @@ class PermissionGate:
             return GateResult(False, f"the box can't run anything right now: {why_not}")
 
         if decision.verdict is Verdict.ALLOW:
-            return GateResult(True, decision.reason, sandbox=box)
+            return GateResult(True, decision.reason, sandbox=box, door=bool(getattr(decision, "door", False)))
         if decision.verdict is Verdict.DENY:
             return GateResult(False, decision.reason)
         if decision.verdict is not Verdict.ASK:

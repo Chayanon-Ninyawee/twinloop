@@ -249,7 +249,10 @@ cli.py ──> ui.Repl ──> session.run_task ──> Engine.run(task) -> asyn
        by it: commands in the box can fake it.
      - Nothing outside may run git in `tree/`, or in the box's `git/`.
      - Secret files and files under `deny Read(...)` never go in.
-     - Only ui.py calls `tooldoor.add/remove` and `folderdoor.open_/close`, with what the user typed.
+     - Only ui.py calls `tooldoor.add/remove`, `folderdoor.open_/close` and `commanddoor.allow/forget`, with what the user typed.
+     - `:allow` (`commanddoor.py`): the agent may choose nothing about such a command but when it runs. Exact text, no
+       shell, from the home folder, no word or program the agent can change, the program pinned by its contents, and all
+       of it checked again right before it runs (`gate.use`). Deny and ask rules come first. Tests: `test_command_door.py`.
      - A folder opened with `:open` (`folderdoor.py`) goes in as a read-only copy made by `Box`, never as a mount of
        the real folder: a file or socket that appears there later must not show up inside. Tests: `test_folderdoor.py`.
      - `:open ... write`: the copy is writable, kept apart from one to read, and comes out only through

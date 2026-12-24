@@ -63,6 +63,7 @@ One box stays open per conversation. It needs limits for memory, number of proce
 | Trusted sites | automatic, exact hosts | pages can try to trick the agent |
 | Other sites, web search | ask | the address or search text can carry data out |
 | Another folder | only you open it: `:open PATH`, read-only unless you add `write` | its contents reach Claude |
+| One exact command | only you allow it: `:allow COMMAND`, until its program changes | runs whenever the agent likes; its output reaches Claude |
 | Your computer, `git push` | ask, every time | full access |
 
 The agent can ask for a door, never open one. The access screen warns about
@@ -169,7 +170,8 @@ working until step 5.
 5. **Done.** Box always on, `--no-box`, old code deleted.
 6. Better doors. **Done:** `:open PATH` to read (a copy, like the project's, not a window onto
    your folder), and `:open PATH write` (its work comes out like the project's, one `:undo` for both).
-   Next: web search, one exact allowed command, then `git push`.
+   `:allow COMMAND`: one exact command on your computer without asking; the agent chooses only when.
+   Next: web search, then `git push`.
 
 ## To decide
 
@@ -181,5 +183,5 @@ working until step 5.
    judging what's in them: no links elsewhere, owned by you or the system, not writable by
    others, secret-looking files hidden). Anything else on your PATH is only listed, and goes in
    when you add it: `:tools add PATH`, for this project, or `everywhere`. Remembered outside the
-   project. Later (step 6): one exact command you allow to run on your computer, which lapses
-   when the program file changes.
+   project. For what can't work in the box: one exact command you allow to run on your computer
+   (`:allow`), which lapses when the program file changes.

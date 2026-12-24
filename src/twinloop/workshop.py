@@ -28,6 +28,7 @@ from typing import Any
 
 from twinloop import box_helper, installs, sandbox, tooldoor, wall
 from twinloop.box import Box, Brought, Entry
+from twinloop.commanddoor import Ready
 from twinloop.notes import Notes
 from twinloop.openbox import Answer, Limits, OpenBox, over_limit
 from twinloop.wall import FOLDERS, MEMORY, OWN, PACKAGES, PROJECT, Mount
@@ -398,10 +399,12 @@ class Workshop:
                 f"{inside}/out/proxy", json.dumps(fetch["steps"])]
 
 
-async def on_computer(command: str, project: Path, timeout: float = 120) -> Answer:
-    """Run a command you approved on your computer itself, in the project."""
+async def on_computer(command: str | Ready, folder: Path, timeout: float = 120) -> Answer:
+    """Run a command on your computer itself: one you approved, in the
+    project, or one you allowed with :allow, without a shell."""
+    argv, program = (["/bin/bash", "-c", command], None) if isinstance(command, str) else (command.argv, command.program)
     with tempfile.TemporaryFile() as out:
-        proc = await asyncio.create_subprocess_exec("/bin/bash", "-c", command, cwd=project, stdin=asyncio.subprocess.DEVNULL,
+        proc = await asyncio.create_subprocess_exec(*argv, executable=program, cwd=folder, stdin=asyncio.subprocess.DEVNULL,
                                                     stdout=out, stderr=asyncio.subprocess.STDOUT, start_new_session=True)
         late = False
         try:

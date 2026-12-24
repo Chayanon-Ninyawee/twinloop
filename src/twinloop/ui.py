@@ -142,6 +142,7 @@ class Repl:
         self.context = ContextConfig()   # [context]: when to compact (set by the CLI)
         self._pins_next: str | None = None  # your messages, sent in front of the next task after a compaction
         self._folders_told: list[Any] = []  # opened folders the agent knows of in this conversation
+        self._commands_told: list[str] = []  # the same for commands you allowed
         self._typing: asyncio.Task | None = None  # the box that stays open while a task runs
         self._queue: list[tuple[str, str]] = []   # (id, text) sent while running, not read by the agent yet
         self._kind = "task"                       # what run_one() is running
@@ -567,7 +568,7 @@ class Repl:
             self.turns = []
             self.last_usage = None
             self._pins_next = None
-            self._folders_told = []
+            self._folders_told, self._commands_told = [], []
             self.log.write("reset", {})
             self.r.line("new conversation: previous context cleared", "bold")
         elif cmd == f"{PREFIX}compact":
@@ -582,6 +583,8 @@ class Repl:
             await self.cmd_tools(arg)
         elif cmd in (f"{PREFIX}open", f"{PREFIX}close"):
             await self.cmd_open(arg.strip(), close=cmd == f"{PREFIX}close")
+        elif cmd == f"{PREFIX}allow":
+            await self.cmd_allow(arg.strip())
         elif cmd == f"{PREFIX}sites":
             self.cmd_sites(arg.split())
         elif cmd == f"{PREFIX}approvals":
@@ -768,7 +771,7 @@ class Repl:
         if done is None or done.reason != "completed":
             self.r.warn("compaction didn't finish; the conversation is unchanged")
             return
-        self._folders_told = []  # the summary may have left it out
+        self._folders_told, self._commands_told = [], []  # the summary may have left them out
         self._pins_next = pins([text for t in self.turns
                                 for text in (t.task, *(e.text for e in t.events if isinstance(e, MessageRead)))])
         self.last_usage = None
@@ -1500,6 +1503,44 @@ class Repl:
         except (OSError, ValueError) as exc:
             self.r.warn(shown(str(exc)))
 
+    async def cmd_allow(self, arg: str) -> None:
+        """The commands door. Only you open it, like the others."""
+        from twinloop import commanddoor
+
+        if not self._in_box:
+            self.r.dim("there is no box (you started with --no-box): every command asks you")
+            return
+        project, home = self.gate.project_root, self.gate.shop.home
+        writable = [b.project for b in self.gate.shop.writable]
+        first, _, rest = arg.partition(" ")
+        try:
+            if first == "remove":
+                if not rest.strip():
+                    self.r.warn(f"usage: {PREFIX}allow remove <command>")
+                elif commanddoor.forget(rest, project):
+                    self.log.write("command", {"remove": commanddoor.plain(rest)})
+                    self.r.line(f"  {shown(commanddoor.plain(rest))} asks again", "green")
+                else:
+                    self.r.warn(f"{shown(rest)} isn't in the list")
+            elif arg:
+                command, program = await asyncio.to_thread(commanddoor.allow, arg, home, project, writable)
+                self.log.write("command", {"allow": command, "program": program.real})
+                self.r.line(f"  the agent can run exactly this on your computer without asking: {shown(command)}", "green")
+                self.r.dim(f"  program: {shown(program.real)} · it asks again if that file changes")
+                self.r.dim(f"  it runs from {shown(str(home))}, not in the project, as often as the agent likes, also while you're away")
+                self.r.dim("  the agent and Claude's service see what it prints. twinloop doesn't check what the program loads or starts: "
+                           "if that uses this project's files, it runs the agent's code")
+                self.r.dim(f"  {PREFIX}allow remove {shown(command)} takes it back")
+            else:
+                found = await asyncio.to_thread(commanddoor.listed, project)
+                for command in found:
+                    now = await asyncio.to_thread(commanddoor.look, command, home, project, writable)
+                    self.r.line(f"  {shown(command)}" + (f"  (asks again: {shown(now)})" if isinstance(now, str) else ""))
+                self.r.dim(("" if found else "  no command runs on your computer without asking\n")
+                           + f"  {PREFIX}allow <command> · {PREFIX}allow remove <command>")
+        except (OSError, ValueError) as exc:
+            self.r.warn(f"not allowed: {shown(str(exc))}")
+
     async def _may_lose(self, folder: Any) -> bool:
         """Before a folder closes: work in its copy that didn't come out goes with it."""
         left = await self.gate.left_in(folder)
@@ -1509,15 +1550,23 @@ class Repl:
         ans = await self.read_line("  d throw it away · Enter keep the folder open ", "approval")
         return (ans or "").strip().lower() == "d"
 
-    def _folder_news(self) -> str:
-        """For the agent, when you opened or closed a folder since it last heard."""
-        from twinloop.folderdoor import Folder, for_the_agent
+    def _door_news(self) -> str:
+        """For the agent, when you opened or closed a folder, or allowed a
+        command, since it last heard."""
+        from twinloop import commanddoor, folderdoor
 
-        now = [Folder(str(b.project), b.by is not None) for b in self.gate.shop.folders] if self._in_box else []
-        if now == self._folders_told:
+        if not self._in_box:
             return ""
-        self._folders_told = now
-        return for_the_agent(now)
+        news = []
+        folders = [folderdoor.Folder(str(b.project), b.by is not None) for b in self.gate.shop.folders]
+        if folders != self._folders_told:
+            self._folders_told = folders
+            news.append(folderdoor.for_the_agent(folders))
+        commands = commanddoor.listed(self.gate.project_root)
+        if commands != self._commands_told:
+            self._commands_told = commands
+            news.append(commanddoor.for_the_agent(commands))
+        return "\n".join(news)
 
     def _show_no_box(self) -> None:
         """`:access` without a box: there is no list of what it can reach,
@@ -1582,7 +1631,7 @@ class Repl:
         self._kind = "task" if kind == "goal_round" else kind
         self._last_done = None
         await self.fill_box()
-        if kind in ("task", "goal_round") and (note := self._folder_news()):
+        if kind in ("task", "goal_round") and (note := self._door_news()):
             send = f"{note}\n\n{send or task}"
         if self._hosts_box:
             self.input.live = self.r.live_rows
@@ -1652,6 +1701,10 @@ class Repl:
                         self.r.line(f"also open, to {how}: {self._some([str(b.project) for b in boxes])} · {PREFIX}close <folder>", "yellow")
                 for why in self.gate.shop.folder_notes:
                     self.r.warn(f"not in the box: {shown(why)}")
+                from twinloop import commanddoor
+
+                if allowed := commanddoor.listed(project):
+                    self.r.line(f"runs on your computer without asking: {self._some(allowed)} · {PREFIX}allow remove <command>", "yellow")
             else:
                 self.r.line(clean(no_box_line(rules, project)), "bold red")
                 self.r.dim(f"{PREFIX}access shows what asks")

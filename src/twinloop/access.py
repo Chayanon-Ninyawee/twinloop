@@ -11,7 +11,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from twinloop import sandbox, tooldoor, wall
+from twinloop import commanddoor, sandbox, tooldoor, wall
 from twinloop.abilities import doors, grouped
 from twinloop.policy import Verdict
 from twinloop.wall import Mount
@@ -102,5 +102,5 @@ def one_line(gate: Any) -> str:
     """Under the input while you work."""
     tools = {m.dst for m in gate.shop.mounts if m.group == wall.TOOLS and m.note != "covered"}
     web = getattr(gate.rules, "web", "ask")
-    n, w = len(gate.shop.folders), len(gate.shop.writable)
-    return f"box: this project, " + (f"{n} open folder{'s' * (n != 1)}{f' ({w} to change)' if w else ''}, " if n else "") + f"{len(tools)} tool{'s' * (len(tools) != 1)}" + (", web docs" if web == "docs" else "")
+    n, w, c = len(gate.shop.folders), len(gate.shop.writable), len(commanddoor.listed(gate.project_root))
+    return f"box: this project, " + (f"{n} open folder{'s' * (n != 1)}{f' ({w} to change)' if w else ''}, " if n else "") + f"{len(tools)} tool{'s' * (len(tools) != 1)}" + (", web docs" if web == "docs" else "") + (f", {c} command{'s' * (c != 1)} on your computer" if c else "")
