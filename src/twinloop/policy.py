@@ -15,6 +15,7 @@ Errors are not handled here; the gate turns any exception into deny.
 
 from __future__ import annotations
 
+import dataclasses
 import os
 import re
 
@@ -263,7 +264,9 @@ def decide(tool: str, tool_input: dict[str, Any], project_root: Path, rules: Any
                 return Decision(Verdict.ASK, f"protected file: {raw} (a protected name is a link to it)")
 
     if r := _match(rules.ask, tool, tool_input, root, pieces):
-        return Decision(Verdict.ASK, f"rule {r} always asks")
+        # An ask rule only makes things stricter: what is denied without it stays denied.
+        without = decide(tool, tool_input, project_root, dataclasses.replace(rules, ask=()))
+        return without if without.verdict is Verdict.DENY else Decision(Verdict.ASK, f"rule {r} always asks")
 
     if memory is not None:
         return memory

@@ -1249,6 +1249,10 @@ class Repl:
             self.r.warn(f"usage: {PREFIX}sites [add <host> | remove <host>]")
         else:
             self.r.line("  " + (", ".join(rules.sites) or "none yet: answer t when a web page asks"))
+            from twinloop.sites import here
+
+            if only := here(project):
+                self.r.dim(f"  only in this project, because its .twinloop.toml asked and you said yes: {', '.join(only)}")
             self.r.dim("  used without asking in every project, besides the built-in documentation sites"
                        + ("" if rules.web == "docs" else f' (not now: web = "{rules.web}")'))
 

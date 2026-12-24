@@ -380,7 +380,7 @@ def test_unreadable_things_do_not_look_deleted(proj):
 @needs_bwrap
 def test_a_file_that_claims_to_be_huge(proj):
     box = make(proj)
-    sh("truncate -s 900G big", proj)
+    sh("truncate -s 10G big", proj)  # the box these tests may run in allows files up to 20G
     with pytest.raises(OSError, match="GiB"):
         box.bring_out()
     assert not (proj / "big").exists()

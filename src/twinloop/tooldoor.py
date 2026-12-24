@@ -233,6 +233,18 @@ def remove(raw: str, home: Path, project: Path, everywhere: bool = False) -> boo
     return was
 
 
+def take_back(path: str, project: Path) -> bool:
+    """Undo an add() for this project, and nothing else: what you added for
+    every project, or twinloop finds by itself, stays."""
+    data = _load()
+    entry = data.get(str(project), {"add": [], "remove": []})
+    if path not in entry["add"]:
+        return False
+    entry["add"].remove(path)
+    _save(data)
+    return True
+
+
 def listed(home: Path, project: Path) -> list[Tool]:
     """All of them, as they are now. Yours are checked again each time: a
     folder can have become a link to somewhere else."""

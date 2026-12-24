@@ -149,3 +149,39 @@ def add(host: str, store: Path | None = None) -> tuple[str, ...]:
 def remove(host: str, store: Path | None = None) -> tuple[str, ...]:
     store = store or store_path()
     return _save(set(load(store)) - {host.strip().lower()}, store)
+
+
+# -- for one project: sites its .twinloop.toml asked for and you said yes to -------
+
+def _here_path() -> Path:
+    return store_path().with_name("project_sites.json")
+
+
+def _load_here() -> dict[str, list[str]]:
+    try:
+        data = json.loads(_here_path().read_text(encoding="utf-8"))
+        return {str(k): [h for h in v if isinstance(h, str)] for k, v in data.items()}
+    except (OSError, ValueError, AttributeError, TypeError):
+        return {}
+
+
+def here(project: Path) -> tuple[str, ...]:
+    return tuple(sorted({h for h in _load_here().get(str(project), []) if why_not(h) is None}))
+
+
+def for_project(project: Path) -> tuple[str, ...]:
+    """Every site you trust in this project."""
+    return tuple(sorted({*load(), *here(project)}))
+
+
+def set_here(host: str, project: Path, trusted: bool) -> None:
+    if trusted and (reason := why_not(host)):
+        raise ValueError(f"{host} can't be trusted for good: {reason}")
+    data = _load_here()
+    hosts = {*here(project)} - {host}
+    data[str(project)] = sorted(hosts | {host} if trusted else hosts)
+    p = _here_path()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, indent=1, sort_keys=True), encoding="utf-8")
+    tmp.replace(p)

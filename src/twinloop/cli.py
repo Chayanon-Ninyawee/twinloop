@@ -11,7 +11,7 @@ import stat
 import sys
 from pathlib import Path
 
-from twinloop import sandbox, sites
+from twinloop import projectdoors, sandbox, sites
 from twinloop.auth import AuthError, preflight
 from twinloop.config import ConfigError, config_path, load_config
 from twinloop.engines import ENGINES, make_engine
@@ -20,7 +20,7 @@ from twinloop.goal import GoalConfig
 from twinloop.inputs import PlainInput, remember
 from twinloop.log import EventLog
 from twinloop.render import clean, cut
-from twinloop.rules import Rules, RulesError, load_project_file, load_toml, parse_rules, trust_digest
+from twinloop.rules import Rules, RulesError, load_toml, parse_rules
 from twinloop.transcript import find_last_conversation, load_turns
 from twinloop.ui import Repl
 
@@ -77,34 +77,12 @@ async def _make_readline():
 
 async def load_permission_rules(project: Path) -> Rules:
     """Your [permissions] from the user config, refined by the project's
-    .twinloop.toml if (and only if) you trust its current contents."""
+    .twinloop.toml (projectfile.py: looser rules only with your yes)."""
     user_cfg = config_path()
     base = Rules()
     if user_cfg.exists():
         base = parse_rules(load_toml(user_cfg).get("permissions"), str(user_cfg))
-    pf = load_project_file(project, base)
-    if pf is None:
-        return base
-    if pf.error:
-        print(clean(f"twinloop: ignoring {pf.path}: {pf.error}"), file=sys.stderr)
-        return base
-    assert pf.rules is not None
-    if pf.trusted:
-        return base.merged(pf.rules)
-    if not (sys.stdin.isatty() and sys.stdout.isatty()):
-        print(f"twinloop: ignoring untrusted {pf.path} (run twinloop in a terminal once to review and trust it)",
-              file=sys.stderr)
-        return base
-    print(f"\n{pf.path} wants these permission rules:")
-    for line in pf.rules.describe():
-        print("    " + cut(line, 500))
-    print("Only trust this if you wrote it or have read it. Rules allow commands without asking.")
-    answer = await asyncio.to_thread(input, "Trust this file? [y/N] ")
-    if answer.strip().lower() in ("y", "yes"):
-        trust_digest(pf.path, pf.digest)
-        return base.merged(pf.rules)
-    print("Not trusted: using your own rules only.\n")
-    return base
+    return await projectdoors.rules_for(project, base)
 
 
 async def load_memory(project: Path, rules: Rules):
@@ -231,7 +209,7 @@ async def amain(args: argparse.Namespace) -> int:
     try:
         rules = await load_permission_rules(project)
         memory, rules = await load_memory(project, rules)
-        rules = dataclasses.replace(rules, sites=sites.load())
+        rules = dataclasses.replace(rules, sites=sites.for_project(project))
     except (RulesError, ValueError) as exc:
         print(f"twinloop: {exc}", file=sys.stderr)
         log.close()
@@ -244,6 +222,7 @@ async def amain(args: argparse.Namespace) -> int:
     try:
         gate = PermissionGate(project, log, approval_timeout=timeout, max_steps=args.max_steps, rules=rules, box=boxed)
         await gate.fill_box()  # before the engine starts in it
+        await projectdoors.Doors(project, gate, log).run()
     except (OSError, ValueError) as exc:
         if not boxed:
             raise

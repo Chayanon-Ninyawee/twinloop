@@ -433,13 +433,41 @@ deny  = ["Bash(git push*)", "Read(private/**)"]
 - `WebFetch(domain)` covers that domain and its subdomains.
 - When rules disagree, `deny` beats `ask`, and `ask` beats `allow`.
 - `allow` rules are about reading and the web. In the box nothing else asks, and with `--no-box` every change and command does.
-- Project lists are added to yours. Project values (`web`, ...) override yours.
+- Project lists are added to yours, and a project's stricter value (`web`, ...) replaces yours.
 - `edits`, `shell` and `sandbox` are from before the box and do nothing. twinloop says so at start if you have them.
 
-A project file can loosen permissions, so twinloop shows you its rules and asks before using them. The trust is
-stored in `~/.local/state/twinloop/trusted.json` and ties to the file's exact content: if the file changes, you're
-asked again. Without a terminal, an untrusted file is ignored. Rules are read once, at startup. Every action
-allowed without asking is logged with the reason.
+Rules are read once, at startup. Every action allowed without asking is logged with the reason.
+
+### Sharing a project (`.twinloop.toml`)
+
+This file goes into git, so everyone who works on the project gets the same rules and is asked for the same doors:
+
+```toml
+[permissions]
+deny = ["Read(private/**)"]
+
+[doors]
+check    = "uv run pytest -q"                                          # for :goal
+folders  = [{ name = "library", access = "read", why = "shared types" }]   # or access = "write"
+tools    = ["ffmpeg"]
+commands = ["systemctl --user restart myapp"]
+sites    = ["docs.example.org"]
+```
+
+Anyone who can change the repository can write this file, so **nothing in it opens a door by itself**:
+
+- Rules that only make twinloop stricter (`deny`, `ask`, `web = "ask"` ...) count at once, and a line at start says which.
+- Every looser rule and every door is a question of its own at start, with its risk and the project's reason: `y` yes, `n` no and don't
+  ask again, Enter not now, `q` not now for all the rest. Without a terminal nothing is asked, and nothing opens.
+- Your answer is for exactly those words. If a `git pull` changes one, only that one asks. If one is gone from the file, what your
+  yes opened is closed again, except a folder where the agent's work hasn't come out yet.
+- A yes does the same as `:open`, `:tools add`, `:allow` and `:sites add`, so what those refuse can't be asked for. A site counts in this project only.
+- Folders and programs are names, because their place differs for everyone. twinloop asks you where the folder is and looks for the program on your `PATH`.
+- What you opened or closed yourself stays that way, and your own `:check` counts before the project's. After an `n`, you can still open the door yourself.
+- If the agent changes the file, the change waits in `:waiting`.
+
+Your answers are in `~/.local/state/twinloop/project_answers.json`, by the project's path, and never in the project. With `--no-box`
+only rules and sites are asked about. An `allow` or `why` in the file is limited to 500 characters, and the file to 20 looser rules and 20 doors.
 
 ### Typing (vim-style)
 

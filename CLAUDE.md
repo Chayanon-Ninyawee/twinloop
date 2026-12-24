@@ -189,8 +189,16 @@ cli.py ──> ui.Repl ──> session.run_task ──> Engine.run(task) -> asyn
      skip the protected check (`.twinloop` is protected) and, after ask
      rules, are allowed or denied by `memory.write_problem` (.md only, no
      symlinks, size caps, no secrets). Tests: `test_memory.py`.
-   - A project `.twinloop.toml` applies only once the user trusts its exact
-     content (sha256 stored outside the repo).
+   - A project `.twinloop.toml` (`projectfile.py` parses, `projectdoors.py`
+     asks, at start only) opens nothing by itself: anyone who can change the
+     repo writes it. Only what `projectfile.STRICTER` proves stricter, and
+     deny/ask rules, count at once; every other rule and each door is a
+     `Want` with its own yes. Answers are kept outside the repo, for the
+     exact words (`Want.key`; never the `why`). A yes goes through
+     `folderdoor.open_`, `tooldoor.add`, `commanddoor.allow` and
+     `sites.set_here`, never around them; what is gone from the file closes.
+     An ask rule must never soften a deny (`policy.decide`). Tests:
+     `test_projectfile.py`; add a case for every new setting or door.
    - "Allow for session" keys come from `Decision.remember` and live in the
      gate, never on disk. Allowing one also answers waiting requests with the
      same key (`gate._allow_for_session`), never high-risk ones. One for a

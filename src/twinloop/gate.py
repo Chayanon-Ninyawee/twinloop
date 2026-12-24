@@ -594,8 +594,13 @@ class PermissionGate:
 
         if self.rules is None:
             return
-        now = sites.add(host) if trusted else sites.remove(host)
-        self.rules = dataclasses.replace(self.rules, sites=now)
+        if trusted:
+            sites.add(host)
+        else:
+            sites.remove(host)
+            if host in sites.here(self.project_root):
+                sites.set_here(host, self.project_root, False)
+        self.rules = dataclasses.replace(self.rules, sites=sites.for_project(self.project_root))
         self.session_allowed.discard(f"WebFetch:{host}")
         if self.log:
             self.log.write("site", {"host": host, "trusted": trusted})

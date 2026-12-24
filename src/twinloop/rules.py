@@ -2,7 +2,7 @@
 
 Sources (merged, project after user):
   ~/.config/twinloop/config.toml   [permissions]   your own defaults (trusted)
-  <project>/.twinloop.toml         [permissions]   per project (must be trusted)
+  <project>/.twinloop.toml         [permissions]   per project (projectfile.py)
 
     [permissions]
     web   = "docs"           # "docs": known documentation sites (DOC_SITES) don't ask, the
@@ -28,14 +28,13 @@ Rule syntax: `Tool` (the whole tool) or `Tool(pattern)`:
   WebFetch(domain)  that host or any subdomain
 Precedence: deny > ask > allow. Allow rules are about reading and the web:
 in the box nothing else asks, and with --no-box every change and command
-does. A project file is ignored until the user trusts it, and trust is
-dropped whenever the file changes.
+does. What a project file makes stricter counts at once; each looser rule
+in it needs the user's yes (projectfile.py).
 """
 
 from __future__ import annotations
 
 import fnmatch
-import hashlib
 import json
 import os
 import re
@@ -205,7 +204,7 @@ class Rules:
         )
 
     def describe(self) -> list[str]:
-        """Every setting: this is what you're shown before trusting a project's file."""
+        """Every setting, for the log."""
         out = [f"{name} = {getattr(self, name)}" for name in ("web", "secrets", "installs", "long_commands",
                                                              "approval_timeout", "notify")]
         for name in ("allow", "ask", "deny"):
@@ -268,15 +267,11 @@ def load_toml(path: Path) -> dict[str, Any]:
         raise RulesError(f"{path}: {exc}") from exc
 
 
-# -- trust ----------------------------------------------------------------------
+# -- trust (CLAUDE.md and AGENTS.md: instructions.py) ------------------------------
 
 def trust_store_path() -> Path:
     state = os.environ.get("XDG_STATE_HOME") or str(Path.home() / ".local" / "state")
     return Path(state) / "twinloop" / "trusted.json"
-
-
-def file_digest(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def _load_store(store: Path) -> dict[str, str]:
@@ -285,47 +280,6 @@ def _load_store(store: Path) -> dict[str, str]:
         return {str(k): str(v) for k, v in data.items()} if isinstance(data, dict) else {}
     except (OSError, ValueError):
         return {}
-
-
-def is_trusted(path: Path, store: Path | None = None) -> bool:
-    store = store or trust_store_path()
-    return _load_store(store).get(str(path.resolve())) == file_digest(path)
-
-
-def trust(path: Path, store: Path | None = None) -> None:
-    store = store or trust_store_path()
-    data = _load_store(store)
-    data[str(path.resolve())] = file_digest(path)
-    store.parent.mkdir(parents=True, exist_ok=True)
-    tmp = store.with_suffix(".tmp")
-    tmp.write_text(json.dumps(data, indent=2, sort_keys=True), encoding="utf-8")
-    tmp.replace(store)
-
-
-@dataclass(frozen=True)
-class ProjectFile:
-    path: Path
-    digest: str
-    rules: Rules | None      # None if the file failed to parse
-    error: str | None
-    trusted: bool
-
-
-def load_project_file(project: Path, base: Rules, store: Path | None = None) -> ProjectFile | None:
-    """Read <project>/.twinloop.toml once: the digest we trust is the digest
-    of exactly the bytes we parse."""
-    path = project / PROJECT_FILE
-    if not path.is_file():
-        return None
-    raw = path.read_bytes()
-    digest = hashlib.sha256(raw).hexdigest()
-    trusted = _load_store(store or trust_store_path()).get(str(path.resolve())) == digest
-    try:
-        data = tomllib.loads(raw.decode("utf-8"))
-        rules = parse_rules(data.get("permissions"), str(path), base)
-        return ProjectFile(path, digest, rules, None, trusted)
-    except (UnicodeDecodeError, tomllib.TOMLDecodeError, RulesError) as exc:
-        return ProjectFile(path, digest, None, str(exc), trusted)
 
 
 def trust_digest(path: Path, digest: str, store: Path | None = None) -> None:

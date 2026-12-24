@@ -1,7 +1,7 @@
 import pytest
 
 from twinloop.policy import Verdict, decide
-from twinloop.rules import PROJECT_FILE, Rule, Rules, RulesError, load_project_file, parse_rules, trust_digest
+from twinloop.rules import Rule, Rules, RulesError, parse_rules
 
 
 @pytest.fixture
@@ -132,23 +132,15 @@ def test_merge_user_then_project():
     assert m.web == "allow"  # project didn't set it, so the user's value stays
 
 
-def test_project_file_trust_follows_content(root, tmp_path):
-    store = tmp_path / "trusted.json"
-    f = root / PROJECT_FILE
-    f.write_text('[permissions]\nallow = ["Bash(make*)"]\n')
-    pf = load_project_file(root, Rules(), store)
-    assert pf and not pf.trusted and pf.rules and pf.error is None
-    trust_digest(pf.path, pf.digest, store)
-    assert load_project_file(root, Rules(), store).trusted
-    f.write_text('[permissions]\nallow = ["Bash"]\n')  # changed: trust is gone
-    assert not load_project_file(root, Rules(), store).trusted
-
-
-def test_project_file_errors_are_reported(root, tmp_path):
-    (root / PROJECT_FILE).write_text('[permissions]\nallow = ["Bash("]\n')
-    pf = load_project_file(root, Rules(), tmp_path / "t.json")
-    assert pf.rules is None and "bad rule" in pf.error
-    assert load_project_file(root / "src", Rules(), tmp_path / "t.json") is None
+def test_an_ask_rule_never_softens_a_deny(root):
+    """A project's ask rules count without your yes."""
+    r = R(web="deny", ask=["WebFetch", "WebSearch", "Bash", "Read"])
+    assert v("WebFetch", {"url": "https://docs.python.org/3/"}, root, r).verdict is Verdict.DENY
+    assert v("WebSearch", {"query": "x"}, root, r).verdict is Verdict.DENY
+    assert v("Read", {"file_path": "src/a.py"}, root, r).verdict is Verdict.ASK
+    (root / ".env").write_text("TOKEN=1")
+    grep = {"pattern": "TOKEN", "path": ".", "output_mode": "content"}
+    assert v("Grep", grep, root, R()).verdict is v("Grep", grep, root, R(ask=["Grep"])).verdict is Verdict.DENY
 
 
 # -- regressions from the security review -----------------------------------------

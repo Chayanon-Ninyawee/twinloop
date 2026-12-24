@@ -1,0 +1,272 @@
+"""A project's `.twinloop.toml`: what the project wants, shared through git.
+
+    [permissions]            # rules.py
+    deny = ["Read(private/**)"]
+    web = "ask"
+
+    [doors]
+    check    = "uv run pytest -q"
+    folders  = [{ name = "library", access = "read", why = "shared types" }]
+    tools    = ["ffmpeg"]
+    commands = ["systemctl --user restart myapp"]
+    sites    = ["docs.example.org"]
+
+Anyone who can change the repository can write this file, so nothing in it
+opens a door:
+- rules that only make things stricter count at once;
+- everything else is a Want: a question for you, one at a time. Your answer is
+  kept outside every project and is for exactly those words. A changed one is
+  a new question, and one that is gone from the file is closed again;
+- a yes goes through the same functions as `:open`, `:tools add`, `:allow` and
+  `:sites add`, so what those refuse can't be asked for;
+- folders and programs are names. Where they are on this computer is yours to
+  say, and never in the file;
+- the reason it gives is the project's own words, and shown as such.
+
+Only cli.py asks, at start and in a terminal. This module never prints.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import json
+import os
+import re
+import tomllib
+from collections.abc import Iterable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from twinloop.rules import EDIT_FAMILY, PROJECT_FILE, Rules, RulesError, parse_rules
+
+MAX_WANTS = 20  # of doors, and of rules: more questions than that nobody reads
+MAX_BYTES = 256 << 10
+# From loose to strict. A setting that isn't here needs a yes for any change.
+STRICTER = {"web": ("allow", "docs", "ask", "deny"), "secrets": ("show", "hide"), "installs": ("sandbox", "ask"),
+            "long_commands": ("ask", "split")}
+SETTINGS = (*STRICTER, "approval_timeout", "notify")
+DOORS = {"folders": ("folder", "name"), "tools": ("tool", "name"), "commands": ("command", "command"), "sites": ("site", "host")}
+DOOR_KINDS = ("folder", "tool", "command", "site", "check")
+_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,63}")
+
+LEAVES = "what the agent reads goes to Claude's service, and can leave through every other door"
+SETTING_RISKS = {
+    ("web", "allow"): "every web page opens without asking: a page can trick the agent, and an address can carry your code out",
+    ("web", "docs"): "known documentation sites open without asking",
+    ("secrets", "show"): f"files that look like passwords or keys (.env, *.pem ...) go into the box: {LEAVES}",
+    ("installs", "sandbox"): "PyPI and npm packages are installed in the box without asking: strangers' code runs there",
+    ("long_commands", "ask"): "you're asked about long and nested commands, which are hard to judge",
+}
+
+
+@dataclass(frozen=True)
+class Want:
+    """One thing the project asks you for."""
+
+    kind: str       # "setting", "allow", or one of DOOR_KINDS
+    what: str       # the setting's name, the rule, folder name, program, command, site
+    how: str = ""   # the setting's value; "read" or "write" for a folder
+    why: str = ""   # the project's own words, never part of what your answer is for
+
+    @property
+    def key(self) -> str:
+        return json.dumps([self.kind, self.what, self.how])
+
+    @property
+    def title(self) -> str:
+        return {"setting": f"the setting {self.what} = {self.how}",
+                "allow": f"the rule: always allow {self.what}",
+                "folder": f"{'read and change' if self.how == 'write' else 'read'} your folder \"{self.what}\"",
+                "tool": f"use your program {self.what} in the box",
+                "command": f"run exactly this on your computer without asking: {self.what}",
+                "site": f"open pages on {self.what} without asking, in this project",
+                "check": f"use this check for goals: {self.what}"}[self.kind]
+
+    @property
+    def risk(self) -> str:
+        match self.kind:
+            case "setting":
+                return SETTING_RISKS.get((self.what, self.how), "changes how and when twinloop asks you")
+            case "allow":
+                return "whatever matches doesn't ask any more"
+            case "folder":
+                return LEAVES + ("; whatever else uses that folder then runs the agent's code" if self.how == "write" else "")
+            case "tool":
+                return "the agent can read it and run it in the box, not on your computer"
+            case "command":
+                return "it runs with full access to your computer, whenever and as often as the agent likes, also while you're away"
+            case "site":
+                return "a page can try to trick the agent: say yes only if the site's owner writes its pages"
+            case _:
+                return "it runs only in the box, and decides when a goal is reached: a check that always passes proves nothing"
+
+
+@dataclass(frozen=True)
+class ProjectFile:
+    path: Path
+    error: str = ""                 # nothing in it counts
+    door_error: str = ""            # nothing in [doors] counts
+    rules: Rules | None = None      # everything it says, as if you had said yes
+    strict: Rules | None = None     # only what makes things stricter
+    stricter: tuple[str, ...] = ()  # the same, to show
+    wants: tuple[Want, ...] = ()    # rules that need a yes
+    doors: tuple[Want, ...] = ()
+
+    def with_yes(self, base: Rules, yes: Iterable[str]) -> Rules:
+        """Your rules, made stricter by the file, and looser by what you said
+        yes to (keys)."""
+        assert self.rules is not None and self.strict is not None
+        yes, out = set(yes), self.strict
+        for w in self.wants:
+            if w.key not in yes:
+                continue
+            if w.kind == "setting":
+                out = dataclasses.replace(out, **{w.what: getattr(self.rules, w.what)})
+            else:
+                out = dataclasses.replace(out, allow=(*out.allow, *(r for r in self.rules.allow if str(r) == w.what)))
+        return base.merged(out)
+
+
+def _text(v: Any, what: str) -> str:
+    if not isinstance(v, str) or not v.strip() or len(v) > 500 or not v.isprintable():
+        raise RulesError(f"[doors] {what} must be one plain line")
+    return v.strip()
+
+
+def _doors(data: Any) -> tuple[Want, ...]:
+    if data is None:
+        return ()
+    if not isinstance(data, dict):
+        raise RulesError("[doors] must be a table")
+    if unknown := set(data) - {"check", *DOORS}:
+        raise RulesError(f"unknown door(s): {', '.join(sorted(unknown))}")
+    out: list[Want] = []
+    for name, (kind, field) in DOORS.items():
+        items = data.get(name, [])
+        if not isinstance(items, list):
+            raise RulesError(f"[doors] {name} must be a list")
+        for item in items:
+            item = {field: item} if isinstance(item, str) else item
+            if not isinstance(item, dict) or set(item) - {field, "why", *(("access",) if kind == "folder" else ())}:
+                raise RulesError(f"[doors] {name}: expected a text, or {{ {field} = ..., why = ... }}")
+            what = _text(item.get(field), f"{name}: {field}")
+            why = _text(item["why"], f"{name}: why") if "why" in item else ""
+            how = item.get("access", "read") if kind == "folder" else ""
+            if kind == "folder" and how not in ("read", "write"):
+                raise RulesError('[doors] folders: access must be "read" or "write"')
+            if kind in ("folder", "tool") and not _NAME.fullmatch(what):
+                raise RulesError(f"[doors] {name}: {what!r} must be a name and not a path: where it is differs for everyone")
+            if kind == "site":
+                what = what.lower()
+            if any((w.kind, w.what) == (kind, what) for w in out):
+                raise RulesError(f"[doors] {name}: {what!r} is there twice")
+            out.append(Want(kind, what, how, why))
+    if "check" in data:
+        check = _text(data["check"], "check")
+        if "TWINLOOP_OUTSIDE" in check:
+            raise RulesError("[doors] check only runs in the box")
+        out.append(Want("check", check))
+    if len(out) > MAX_WANTS:
+        raise RulesError(f"[doors] asks for more than {MAX_WANTS} things")
+    return tuple(out)
+
+
+def _split(data: Any, source: str, base: Rules) -> tuple[Rules, Rules, tuple[str, ...], tuple[Want, ...]]:
+    """(all of it, the stricter part, that part to show, what needs a yes)."""
+    full = parse_rules(data, source, base)
+    strict, shown, wants = dataclasses.replace(full, allow=()), [], []
+    for name in SETTINGS:
+        now, new = getattr(base, name), getattr(full, name)
+        if new == now:
+            continue
+        order = STRICTER.get(name, ())
+        if new in order and order.index(new) > order.index(now):
+            shown.append(f"{name} = {new}")
+        else:
+            wants.append(Want("setting", name, str(new)))
+            strict = dataclasses.replace(strict, **{name: now})
+    shown += [f"{name}: {r}" for name in ("deny", "ask") for r in getattr(full, name)]
+    # Allow rules for commands and edits do nothing (Rules.unused says so): not worth a question.
+    wants += [Want("allow", r) for r in dict.fromkeys(str(r) for r in full.allow if r.tool != "Bash" and r.tool not in EDIT_FAMILY)
+              if r not in {str(b) for b in base.allow}]
+    if any(len(w.what) > 500 for w in wants):
+        raise RulesError("a rule is too long to show you")
+    if len(wants) > MAX_WANTS:
+        raise RulesError(f"asks for more than {MAX_WANTS} looser rules")
+    return full, strict, tuple(shown), tuple(wants)
+
+
+def load(project: Path, base: Rules) -> ProjectFile | None:
+    path = project / PROJECT_FILE
+    if not path.is_file():
+        return None
+    try:
+        with open(path, "rb") as f:
+            raw = f.read(MAX_BYTES + 1)
+        if len(raw) > MAX_BYTES:
+            raise RulesError("it's too big")
+        data = tomllib.loads(raw.decode("utf-8"))
+        rules, strict, shown, wants = _split(data.get("permissions"), str(path), base)
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError, RecursionError, RulesError) as exc:
+        return ProjectFile(path, error=str(exc) or type(exc).__name__)
+    try:
+        doors, door_error = _doors(data.get("doors")), ""
+    except RulesError as exc:
+        doors, door_error = (), str(exc)
+    return ProjectFile(path, "", door_error, rules, strict, shown, wants, doors)
+
+
+# -- your answers -------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class Answer:
+    yes: bool
+    opened: str = ""  # what your yes opened here (a path, command, site); empty: it was open already
+
+
+def _file() -> Path:
+    from twinloop.memory import state_home
+
+    return state_home() / "project_answers.json"
+
+
+def _load() -> dict[str, dict[str, dict[str, Any]]]:
+    try:
+        data = json.loads(_file().read_text(encoding="utf-8"))
+        return {str(p): {str(k): {"yes": a["yes"] is True, "opened": str(a["opened"])} for k, a in v.items()} for p, v in data.items()}
+    except (OSError, ValueError, AttributeError, TypeError, KeyError):
+        return {}
+
+
+def answers(project: Path) -> dict[str, Answer]:
+    """{Want.key: your answer}. Unreadable: you're asked again."""
+    return {k: Answer(**a) for k, a in _load().get(str(project), {}).items()}
+
+
+def answer(project: Path, key: str, a: Answer | None) -> None:
+    """Keep your answer; None forgets it."""
+    data = _load()
+    mine = data.setdefault(str(project), {})
+    if a is None:
+        mine.pop(key, None)
+    else:
+        mine[key] = dataclasses.asdict(a)
+    p = _file()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, indent=1, sort_keys=True), encoding="utf-8")
+    os.replace(tmp, p)
+
+
+def gone(project: Path, wants: Iterable[Want], kinds: Iterable[str]) -> list[tuple[Want, Answer]]:
+    """What you answered before and the file doesn't ask for any more."""
+    now, kinds, out = {w.key for w in wants}, set(kinds), []
+    for key, a in answers(project).items():
+        try:
+            kind, what, how = json.loads(key)
+        except (ValueError, TypeError):
+            continue
+        if kind in kinds and key not in now:
+            out.append((Want(str(kind), str(what), str(how)), a))
+    return out

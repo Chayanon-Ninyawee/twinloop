@@ -2,19 +2,20 @@ import json
 import subprocess
 import sys
 
-from twinloop.rules import PROJECT_FILE, file_digest
+from twinloop.projectfile import Want
+from twinloop.rules import PROJECT_FILE
 
 
-def run(tmp_path, project_toml=None, trusted=False, user_toml=None, stdin="go\n"):
+def run(tmp_path, project_toml=None, yes=(), user_toml=None, stdin="go\n"):
     proj = tmp_path / "p"
     proj.mkdir(exist_ok=True)
     state = tmp_path / "state"
     if project_toml is not None:
         (proj / PROJECT_FILE).write_text(project_toml)
-        if trusted:
-            store = state / "twinloop" / "trusted.json"
+        if yes:
+            store = state / "twinloop" / "project_answers.json"
             store.parent.mkdir(parents=True, exist_ok=True)
-            store.write_text(json.dumps({str((proj / PROJECT_FILE).resolve()): file_digest(proj / PROJECT_FILE)}))
+            store.write_text(json.dumps({str(proj.resolve()): {w.key: {"yes": True, "opened": ""} for w in yes}}))
     cfg = tmp_path / "cfg"
     if user_toml is not None:
         (cfg / "twinloop").mkdir(parents=True, exist_ok=True)
@@ -29,22 +30,20 @@ def run(tmp_path, project_toml=None, trusted=False, user_toml=None, stdin="go\n"
 DENY_COMMIT = '[permissions]\ndeny = ["Bash(git commit*)"]\n'
 
 
-def test_untrusted_project_file_is_ignored_without_terminal(tmp_path):
-    r = run(tmp_path, DENY_COMMIT, trusted=False, stdin="go\nn\n")
-    assert "ignoring untrusted" in r.stderr
-    assert "needs approval" in r.stdout  # fake engine's `git commit -qm hello` still asks
-
-
-def test_trusted_project_file_applies(tmp_path):
-    r = run(tmp_path, DENY_COMMIT, trusted=True)
+def test_a_stricter_rule_counts_without_a_yes(tmp_path):
+    r = run(tmp_path, DENY_COMMIT)
     assert r.returncode == 0, r.stderr
+    assert "stricter in this project: deny: Bash(git commit*)" in r.stdout
     assert "needs approval" not in r.stdout and "denied by rule" in r.stdout
 
 
-def test_changed_file_needs_trust_again(tmp_path):
-    run(tmp_path, DENY_COMMIT, trusted=True)
-    r = run(tmp_path, '[permissions]\nallow = ["Bash"]\n', trusted=False, stdin="go\nn\n")
-    assert "ignoring untrusted" in r.stderr
+def test_a_looser_rule_needs_a_yes_and_without_a_terminal_nobody_gives_it(tmp_path):
+    loose = '[permissions]\nweb = "allow"\n'
+    r = run(tmp_path, loose, stdin=":perms\n")
+    assert "1 thing .twinloop.toml asks for is not allowed: start twinloop in a terminal" in r.stderr
+    assert "'web = docs'" in (tmp_path / "logs").glob("*.jsonl").__next__().read_text().replace('"', "'")
+    r = run(tmp_path, loose, yes=[Want("setting", "web", "allow")], stdin=":perms\n")
+    assert "not allowed" not in r.stderr
 
 
 def test_user_config_rules_apply_without_trust(tmp_path):
@@ -54,7 +53,7 @@ def test_user_config_rules_apply_without_trust(tmp_path):
 
 
 def test_broken_project_file_is_reported_and_ignored(tmp_path):
-    r = run(tmp_path, '[permissions]\nallow = ["Bash("]\n', trusted=True, stdin="go\nn\n")
+    r = run(tmp_path, '[permissions]\nallow = ["Bash("]\n', stdin="go\nn\n")
     assert "ignoring" in r.stderr and "bad rule" in r.stderr
     assert "needs approval" in r.stdout
 
@@ -65,13 +64,13 @@ def test_broken_user_config_stops(tmp_path):
 
 
 def test_rules_are_logged(tmp_path):
-    run(tmp_path, DENY_COMMIT, trusted=True)
+    run(tmp_path, DENY_COMMIT)
     start = json.loads(next((tmp_path / "logs").glob("*.jsonl")).read_text().splitlines()[0])
     assert "deny: Bash(git commit*)" in start["rules"]
 
 
 def test_startup_line_and_perms_command(tmp_path):
-    r = run(tmp_path, DENY_COMMIT, trusted=True, stdin=":perms\n")
+    r = run(tmp_path, DENY_COMMIT, stdin=":perms\n")
     assert "NO BOX: the agent works on your real files" in r.stdout
     assert "Without your approval, the agent can" in r.stdout and "Only with your approval" in r.stdout
     assert "rule: deny" in r.stdout and "Bash(git commit*)" in r.stdout

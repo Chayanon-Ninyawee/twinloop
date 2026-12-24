@@ -135,9 +135,13 @@ def test_the_agent_has_no_way_to_call_it():
     import twinloop
 
     files = {p.name: p.read_text() for p in Path(twinloop.__file__).parent.rglob("*.py")}
-    for name in (".user_command", ".user_packages", ".drop_box", "tooldoor.add", "tooldoor.remove", "folderdoor.open_",
-                 "folderdoor.close"):
-        assert {n for n, text in files.items() if name + "(" in text or name + "," in text} == {"ui.py"}, name
+    # projectdoors.py opens what you say yes to at start (.twinloop.toml), and only cli.py runs it.
+    start = {"tooldoor.add", "folderdoor.open_", "folderdoor.close", "commanddoor.allow", "commanddoor.forget"}
+    for name in (".user_command", ".user_packages", ".drop_box", "tooldoor.remove", "projectdoors.Doors", "sites.set_here",
+                 "tooldoor.take_back", *start):
+        allowed = {"projectdoors.Doors": {"cli.py"}, "sites.set_here": {"projectdoors.py", "gate.py"},
+                   "tooldoor.take_back": {"projectdoors.py"}}.get(name, {"ui.py"} | ({"projectdoors.py"} if name in start else set()))
+        assert {n for n, text in files.items() if name + "(" in text or name + "," in text} == allowed, name
 
 
 @needs_box
