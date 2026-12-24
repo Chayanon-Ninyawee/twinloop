@@ -339,7 +339,12 @@ class GoalLoop:
 
     def on_usage(self, ev: Usage) -> bool:
         """True: over your limit now, stop the agent."""
-        self._now = ev.input_tokens + ev.output_tokens + ev.cache_write_tokens
+        self._now = ev.new
+        return not self._over and bool(self._used_up())
+
+    def add_tokens(self, n: int) -> bool:
+        """New tokens of the agent's sub-agents, as they are used. True: as above."""
+        self._spent += n
         return not self._over and bool(self._used_up())
 
     def _used_up(self) -> str:

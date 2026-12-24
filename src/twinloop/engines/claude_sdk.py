@@ -57,7 +57,7 @@ from twinloop.gate import MAX_READING, Emit, PermissionGate
 
 # The built-in tools twinloop exposes. Everything else is unavailable.
 TOOLS = ["Read", "Glob", "Grep", "Write", "Edit", "NotebookEdit", "Bash", "WebFetch", "WebSearch"]
-# In the box, files and commands go through twinloop's own tools (workshop.SPECS),
+# In the box, files and commands go through twinloop's own tools (gate.specs()),
 # offered by the one MCP server there is: in this process, made in box_server().
 WEB_TOOLS = ["WebFetch", "WebSearch"]
 SERVER = "box"
@@ -69,14 +69,17 @@ SYSTEM_APPEND = AGENT_GUIDANCE
 
 
 def harden(opts: ClaudeAgentOptions, *, gate_hook, after_edit, can_use_tool, project_root: Path, cli_path: Path | None,
-           hook_timeout: float, compact_window: int | None = None, box_server: Any = None) -> ClaudeAgentOptions:
+           hook_timeout: float, compact_window: int | None = None, box_server: Any = None, web: bool = True,
+           task_only: bool = False) -> ClaudeAgentOptions:
     """Force every permission-relevant option. Applied last, so nothing a
-    caller passed in can loosen the policy."""
+    caller passed in can loosen the policy. web=False: not even the web
+    tools (an engine that only reads). task_only: nor Claude Code's own notes
+    about the project."""
     return dataclasses.replace(
         opts,
         cwd=str(project_root),
         cli_path=str(cli_path) if cli_path else None,
-        tools=list(TOOLS if box_server is None else WEB_TOOLS),
+        tools=list(TOOLS if box_server is None else WEB_TOOLS if web else ()),
         allowed_tools=[],
         permission_mode="default",
         permission_prompt_tool_name=None,
@@ -101,8 +104,10 @@ def harden(opts: ClaudeAgentOptions, *, gate_hook, after_edit, can_use_tool, pro
         # GIT_DIR: the CLI tells the model what git says where it works. With
         # the box that is your project, not the agent's copy, so: nothing.
         # ENABLE_TOOL_SEARCH: offer our tools from the start, not in a search.
+        # CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS: a long call of ours is waited for, not moved to the background.
         env={"CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR": "1",
-             **({"GIT_DIR": "/dev/null", "ENABLE_TOOL_SEARCH": "false"} if box_server is not None else {}),
+             **({"GIT_DIR": "/dev/null", "ENABLE_TOOL_SEARCH": "false", "CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS": "0"} if box_server is not None else {}),
+             **({"CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1"} if task_only else {}),
              **({"CLAUDE_CODE_AUTO_COMPACT_WINDOW": str(compact_window)} if compact_window else {})},
     )
 
@@ -323,6 +328,8 @@ class ClaudeSDKEngine:
             # and longer while you read the changes. Too late still blocks.
             hook_timeout=2 * self.gate.approval_timeout + MAX_READING + 30,
             compact_window=self.compact_window,
+            web=self.gate.box is None or self.gate.offers("WebFetch"),
+            task_only=self.gate.task_only,
         )
 
     def _tool_name(self, name: str) -> str:
@@ -335,8 +342,6 @@ class ClaudeSDKEngine:
         return name if name in WEB_TOOLS else f"claude:{name}"
 
     def _box_server(self, emit: Emit) -> Any:
-        from twinloop.workshop import SPECS
-
         def make(name: str, about: str, schema: dict[str, Any], reads: bool) -> Any:
             @tool(name, about, schema, annotations=ToolAnnotations(readOnlyHint=reads, maxResultSizeChars=100_000))
             async def run(args: dict[str, Any]) -> dict[str, Any]:
@@ -350,7 +355,7 @@ class ClaudeSDKEngine:
                 return {"content": content, "is_error": ans.error}
             return run
 
-        return create_sdk_mcp_server(SERVER, tools=[make(*s) for s in SPECS if self.gate.offers(s[0])])
+        return create_sdk_mcp_server(SERVER, tools=[make(*s) for s in self.gate.specs()])
 
     # -- Engine protocol ---------------------------------------------------
 

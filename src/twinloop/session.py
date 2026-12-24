@@ -18,6 +18,7 @@ async def run_task(engine: Engine, task: str, log: EventLog, *, send: str | None
     them."""
     log.write("task" if kind == "task" else kind,
               {"engine": engine.name, "requested_model": engine.model, "task": task})
+    events: AsyncIterator[Event] | None = None
     try:
         events = engine.compact(task) if kind == "compact" else engine.run(send if send is not None else task)
         async for ev in events:
@@ -25,7 +26,10 @@ async def run_task(engine: Engine, task: str, log: EventLog, *, send: str | None
                 log.event(ev)
             yield ev
     finally:
+        # Whoever listens can stop early: then the run ends now, not when it's collected.
+        if (aclose := getattr(events, "aclose", None)) is not None:
+            await aclose()
         # Lets a later `twinloop -c` find and replay this conversation.
-        # (Memory cleanup, a goal's reviewer and its draft have throwaway conversations.)
-        if kind not in ("memory_lint", "goal_review", "goal_draft"):
+        # (Memory cleanup, a goal's reviewer, its draft and sub-agents have throwaway conversations.)
+        if kind not in ("memory_lint", "goal_review", "goal_draft", "subagent"):
             log.write("turn_end", {"engine": engine.name, "conversation_id": engine.conversation_id})

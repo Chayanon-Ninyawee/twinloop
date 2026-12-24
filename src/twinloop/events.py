@@ -192,6 +192,11 @@ class Usage:
     def total(self) -> int:
         return self.input_tokens + self.output_tokens + self.cache_read_tokens + self.cache_write_tokens
 
+    @property
+    def new(self) -> int:
+        """What the limits count: cached tokens that were only read don't."""
+        return self.input_tokens + self.output_tokens + self.cache_write_tokens
+
 
 @dataclass(frozen=True)
 class Error:

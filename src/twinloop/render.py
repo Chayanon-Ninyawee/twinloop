@@ -55,7 +55,11 @@ def summarize_input(tool: str, inp: dict[str, Any], limit: int = 300) -> str:
             s = str(inp[key])
             break
     else:
-        s = json.dumps(inp, ensure_ascii=False)
+        tasks = inp.get("tasks")
+        if tool == "Subagents" and isinstance(tasks, list):
+            s = f"{len(tasks)}: " + " · ".join(str(t) for t in tasks)
+        else:
+            s = json.dumps(inp, ensure_ascii=False)
     s = s.replace("\n", " ⏎ ")
     return s if len(s) <= limit else s[:limit] + "…"
 

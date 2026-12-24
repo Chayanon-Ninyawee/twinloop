@@ -237,12 +237,14 @@ async def amain(args: argparse.Namespace) -> int:
     gate.prompt_sections.append(memory.prompt_section)
     await trust_instructions(project)
     from twinloop.compaction import ContextConfig
+    from twinloop.subagents import SubagentConfig, Subagents
 
     user_cfg = config_path()
     try:
         settings = load_toml(user_cfg) if user_cfg.exists() else {}
         context = ContextConfig.parse(settings.get("context"), str(user_cfg))
         goals = GoalConfig.parse(settings.get("goal"), str(user_cfg))
+        subs = SubagentConfig.parse(settings.get("subagents"), str(user_cfg))
     except ValueError as exc:
         print(f"twinloop: {exc}", file=sys.stderr)
         log.close()
@@ -250,6 +252,12 @@ async def amain(args: argparse.Namespace) -> int:
     backstop = context.compact_at_tokens + 100_000 if context.auto else None
     engine = make_engine(engine_name, gate, project, cli_path=cli_path, max_turns=args.max_turns, model=model,
                          compact_window=backstop)
+    if boxed and subs.at_once:
+        def make_subagent(sgate):
+            # One turn more than its steps: the one that answers.
+            return make_engine(engine_name, sgate, project, cli_path=cli_path, max_turns=subs.steps + 1, model=subs.model or engine.model)
+
+        gate.subagents = Subagents(gate, make_subagent, subs)
 
     if sys.stdin.isatty() and sys.stdout.isatty():
         from twinloop.inputs import PromptInput
@@ -317,6 +325,7 @@ async def amain(args: argparse.Namespace) -> int:
     finally:
         loop.remove_signal_handler(signal.SIGINT)
         await engine.cancel()
+        await gate.end_subagents()
         await engine.close()
         if gate.shop is not None:
             await gate.shop.close()

@@ -1,4 +1,4 @@
-"""Runs besides the main one: the reviewer, a goal's draft, memory cleanup.
+"""Runs besides the main one: the reviewer, a goal's draft, memory cleanup, sub-agents.
 
     engine -> events -> whoever started the run   (decides what they mean)
                     \\-> Run.event()               (what you see in its tab)
@@ -94,7 +94,9 @@ class Runs:
         self._count[name] += 1
         n = self._count[name]
         self.items.append(run := Run(name if n == 1 else f"{name} {n}"))
-        del self.items[:-MOST]
+        over = max(0, len(self.items) - MOST)
+        for old in [r for r in self.items if r.how][:over]:  # never one that still runs
+            self.items.remove(old)
         return run
 
     @property

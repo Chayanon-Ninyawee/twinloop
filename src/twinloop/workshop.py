@@ -103,9 +103,10 @@ class Workshop:
         self._left_running: int | None = None  # which opening of the box has a program started with &
 
     def for_reviewer(self) -> Workshop:
-        """A box of its own for the reviewer of a goal: the same files,
-        nothing to change, an empty /tmp and no notes. Only use it while the
-        agent's is idle; close() it before the work comes out."""
+        """A box of its own for the reviewer of a goal, a draft or sub-agents:
+        the same files, nothing to change, an empty /tmp and no notes. Only use
+        it while the agent's is idle (for sub-agents: shut); close() it before
+        the work comes out."""
         shop = Workshop(self.copy, self.session, self.open.limits)
         shop.folders, shop.writable, shop.reading = list(self.folders), list(self.writable), True
         return shop

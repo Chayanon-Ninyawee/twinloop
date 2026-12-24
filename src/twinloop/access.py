@@ -107,6 +107,8 @@ def sections(gate: Any, mounts: list[Mount], preview: Callable) -> list[Section]
             lines.append(f"reads    {text} · {title}")
     if hidden:
         lines.append(f"         {hidden} file{'s' * (hidden != 1)} in those look like secrets or are sockets, and are empty in the box")
+    if gate.subagents is not None:
+        lines.append(f"starts   sub-agents, up to {gate.subagents.cfg.at_once} at once · they only read what it can read here, and end with the task")
     out: list[Section] = [("In the box, without asking (it has no network)", lines)]
 
     found, _ = grouped(gate.rules, project, preview, doors(gate.rules, project))

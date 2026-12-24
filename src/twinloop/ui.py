@@ -130,7 +130,7 @@ class Repl:
         self._out = out
         self.log = log
         self.r = Renderer(out)
-        self.runs = Runs()  # the reviewer, a draft, memory cleanup: to watch with Ctrl+O
+        self.runs = Runs()  # the reviewer, a draft, memory cleanup, sub-agents: to watch with Ctrl+O
         self.input = input
         self.running = False
         self.exit_requested = False
@@ -155,6 +155,8 @@ class Repl:
         self.last_out: tuple[Any, list[str]] | None = None  # what the latest empty_box() did, None if it couldn't
         self.goal_config = GoalConfig()  # [goal] (set by the CLI)
         self.review_engine = None  # () -> Engine for a goal's reviewer (set by the CLI); None: no review
+        if (subagents := getattr(gate, "subagents", None)) is not None:
+            subagents.runs, subagents.on_tokens = self.runs, self._subagent_tokens
         self.draft_engine = None  # () -> Engine for `:goal draft` (set by the CLI)
 
     # -- input -------------------------------------------------------------------
@@ -380,6 +382,11 @@ class Repl:
             case Done():
                 self.r.stop_activity()
                 self.r.done(ev)
+
+    def _subagent_tokens(self, n: int) -> None:
+        """They count for the goal, not for the size of this conversation."""
+        if self.goal is not None and self.goal.add_tokens(n):
+            asyncio.get_running_loop().create_task(self.engine.cancel())
 
     @property
     def context_tasks(self) -> int:
@@ -1860,6 +1867,8 @@ class Repl:
                 if isinstance(ev, Done):
                     last = self._last_done = ev
         finally:
+            if self.gate is not None:
+                await self.gate.end_subagents()  # before anything needs the box
             self.r.stop_activity()
             await self._stop_typing()
             self.running = False
