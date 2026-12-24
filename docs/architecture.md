@@ -34,7 +34,9 @@ Moved out of `CLAUDE.md`, which has to stay short enough to reach the agent whol
   `_take_keyboard()`: exactly one prompt owns the keyboard, and while the user
   is `composing()` only Tab hands it over, so typed text can't approve
   anything. Never weaken that. Every prompt passes `handle_sigint=False`, or
-  prompt_toolkit removes our Ctrl+C handler. The Repl owns the queue of unread
+  prompt_toolkit removes our Ctrl+C handler. Ctrl+O closes the box and `read()` shows `viewer.Viewer` in its place. Output printed
+  meanwhile waits in `_late`. If the read is cancelled (the task ended, a question comes), the next one opens the viewer again
+  where you were, unless you left with Tab to answer. The Repl owns the queue of unread
   messages; the engine only reports `message_read`. Unread at `Done`:
   `take_queued()` runs them as the next task, or puts them back in the box
   after a cancel or error. Tests: `test_busy_input.py`, and

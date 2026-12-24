@@ -240,6 +240,8 @@ fresh box whose changes are thrown away, and shows how it ends now. A check that
 - When the service or the connection fails, it waits 1, 5 and then 15 minutes and tries again. Login problems, usage limits and other errors stop it at once.
 - Then the work **stays in the box**: `:goal continue`, `:goal out` (bring it to your project
   anyway) or `:goal drop`. It's still there after a restart. An ordinary task also brings it out.
+- The report ends with **the agent's own conclusion**: what works now, how to try it, and what is missing. The agent writes it, so
+  it proves nothing; a bar (`│`) marks a model's words. The reviewer's answer is a short summary, and Ctrl+O unfolds all of it.
 - One report at the end: the check, what changed, what went through a door,
   and **which test files and test settings the agent touched**. One `:undo` takes back all of it, commits too.
 
@@ -561,6 +563,13 @@ The same action several times in a row is one line with a count, such as
 `⏺ Edit  README.md  ×6`. Repeated commands are only counted together if their
 output is the same too, and an action that failed is never hidden in a count.
 `:diff` shows what each edit changed.
+
+**Long output is folded.** A command shows its last lines, a file the agent read or a search only how long it is, and an error shows more.
+Ctrl+O (or `:show`) opens the long outputs of this session on their own screen, also while a task runs: Enter unfolds
+or folds one, `n` and `p` go to the next and previous one, `q` goes back. twinloop keeps the latest 200 (fewer if they're
+very long), and the middle of an output over a million characters is left out. `:show 2` prints the second latest here instead.
+If an approval comes meanwhile, that screen says so; only Tab goes to it.
+
 - **Typing never answers an approval.** If one comes while there's text in the
   box or you've just pressed a key, the box says so and Tab hands over the
   keyboard. Your text is still there afterwards.

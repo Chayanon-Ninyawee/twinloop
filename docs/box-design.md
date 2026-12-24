@@ -90,7 +90,7 @@ screen with `:access` (replaces `:perms`), and the doors used in the final repor
 4. Failed: the result goes back to the agent. Passed: a reviewer (`reviewer.py`)
    that sees only the goal and the project can still say no, and its reasons go
    to the agent. Otherwise the work comes out.
-5. One report: what changed, the check's result, doors used, what waits, and
+5. One report: the agent's conclusion (its `CONCLUSION:` part, shown only here and marked as its words), what changed, the check's result, doors used, what waits, and
    **whether tests or the check itself were changed**. One `:undo`, commits included.
 
 Files you froze (`:freeze`) are your version again before each check

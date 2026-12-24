@@ -16,6 +16,10 @@ cli.py ──> ui.Repl ──> session.run_task ──> Engine.run(task) -> asyn
   tests). Ctrl+C inside a prompt comes back as `INTERRUPT`, not as SIGINT.
   The box is vim-style, and Enter never sends.
 
+- **Folded output** (`folds.py`, `viewer.py`: Ctrl+O, `:show`): only for reading. The viewer runs inside `PromptInput.read()`
+  in place of the box, counts as composing, and no key in it answers anything. A model's words in twinloop's own reports go
+  through `render.quote()` (a bar before every screen line). Tests: `test_folds.py`, `test_busy_terminal.py`.
+
 - **While a task runs** the task box stays open. All output goes through
   `render._Screen`: never write to stdout another way during a run. Exactly
   one prompt owns the keyboard (`_take_keyboard()`), and while the user is
