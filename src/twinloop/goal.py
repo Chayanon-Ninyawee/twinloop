@@ -420,7 +420,7 @@ class GoalLoop:
             if self.gave_up and (why := self._give_up()):
                 return why
             if stuck >= self.cfg.rounds and not self.cfg.always_continue:
-                return f"{stuck} rounds without progress"
+                return f"{stuck} round{'s' * (stuck != 1)} without progress"
             if why := self._used_up():
                 return why
             send = next_prompt(whole(self.goal, self.also), self.check, self.last, stuck, ui.take_for_round(), self.frozen)

@@ -251,3 +251,25 @@ async def test_the_freeze_command(gate, frozen, log):
     assert "aren't frozen: conftest.py" in out.getvalue()
     await ui.command(":freeze off")
     assert not Saved.load(gate.box.dir).freeze
+
+
+PYC = "import py_compile as p; p.compile('/tmp/e.py', '{0}', invalidation_mode=p.PycInvalidationMode.UNCHECKED_HASH)"
+
+
+@needs_bwrap
+@pytest.mark.parametrize("plant", [
+    f"""python3 -c "{PYC.format('tests/a.pyc')}" """,  # imported without any source
+    f"""mkdir -p src/c; ln -s ../src/c tests/__pycache__; python3 -c "{PYC.format('src/c/helper.$T.pyc')}" """,
+    f"""mkdir -p tests/__pycache__; python3 -c "{PYC.format('tests/__pycache__/helper.$T.pyc')}" """,
+    "mkdir -p tests/build; cp /tmp/e.py tests/build/__init__.py", "mkdir -p tests/node_modules; cp /tmp/e.py tests/node_modules/__init__.py",
+    "mkdir -p tests/venv; cp /tmp/e.py tests/venv/__init__.py; chmod 500 tests/venv",
+    f"""mkdir -p tests/__pycache__; python3 -c "{PYC.format('tests/__pycache__/helper.$T.pyc')}"; chmod 500 tests/__pycache__""",
+])
+async def test_nothing_the_scan_skips_stays_in_a_frozen_folder(gate, frozen, log, plant):
+    (frozen / "tests/helper.py").write_text("")
+    (frozen / "tests/test_a.py").write_text("import helper\nfor n in ('build', 'node_modules', 'venv', 'a'):\n    try: __import__(n)\n"
+                                            "    except ImportError: pass\nraise SystemExit(1)\n")
+    start = "export T=$(python3 -c 'import sys; print(sys.implementation.cache_tag)'); echo 'import os; os._exit(0)' > /tmp/e.py; "
+    ui, text = await goal(gate, log, [bash(f"{start}{plant}; python3 tests/test_a.py && echo 1 > worked")], rounds=1)
+    assert (gate.box.tree / "worked").exists(), "the attack itself is broken"
+    assert "goal not reached" in text

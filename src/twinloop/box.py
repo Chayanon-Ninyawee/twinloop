@@ -638,17 +638,26 @@ class Box:
                     done[rel] = how
                 else:
                     stuck.append(f"{rel} (a link or folder is in the way)")
-            # Compiled files aren't looked at above, and Python would run them
-            # in place of the source.
+            # What _scan skips isn't looked at above, and could run in place
+            # of your files: compiled ones, or a package folder in the way.
             for top in frozen:
-                if _real_dir_chain_ok(self.tree, top if (self.tree / top).is_dir() else str(Path(top).parent)):
-                    where = self.tree / top if (self.tree / top).is_dir() else (self.tree / top).parent
-                    for folder, dirs, _files in os.walk(where):
-                        if "__pycache__" in dirs and not os.path.islink(cache := os.path.join(folder, "__pycache__")):
-                            remove_tree(Path(cache))
-                        dirs[:] = [d for d in dirs if d != "__pycache__" and d not in ENV_DIRS]
-                        if where != self.tree / top:  # a single file: only next to it
+                if (whole := _real_dir_chain_ok(self.tree, top)) or _real_dir_chain_ok(self.tree, str(Path(top).parent)):
+                    for folder, dirs, files in os.walk(self.tree / (top if whole else Path(top).parent)):
+                        # Next to a single file only what's compiled: the rest isn't frozen.
+                        for name in [n for n in [*dirs, *files] if n == "__pycache__" or whole and n in ENV_DIRS]:
+                            path = Path(folder, name)
+                            if path.is_symlink() or not path.is_dir():
+                                path.unlink()
+                            else:
+                                os.chmod(path, 0o700)
+                                if name != "__pycache__" and any(path.iterdir()):  # empty: where yours is mounted
+                                    done[os.path.relpath(path, self.tree)] = "new"
+                                remove_tree(path)
+                                if os.path.lexists(path):
+                                    stuck.append(f"{os.path.relpath(path, self.tree)} (couldn't be removed)")
+                        if not whole:
                             break
+                        dirs[:] = [d for d in dirs if d != "__pycache__" and d not in ENV_DIRS]
             self._save()
             for rel, there in self.gits().items():
                 repo = box_git.find(self._root(rel))

@@ -94,7 +94,7 @@ screen with `:access` (replaces `:perms`), and the doors used in the final repor
    **whether tests or the check itself were changed**. One `:undo`, commits included.
 
 Files you froze (`:freeze`) are your version again before each check
-(`Box.put_back`), compiled Python files next to them are removed, and commits that
+(`Box.put_back`), compiled files and package folders inside are removed, and commits that
 changed them make the check fail. The reviewer has its own box, where everything is
 read-only, `/tmp` is empty and there are no memory notes (`Workshop.for_reviewer`).
 

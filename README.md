@@ -214,8 +214,8 @@ After 3 noes, or if it twice gives no clear answer, the goal stops with the work
 - `:check <command>` is kept for the project, and only you can change it. Without one
   (`:check off`) the agent proposes a check. You see it when it runs and in the report,
   but it isn't asked about: it runs in the box, like everything else.
-- `:freeze tests/ pyproject.toml` keeps your version of files or folders during goals: twinloop puts them back before each check, and tells
-  you and the agent. If the check itself changes them, it counts as failed. `:freeze off` ends it.
+- `:freeze tests/ pyproject.toml` keeps your version of files or folders during goals: twinloop puts them back before each check, removes
+  what was added to a frozen folder (packages installed there too), and tells you and the agent. If the check itself changes them, it counts as failed. `:freeze off` ends it.
 - `:goal also <requirement>` adds something to the goal, also while it runs. The agent gets a round for it and the reviewer
   checks it. Ordinary messages only guide the agent.
 - Until the goal is reached, only memory notes leave the box. Commands for your computer
