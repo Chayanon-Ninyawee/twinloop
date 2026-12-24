@@ -5,6 +5,8 @@ import subprocess
 
 import pytest
 
+from twinloop.undo import undo_task
+
 from tests.test_box import GIT, make, needs_bwrap, private_state, proj, sh  # noqa: F401
 
 pytestmark = needs_bwrap
@@ -127,6 +129,64 @@ def test_a_forged_git_folder_changes_nothing(proj, box, trick):
     _, moved, _ = out(box)
     assert not moved
     assert (git(proj, "for-each-ref"), git(proj, "symbolic-ref", "HEAD"), (proj / ".git/config").read_bytes()) == before
+
+
+# -- :undo ------------------------------------------------------------------------------
+
+def state(proj):
+    return git(proj, "for-each-ref"), git(proj, "symbolic-ref", "HEAD"), git(proj, "status", "--porcelain"), (proj / "src/a.py").read_text()
+
+
+def test_undo_takes_back_files_and_commits_together(proj, box):
+    before = state(proj)
+    commit(proj, "echo 'x = 2' > src/a.py")
+    commit(proj, "git switch -qc feature && echo n > n.txt")
+    box.bring_out(task=5)
+    assert box.bring_commits(task=5)[0] == ["feature", "main", "now on feature"]
+    res = undo_task(proj)
+    assert not res.skipped and "commits on main" in res.restored and "branch feature" in res.restored
+    assert state(proj) == before and not (proj / "n.txt").exists()
+    assert undo_task(proj).nothing
+    # The box follows, and the next work comes out as usual.
+    box.refresh()
+    assert not box.git_behind and "one" in sh("git log --oneline -1", proj)[1]
+    commit(proj, "echo again > again.txt")
+    assert out(box)[1] == ["main"]
+
+
+def test_undo_keeps_what_you_did_since(proj, box):
+    commit(proj, "echo 'x = 2' > src/a.py")
+    box.bring_out(task=5)
+    box.bring_commits(task=5)
+    git(proj, "commit", "-q", "--allow-empty", "-m", "yours")
+    at = git(proj, "rev-parse", "HEAD")
+    res = undo_task(proj)
+    assert any("newer" in s for s in res.skipped) and git(proj, "rev-parse", "HEAD") == at
+
+
+def test_undo_with_staged_changes_leaves_the_branch(proj, box):
+    commit(proj, "echo a > agent.txt")
+    box.bring_out(task=5)
+    box.bring_commits(task=5)
+    (proj / "mine.txt").write_text("mine")
+    git(proj, "add", "mine.txt")
+    at = git(proj, "rev-parse", "HEAD")
+    res = undo_task(proj)
+    assert any("staged" in s for s in res.skipped) and git(proj, "rev-parse", "HEAD") == at and res.kept
+    assert "mine.txt" in git(proj, "diff", "--cached", "--name-only")
+    git(proj, "restore", "--staged", "mine.txt")
+    assert "commits on main" in undo_task(proj).restored
+
+
+def test_undo_when_you_are_on_another_branch(proj, box):
+    old = git(proj, "rev-parse", "HEAD")
+    commit(proj, "echo a > agent.txt")
+    box.bring_out(task=5)
+    box.bring_commits(task=5)
+    git(proj, "switch", "-qc", "yours")
+    res = undo_task(proj)
+    assert git(proj, "branch", "--show-current") == "yours" and git(proj, "rev-parse", "main") == old
+    assert "commits on main" in res.restored
 
 
 def test_programs_in_the_box_s_git_config_never_run(proj, box, tmp_path):

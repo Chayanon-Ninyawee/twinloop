@@ -151,10 +151,11 @@ def _waiting_file(root: Path, new: str, objects: Path, why_held: Callable[[str],
 
 
 def bring_commits(root: Path, box_git: Path, base: dict[str, str], base_head: str | None,
-                  why_held: Callable[[str], str | None]) -> tuple[list[str], list[str]]:
+                  why_held: Callable[[str], str | None], record: dict | None = None) -> tuple[list[str], list[str]]:
     """Move your branches forward to the agent's commits. `base`: your
     branches when the box last took them in. Returns (moved, waiting), each
-    as text to show."""
+    as text to show. `record` gets what undo_commits() needs."""
+    record = {} if record is None else record
     moved: list[str] = []
     waiting: list[str] = []
     real_git = root / ".git"
@@ -195,6 +196,7 @@ def bring_commits(root: Path, box_git: Path, base: dict[str, str], base_head: st
             git(root, "index-pack", "--stdin", "--strict", "--fix-thin", data=pack)
             git(root, "rev-list", "--objects", "--quiet", new, "--not", "--all")  # all there, without the box
             git(root, "update-ref", "-m", "twinloop: from the box", name, new, old or "0" * len(new))
+            record.setdefault("moved", {})[name] = [old, new]
             if on_it:
                 git(root, "read-tree", new)
             moved.append(short)
@@ -205,8 +207,49 @@ def bring_commits(root: Path, box_git: Path, base: dict[str, str], base_head: st
         try:
             if not git(root, "diff-index", "--cached", "--name-only", "HEAD", "--"):
                 git(root, "symbolic-ref", "-m", "twinloop: from the box", "HEAD", wanted)
+                record["head"] = [now, wanted]
                 git(root, "read-tree", wanted)
                 moved.append(f"now on {wanted.removeprefix('refs/heads/')}")
         except GitError as exc:
             waiting.append(str(exc))
     return moved, waiting
+
+
+def undo_commits(root: Path, record: dict) -> tuple[list[str], list[str]]:
+    """Put your branches back where they were before bring_commits(). Files
+    aren't touched. Returns (undone, not undone and why). The commits
+    themselves stay in git's store for a while (`git reflog`)."""
+    done: list[str] = []
+    left: list[str] = []
+    real = root / ".git"
+    moved = {n: v for n, v in record.get("moved", {}).items() if NAME.fullmatch(n)}
+    ours, now = branches(real), head(real)
+    before, after = record.get("head") or (None, None)
+    back = now if now != after or not before else before  # the branch you'll be on
+    if (now in moved or back != now) and ours.get(now) == moved.get(now, [None, ours.get(now)])[1] \
+            and git(root, "diff-index", "--cached", "--name-only", "HEAD", "--"):
+        return [], ["commits (you have staged changes)"]
+    if back != now:
+        if back in ours:
+            git(root, "symbolic-ref", "-m", "twinloop: undo", "HEAD", back)
+            done.append(f"on {back.removeprefix('refs/heads/')} again")
+        else:
+            left.append(f"the branch you were on ({back} is gone)")
+            back = now
+    for name, (old, new) in moved.items():
+        short = name.removeprefix("refs/heads/")
+        if name not in ours:
+            continue
+        if ours[name] != new:
+            left.append(f"commits on {short} (it has newer ones)")
+        elif old:
+            git(root, "update-ref", "-m", "twinloop: undo", name, old, new)
+            done.append(f"commits on {short}")
+        elif name == back:
+            left.append(f"branch {short} (you're on it)")
+        else:
+            git(root, "update-ref", "-d", name, new)
+            done.append(f"branch {short}")
+    if done and back in branches(real):
+        git(root, "read-tree", "HEAD")
+    return done, left

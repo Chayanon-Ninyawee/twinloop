@@ -242,7 +242,7 @@ class PermissionGate:
         def leave() -> tuple[Any, list[str], list[str]]:
             self._notes_leave()
             res = self.box.bring_out("the agent's work", approved=approved, session=self.started_ns, task=self.task_ns)
-            return res, *self.box.bring_commits()
+            return res, *self.box.bring_commits(session=self.started_ns, task=self.task_ns)
 
         async with self.on_box, self.shop.shut(wait):
             res, moved, waiting = await asyncio.to_thread(leave)

@@ -8,6 +8,9 @@ first; `task_diff(project)` shows it. The backups live in
 $XDG_STATE_HOME/twinloop/undo/<project id>/<run id>/, outside the project
 and hidden inside the sandbox.
 
+Commits the box brought out are a run too: undoing it moves your branches
+back, and only if they are still where the box put them.
+
 Undo never overwrites a path that changed after the run (yours win), never
 writes through a symlink, and reports what it couldn't restore.
 """
@@ -536,6 +539,15 @@ def _undo_run(meta: dict, project: Path, state: Path | None = None) -> UndoResul
     except (OSError, ValueError):
         marks = {}
     new_marks: dict[str, list[int]] = {}
+    if record := meta.get("git"):  # commits that came out of the box
+        from twinloop.box_git import GitError, undo_commits
+
+        try:
+            done, left = undo_commits(root, record)
+        except GitError as exc:
+            done, left = [], [f"commits ({exc})"]
+        res.restored += done
+        res.skipped += left
 
     def stamp(st: os.stat_result) -> list[int]:
         return [st.st_ino, st.st_mtime_ns, st.st_ctime_ns, st.st_size]

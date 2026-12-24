@@ -360,7 +360,7 @@ class Box:
         """Without the index and config: `git status` alone writes those."""
         return self._mark(self.git, ("HEAD", "packed-refs"))
 
-    def bring_commits(self) -> tuple[list[str], list[str]]:
+    def bring_commits(self, *, session: int | None = None, task: int | None = None) -> tuple[list[str], list[str]]:
         """After bring_out(): (branches moved, what waits and why)."""
         real = self.project / ".git"
         if not self.git.is_dir() or not self.git_seen:
@@ -369,9 +369,14 @@ class Box:
             secret = self._not_for_the_agent()
             cb = CopyBack(self.tree, self.project, **self.kept)
             here = Entry("file", "")
+            record: dict = {}
             moved, waiting = box_git.bring_commits(
                 self.project, self.git, self.git_seen["branches"], self.git_seen["head"],
-                lambda rel: None if self._is_note(rel) else self._why_held(cb, rel, here, secret))
+                lambda rel: None if self._is_note(rel) else self._why_held(cb, rel, here, secret), record)
+            if record:  # its own step of the task: the newest, so :undo starts with it
+                backup = Backup(self.project, self.state, "the agent's commits", session, task=task)
+                backup.meta["git"] = record
+                backup.write()
             if moved:
                 yours, own = box_git.branches(real), box_git.branches(self.git)
                 same = {n: s for n, s in yours.items() if own.get(n) == s}
