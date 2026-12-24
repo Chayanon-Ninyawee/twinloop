@@ -14,7 +14,7 @@ from typing import Any
 
 from twinloop.events import Answer, ApprovalNeeded, Event
 from twinloop.log import EventLog
-from twinloop.policy import EDIT_TOOLS, OUTSIDE_PREFIX, Decision, Verdict, _edit_paths, decide
+from twinloop.policy import EDIT_TOOLS, READ_TOOLS, Decision, Verdict, _edit_paths, decide
 from twinloop.undo import EditBackup
 
 Emit = Callable[[Event], Awaitable[None]]
@@ -48,7 +48,7 @@ class Missed:
 class GateResult:
     allowed: bool
     reason: str
-    sandbox: bool = False  # run it with gate.runnable_input(), never as-is
+    sandbox: bool = False  # it runs in the box (gate.use), never as it is on the computer
     reviewed: bool = False  # you approved this very action (not "this session")
 
 
@@ -66,11 +66,7 @@ SPLIT_MESSAGE = (
     "logic into a script file to run it in one go."
 )
 
-# Sent back instead of asking about `git mv` / `git rm` (risk.instead_of_git).
-USE_PLAIN_MV = (
-    "Not run, and the user was not asked: use plain `mv` or `rm` instead, which run in the sandbox without "
-    "approval and can be undone, and then `git add` the old and new paths. Git records it the same way."
-)
+NO_BUBBLEWRAP = "bubblewrap (bwrap), which the box is made with, can't run here"
 
 # After this many approval prompts in one task, the next one is sent back
 # once. It never blocks an action for good: what's still needed asks.
@@ -99,32 +95,20 @@ AFTER_THE_GOAL = (
 )
 
 # For every engine's system prompt: fewer, shorter approvals.
+
+# Without a box (--no-box): the user's real files, and every change asks.
 AGENT_GUIDANCE = (
-    "You are running inside twinloop, a harness where a human approves shell commands, network calls "
-    "and edits that aren't known to be safe. Ordinary edits inside the project with your edit tools run "
-    "without approval, and the user can review and undo them. Keep shell commands short and simple: one step per "
-    "call, one line, no long chains with && or ;, no heredocs or multi-line scripts. Read-only commands "
-    "(ls, cat, grep, rg, find, git status/diff/log, ...) run without approval, so prefer them, and "
-    "use separate calls instead of combining them with commands that change things. Don't nest commands "
-    "($(...), backticks, sh -c, xargs, find -exec): run the inner command first and use its output in "
-    "the next call. Long or nested commands that need approval are sent back to you to split. "
-    "Commands that need nothing outside the project run in a sandbox without approval: no network, "
-    "an empty home folder, and changes to .git or to settings like .envrc, .vscode and .claude are not kept "
-    "(change those settings with your edit tools: the user is asked). That includes deleting and renaming project "
-    "files (use mv and rm, not git mv and git rm). The sandbox has its own /tmp, kept between your commands "
-    "but not visible to your file tools, and its own localhost: to test a server, start it and call it in "
-    "the same command. Files that may hold passwords or keys (.env, *.pem ...) look empty there, and reading "
-    "one asks the user: work from .env.example or the code where you can. Packages install without approval, for "
-    "the sandbox only, with one plain command per call: uv add <names>, uv sync, uv lock, uv pip install <names> or "
-    "-r <file>, npm install <names>, npm ci (names from PyPI or npm; no URLs, paths or other indexes). Check that a "
-    "package is the real, well-known one before adding it: the user may install it outside the sandbox later. "
-    "If a command needs more than that "
-    "(network, files outside the project), start it with TWINLOOP_OUTSIDE=1 and the user "
-    "will be asked. Work in a loop on your own: change, build, test, fix, until it works, and only then "
-    "run what needs an approval, once. To commit, use one call: git add <paths> && git commit -m \"one "
-    "line\" (no TWINLOOP_OUTSIDE=1, no other options); it runs without approval unless the repository has "
-    "hooks or signing, and so does a new branch (git switch -c <name>). Commit only if the user or the project's instructions want commits; never push "
-    "unless asked."
+    "You are running inside twinloop, without its box: you work on the user's real files in {project}, and commands run on "
+    "their real computer. The user approves every change and every command, except simple reading. People stop reading "
+    "prompts that come too often, so ask for little: look first with what needs no approval (Read, Grep, Glob and "
+    "read-only commands such as ls, cat, grep, find, git status/diff/log), decide what to change, then make each "
+    "change once. Keep shell commands short and simple: one step per call, one line, no long chains with && or ;, no "
+    "heredocs or multi-line scripts, no nested commands ($(...), backticks, sh -c, xargs, find -exec): run the inner "
+    "command first and use its output in the next call. Long or nested commands are sent back to you to split. Change "
+    "files with your edit tools, not with shell commands: the user sees those changes and can undo them. Before you "
+    "change a setting of the system, say in one line what it does and how to turn it back. Files that may hold passwords "
+    "or keys (.env, *.pem ...) ask even for reading: leave them alone unless the task needs them. Commit only if the "
+    "user or the project's instructions want commits; never push unless asked."
 )
 
 # The same while the agent works in a box.
@@ -184,7 +168,7 @@ class PermissionGate:
         # When the request you allowed was shown: a command lapses once code
         # it could run changes after that (see _lapsed).
         self._allowed_at: dict[str, int] = {}
-        self.started_ns = time.time_ns()  # sandboxed changes after this are "this session"
+        self.started_ns = time.time_ns()  # changes from the box after this are "this session"
         # Extra system-prompt sections (memory), read when an engine opens a
         # conversation; every engine puts system_prompt() into its prompt.
         self.prompt_sections: list[Any] = []
@@ -197,10 +181,11 @@ class PermissionGate:
         # While a goal is worked on: the task id all its rounds share, so one
         # :undo takes back everything.
         self.goal: int | None = None
+        self.notes_only = False  # see for_notes()
         self.doors: dict[str, int] = {}  # what the task reached outside the box, and how often
         self.start_run()
         if box:
-            if why := self._why_no_sandbox():
+            if why := self._why_no_box():
                 raise ValueError(why)  # never quietly without the box
             from twinloop.workshop import Workshop
 
@@ -318,7 +303,7 @@ class PermissionGate:
             name = f"web search: {tool_input.get('query', '')}"
         elif tool == "Bash" and not result.sandbox:
             name = f"on your computer: {tool_input.get('command', '')}"
-        elif tool == "Bash" and result.reason.startswith(installs.REASON):
+        elif tool == "Bash" and self.box is not None and installs.plan(str(tool_input.get("command", "")), self.box.tree):
             name = f"packages: {tool_input.get('command', '')}"
         else:
             return
@@ -350,14 +335,34 @@ class PermissionGate:
                 except (OSError, ValueError) as exc:
                     if self.log:
                         self.log.write("box_error", {"error": repr(exc)})
-        fetch = None
-        if tool == "Bash" and res.reason.startswith(installs.REASON):
-            fetch = installs.plan(str(tool_input["command"]), self.box.tree)
+        # Allowed, by you or by the rules: an install may download.
+        fetch = installs.plan(str(tool_input["command"]), self.box.tree) if tool == "Bash" else None
         if tool in EDIT_TOOLS and (where := in_memory(str(tool_input.get("file_path", "")), self.shop)):
             self.shop.notes.asked.add(where[0])
         return await self.shop.run(tool, tool_input, fetch)
 
+    def for_notes(self, rules: Any, max_steps: int) -> PermissionGate:
+        """A gate for the memory cleanup: it reads what this one's agent can
+        read (in the same box, if there is one) and writes memory notes,
+        nothing else. Nobody is there to answer it."""
+        gate = PermissionGate(self.project_root, self.log, approval_timeout=5, max_steps=max_steps, policy=self.policy, rules=rules)
+        gate.box, gate.shop, gate.on_box = self.box, self.shop, self.on_box
+        gate.sandbox_available, gate.notes_only = self.sandbox_available, True
+        return gate
+
+    def _only_notes(self, tool: str, tool_input: dict[str, Any]) -> Decision | None:
+        from twinloop.memory import memory_root_of
+
+        if tool in READ_TOOLS:
+            return None
+        roots = tuple(Path(m) for m in getattr(self.rules, "memory", ()))
+        if tool in EDIT_TOOLS and all(memory_root_of(self.project_root / p, roots) is not None for p in _edit_paths(tool_input)):
+            return None
+        return Decision(Verdict.DENY, "the memory cleanup only reads files and writes memory notes")
+
     def _judge(self, tool: str, tool_input: dict[str, Any], rules: Any) -> Decision:
+        if self.notes_only and (no := self._only_notes(tool, tool_input)):
+            return no
         if self.shop is not None:
             from twinloop.boxed import decide_boxed
             from twinloop.rules import Rules
@@ -418,53 +423,31 @@ class PermissionGate:
         for tool_id in list(self._edits):
             self.finished(tool_id)
 
-    def _sandbox_mode(self) -> str:
-        return getattr(self.rules, "sandbox", "off") if self.rules is not None else "off"
-
     def _long_commands(self) -> str:
         return getattr(self.rules, "long_commands", "split") if self.rules is not None else "split"
 
-    def _why_no_sandbox(self) -> str | None:
-        """None if commands can be sandboxed here, else the reason."""
+    def _why_no_box(self) -> str | None:
+        """None if this project can have a box, else the reason."""
         from twinloop import sandbox
 
         try:
-            if not self.sandbox_available():
-                return "the sandbox (bubblewrap) can't run here"
-            return sandbox.unusable_reason(self.project_root)
+            if why := sandbox.unusable_reason(self.project_root):  # first: installing bubblewrap wouldn't help
+                return why
+            return None if self.sandbox_available() else NO_BUBBLEWRAP
         except Exception as exc:
-            return f"the sandbox check failed ({exc!r})"
-
-    def _why_no_undo(self) -> str | None:
-        """None if edits here may run unasked. Same limits as the sandbox
-        (your home folder, twinloop's own running code ...), except that
-        bubblewrap isn't needed."""
-        from twinloop import sandbox
-
-        try:
-            return sandbox.unusable_reason(self.project_root)
-        except Exception as exc:
-            return f"the project check failed ({exc!r})"
+            return f"the box check failed ({exc!r})"
 
     def preview(self, tool: str, tool_input: dict[str, Any]) -> tuple[Decision, str | None]:
-        """What would happen to this action, for `:perms`: never used to
+        """What would happen to this action, for `:access`: never used to
         decide anything. Also why this project is stricter than usual, if it
         is. Answers for this session aren't looked at."""
         try:
             d = self._judge(tool, tool_input, self.rules)
         except Exception as exc:
             return Decision(Verdict.DENY, f"policy error: {exc!r}"), "twinloop couldn't check it"
-        why = None
-        if d.sandbox:
-            why = self._why_no_sandbox()
-            if why and self._sandbox_mode() == "all":
-                return Decision(Verdict.DENY, d.reason), why
-        elif d.verdict is Verdict.ALLOW and d.undoable:
-            why = self._why_no_undo()
-        if why:
-            return Decision(Verdict.ASK, d.reason), why
-        commit = "git commit: "
-        return d, d.reason.removeprefix(commit) if d.reason.startswith(commit) else None
+        if d.sandbox and (why := self._why_no_box()):
+            return Decision(Verdict.DENY, d.reason), why
+        return d, None
 
     def was_approved(self, tool_id: str) -> bool:
         return tool_id in self._approved
@@ -500,7 +483,7 @@ class PermissionGate:
     def _lapsed(self, key: str, tool: str, tool_input: dict[str, Any]) -> bool:
         """You allowed this command for the session, but the agent has since
         changed code it could run, so it's no longer what you allowed. Only
-        for commands that run outside the sandbox. In doubt: ask again."""
+        for commands that run outside the box. In doubt: ask again."""
         if tool != "Bash":
             return False
         from twinloop.risk import assess
@@ -577,7 +560,8 @@ class PermissionGate:
     def system_prompt(self) -> str:
         """AGENT_GUIDANCE plus the extra sections. A section that fails is
         left out (it's only context)."""
-        parts = [BOX_GUIDANCE.format(project=self.project_root) if self.box is not None else AGENT_GUIDANCE]
+        # replace(), not format(): a folder's name may hold braces.
+        parts = [(BOX_GUIDANCE if self.box is not None else AGENT_GUIDANCE).replace("{project}", str(self.project_root))]
         for section in self.prompt_sections:
             try:
                 text = section()
@@ -589,52 +573,22 @@ class PermissionGate:
 
     def runnable_input(self, tool: str, tool_input: dict[str, Any], result: GateResult,
                        tool_id: str | None = None) -> dict[str, Any]:
-        """The input to actually run. For a sandboxed Bash call, the command is
-        wrapped in bubblewrap. Engines must run THIS, not the original.
+        """The input to actually run: exactly the one that was judged. Engines
+        must run THIS, not what they hold. Raises ValueError (callers treat
+        that as deny) for a call that wasn't checked, or that may only run in
+        a box when there is none.
 
         With tool_id, the first answer is remembered and returned again for
-        that id (so a second permission check never re-wraps or swaps in a
-        different input)."""
+        that id (so a second permission check can't swap in another input)."""
         if tool_id is not None and tool_id in self._runnable:
             return self._runnable[tool_id]
-        if self.box is not None:
-            if tool_id not in self._checked:
-                raise ValueError("this call wasn't checked")
-            run = tool_input  # the box's own tools run it as it is: see use()
-        elif not result.sandbox:
-            run = tool_input
-        else:
-            cmd = tool_input.get("command") if tool == "Bash" else None
-            if not isinstance(cmd, str):
-                raise ValueError(f"cannot sandbox {tool}")  # callers treat errors as deny
-            from twinloop import sandbox
-
-            from twinloop import installs
-            from twinloop.policy import SANDBOX_FIRST
-
-            # Only when the policy allowed it as an install, never for an `s` answer.
-            fetch = installs.plan(cmd, self.project_root) if (result.reason or "").startswith(installs.REASON) else None
-            run = {**tool_input, "command": sandbox.wrap(cmd, self.project_root, fetch=fetch,
-                                                         hint=SANDBOX_FIRST in (result.reason or ""),
-                                                         task=self.task_ns, kept_rules=self._edit_rules(),
-                                                         **self._sandbox_view())}
+        if self.box is not None and tool_id not in self._checked:
+            raise ValueError("this call wasn't checked")
+        if self.box is None and result.sandbox:
+            raise ValueError("this may only run in the box, and there is none")
         if tool_id is not None:
-            self._runnable[tool_id] = run
-        return run
-
-    def _sandbox_view(self) -> dict[str, Any]:
-        """What every sandboxed command gets: this session's /tmp, and secret
-        files hidden. Raises ValueError if they can't be."""
-        from twinloop.githooks import hooks_folder
-        from twinloop.homelinks import in_use, on_path, protected_ends
-        from twinloop.secretfiles import hidden_files
-        from twinloop.undo import committed_tops
-
-        show = getattr(self.rules, "secrets", "hide") == "show"
-        kept = [*hooks_folder(self.project_root), *in_use(self.project_root), *protected_ends(self.project_root)]
-        return {"session": self.started_ns, "hide": [] if show else hidden_files(self.project_root), "redact": not show,
-                "yours": committed_tops(self.project_root), "kept_folders": kept,
-                "on_path": on_path(self.project_root)}
+            self._runnable[tool_id] = tool_input
+        return tool_input
 
     def _edit_rules(self) -> list[str]:
         """Your deny and ask rules for edits: a shell command must not change
@@ -645,19 +599,26 @@ class PermissionGate:
         return [str(r) for r in rules if r.tool in EDIT_FAMILY and r.pattern is not None]
 
     def user_command(self, command: str) -> list[str]:
-        """The argv for a command YOU typed (`:run`). Always in the sandbox:
-        raises ValueError when that isn't possible, never runs it outside.
-        Never call this with anything from a model. It's a task of its own
-        for :undo."""
-        from twinloop import installs, sandbox
-
-        if why := self._why_no_sandbox():
+        """The argv for a command YOU typed (`:run`). Always in the box, on
+        the agent's copy as it is now: raises ValueError when that isn't
+        possible, never runs it outside. Never call this with anything from
+        a model."""
+        if self.box is None:
+            raise ValueError("there is no box; use your own terminal")
+        if why := self._why_no_box():
             raise ValueError(why)
-        if self.box is not None:  # on the agent's copy, as it is now
-            return self.shop.user_argv(command)
-        fetch = (installs.plan(command, self.project_root)
-                 if getattr(self.rules, "installs", None) == "sandbox" else None)
-        return sandbox.runner_argv(command, self.project_root, fetch=fetch, task=time.time_ns(), **self._sandbox_view())
+        return self.shop.user_argv(command)
+
+    async def user_packages(self, command: str) -> str | None:
+        """Before `:run` of an install: get the packages. None if there is
+        nothing to get or it worked, else why not. For ui.py only, like
+        user_command."""
+        from twinloop import installs
+
+        if self.box is None or not (fetch := installs.plan(command, self.box.tree)):
+            return None
+        async with self.on_box:
+            return await self.shop.download(fetch)
 
     async def _keep_going(self, tool_id: str, step: int, emit: Emit) -> bool:
         """The task used up its steps: ask whether it may have as many again.
@@ -778,25 +739,13 @@ class PermissionGate:
             return GateResult(False, f"policy error: {exc!r}")
 
         box = bool(getattr(decision, "sandbox", False))
-        why_not = self._why_no_sandbox() if box else None
-        if why_not:
-            if self.box is not None:  # a yes would run it on the project instead of the copy
-                return GateResult(False, f"the box can't run commands right now: {why_not}")
-            if decision.verdict is Verdict.ALLOW:
-                decision = Decision(Verdict.ASK, f"{decision.reason}, but {why_not}",
-                                    getattr(decision, "remember", None))
-            box = False
-            if self._sandbox_mode() == "all":
-                return GateResult(False, f"sandbox = \"all\" but {why_not}, so nothing runs")
-
-        if decision.verdict is Verdict.ALLOW and getattr(decision, "undoable", False):
-            # Runs without asking only because :undo can revert it.
-            why_not = self._why_no_undo() or self._back_up(tool_id, tool, tool_input)
-            if why_not:
-                decision = Decision(Verdict.ASK, f"edit that :undo couldn't revert: {why_not}", decision.remember)
+        if box and self.box is None:
+            return GateResult(False, "this may only run in the box, and there is none")
+        if box and (why_not := self._why_no_box()):  # asking wouldn't help: a yes would run it on the project itself
+            return GateResult(False, f"the box can't run anything right now: {why_not}")
 
         if decision.verdict is Verdict.ALLOW:
-            return GateResult(True, decision.reason + (" · sandboxed" if box else ""), sandbox=box)
+            return GateResult(True, decision.reason, sandbox=box)
         if decision.verdict is Verdict.DENY:
             return GateResult(False, decision.reason)
         if decision.verdict is not Verdict.ASK:
@@ -812,12 +761,6 @@ class PermissionGate:
             why_long = too_long(str(tool_input.get("command", "")))
             if why_long:
                 return GateResult(False, SPLIT_MESSAGE.format(why=why_long))
-        if tool == "Bash" and decision.remember and getattr(self.rules, "shell", None) == "sandbox" \
-                and self._sandbox_mode() != "off" and self._why_no_sandbox() is None:
-            from twinloop.risk import instead_of_git
-
-            if instead_of_git(str(tool_input.get("command", ""))):
-                return GateResult(False, USE_PLAIN_MV)
         if self.rules is not None and not self.away:
             if self._asked >= PROMPTS_BEFORE_NUDGE:
                 asked, self._asked = self._asked, 0
@@ -845,8 +788,8 @@ class PermissionGate:
 
             risk = Assessment()
             risk.add("high", f"twinloop couldn't analyse this ({exc!r}): read it carefully")
-        can_sandbox = (tool == "Bash" and not box and isinstance(tool_input.get("command"), str)
-                       and self._why_no_sandbox() is None)
+        can_sandbox = (self.box is not None and tool == "Bash" and not box and isinstance(tool_input.get("command"), str)
+                       and self._why_no_box() is None)
         # No await between this check and registering `fut`: set_away() must
         # find every request that is waiting.
         if self.away:
@@ -878,8 +821,6 @@ class PermissionGate:
                                           _on_remember=(lambda: self._allow_for_session(key, shown_ns)) if key is not None else None,
                                           timeout=self.approval_timeout, risk=risk.level, notes=risk.ranked(),
                                           long=risk.long, can_sandbox=can_sandbox, sandboxed=box,
-                                          needs_outside=bool(risk.needs_host) or str(
-                                              tool_input.get("command", "")).lstrip().startswith(OUTSIDE_PREFIX),
                                           changes=changes, _diff=diff, _checks=checks, _more_time=more_time,
                                           _future=fut, site=site,
                                           _on_site=(lambda: self.trust_site(site)) if site else None))
@@ -902,7 +843,7 @@ class PermissionGate:
             return self._miss(tool_id, tool, tool_input, decision.reason, risk.level)
         if ans.ok:
             if ans.sandbox and can_sandbox:
-                return GateResult(True, f"approved by user, sandboxed ({decision.reason})", sandbox=True)
+                return GateResult(True, f"approved by user, in the box instead ({decision.reason})", sandbox=True)
             if tool == "Bash" and not box:
                 if late := self._changed_meanwhile(tool_input, shown_ns):
                     if key is not None:

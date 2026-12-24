@@ -24,9 +24,11 @@ def root(tmp_path):
     "grep -rn 'foo$' src", "grep -n '^/api/{id,name}/..' src/a.py", "rg -n '/usr/bin|~root' src", "grep -A 3 -e '$x' src/a.py",
     "awk '{print $1}' src/a.py", "awk -F: '/^\\/x/ {print $2}' src/a.py" .replace("\\/", "/"),
 ])
-def test_text_that_looks_like_paths_runs_sandboxed(root, cmd):
-    d = decide("Bash", {"command": cmd}, root)
-    assert d.verdict is Verdict.ALLOW and d.sandbox, d
+def test_text_is_not_taken_for_paths(root, cmd):
+    from twinloop.risk import assess
+
+    notes = " ".join(assess("Bash", {"command": cmd}, root).notes)
+    assert "outside the project" not in notes and "secret" not in notes, notes
 
 
 @pytest.mark.parametrize("cmd", [

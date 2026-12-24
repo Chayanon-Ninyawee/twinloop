@@ -29,7 +29,7 @@ def repl(gate, log, script, lines):
 
 
 async def test_no_sandbox_no_box_command(gate, monkeypatch):
-    monkeypatch.setattr(gate, "_why_no_sandbox", lambda: "bwrap is gone")
+    monkeypatch.setattr(gate, "_why_no_box", lambda: "bwrap is gone")
     ok, asked, _ = await use(gate, "Bash", {"command": "make"}, yes=True)
     assert not ok and not asked
 

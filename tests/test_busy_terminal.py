@@ -34,6 +34,7 @@ SCRIPTS = {
              UseTool("Read", {"file_path": "a.py"}), Wait(1.0), Say("All finished.")],
     "ask": [Wait(1.0), UseTool("Bash", {"command": "git commit -qm hi"}), Say("All finished.")],
     "slow": [Think("Pondering."), Wait(30), Say("never")],
+    "run": [Say("Hi.")],
     "goal": [UseTool("Bash", {"command": "echo n >> n.txt"}), Say("I think so.")],
 }
 
@@ -41,7 +42,7 @@ async def main():
     project = tmp / "proj"
     project.mkdir()
     log = EventLog(tmp / "logs")
-    gate = PermissionGate(project, log, approval_timeout=20, box=sys.argv[2] == "goal")
+    gate = PermissionGate(project, log, approval_timeout=20, box=sys.argv[2] in ("goal", "run"))
     eng = FakeEngine(gate, SCRIPTS[sys.argv[2]])
     repl = Repl(eng, log, None, gate=gate)
     repl.input = PromptInput(model_names=repl.model_choices, toolbar=repl.toolbar, history_file=tmp / "history")
@@ -234,14 +235,14 @@ def test_ctrl_c_cancels_and_gives_the_message_back(start):
 
 @pytest.mark.skipif(not sandbox.available(), reason="no bubblewrap here")
 def test_ctrl_c_stops_a_run_command_and_twinloop_stays(start):
-    t = start("work")
+    t = start("run")
     t.until("completed")
     t.pump(0.5)
     t.send("\x1b")
     t.send(":run echo started; sleep 60\r")
     t.until("  started")
     t.send("\x03")
-    t.until("exit 143")
+    t.until("✗ stopped")
     t.until("doesn't see this output")
     t.pump(0.5)
     t.send("\x1b")

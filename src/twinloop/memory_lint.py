@@ -3,13 +3,14 @@
 `reasons(store)` is free (no model): more than STALE_LIMIT stale notes,
 notes tagged as conflicting, or memory near its size caps. When it finds
 something, `run(...)` tidies memory with a separate engine on a cheap
-model. That engine's gate can only read and write memory: no approvals
-are ever shown (anything that would ask is denied), user allow rules are
-dropped, shell commands beyond read-only ones are refused.
+model. That engine's gate (gate.for_notes) lets it read files and write
+memory notes, in the box if there is one: no commands, no web, and no
+approvals are ever shown (anything that would ask is denied).
 """
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 from collections.abc import Callable
 from typing import Any
@@ -76,10 +77,9 @@ def pick_model(store: M.Store, models: list[Any]) -> str | None:
 
 
 def lint_rules(rules: Any) -> Any:
-    """Only memory writes and read-only actions go through without asking;
-    and nothing asks (run() denies it)."""
-    return dataclasses.replace(rules, edits="ask", web="deny", shell="ask", sandbox="off", allow=(),
-                               long_commands="split")
+    """Your deny and ask rules still hold; nothing you allowed does. What
+    asks is denied by run()."""
+    return dataclasses.replace(rules, web="deny", allow=())
 
 
 async def run(make_engine: Callable[[], Any], store: M.Store, log: Any, why: list[str]) -> tuple[list, str]:
@@ -108,6 +108,11 @@ async def run(make_engine: Callable[[], Any], store: M.Store, log: Any, why: lis
                 elif isinstance(ev, Done) and ev.reason != "completed":
                     summary = summary or f"stopped ({ev.reason})"
         finally:
+            gate = getattr(eng, "gate", None)
+            if getattr(gate, "box", None) is not None:  # it worked on the box's copy of the notes
+                with contextlib.suppress(OSError, ValueError):
+                    await gate.notes_leave()
+                written |= set(gate.notes_out)
             changes = store.after_task("memory cleanup", written)
     finally:
         await eng.close()

@@ -1,12 +1,12 @@
 """Files in the project that usually hold passwords or keys (.env, *.pem ...).
 
-What a tool shows goes to the model, so these need your yes: reading one
-asks, searches don't cover them, and sandboxed commands see an empty file
-in their place (sandbox_run.py). `secrets = "show"` turns it off.
+What a tool shows goes to the model. So these never go into the box
+(box.py), and with --no-box reading one needs your yes and searches don't
+cover them. `secrets = "show"` turns it off.
 
 Goes by name, so a secret in config.py is not noticed. Files committed to
-git are left alone when searching and in the sandbox: git's history shows
-them anyway, and with the file hidden `git diff` would print all of it.
+git are left alone when searching and in the box: git's history shows them
+anyway, and with the file gone `git diff` would print all of it.
 """
 
 from __future__ import annotations
@@ -28,6 +28,7 @@ SUFFIXES = (".env", ".pem", ".key", ".p12", ".pfx", ".jks", ".keystore")
 TEMPLATES = {"example", "sample", "template", "dist", "defaults", "schema"}
 # More than this and the list no longer fits a command line.
 MAX_FILES = 300
+MAX_LOOKED = 100_000  # files and folders to look through before one search
 # ripgrep types that can't match any of the names above.
 SAFE_TYPES = {"py", "python", "js", "ts", "rust", "go", "java", "c", "cpp", "css", "html", "md", "markdown", "ruby",
               "php", "swift", "kotlin"}
@@ -55,14 +56,15 @@ def _has_password(path: Path) -> bool:
         return False
 
 
-def git_passwords(root: Path) -> list[str]:
-    """Git configs in the project that hold a password: its own, those of
-    submodules and worktrees, and of repositories inside it."""
-    from twinloop.sandbox_run import KEPT_OUT_DIRS
+def git_passwords(root: Path, top: Path | None = None) -> list[str]:
+    """Git configs in the project (or below `top`, a resolved folder in it)
+    that hold a password: its own, those of submodules and worktrees, and of
+    repositories inside it."""
+    from twinloop.copyback import KEPT_OUT_DIRS
 
     root = root.resolve()
     out = []
-    for folder, dirs, files in os.walk(root):
+    for folder, dirs, files in os.walk(top or root):
         inside = ".git" in Path(folder).relative_to(root).parts
         # Skip git's big objects folder, but not a submodule with that name.
         dirs[:] = [d for d in dirs if (d != "objects" or os.path.lexists(os.path.join(folder, d, "HEAD")) if inside
@@ -91,7 +93,7 @@ def names_secret(raw: str, root: Path) -> bool:
 def _walk(root: Path, top: Path) -> list[str]:
     """Secret files below `top`, relative to the project. A link counts as
     the file it leads to. Installed packages and .git aren't searched."""
-    from twinloop.sandbox_run import KEPT_OUT_DIRS
+    from twinloop.copyback import KEPT_OUT_DIRS
 
     out: set[str] = set()
     for folder, dirs, files in os.walk(top):
@@ -120,7 +122,7 @@ def _git_lists(root: Path, *args: str) -> set[str]:
 
 
 def hidden_files(root: Path, top: Path | None = None) -> list[str]:
-    """What sandboxed commands must not see: secret files not in git."""
+    """What the agent must not see: secret files not in git."""
     root = root.resolve()
     found = _walk(root, top or root)
     if len(found) > MAX_FILES:
@@ -143,54 +145,66 @@ def _cannot_match(tool_input: dict[str, Any], files: list[str]) -> bool:
     return not any(f.casefold().endswith(ends) for f in files)
 
 
+def _too_big(top: Path) -> bool:
+    """Too many files to look for secrets in before every search (your home
+    folder, with --no-box)."""
+    seen = 0
+    for _, dirs, files in os.walk(top):
+        seen += len(dirs) + len(files)
+        if seen > MAX_LOOKED:
+            return True
+    return False
+
+
 def why_not_search(tool_input: dict[str, Any], raw: str, root: Path) -> str | None:
     """For the agent: why this Grep over a folder doesn't run, or None."""
     top = resolve_path(raw, root)
-    if not top.is_dir():
+    if not top.is_dir() or (tool_input.get("type") in SAFE_TYPES and not tool_input.get("glob")):
         return None
+    advice = "Search a folder without them, or limit it to a file type (type: \"py\" or glob: \"*.py\")."
+    if _too_big(top):
+        return ("Not run, and the user was not asked: this folder has too many files to check for ones with passwords or "
+                "keys first. Search a smaller folder, or limit it to a file type (type: \"py\").")
     files = hidden_files(root, top)
     # A search skips .git, unless it starts there or a glob brings it back.
     if tool_input.get("glob") or ".git" in top.parts:
-        files += [f for f in git_passwords(root) if (root.resolve() / f).is_relative_to(top)]
+        files += git_passwords(root, top)
     if not files or _cannot_match(tool_input, files):
         return None
     more = f" and {len(files) - 3} more" if len(files) > 3 else ""
     return (f"Not run, and the user was not asked: {', '.join(files[:3])}{more} may hold passwords or keys, which this "
-            "search could show. Search a folder without them, limit it to a file type (type: \"py\" or glob: \"*.py\"), "
-            "or use grep in Bash, where they look empty.")
+            f"search could show. {advice}")
 
 
+# Read-only commands that never print what is in a file (git shows only what
+# is committed, see hidden_files).
 ONLY_NAMES = {"ls", "pwd", "echo", "printf", "find", "stat", "du", "tree", "which", "basename", "dirname", "realpath",
               "true", "git"}
+SEARCHES = {"grep", "egrep", "fgrep", "rg"}
 
 
-def shown_unsandboxed(pieces: list[str] | tuple[str, ...], root: Path) -> bool:
-    """Could this read-only command print a secret file if it isn't
-    sandboxed? Any that prints file contents, when there is such a file."""
-    return any(p.split(" ")[0] not in ONLY_NAMES for p in pieces) and bool(git_passwords(root) or hidden_files(root))
-
-
-def why_add_asks(command: str, root: Path) -> str | None:
-    """A plain `git add` that would put a secret file into git: easy to miss,
-    hard to take back once pushed, and it would no longer be hidden."""
+def could_show(command: str, root: Path) -> bool:
+    """Could this read-only command print a file with passwords or keys? Any
+    word counts as a path, and a folder as everything in it."""
     from twinloop.bashsafe import split_pieces
 
     root = root.resolve()
-    tops: list[Path] = []
     for argv in split_pieces(command.strip())[0]:
-        if "add" not in argv[:3]:
+        if argv[0] in ONLY_NAMES:
             continue
-        args = argv[argv.index("add") + 1:]
-        paths = [a for a in args if not a.startswith("-")]
-        if "--" in args:
-            paths = args[args.index("--") + 1:] + paths
-        # Git expands patterns itself, quoted or not: those could mean any file.
-        tops += [root if set(p) & set("*?[\\") else resolve_path(p, root) for p in paths] or [root]
-    if not tops:
-        return None
-    files = [f for f in hidden_files(root) if any((root / f).is_relative_to(t) for t in tops)]
-    if not files:
-        return None
-    ignored = _git_lists(root, "check-ignore", "--", *files)  # odd names come quoted: they ask
-    left = [f for f in files if f not in ignored]
-    return f"it would add {', '.join(left[:3])}, which may hold passwords or keys, to git" if left else None
+        words = [w for a in argv[1:] for w in (a, a.partition("=")[2]) if w and not w.startswith("-")]
+        if any(names_secret(w, root) for w in words):
+            return True
+        folders = [p for p in (resolve_path(w, root) for w in words) if p.is_dir()]
+        if argv[0] in SEARCHES and not folders:
+            # Only `grep -n text file`, with flags that take no value, is
+            # certain to stay in that file. rg and grep -r search the project.
+            flags = [a for a in argv[1:] if a.startswith("-")]
+            plain = [a for a in argv[1:] if not a.startswith("-")]
+            if not (all(re.fullmatch(r"-[nilcovwhHEFqsx]+", f) for f in flags) and any((root / p).is_file() for p in plain[1:])):
+                folders = [root]
+        if any(_too_big(f) or hidden_files(root, f) or git_passwords(root, f) for f in folders):
+            return True
+    return False
+
+

@@ -1,20 +1,21 @@
-"""Package installs without asking, for the sandbox only.
+"""Package installs without asking, for the box only.
 
 An install downloads and runs strangers' code. So it's split in two:
 
-1. Download. A sandbox that holds nothing of yours but the package lists
-   (pyproject.toml, package.json, lock files): no source, no .env, no /tmp.
-   Its only way out is Proxy below, which connects to the package registry
-   and nothing else. Package code isn't run here (--no-build,
+1. Download (workshop.py). A box of its own that holds nothing of yours but
+   the package lists (pyproject.toml, package.json, lock files): no source,
+   no .env, no /tmp. Its only way out is Proxy below, which connects to the
+   package registry and nothing else. Package code isn't run here (--no-build,
    --ignore-scripts), and if some did, there would be nothing to steal.
-2. Install. The agent's own command, in the normal sandbox with no network,
-   using what was downloaded. Install scripts run here.
+2. Install. The agent's own command, in the box with no network, using what
+   was downloaded. Install scripts run here.
 
-Packages land in a copy of .venv / node_modules that only the sandbox ever
-uses, kept per project outside it. Your own folders don't change.
+Packages land in a copy of .venv / node_modules that only the box ever uses,
+kept per project outside it. Your own folders don't change.
 
 Only plain commands with registry names qualify (plan()). Anything else, such
-as URLs, git, paths, other indexes, -g or --user, asks as before.
+as URLs, git, paths, other indexes, -g or --user, runs in the box without
+network and fails there.
 """
 
 from __future__ import annotations
@@ -26,14 +27,13 @@ import re
 import shutil
 import socket
 import stat
-import sys
 import threading
 import time
 import tomllib
 from pathlib import Path
 from typing import Any
 
-REASON = "installs packages for the sandbox only"  # the gate looks for this
+REASON = "installs packages for the box only"
 REGISTRIES = {"uv": ("pypi.org", "files.pythonhosted.org"), "npm": ("registry.npmjs.org",)}
 FOLDER = {"uv": ".venv", "npm": "node_modules"}
 INSIDE = "/run/twinloop"  # where the cache, the socket and the relay appear
@@ -147,7 +147,7 @@ def _npm(argv: list[str], root: Path) -> dict[str, Any] | None:
 def _manifest(root: Path, rel: str) -> bool:
     """A real file of a sane size at this place in the project, and not one
     that may hold passwords: the download step gets to see it."""
-    from twinloop.sandbox_run import is_plain_file
+    from twinloop.copyback import is_plain_file
     from twinloop.secretfiles import is_secret_name
 
     if os.path.isabs(rel) or ".." in Path(rel).parts or is_secret_name(Path(rel).name):
@@ -158,7 +158,7 @@ def _manifest(root: Path, rel: str) -> bool:
 # -- the way out -----------------------------------------------------------------
 
 class Proxy:
-    """Runs outside the sandbox, so its input is hostile: it understands
+    """Runs outside the box, so its input is hostile: it understands
     `CONNECT host:443` for the hosts it was given and nothing else. What
     passes is encrypted to the registry itself."""
 
@@ -286,9 +286,9 @@ def _drop(path: Path) -> None:
 
 def prepare(state: Path, project: Path, fetch: dict[str, Any] | None, say=lambda msg: None) -> tuple[
         list[tuple[str, str]], list[tuple[str, str]], dict[str, str]]:
-    """The sandbox's own .venv / node_modules, and the package cache, as (from,
+    """The box's own .venv / node_modules, and the package cache, as (from,
     to) mounts, and the variables that go with them. Made on first use.
-    Only the download step writes to the cache: a sandboxed command that could
+    Only the download step writes to the cache: a command in the box that could
     would leave your code there for the next download step to carry out."""
     from twinloop.sandbox import remove_tree
 
@@ -308,7 +308,7 @@ def prepare(state: Path, project: Path, fetch: dict[str, Any] | None, say=lambda
         real, copy, note = project / name, base / name, base / f"{name}.from"
         if copy.is_dir() and (not note.is_file() or note.read_text() != _signature(real)):
             _drop(copy)
-            say(f"your {name} changed, so the sandbox's own copy of it was dropped; install again if something is missing")
+            say(f"your {name} changed, so the box's own copy of it was dropped; install again if something is missing")
         if fetch is not None and FOLDER[fetch["kind"]] == name and not copy.is_dir():
             if real.is_symlink():
                 raise OSError(f"{name} is a link")
@@ -326,27 +326,3 @@ def prepare(state: Path, project: Path, fetch: dict[str, Any] | None, say=lambda
     return mounts, [(str(base / "cache"), f"{INSIDE}/cache")], {"UV_CACHE_DIR": f"{INSIDE}/cache/uv", "npm_config_cache": f"{INSIDE}/cache/npm",
                     "UV_LINK_MODE": "copy", "UV_PYTHON_DOWNLOADS": "never", "npm_config_audit": "false",
                     "npm_config_fund": "false"}
-
-
-def download_argv(fetch: dict[str, Any], project: Path, box: Path, cache: Path, env: dict[str, str],
-                  bwrap: dict[str, Any]) -> list[str]:
-    """The bwrap command line of the download step. `box` is a new private
-    folder; box/"out" holds the proxy's socket."""
-    from twinloop import install_relay
-    from twinloop.sandbox import bwrap_args
-
-    lists, upper, work = (box / n for n in ("lists", "lists-upper", "lists-work"))
-    for d in (lists, upper, work):
-        d.mkdir()
-    for rel in fetch["files"]:
-        if not _manifest(project, rel):  # changed since it was planned
-            raise OSError(f"{rel} changed")
-        (lists / rel).parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(project / rel, lists / rel, follow_symlinks=False)
-    python = os.path.realpath(sys.executable)
-    argv = bwrap_args(lists, upper, work, **bwrap, mounts=[(str(cache), f"{INSIDE}/cache")],
-                      read_only=[(str(box / "out"), f"{INSIDE}/out"), (str(Path(install_relay.__file__).resolve()), f"{INSIDE}/relay.py")],
-                      extra_env={**env, "UV_OFFLINE": "0", "npm_config_offline": "false", "PIP_NO_INDEX": "0",
-                                 "npm_config_ignore_scripts": "true", "npm_config_update_notifier": "false",
-                                 "UV_NO_PROGRESS": "1", **fetch.get("env", {})})
-    return argv + ["--", python, "-I", f"{INSIDE}/relay.py", f"{INSIDE}/out/proxy", json.dumps(fetch["steps"])]

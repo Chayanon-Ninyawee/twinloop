@@ -234,10 +234,9 @@ class ClaudeSDKEngine:
                 if self.gate.limit_hit or self._cancelled:
                     asyncio.get_running_loop().create_task(self._interrupt())
                 decision, reason = ("allow", res.reason) if res.allowed else ("deny", res.reason)
-                # A sandboxed call runs the wrapped command. updatedInput
-                # replaces the whole input; if the CLI refuses it, the call
-                # fails instead of running unwrapped. (In the box the input
-                # stays as it is, and gate.use() runs it.)
+                # The input that was judged is what runs: in the box by
+                # gate.use(), without one by the CLI. If the gate ever hands
+                # out another, updatedInput replaces the whole input.
                 run = self.gate.runnable_input(tool, inp, res, tid) if res.allowed else inp
                 updated = run if res.allowed and run is not inp else None
             except asyncio.CancelledError:

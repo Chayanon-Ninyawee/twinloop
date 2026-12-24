@@ -8,7 +8,7 @@ Two scopes:
 Each has index.md (one line per page) and pages/<slug>.md. The agent writes
 them with its normal file tools; policy allows that without asking, but
 only for .md files inside these folders, reached without symlinks, within
-size caps and without secrets (`write_problem`). Sandboxed shell commands
+size caps and without secrets (`write_problem`). Shell commands
 never change memory (copy-back keeps .twinloop out).
 
 twinloop itself: puts the indexes into the system prompt (`prompt_section`),

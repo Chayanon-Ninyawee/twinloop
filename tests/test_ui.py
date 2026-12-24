@@ -91,7 +91,7 @@ def test_cli_fake_engine_end_to_end(tmp_path):
     proj = tmp_path / "p"
     proj.mkdir()
     env = {"PATH": "/usr/bin:/bin", "HOME": str(tmp_path), "TWINLOOP_LOG_DIR": str(tmp_path / "logs")}
-    r = subprocess.run([sys.executable, "-m", "twinloop.cli", "-C", str(proj), "--engine", "fake"],
+    r = subprocess.run([sys.executable, "-m", "twinloop.cli", "-C", str(proj), "--no-box", "--engine", "fake"],
                        input="do a thing\ny\n", env=env, capture_output=True, text=True, timeout=30)
     assert r.returncode == 0, r.stderr
     assert "needs approval" in r.stdout and "✓ completed" in r.stdout
@@ -106,7 +106,7 @@ def test_real_sigint_cancels_run_then_exits(tmp_path):
     proj = tmp_path / "p"
     proj.mkdir()
     env = {"PATH": "/usr/bin:/bin", "HOME": str(tmp_path), "TWINLOOP_LOG_DIR": str(tmp_path / "logs")}
-    p = subprocess.Popen([sys.executable, "-m", "twinloop.cli", "-C", str(proj), "--engine", "fake"],
+    p = subprocess.Popen([sys.executable, "-m", "twinloop.cli", "-C", str(proj), "--no-box", "--engine", "fake"],
                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env)
     p.stdin.write("go\n")
     p.stdin.flush()
@@ -125,7 +125,7 @@ def _run_fake(tmp_path, stdin):
     proj.mkdir(exist_ok=True)
     env = {"PATH": "/usr/bin:/bin", "HOME": str(tmp_path), "TWINLOOP_LOG_DIR": str(tmp_path / "logs"),
            "TWINLOOP_CONFIG": str(tmp_path / "none.toml")}
-    return subprocess.run([sys.executable, "-m", "twinloop.cli", "-C", str(proj), "--engine", "fake", "task"],
+    return subprocess.run([sys.executable, "-m", "twinloop.cli", "-C", str(proj), "--no-box", "--engine", "fake", "task"],
                           stdin=stdin, env=env, capture_output=True, text=True, timeout=20)
 
 

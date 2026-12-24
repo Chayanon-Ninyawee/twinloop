@@ -452,4 +452,4 @@ async def test_goals_need_the_box(project, log):
     await ui.command(":goal x")
     await ui.command(":check x")
     await ui.run_one("plain")
-    assert out.getvalue().count("need --box") == 2 and ui.engine.history == ["plain"]
+    assert out.getvalue().count("need the box") == 2 and ui.engine.history == ["plain"]

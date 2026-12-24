@@ -166,7 +166,7 @@ class Workshop:
     async def run(self, tool: str, args: dict[str, Any], fetch: dict[str, Any] | None = None) -> Answer:
         """Run one of SPECS in the box. fetch: packages to download first."""
         if fetch is not None:
-            if problem := await self._download(fetch):
+            if problem := await self.download(fetch):
                 return Answer(problem, True)
         ans = await self.open.call(tool, args)
         if tool == "Bash":
@@ -237,7 +237,7 @@ class Workshop:
 
     # -- packages --------------------------------------------------------------------
 
-    async def _download(self, fetch: dict[str, Any]) -> str | None:
+    async def download(self, fetch: dict[str, Any]) -> str | None:
         """Get packages from the registry (installs.py explains why this is
         its own step). None, or what went wrong."""
         async with self.open.shut():

@@ -38,7 +38,7 @@ class Answer:
     ok: bool
     remember: bool = False  # allow the same thing for the rest of the session
     reason: str = ""        # why it was denied; passed on to the agent
-    sandbox: bool = False   # allowed, but run it in the sandbox
+    sandbox: bool = False   # allowed, but run it in the box
 
 
 @dataclass(eq=False)
@@ -61,9 +61,8 @@ class ApprovalNeeded:
     risk: str = "low"
     notes: list[tuple[str, str]] = field(default_factory=list)  # (level, note)
     long: bool = False
-    can_sandbox: bool = False   # "run it in the sandbox" is offered
-    sandboxed: bool = False     # it runs sandboxed even when simply allowed
-    needs_outside: bool = False  # it likely fails in the sandbox (network, login ...)
+    can_sandbox: bool = False   # "run it in the box instead" is offered
+    sandboxed: bool = False     # it runs in the box when allowed
     # Files it could run that changed without your approval: (path, "+3 -1").
     changes: list[tuple[str, str]] = field(default_factory=list)
     # Their diffs, for "view". Raw text, and never logged.

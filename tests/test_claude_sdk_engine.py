@@ -117,7 +117,8 @@ def answering(answer):
         ("Read", {"file_path": "src/a.py"}, False, "allow"),  # in-project read: no prompt
         ("Bash", {"command": "git commit -qm hi"}, False, "deny"),
         ("Bash", {"command": "git commit -qm hi"}, True, "allow"),
-        ("Edit", {"file_path": "src/a.py"}, False, "allow"),  # ordinary edit: undoable, no prompt
+        ("Edit", {"file_path": "src/a.py"}, False, "deny"),  # your real file: asks
+        ("Edit", {"file_path": "src/a.py"}, True, "allow"),
         ("Edit", {"file_path": ".husky/pre-commit"}, False, "deny"),
         ("mcp__x__y", {}, False, "deny"),
         ("Read", {"file_path": "~/.claude/.credentials.json"}, True, "deny"),

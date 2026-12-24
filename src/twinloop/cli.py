@@ -15,7 +15,7 @@ from twinloop import sandbox, sites
 from twinloop.auth import AuthError, preflight
 from twinloop.config import ConfigError, config_path, load_config
 from twinloop.engines import ENGINES, make_engine
-from twinloop.gate import PermissionGate
+from twinloop.gate import NO_BUBBLEWRAP, PermissionGate
 from twinloop.goal import GoalConfig
 from twinloop.inputs import PlainInput, remember
 from twinloop.log import EventLog
@@ -38,8 +38,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("-c", "--continue", dest="cont", action="store_true",
                    help="continue the last conversation in this project (shows it first)")
     p.add_argument("--resume", metavar="ID", default=None, help="continue a specific conversation by id")
-    p.add_argument("--box", action="store_true",
-                   help="work on a private copy of the project where nothing asks; changes come out after each task (new)")
+    where = p.add_mutually_exclusive_group()
+    where.add_argument("--no-box", action="store_true",
+                       help="work on your real files and your real computer, and ask before every change and command (to change "
+                            "your system or dotfiles); the default is a private copy of the project where nothing asks")
+    where.add_argument("--box", action="store_true", help=argparse.SUPPRESS)  # what it does is the default now
     p.add_argument("--model", default=None, help="model alias or id (default: config file, else engine default)")
     return p.parse_args(argv)
 
@@ -168,14 +171,18 @@ async def trust_instructions(project: Path) -> None:
             f.trust()
 
 
-def _warn_if_running_from(project: Path) -> None:
-    from twinloop.sandbox import unusable_reason
-
-    why = unusable_reason(project)
-    if why and "twinloop's own" in why:
-        print("twinloop: this project contains the twinloop that is running, so the sandbox is off and every shell "
-              "command and edit asks. To work on twinloop itself, run an installed copy:\n"
-              "    uv tool install --force --from . twinloop   # then: twinloop -C .", file=sys.stderr)
+def no_box_here(why: str, place: bool = False) -> str:
+    """The box can't be used (place: because of where the project is): what
+    you can do. twinloop never goes on without it by itself."""
+    if why == NO_BUBBLEWRAP:
+        hint = "  Install the package bubblewrap.\n"
+    elif "twinloop's own Python or code" in why:
+        hint = ("  To work on twinloop itself, run an installed copy:\n"
+                "    uv tool install --force --from . twinloop   # then: twinloop -C .\n")
+    else:
+        hint = "  Start it in a project's folder.\n" if place else ""
+    return (f"twinloop: no box here: {why}.\n{hint}"
+            "  Or: twinloop --no-box works on your real files, and asks before every change and command.")
 
 
 def store_files(root: Path) -> list[str]:
@@ -211,7 +218,16 @@ async def amain(args: argparse.Namespace) -> int:
             print(f"twinloop: {exc}", file=sys.stderr)
             return 2
 
-    log = EventLog(forbid_inside=project)
+    boxed = not args.no_box
+    if boxed:  # before anything asks you to trust files here
+        why = sandbox.unusable_reason(project)
+        if why or not sandbox.available():
+            print(clean(no_box_here(why or NO_BUBBLEWRAP, place=True)), file=sys.stderr)
+            return 2
+    # Without a box the project can be your home folder, where the logs are:
+    # changing them asks every time (homelinks.is_own).
+    holds_home = Path.home().resolve().is_relative_to(project)
+    log = EventLog(forbid_inside=None if holds_home and not boxed else project)
     try:
         rules = await load_permission_rules(project)
         memory, rules = await load_memory(project, rules)
@@ -220,16 +236,18 @@ async def amain(args: argparse.Namespace) -> int:
         print(f"twinloop: {exc}", file=sys.stderr)
         log.close()
         return 2
+    for text in rules.unused:
+        print(clean(f"twinloop: does nothing any more, so you can delete it: {text}"), file=sys.stderr)
     timeout = args.approval_timeout or rules.approval_timeout
     log.write("start", {"project": str(project), "engine": engine_name, "model": model, "max_steps": args.max_steps,
                         "rules": rules.describe(), "rule_sources": list(rules.sources)})
     try:
-        gate = PermissionGate(project, log, approval_timeout=timeout, max_steps=args.max_steps, rules=rules, box=args.box)
+        gate = PermissionGate(project, log, approval_timeout=timeout, max_steps=args.max_steps, rules=rules, box=boxed)
         await gate.fill_box()  # before the engine starts in it
     except (OSError, ValueError) as exc:
-        if not args.box:
+        if not boxed:
             raise
-        print(f"twinloop: --box can't be used here: {exc}", file=sys.stderr)
+        print(clean(no_box_here(str(exc))), file=sys.stderr)
         log.close()
         return 2
     from twinloop import instructions
@@ -237,7 +255,6 @@ async def amain(args: argparse.Namespace) -> int:
     gate.prompt_sections.append(lambda: instructions.prompt_section(project))
     gate.prompt_sections.append(memory.prompt_section)
     await trust_instructions(project)
-    _warn_if_running_from(project)
     from twinloop.compaction import ContextConfig
 
     user_cfg = config_path()
@@ -268,7 +285,7 @@ async def amain(args: argparse.Namespace) -> int:
 
             trusted = tuple(str(x.root) for x in memory.scopes if x.name not in memory.untrusted)
             lrules = dataclasses.replace(lint_rules(gate.rules), memory=trusted)  # untrusted memory: protected
-            lgate = PermissionGate(project, log, approval_timeout=5, max_steps=60, rules=lrules)
+            lgate = gate.for_notes(lrules, max_steps=60)
             lgate.prompt_sections.append(memory.prompt_section)
             return make_engine(engine_name, lgate, project, cli_path=cli_path, max_turns=40)
 

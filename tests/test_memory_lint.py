@@ -44,7 +44,7 @@ def test_reasons(store, monkeypatch):
 
 
 def test_cleanup_gate_only_reads_and_writes_memory(project, store):
-    base = Rules(memory=tuple(str(r) for r in store.roots()), edits="allow", allow=(Rule.parse("Bash"),))
+    base = Rules(memory=tuple(str(r) for r in store.roots()), web="allow", allow=(Rule.parse("Bash"),))
     r = L.lint_rules(base)
     assert decide("Write", {"file_path": ".twinloop/memory/pages/x.md", "content": "- x\n"}, project, r).verdict is Verdict.ALLOW
     assert decide("Write", {"file_path": "src/a.py", "content": "x"}, project, r).verdict is Verdict.ASK

@@ -68,14 +68,13 @@ HOST_ONLY = {"xdg-open", "open", "notify-send", "gio", "wl-copy", "xclip", "xsel
 GIT_READ_ONLY = {"status", "diff", "log", "show", "branch", "rev-parse", "ls-files", "blame", "shortlog", "describe",
                  "grep", "cat-file", "ls-tree", "rev-list", "name-rev", "for-each-ref", "show-ref", "help",
                  "version", "--version", "check-ignore", "var", "count-objects", "whatchanged", "reflog"}
-# Outside the project, but using them needs nothing from you (the sandbox has
-# its own). Anything else outside asks, as reads do.
+# Outside the project, but using them needs nothing from you.
+# Anything else outside is named.
 SYSTEM_FILES = ("/dev/null", "/dev/stdin", "/dev/stdout", "/dev/stderr")
 TMP_DIRS = ("/tmp", "/var/tmp")
 # Files a git host runs by itself after a push, with the repository's secrets.
 CI_FILES = re.compile(r"^(\.github/|\.forgejo/|\.gitea/|\.woodpecker|\.drone\.ya?ml$|\.circleci/|\.buildkite/|\.gitlab-ci\.ya?ml$|azure-pipelines\.ya?ml$|"
                       r"bitbucket-pipelines\.ya?ml$|\.travis\.ya?ml$|Jenkinsfile$)", re.I)
-LOCAL_URL = re.compile(r"(?:https?://)?(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?(?:[/?#].*)?", re.I)
 MOVE = {"mv", "cp", "ln", "install", "rsync"}
 PERMS = {"chmod", "chown", "chgrp", "setfacl"}
 ENCODED = re.compile(r"base64\s+(?:-d|--decode)|xxd\s+-r|(?:^|[;&|]\s*)(?:eval|exec|source|\.)\s")
@@ -106,22 +105,13 @@ class Assessment:
     items: list[tuple[str, str]] = field(default_factory=list)  # (level, note)
     long: bool = False  # the full input is too long to read comfortably
     nested: list[str] = field(default_factory=list)  # commands run by other commands
-    needs_host: list[str] = field(default_factory=list)  # why the sandbox can't do it
     changed: list[str] = field(default_factory=list)  # files behind the "changed without your approval" note
 
-    def add(self, level: str, note: str, host: bool = False) -> None:
+    def add(self, level: str, note: str) -> None:
         if all(n != note for _, n in self.items):
             self.items.append((level, note))
-        if host and note not in self.needs_host:
-            self.needs_host.append(note)
         if LEVELS.index(level) > LEVELS.index(self.level):
             self.level = level
-
-    @property
-    def sandboxable(self) -> bool:
-        """Fine to run in the sandbox without asking: nothing risky, and
-        nothing it needs is missing in there (network, your home, .git ...)."""
-        return self.level != "high" and not self.needs_host
 
     @property
     def notes(self) -> list[str]:
@@ -147,7 +137,7 @@ def _paths_in(argv: list[str]) -> list[str]:
 
 
 # Things that let someone (or something) into this computer or your accounts
-# from outside: always high risk, never sandboxed, never "allow for session",
+# from outside: always high risk, never "allow for session",
 # and named plainly at the top of the approval.
 ACCESS_PATHS = re.compile(
     r"\.ssh/(authorized_keys2?|config|rc|environment)\b|/etc/ssh/|/etc/sudoers|/etc/(passwd|shadow|group|gshadow)\b"
@@ -185,7 +175,7 @@ def _access(tool: str, inp: dict[str, Any], a: "Assessment") -> None:
     if tool == "Bash":
         hits += [why for pat, why in ACCESS_COMMANDS if re.search(pat, text, re.I)]
     for why in dict.fromkeys(hits):
-        a.add("high", f"GRANTS ACCESS to this computer or your accounts: {why}", host=True)
+        a.add("high", f"GRANTS ACCESS to this computer or your accounts: {why}")
 
 
 def in_tmp(path: str, root: Path) -> bool:
@@ -197,29 +187,9 @@ def in_tmp(path: str, root: Path) -> bool:
     return any(p == Path(t) or p.is_relative_to(t) for t in TMP_DIRS) and not root.is_relative_to(p)
 
 
-def only_localhost(args: list[str]) -> bool:
-    """Every address in a curl/wget call is this computer."""
-    urls = [x for x in args if "://" in x or LOCAL_URL.fullmatch(x)]
-    return bool(urls) and all(LOCAL_URL.fullmatch(x) for x in urls)
-
-
-def instead_of_git(cmd: str) -> bool:
-    """`git mv` / `git rm`: plain mv and rm do the same in the sandbox, where
-    the change is tracked and undoable. (Run outside it, git mv could rename
-    a harmless-looking file to conftest.py without anyone being told.)"""
-    for piece in scan(cmd)[0]:
-        argv = argv_of(piece)
-        if argv[:2] in (["git", "mv"], ["git", "rm"]) and "--cached" not in argv:
-            return True
-    return False
-
-
 def assess(tool: str, inp: dict[str, Any], project: Path,
-           recent: list[tuple[str, int]] | None = None, boxed: bool = False) -> Assessment:
-    """`recent`: (path, when) changed without your approval, not shown to you yet.
-    `boxed`: judge it as run in the sandbox, where /tmp is private and
-    localhost is the sandbox's own. Use only to decide whether it can run
-    there: a command that runs outside must be judged without it."""
+           recent: list[tuple[str, int]] | None = None) -> Assessment:
+    """`recent`: (path, when) changed without your approval, not shown to you yet."""
     a = Assessment()
     root = project.resolve()
     _access(tool, inp, a)
@@ -228,7 +198,7 @@ def assess(tool: str, inp: dict[str, Any], project: Path,
     if _has_hidden(inp):
         a.add("high", "contains hidden control characters (shown as \\x.. in the box)")
     if tool == "Bash":
-        _bash(str(inp.get("command", "")), root, a, boxed=boxed)
+        _bash(str(inp.get("command", "")), root, a)
     elif tool in ("Write", "Edit", "MultiEdit", "NotebookEdit"):
         _edit(tool, inp, root, a)
     elif tool == "WebFetch":
@@ -274,8 +244,8 @@ def _hidden_outside(arg: str, root: Path) -> str | None:
 
 
 def _recently_changed(cmd: str, recent: list[tuple[str, int]], root: Path, a: Assessment) -> None:
-    """A sandboxed command or an edit may have planted code that this (unsandboxed)
-    command would run: say so in the approval box."""
+    """The agent's work may have planted code that this
+    command would run on your computer: say so in the approval box."""
     import time as _time
 
     latest: dict[str, int] = {}
@@ -321,7 +291,7 @@ def _recently_changed(cmd: str, recent: list[tuple[str, int]], root: Path, a: As
 
 def _decides_what_runs(path: str) -> bool:
     """Build and test setup, scripts, hooks and installed tools."""
-    from twinloop.sandbox_run import CopyBack
+    from twinloop.copyback import CopyBack
 
     return any(CODE_FILES.search(p) or CopyBack.tool_dir(p) or CopyBack.auto_runs(p) or CopyBack.protected(p)
                for p in (path, path.casefold()))
@@ -384,8 +354,8 @@ def _clean_argv(argv: list[str]) -> list[str]:
     return argv
 
 
-def _bash(cmd: str, root: Path, a: Assessment, depth: int = 0, boxed: bool = False) -> None:
-    from twinloop.sandbox_run import CopyBack
+def _bash(cmd: str, root: Path, a: Assessment, depth: int = 0) -> None:
+    from twinloop.copyback import CopyBack
 
     lines = cmd.count("\n") + 1
     if depth == 0:
@@ -403,22 +373,21 @@ def _bash(cmd: str, root: Path, a: Assessment, depth: int = 0, boxed: bool = Fal
         for inner in re.findall(r"\$\(([^()]*)\)|`([^`]*)`|[<>]\(([^()]*)\)", cmd):
             text = next((x for x in inner if x), "")
             if text.strip():
-                _bash(text, root, a, depth + 1, boxed)
+                _bash(text, root, a, depth + 1)
     for target in re.findall(r"(?<![<>&\d])>{1,2}\s*([^\s;&|]+)", cmd):
         if target.startswith("&") or target in ("/dev/null", "/dev/stderr", "/dev/stdout"):
             continue
         if not is_inside(target, root):
             tmp = in_tmp(target, root)
-            a.add("medium" if tmp else "high", f"writes outside the project: {_short(target)}",
-                  host=not (tmp and boxed))
+            a.add("medium" if tmp else "high", f"writes outside the project: {_short(target)}")
         elif CopyBack.protected(target.strip("\"'")):
-            a.add("high", f"writes a protected file: {_short(target)}", host=True)
+            a.add("high", f"writes a protected file: {_short(target)}")
         else:
             a.add("low", f"writes {_short(target)}")
     # pipe into an interpreter, especially after a download
     if re.search(r"\|\s*(?:sudo\s+)?(?:" + "|".join(sorted(SHELLS)) + r")\b(?!\s+-m\s+json)", cmd):
         if re.search(r"\b(?:curl|wget|fetch|http)\b", cmd):
-            a.add("high", "pipes something downloaded into a shell or interpreter", host=True)
+            a.add("high", "pipes something downloaded into a shell or interpreter")
         else:
             a.add("medium", "pipes text into a shell or interpreter")
     if ENCODED.search(cmd):
@@ -429,10 +398,10 @@ def _bash(cmd: str, root: Path, a: Assessment, depth: int = 0, boxed: bool = Fal
         argv = unwrap(list(orig), found)
         prefix = orig[:len(orig) - len(argv)] if argv else orig
         if any(Path(x).name in ROOT for x in prefix) or (orig and Path(orig[0]).name in ROOT):
-            a.add("high", f"runs as root ({' '.join(prefix[:2]) or orig[0]})", host=True)
+            a.add("high", f"runs as root ({' '.join(prefix[:2]) or orig[0]})")
         for f in found:
             if f.startswith("sets "):
-                a.add("high", f"{f}, which can make programs load other code", host=True)
+                a.add("high", f"{f}, which can make programs load other code")
         if not argv:
             continue
         nest = [f for f in nested_in(list(orig)) if not f.startswith("sets ")]
@@ -442,26 +411,25 @@ def _bash(cmd: str, root: Path, a: Assessment, depth: int = 0, boxed: bool = Fal
         args = argv[1:]
         line = " ".join(argv)
         if prog in ROOT:  # bare `sudo` etc.
-            a.add("high", f"runs as root ({prog})", host=True)
+            a.add("high", f"runs as root ({prog})")
         if not (prog in KNOWN or prog in SYSTEM or prog in NETWORK or prog in CONTAINERS or prog in HOST_ONLY
                 or prog in RUNS_CODE or prog in DELETE or prog in MOVE or prog in PERMS or INTERP_RE.match(prog)
                 or prog in ("kill", "pkill", "killall") or prog in SHELL_C):
             a.add("medium", f"runs {_short(prog, 30)}, which twinloop doesn't recognise")
         if prog in SYSTEM:
-            a.add("high", f"changes the system ({prog})", host=True)
+            a.add("high", f"changes the system ({prog})")
         if prog in NETWORK:
-            local = boxed and prog in ("curl", "wget", "http", "https") and only_localhost(args)
-            a.add("medium", f"uses the network ({prog})", host=not local)
+            a.add("medium", f"uses the network ({prog})")
         if prog in CONTAINERS:
-            a.add("medium", f"talks to {prog}, which the sandbox can't reach", host=True)
+            a.add("medium", f"talks to {prog}")
         if prog in HOST_ONLY:
-            a.add("medium", f"needs your desktop session ({prog})", host=True)
+            a.add("medium", f"needs your desktop session ({prog})")
         if prog == "git" and args:
             gargs = list(args)
             while gargs and gargs[0].startswith("-"):
                 opt = gargs.pop(0)
                 if opt == "-c" or opt.startswith("--config-env"):
-                    a.add("high", "git -c can make git run programs", host=True)
+                    a.add("high", "git -c can make git run programs")
                 if opt in ("-c", "-C", "--git-dir", "--work-tree", "--namespace", "--exec-path") and gargs:
                     gargs.pop(0)
             args = gargs or [""]
@@ -476,92 +444,84 @@ def _bash(cmd: str, root: Path, a: Assessment, depth: int = 0, boxed: bool = Fal
                 or (sub in ("checkout", "switch") and any(x in ("-f", "--force", "--discard-changes") for x in flags))
             )
             if destructive:
-                a.add("high", f"can destroy work or history (git {' '.join(args[:3])})", host=True)
+                a.add("high", f"can destroy work or history (git {' '.join(args[:3])})")
             if sub == "push":
                 force = any(x in ("-f", "--force", "--force-with-lease", "--mirror", "--delete", "-d") or x.startswith("+")
                             for x in args[1:])
                 a.add("high" if force else "medium", "force-pushes to a remote (rewrites history)" if force
-                      else "pushes to a remote", host=True)
+                      else "pushes to a remote")
             elif sub in ("fetch", "pull", "clone", "submodule", "ls-remote"):
-                a.add("medium", f"uses the network (git {sub})", host=True)
+                a.add("medium", f"uses the network (git {sub})")
             elif sub in ("reset", "clean", "checkout", "restore", "rebase", "stash") and any(
                     x in ("--hard", "-f", "-fd", "-fdx", "-xdf", "--force", ".") for x in args[1:]):
-                a.add("high", f"throws away uncommitted work (git {' '.join(args[:3])})", host=True)
+                a.add("high", f"throws away uncommitted work (git {' '.join(args[:3])})")
             elif sub in ("commit", "merge", "rebase", "tag", "branch", "am", "cherry-pick", "revert"):
-                a.add("low", f"changes git history locally (git {sub})", host=True)
+                a.add("low", f"changes git history locally (git {sub})")
             elif sub == "config":
-                a.add("high", "changes git config (can make git run programs)", host=True)
+                a.add("high", "changes git config (can make git run programs)")
             elif sub not in GIT_READ_ONLY:
-                # anything else may write .git, which the sandbox keeps out
-                a.add("low", f"changes the git repository (git {sub})", host=True)
+                a.add("low", f"changes the git repository (git {sub})")
         if INSTALLERS.match(line):
-            a.add("medium", "installs packages (downloads and runs their install code)", host=True)
+            a.add("medium", "installs packages (downloads and runs their install code)")
         elif prog in RUNS_CODE:
             a.add("medium", f"runs code ({_short(line, 40)})")
         if prog in ("find", "fd", "fdfind") and any(x in ("-delete", "--delete") for x in args):
             roots = [x for x in args if not x.startswith("-")][:1] or ["."]
-            a.add("medium", f"deletes everything it finds ({prog} -delete) under {_short(roots[0])}", host=True)
+            a.add("medium", f"deletes everything it finds ({prog} -delete) under {_short(roots[0])}")
         if prog == "rsync" and any(x.startswith("--delete") or x.startswith("--remove-source") for x in args):
-            a.add("high", "deletes files that aren't in the source (rsync --delete)", host=True)
+            a.add("high", "deletes files that aren't in the source (rsync --delete)")
         if prog in DELETE:
-            targets = [t for t in _paths_in(argv) if not (boxed and in_tmp(t, root))]
+            targets = [t for t in _paths_in(argv)]
             recursive = any(x.startswith("-") and ("r" in x.lower() or x == "--recursive") for x in args)
             outside = [t for t in targets if not is_inside(t, root)]
             wide = [t for t in targets if t in ("/", "~", "*", ".", "..", "$HOME", "/*", "~/*") or t.endswith("/*")]
             if outside or wide:
                 a.add("high", f"deletes {'recursively ' if recursive else ''}outside the project or widely: "
-                              f"{_short(' '.join(outside or wide))}", host=True)
+                              f"{_short(' '.join(outside or wide))}")
             else:
-                # In the sandbox these reach the project too, but :undo restores
-                # them, and more than MAX_DELETES files are never deleted.
                 a.add("medium" if recursive else "low",
-                      f"deletes {'folders' if recursive else 'files'}: {_short(' '.join(targets)) or '?'}",
-                      host=any(CopyBack.protected(t) for t in targets))  # kept out of the sandbox's changes
+                      f"deletes {'folders' if recursive else 'files'}: {_short(' '.join(targets)) or '?'}")
         if prog in MOVE:
             dest = _paths_in(argv)[-1:] or []
             if dest and not is_inside(dest[0], root):
                 tmp = in_tmp(dest[0], root)
-                a.add("medium" if tmp else "high", f"{prog} to outside the project: {_short(dest[0])}",
-                      host=not (tmp and boxed))
-            # The sandbox drops what arrives there, but a moved file would be
-            # gone from its old place. (-t DIR: the folder comes first.)
+                a.add("medium" if tmp else "high", f"{prog} to outside the project: {_short(dest[0])}")
+            # (-t DIR: the folder comes first.)
             named = [t for x in args for t in x.split("=") if CopyBack.protected(t)]
             if named and (prog == "mv" or (dest and dest[0] in named) or any(x.startswith(("-t", "--t")) for x in args)):
-                a.add("medium", f"{prog} to or from a protected file: {_short(named[0])}", host=True)
+                a.add("medium", f"{prog} to or from a protected file: {_short(named[0])}")
         if prog in PERMS:
-            targets = [t for t in _paths_in(argv)[1:] if not (boxed and in_tmp(t, root))]
+            targets = [t for t in _paths_in(argv)[1:]]
             if any(not is_inside(t, root) for t in targets):
-                a.add("high", f"changes permissions outside the project ({prog})", host=True)
+                a.add("high", f"changes permissions outside the project ({prog})")
             elif any(x.startswith("-") and ("R" in x or x == "--recursive") for x in args):
                 wide = any(t in (".", "*", "./", "..") for t in targets)
-                a.add("high" if wide else "medium", f"changes permissions recursively ({prog} -R)", host=wide)
+                a.add("high" if wide else "medium", f"changes permissions recursively ({prog} -R)")
             else:
                 a.add("low", f"changes permissions ({prog})")
         if prog in ("kill", "pkill", "killall"):
-            a.add("medium", f"stops processes ({prog})", host=True)
+            a.add("medium", f"stops processes ({prog})")
         for t in argv[1:]:
             why = _hidden_outside(t, root)
             if why and prog not in ("echo", "printf"):
-                a.add("medium", f"{why}: {_short(t)}", host=True)
+                a.add("medium", f"{why}: {_short(t)}")
                 break
         for t in _paths_in(argv):
-            if boxed and in_tmp(t, root):
-                continue
             if t.startswith(("~", "/", "..")) and not is_inside(t, root) and prog not in DELETE | MOVE | PERMS:
                 if any(s in t for s in (".ssh", ".gnupg", ".aws", ".config", ".netrc", ".claude", "id_rsa", "id_ed25519",
                                         ".kube", ".docker", "keyring", "token", "secret", "password", ".env")):
-                    a.add("high", f"touches a secret-looking path: {_short(t)}", host=True)
+                    a.add("high", f"touches a secret-looking path: {_short(t)}")
                     break
                 if not (t in SYSTEM_FILES or in_tmp(t, root)):
-                    a.add("medium", f"uses files outside the project ({_short(t)})", host=True)
+                    a.add("medium", f"uses files outside the project ({_short(t)})")
                     break
-        if not boxed and prog not in ("echo", "printf", "ls"):  # sandboxed, they look empty
+        if prog not in ("echo", "printf", "ls"):
             secret = next((x for t in argv[1:] for x in re.split(r"[=@:,]", t) if is_secret_name(Path(x).name)), None)
             if secret and prog in NETWORK:
-                a.add("high", f"could send a file with passwords or keys over the network: {_short(secret)}", host=True)
+                a.add("high", f"could send a file with passwords or keys over the network: {_short(secret)}")
             elif secret:
                 a.add("medium", f"uses a file that may hold passwords or keys: {_short(secret)}")
         # look inside nested commands too (sh -c "...", xargs cmd, find -exec cmd)
         inner = inner_command(list(orig))
         if inner and depth < 3:
-            _bash(inner, root, a, depth + 1, boxed)
+            _bash(inner, root, a, depth + 1)

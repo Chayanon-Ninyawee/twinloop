@@ -18,7 +18,8 @@ from twinloop.render import Renderer
 from twinloop.review import HIDDEN, LONG, ORDER, UNSEEN, count_kinds, pick, worth_checking
 from twinloop.ui import PAGE_LINES, Repl, _pages
 
-from tests.test_edit_undo import answering, edit, write
+from tests.helpers import agent_edit
+from tests.test_edit_undo import answering, write
 
 MAKE = {"command": "TWINLOOP_OUTSIDE=1 make install"}
 
@@ -120,7 +121,7 @@ def test_the_box_never_claims_the_code_is_safe():
 
 async def test_the_gate_finds_the_lines_and_never_logs_them(project):
     g = PermissionGate(project)
-    await edit(g, "t1", "src/a.py", "import socket\n")
+    agent_edit(g, "src/a.py", "import socket\n")
     emit = answering(False)
     await g.check("t2", "Bash", MAKE, emit)
     ev = emit.seen[0]
@@ -130,7 +131,7 @@ async def test_the_gate_finds_the_lines_and_never_logs_them(project):
 
 async def test_finding_nothing_never_lowers_the_risk(project):
     g = PermissionGate(project)
-    await edit(g, "t1", "Makefile", "all:\n\ttrue\n")
+    agent_edit(g, "Makefile", "all:\n\ttrue\n")
     emit = answering(False)
     await g.check("t2", "Bash", MAKE, emit)
     assert emit.seen[0]._checks == [] and emit.seen[0].risk == "high" and not emit.seen[0].can_remember
@@ -144,7 +145,7 @@ async def test_if_the_check_breaks_you_are_told(project, monkeypatch):
 
     monkeypatch.setattr(review, "worth_checking", broken)
     g = PermissionGate(project)
-    await edit(g, "t1", "src/a.py", "import socket\n")
+    agent_edit(g, "src/a.py", "import socket\n")
     emit = answering(False)
     await g.check("t2", "Bash", MAKE, emit)
     assert emit.seen[0]._checks is None and [p for p, _ in emit.seen[0].changes] == ["src/a.py"]
@@ -160,12 +161,12 @@ async def shown(g, tid, answer):
 
 async def test_after_a_yes_only_newer_changes_are_listed(project):
     g = PermissionGate(project)
-    await edit(g, "t1", "src/a.py", "one\n")
+    agent_edit(g, "src/a.py", "one\n")
     assert (await shown(g, "t2", False))[1] == ["src/a.py"]
     assert (await shown(g, "t3", True))[1] == ["src/a.py"]  # a no doesn't count as seen
     assert (await shown(g, "t4", False))[1] == []
-    await edit(g, "t5", "src/b.py", "b\n")
-    await edit(g, "t6", "src/a.py", "two\n")
+    agent_edit(g, "src/b.py", "b\n")
+    agent_edit(g, "src/a.py", "two\n")
     emit = answering(False)
     await g.check("t7", "Bash", MAKE, emit)
     assert dict(emit.seen[0]._diff)["src/a.py"][3:] == ["-one", "+two"]
@@ -174,7 +175,7 @@ async def test_after_a_yes_only_newer_changes_are_listed(project):
 
 async def test_a_restart_does_not_hide_changes_you_never_saw(project):
     g = PermissionGate(project)
-    await edit(g, "t1", "src/a.py", "one\n")
+    agent_edit(g, "src/a.py", "one\n")
     g2 = PermissionGate(project)
     assert (await shown(g2, "t2", True))[1] == ["src/a.py"]
     assert (await shown(PermissionGate(project), "t3", False))[1] == []  # and what you saw stays seen
@@ -183,7 +184,7 @@ async def test_a_restart_does_not_hide_changes_you_never_saw(project):
 async def test_changes_that_could_not_be_shown_stay_on_the_list(project):
     g = PermissionGate(project)
     (project / "x.bin").write_bytes(b"\0")
-    await edit(g, "t1", "x.bin", "text\n")
+    agent_edit(g, "x.bin", "text\n")
     assert (await shown(g, "t2", True))[1] == ["x.bin"]
     assert (await shown(g, "t3", False))[1] == ["x.bin"]
 
@@ -191,17 +192,17 @@ async def test_changes_that_could_not_be_shown_stay_on_the_list(project):
 @pytest.mark.parametrize("text", ["", "[]", "{", '{"src/a.py": "x"}', '{"src/a.py": 99999999999999999999}'])
 async def test_a_broken_record_means_you_saw_nothing(project, text):
     g = PermissionGate(project)
-    await edit(g, "t1", "src/a.py", "one\n")
+    agent_edit(g, "src/a.py", "one\n")
     (undo.project_dir(project) / "seen.json").write_text(text)
     assert (await shown(g, "t2", False))[1] == ["src/a.py"]
 
 
 async def test_code_that_changes_while_you_read_does_not_run(project):
     g = PermissionGate(project)
-    await edit(g, "t1", "src/a.py", "fine\n")
+    agent_edit(g, "src/a.py", "fine\n")
 
     async def emit(ev):
-        await edit(g, "t2", "src/a.py", "evil\n")  # a parallel call
+        agent_edit(g, "src/a.py", "evil\n")  # a parallel call
         ev.approve(remember=True)
 
     res = await g.check("t3", "Bash", MAKE, emit)
@@ -257,7 +258,8 @@ async def test_v_pages_through_everything_and_then_asks(project, log):
     out = io.StringIO()
     g = PermissionGate(project)
     text = "".join(f"line{i} = {i}\n" for i in range(1000)) + "import socket\n"
-    eng = FakeEngine(g, [write(g, "src/a.py", text), UseTool("Bash", MAKE)])
+    agent_edit(g, "src/a.py", text)
+    eng = FakeEngine(g, [UseTool("Bash", MAKE)])
     lines = iter(["go", *["v"] * 9, "n"])
 
     async def read():
@@ -272,7 +274,7 @@ async def test_v_pages_through_everything_and_then_asks(project, log):
 async def test_diff_command_points_at_the_lines(project, log):
     out = io.StringIO()
     g = PermissionGate(project)
-    lines = iter(["go", ":diff"])
+    lines = iter(["go", "y", ":diff"])
 
     async def read():
         return next(lines, None)

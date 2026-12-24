@@ -1,17 +1,15 @@
-"""The one permission policy. Pure: (tool, input, project root) -> Decision.
+"""The permission policy on your real computer. Pure: (tool, input, project
+root) -> Decision. In the box (boxed.py) only the web is judged here; with
+--no-box everything is:
 
-Rules (v0.1):
 - read inside the project            -> allow (files with passwords or keys ask: secretfiles.py)
 - read outside the project           -> ask
-- ordinary edit inside the project   -> allow, if the gate can back it up
-- edit outside it, in a tool or hook folder, or otherwise risky -> ask
 - read-only shell command in project -> allow (see bashsafe.py)
-- shell command that needs nothing outside the project -> allow, sandboxed
-- plain `git add` / `git commit -m` / new branch -> allow, if it can't run other programs (githooks.py)
-- any other shell command            -> ask
+- any other command, and every edit  -> ask, whatever your allow rules say
 - web fetch from a known docs site or one you trust (sites.py) -> allow; any other network tool -> ask
 - anything that names Claude login credential files -> deny
 - unknown tool                       -> ask
+The one exception is the agent's own memory notes (memory.write_problem).
 Errors are not handled here; the gate turns any exception into deny.
 """
 
@@ -20,7 +18,6 @@ from __future__ import annotations
 import os
 import re
 
-import dataclasses
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
@@ -45,14 +42,8 @@ class Decision:
     # For "ask": what an "allow for this session" answer would cover, e.g.
     # "Bash:make test" or "Edit:/abs/path". None = must ask every time.
     remember: str | None = None
-    # Run it in the sandbox (Bash only). See rules.sandbox.
+    # It runs in the box (only boxed.py sets this).
     sandbox: bool = False
-    # Allowed only because it can be undone: the gate must back the files up
-    # first, and ask if it can't.
-    undoable: bool = False
-    # Allowed to run outside the sandbox although nobody was asked. Only for
-    # plain git commits (githooks.is_plain_commit + why_commit_asks).
-    unboxed: bool = False
 
 
 # tool name -> input field holding the path it reads ("" = optional, defaults to cwd)
@@ -90,7 +81,7 @@ def _pattern_escapes(pattern: str) -> bool:
 
 # Files that control code execution or twinloop itself: editing them always
 # asks, every time, whatever the rules say.
-# Same list as the sandbox's (twinloop.sandbox.PROTECTED), at any depth:
+# Same list as the box's (twinloop.sandbox.PROTECTED), at any depth:
 # sub/.git/config is as dangerous as .git/config.
 PROTECTED_PARTS = (".git", ".claude", ".twinloop.toml", ".twinloop", ".envrc", ".vscode", ".idea", ".mcp.json",
                    ".cursor", ".zed", ".devcontainer", ".codex", ".gemini", ".mise.toml", "mise.toml", ".mise",
@@ -156,22 +147,8 @@ def _match(rules: tuple[Any, ...], tool: str, tool_input: dict[str, Any], root: 
 
 
 # The agent starts a command with this (a harmless variable assignment) when
-# it needs to run outside the sandbox: such commands always ask you.
+# it needs to run outside the box: such commands always ask you.
 OUTSIDE_PREFIX = "TWINLOOP_OUTSIDE=1"
-SANDBOX_FIRST = "needs nothing outside the project, so it runs in the sandbox"
-
-
-def decide(tool: str, tool_input: dict[str, Any], project_root: Path, rules: Any = None) -> Decision:
-    """allow / ask / deny for one tool call. For Bash it also says whether the
-    command must run sandboxed: with sandbox = "auto" (default) everything
-    that runs without asking is sandboxed and commands you approve are not;
-    "all" sandboxes every command; "off" none."""
-    d = _decide(tool, tool_input, project_root, rules)
-    if tool != "Bash" or d.verdict is Verdict.DENY:
-        return d
-    mode = getattr(rules, "sandbox", "auto") if rules is not None else "auto"
-    box = mode == "all" or (mode == "auto" and d.verdict is Verdict.ALLOW and not d.unboxed)
-    return dataclasses.replace(d, sandbox=box) if box else d
 
 
 def _memory_edit(tool: str, tool_input: dict[str, Any], root: Path, rules: Any) -> Decision | None:
@@ -211,65 +188,39 @@ def _own_result(raw: str, folder: str | None) -> bool:
             and p.is_file() and p.stat().st_nlink == 1 and p.resolve().parent == top.resolve())
 
 
-def _why_edit_asks(tool: str, tool_input: dict[str, Any], raws: list[str], root: Path) -> str | None:
-    """edits = "auto": why this edit inside the project still asks, or None
-    for an ordinary one. Held to what the sandbox would copy back. Build and
-    test files (Makefile, conftest.py ...) are ordinary: a sandboxed `sed -i`
-    can change them anyway, what they run is sandboxed too, and running them
-    outside asks with a red note. Every path is checked as written and with
-    symlinks resolved."""
+def _worth_knowing(raws: list[str], root: Path) -> str | None:
+    """What isn't obvious about changing these files, for the question. It
+    never decides whether to ask: every edit does."""
+    from twinloop.copyback import CopyBack
     from twinloop.githooks import hooks_folder
-    from twinloop.risk import assess
-    from twinloop.sandbox_run import GITDIR_MARKERS, CopyBack
 
-    ends = [resolve_path(raw, root) for raw in raws]
+    ends = [p for p in (resolve_path(raw, root) for raw in raws) if p.is_relative_to(root) and p != root]
     if any(p.is_relative_to(root / hooks) for hooks in hooks_folder(root) for p in ends):
         return "git runs what is in this folder (core.hooksPath)"
-    if any(p.is_relative_to(root / used) for used in in_use(root) for p in ends):
+    # With your home folder as the project, everything in it is in use there.
+    if not Path.home().resolve().is_relative_to(root) and any(p.is_relative_to(root / used) for used in in_use(root) for p in ends):
         return "used outside the project: your home folder links to it, or direnv loads it"
     folders, rest = on_path(root)
-    if any(hides_program(str(p.relative_to(root)), folders, rest) for p in ends if p.is_relative_to(root)):
-        return "this folder is on your PATH, and the file would run in place of a program you have"
-    real = {k: str(resolve_path(v, root)) if "path" in k.lower() and isinstance(v, str) and v else v
-            for k, v in tool_input.items()}
-    for inp in (tool_input, real):
-        a = assess(tool, inp, root)
-        if a.level != "low":
-            return a.notes[0]
-    for raw in raws:
-        p = Path(raw).expanduser()
-        full = resolve_path(raw, root)
-        for path in (Path(os.path.abspath(p if p.is_absolute() else root / p)), full):
-            if path == root or not path.is_relative_to(root):
-                continue  # as written it's elsewhere; resolved it's inside (checked by the caller)
-            rel = str(path.relative_to(root))
-            for name in (rel, rel.casefold()):
-                if CopyBack.protected(name):
-                    return "protected file"
-                if CopyBack.tool_dir(name):
-                    return "in a tool or hook folder, whose code runs later"
-                if CopyBack.auto_runs(name):
-                    return "this kind of file runs code by itself"
-        if full == root:
-            return "not a file"
+    for p in ends:
+        rel = str(p.relative_to(root))
+        if hides_program(rel, folders, rest):
+            return "this folder is on your PATH, and the file would run in place of a program you have"
+        if CopyBack.tool_dir(rel.casefold()):
+            return "in a tool or hook folder, whose code runs later"
+        if CopyBack.auto_runs(rel.casefold()):
+            return "this kind of file runs code by itself"
         try:
-            if full.stat().st_nlink > 1 and full.is_file():
+            if p.is_file() and p.stat().st_nlink > 1:
                 return "the file is hard-linked, so the edit could change another file too"
-        except FileNotFoundError:
+        except OSError:
             pass
-        below = full
-        while below != root:  # a folder git would treat as a repository, whatever its name
-            folder = below.parent
-            names = {below.name} | (set(os.listdir(folder)) if folder.is_dir() else set())
-            if GITDIR_MARKERS <= names:
-                return f"{folder.name} looks like a git repository's own folder"
-            below = folder
     return None
 
 
-def _decide(tool: str, tool_input: dict[str, Any], project_root: Path, rules: Any = None) -> Decision:
+def decide(tool: str, tool_input: dict[str, Any], project_root: Path, rules: Any = None) -> Decision:
+    """allow / ask / deny for one tool call."""
     from twinloop.bashsafe import analyze
-    from twinloop.githooks import is_plain_commit, why_commit_asks
+    from twinloop.githooks import reading_runs_code
     from twinloop.rules import DOC_SITES, Rules
 
     if not isinstance(tool_input, dict):
@@ -281,7 +232,6 @@ def _decide(tool: str, tool_input: dict[str, Any], project_root: Path, rules: An
         return Decision(Verdict.DENY, "touches Claude login credentials")
 
     analysis = None
-    commit = False
     pieces: list[str] = []
     if tool == "Bash":
         cmd = tool_input.get("command")
@@ -292,8 +242,6 @@ def _decide(tool: str, tool_input: dict[str, Any], project_root: Path, rules: An
         pieces.append(cmd.strip())
         # A rule for `git commit*` also covers it with our prefix in front.
         pieces += [p[len(OUTSIDE_PREFIX):].strip() for p in pieces if p.startswith(OUTSIDE_PREFIX + " ")]
-        # Only add/commit: the message is text, whatever file names it mentions.
-        commit = rules.shell == "sandbox" and rules.sandbox == "auto" and is_plain_commit(cmd, root)
 
     if r := _match(rules.deny, tool, tool_input, root, pieces):
         return Decision(Verdict.DENY, f"denied by rule {r}")
@@ -302,17 +250,14 @@ def _decide(tool: str, tool_input: dict[str, Any], project_root: Path, rules: An
     # Protected files: ask every time; rules and session approvals can't skip it.
     # (Memory pages under .twinloop/memory are the one carve-out: memory.write_problem.)
     if tool in EDIT_TOOLS and memory is None:
-        ends = [root / e for e in protected_ends(root)]
+        # (Looking for links takes too long when your home folder is the project.)
+        ends = [] if Path.home().resolve().is_relative_to(root) else [root / e for e in protected_ends(root)]
         for raw in _edit_paths(tool_input):
             full = resolve_path(raw, root)
             if _is_protected(full, root):
                 return Decision(Verdict.ASK, f"protected file: {raw}")
             if any(full.is_relative_to(e) for e in ends):
                 return Decision(Verdict.ASK, f"protected file: {raw} (a protected name is a link to it)")
-    # A command that names one never runs outside the sandbox unasked, whatever
-    # the rules say. In the sandbox it can: copy-back drops such changes.
-    names_protected = (tool == "Bash" and analysis is not None and not analysis.safe and not commit
-                       and any(m in tool_input["command"] for m in PROTECTED_MARKERS))
 
     if r := _match(rules.ask, tool, tool_input, root, pieces):
         return Decision(Verdict.ASK, f"rule {r} always asks")
@@ -357,70 +302,27 @@ def _decide(tool: str, tool_input: dict[str, Any], project_root: Path, rules: An
         raws = _edit_paths(tool_input)
         if not raws:
             return Decision(Verdict.ASK, f"{tool} without a path")
-        inside = all(is_inside(x, root) for x in raws)
-        if r := _match(rules.allow, tool, tool_input, root, pieces, every=True):
-            return Decision(Verdict.ALLOW, f"allowed by rule {r}")
-        if rules.edits == "allow" and inside:
-            return Decision(Verdict.ALLOW, "edits inside the project are allowed (edits = allow)")
-        where = "edit" if inside else "edit outside project"
+        # Allow rules date from when edits could be undone or boxed: on your
+        # real files they don't count, and the same goes for commands.
+        where = "edit" if all(is_inside(x, root) for x in raws) else "edit outside project"
         key = "Edit:" + "|".join(sorted(str(resolve_path(x, root)) for x in raws))
-        if rules.edits == "auto" and inside:
-            why = _why_edit_asks(tool, tool_input, raws, root)
-            if why is None and rules.secrets == "hide" and any(secretfiles.names_secret(x, root) for x in raws):
-                why = "may hold passwords or keys, and the result shows part of the file to the model"
-            if why is None:
-                return Decision(Verdict.ALLOW, "ordinary edit inside the project (:undo reverts it)", key,
-                                undoable=True)
-            return Decision(Verdict.ASK, f"edit: {', '.join(raws)} ({why})", key)
-        return Decision(Verdict.ASK, f"{where}: {', '.join(raws)}", key)
+        why = _worth_knowing(raws, root)
+        if why is None and rules.secrets == "hide" and any(secretfiles.names_secret(x, root) for x in raws):
+            why = "may hold passwords or keys, and the result shows part of the file to the model"
+        return Decision(Verdict.ASK, f"{where}: {', '.join(raws)}" + (f" ({why})" if why else ""), key)
 
     if tool == "Bash":
         assert analysis is not None
         cmd = tool_input["command"].strip()
         if analysis.safe:
-            if rules.sandbox == "off" and rules.secrets == "hide" and secretfiles.shown_unsandboxed(pieces[:-1], root):
-                return Decision(Verdict.ASK, "could show a file with passwords or keys (the sandbox, which hides "
-                                             "them, is off)", f"Bash:{cmd}")
+            if rules.secrets == "hide" and secretfiles.could_show(cmd, root):
+                return Decision(Verdict.ASK, "could show a file with passwords or keys", f"Bash:{cmd}")
+            if any(p.startswith("git ") for p in analysis.pieces) and (why := reading_runs_code(root)):
+                return Decision(Verdict.ASK, f"even reading with git can run programs here: {why}", f"Bash:{cmd}")
             return Decision(Verdict.ALLOW, "read-only command inside the project")
-        why = why_commit_asks(root) if commit else None
-        if commit and why is None and rules.secrets == "hide":
-            why = secretfiles.why_add_asks(cmd, root)
-        if commit and why is None:
-            return Decision(Verdict.ALLOW, "local git commit or new branch (only writes the project's own .git)",
-                            unboxed=True)
-        box_first = (rules.shell == "sandbox" and rules.sandbox != "off"
-                     and not re.match(rf"\s*{OUTSIDE_PREFIX}(?:\s|$)", cmd))
-        if names_protected:  # before the allow rules: they could run it outside the sandbox
-            from twinloop.risk import assess
-
-            if box_first and assess("Bash", tool_input, root, boxed=True).sandboxable:
-                return Decision(Verdict.ALLOW, f"{SANDBOX_FIRST} (it names a protected file, which it can't change there)")
+        if any(m in cmd for m in PROTECTED_MARKERS):  # every time, never for the session
             return Decision(Verdict.ASK, "command touches a protected file")
-        whole = next((r for r in rules.allow if r.tool == "Bash" and r.pattern is None), None)
-        if whole is not None:
-            return Decision(Verdict.ALLOW, f"allowed by rule {whole}")
-        if analysis.plain and analysis.pieces:
-            used = []
-            for piece, ok in zip(analysis.pieces, analysis.piece_safe):
-                if ok:
-                    continue
-                r = next((r for r in rules.allow if r.tool == "Bash" and r.matches_text(piece)), None)
-                if r is None:
-                    break
-                used.append(str(r))
-            else:
-                return Decision(Verdict.ALLOW, f"allowed by rule {', '.join(dict.fromkeys(used))}")
-        if box_first:
-            from twinloop import installs
-            from twinloop.risk import assess
-
-            if rules.installs == "sandbox" and installs.plan(cmd, root):
-                return Decision(Verdict.ALLOW, installs.REASON)
-            a = assess("Bash", tool_input, root, boxed=True)
-            if a.sandboxable:
-                return Decision(Verdict.ALLOW, f"{SANDBOX_FIRST} ({analysis.reason})")
-        return Decision(Verdict.ASK, f"git commit: {why}" if why else f"shell command ({analysis.reason})",
-                        f"Bash:{cmd}")
+        return Decision(Verdict.ASK, f"shell command ({analysis.reason})", f"Bash:{cmd}")
 
     if tool in NETWORK_TOOLS:
         if rules.web == "deny":
@@ -455,8 +357,6 @@ def _decide(tool: str, tool_input: dict[str, Any], project_root: Path, rules: An
             return Decision(Verdict.ASK, f"web fetch: {host}", f"WebFetch:{host}")
         return Decision(Verdict.ASK, "web search", "WebSearch")
 
-    if r := _match(rules.allow, tool, tool_input, root, pieces):
-        return Decision(Verdict.ALLOW, f"allowed by rule {r}")
     if tool in SHELL_TOOLS:
-        return Decision(Verdict.ASK, "shell tool", tool)
+        return Decision(Verdict.ASK, "shell tool")
     return Decision(Verdict.ASK, f"unknown tool: {tool}", tool or None)

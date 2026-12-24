@@ -1,12 +1,12 @@
-"""Undo for sandboxed commands and the agent's file edits.
+"""Undo for the work from the box and the agent's file edits.
 
-Before the sandbox runner or an edit tool changes a project path, what was
+Before the copy out of the box or an edit tool changes a project path, what was
 there is saved (Backup; EditBackup for edits, made by the gate). Each
 command or edit is one run; runs carry the id of the task they belong to.
 `undo_task(project)` puts back everything the last task changed, newest run
 first; `task_diff(project)` shows it. The backups live in
 $XDG_STATE_HOME/twinloop/undo/<project id>/<run id>/, outside the project
-and hidden inside the sandbox.
+and hidden from the box.
 
 Commits the box brought out are a run too: undoing it moves your branches
 back, and only if they are still where the box put them.
@@ -60,7 +60,7 @@ def committed_tops(project: Path) -> list[str]:
 
 @contextlib.contextmanager
 def locked(project: Path, state: Path | None = None):
-    """One at a time: changing the project from a sandboxed command, or
+    """One at a time: changing the project with work from the box, or
     undoing it. Two at once could swap a folder for a link between the
     other's check and its write."""
     path = project_dir(project, state).with_suffix(".lock")
@@ -381,7 +381,7 @@ def mark_seen(project: Path, paths: list[str], when_ns: int, state: Path | None 
 def changed_since(project: Path, since_ns: int, state: Path | None = None,
                   seen: dict[str, int] | None = None) -> list[tuple[str, int]]:
     """(path, when) for paths changed since `since_ns` without you approving
-    that change: by sandboxed commands and by edits that didn't ask. Leaves
+    that change: with work from the box and by edits that didn't ask. Leaves
     out what you've `seen` (load_seen)."""
     out = []
     seen = seen or {}

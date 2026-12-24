@@ -60,17 +60,16 @@ COMMANDS = {
     f"{PREFIX}new": "start a fresh conversation",
     f"{PREFIX}compact": "save to memory, then compact the context",
     f"{PREFIX}handoff": "write the work in progress to memory (for Claude Code or a later session)",
-    f"{PREFIX}perms": "what the agent can do without asking, what asks you, what never runs",
-    f"{PREFIX}access": "with --box: everything the agent can reach",
-    f"{PREFIX}tools": "with --box: programs it may use: show · add <path> [everywhere] · remove <path> [everywhere]",
+    f"{PREFIX}access": "what the agent can reach, what asks you, what never happens",
+    f"{PREFIX}tools": "programs in the box: show · add <path> [everywhere] · remove <path> [everywhere]",
     f"{PREFIX}sites": "web sites you trust: show · add <host> · remove <host>",
     f"{PREFIX}approvals": "what asked for your approval before, and your answers (all: more)",
-    f"{PREFIX}waiting": "with --box: changes that wait for your yes before they reach the project",
-    f"{PREFIX}goal": "with --box: work until a check passes: <goal> · continue · out · drop · always on|off",
-    f"{PREFIX}check": "with --box: the command that decides if a goal is reached (off: the agent proposes one)",
+    f"{PREFIX}waiting": "changes that wait for your yes before they reach the project",
+    f"{PREFIX}goal": "work until a check passes: <goal> · continue · out · drop · always on|off",
+    f"{PREFIX}check": "the command that decides if a goal is reached (off: the agent proposes one)",
     f"{PREFIX}away": "deny what needs approval at once and list it for later (off: you're back)",
     f"{PREFIX}trust": "review and trust changed CLAUDE.md / AGENTS.md / memory",
-    f"{PREFIX}run": "run <command> yourself, in the sandbox (Ctrl+C stops it)",
+    f"{PREFIX}run": "run <command> yourself, in the box (Ctrl+C stops it)",
     f"{PREFIX}diff": "what the last task changed",
     f"{PREFIX}undo": "undo what the last task changed (again: one further back)",
     f"{PREFIX}memory": "memory: show · review · undo · edit [page] · trust",
@@ -82,6 +81,7 @@ COMMANDS = {
 
 
 ALIASES = {f"{PREFIX}{a}": f"{PREFIX}exit" for a in ("quit", "q", "q!", "qa", "qa!", "quit!")}
+ALIASES[f"{PREFIX}perms"] = f"{PREFIX}access"  # its old name
 _COMMAND_WORD = re.compile(re.escape(PREFIX) + r"[A-Za-z][\w-]*!?(?=\s|$)")
 
 

@@ -56,7 +56,9 @@ def decide_boxed(tool: str, tool_input: dict[str, Any], shop: Workshop, rules: R
         return Decision(Verdict.ASK, f"rule {r} always asks", sandbox=True)
 
     if tool == "Bash":
-        if rules.installs == "sandbox" and installs.plan(cmd, shop.copy.tree):
+        if installs.plan(cmd, shop.copy.tree):
+            if rules.installs == "ask":
+                return Decision(Verdict.ASK, f'{installs.REASON} (installs = "ask")', f"Bash:{cmd}", sandbox=True)
             return Decision(Verdict.ALLOW, installs.REASON, sandbox=True)
         return Decision(Verdict.ALLOW, f"command {IN_THE_BOX}", sandbox=True)
     if tool in READ_TOOLS:

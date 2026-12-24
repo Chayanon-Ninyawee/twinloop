@@ -1,19 +1,24 @@
-"""The agent's own edits are backed up by the gate, so ordinary ones run
-without asking and :undo / :diff cover whole tasks."""
+"""Without a box every edit asks and is backed up by the gate first, so :undo
+and :diff cover whole tasks. What you weren't shown is listed before code runs."""
 
 import io
 import os
+import subprocess
 
 import pytest
 
-from twinloop import sandbox, undo
+from tests.helpers import agent_edit
+from twinloop import undo
 from twinloop.engines.claude_sdk import ClaudeSDKEngine
 from twinloop.engines.fake import FakeEngine, UseTool
 from twinloop.events import ApprovalNeeded, event_to_dict
 from twinloop.gate import PermissionGate
 from twinloop.inputs import PlainInput
+from twinloop.log import EventLog
 from twinloop.rules import parse_rules
 from twinloop.ui import Repl
+
+MAKE = {"command": "make install"}
 
 
 def write(gate, path, text):
@@ -39,7 +44,8 @@ def answering(answer, remember=False):
 
 
 async def edit(gate, tid, path, text, emit=None):
-    emit = emit or answering(False)
+    """An edit you said yes to, unless `emit` answers otherwise."""
+    emit = emit or answering(True)
     res = await gate.check(tid, "Write", {"file_path": path, "content": text}, emit)
     if res.allowed:
         _put(gate.project_root / path, text)
@@ -85,62 +91,51 @@ async def test_edit_through_a_symlink_restores_the_real_file(project):
 
 async def test_an_edit_that_changed_nothing_leaves_no_record(project):
     g = PermissionGate(project)
-    assert (await g.check("t1", "Edit", {"file_path": "src/a.py"}, answering(False))).allowed
+    assert (await g.check("t1", "Edit", {"file_path": "src/a.py"}, answering(True))).allowed
     assert undo.runs(project)  # written before the tool runs
     g.finished("t1")
     g.finished("t1")  # safe to repeat
     assert not undo.runs(project)
 
 
-async def test_edit_asks_when_it_cannot_be_backed_up(project, monkeypatch):
+async def test_your_yes_does_not_need_a_backup(project, monkeypatch):
     monkeypatch.setattr(undo, "MAX_BACKUP_BYTES", 0)
     g = PermissionGate(project)
-    res, asked = await edit(g, "t1", "src/a.py", "y\n")
-    assert not res.allowed and "couldn't revert" in asked[0].reason and "too big" in asked[0].reason
-    assert (project / "src/a.py").read_text() == "x = 1\n"
-    res, _ = await edit(g, "t2", "src/a.py", "y\n", answering(True))  # your yes doesn't need a backup
-    assert res.allowed
+    assert not (await edit(g, "t1", "src/a.py", "y\n", answering(False)))[0].allowed
+    assert (await edit(g, "t2", "src/a.py", "y\n"))[0].allowed
+    assert (await edit(g, "t3", str(project.parent / "beside.txt"), "y\n"))[0].allowed  # nothing to undo there
+    assert undo.undo_task(project).nothing
 
 
-@pytest.mark.parametrize("why", ["unusable", "crash"])
-async def test_edit_asks_where_the_project_cannot_be_guarded(project, monkeypatch, why):
-    def reason(*_a, **_k):
-        if why == "crash":
-            raise RuntimeError("x")
-        return "contains twinloop's own code"
-
-    monkeypatch.setattr(sandbox, "unusable_reason", reason)
-    res, asked = await edit(PermissionGate(project), "t1", "src/a.py", "y\n")
-    assert not res.allowed and len(asked) == 1
-
-
-async def test_ordinary_edits_do_not_need_bubblewrap(project):
-    g = PermissionGate(project, rules=parse_rules({}, "t"), sandbox_available=lambda: False)
-    res, asked = await edit(g, "t1", "src/a.py", "y\n")
-    assert res.allowed and not asked
+@pytest.mark.parametrize("bwrap", [True, False])
+async def test_every_edit_asks_without_a_box(project, bwrap):
+    g = PermissionGate(project, rules=parse_rules({"allow": ["Edit", "Write"]}, "t"), sandbox_available=lambda: bwrap)
+    res, asked = await edit(g, "t1", "src/a.py", "y\n", answering(False))
+    assert not res.allowed and len(asked) == 1 and (project / "src/a.py").read_text() == "x = 1\n"
 
 
 async def test_only_edits_you_approved_yourself_count_as_reviewed(project):
     g = PermissionGate(project)
-    await edit(g, "t1", "src/a.py", "y\n")                                   # ran unasked
-    await edit(g, "t2", ".husky/a", "all:\n", answering(True))               # you said y
-    await edit(g, "t3", ".husky/b", "one\n", answering(True, remember=True))   # allowed for the session
-    await edit(g, "t4", ".husky/b", "two\n")
-    assert {p for p, _ in undo.changed_since(project, g.started_ns)} == {"src/a.py", ".husky/b"}
+    agent_edit(g, "src/a.py", "y\n")                                           # it came out of the box
+    await edit(g, "t2", "src/b.py", "b\n")                                     # you said y
+    await edit(g, "t3", "src/c.py", "one\n", answering(True, remember=True))   # allowed for the session
+    assert {p for p, _ in undo.changed_since(project, g.started_ns)} == {"src/a.py", "src/c.py"}
+    no = answering(False)
+    assert (await edit(g, "t4", "src/c.py", "two\n", no))[0].allowed and not no.seen
     undo.undo_task(project)  # approved ones are undoable too
-    assert not (project / ".husky/a").exists() and not (project / ".husky/b").exists()
+    assert not (project / "src/b.py").exists() and not (project / "src/c.py").exists()
 
 
 async def test_running_code_after_an_unreviewed_edit_is_flagged(project):
     g = PermissionGate(project)
-    await edit(g, "t1", "src/a.py", "y\n")
+    agent_edit(g, "src/a.py", "y\n")
     emit = answering(False)
-    await g.check("t2", "Bash", {"command": "TWINLOOP_OUTSIDE=1 make install"}, emit)
+    await g.check("t2", "Bash", MAKE, emit)
     ev = emit.seen[0]
-    assert ev.risk == "medium" and ev.changes == [("src/a.py", "+1 -1")] and ev.needs_outside
+    assert ev.risk == "medium" and ev.changes == [("src/a.py", "+1 -1")]
     assert "+y" in dict(ev._diff)["src/a.py"] and "_diff" not in event_to_dict(ev)
     (project / "src/a.py").write_text("x = 1\n")  # back to how it was: nothing to warn about
-    await g.check("t3", "Bash", {"command": "TWINLOOP_OUTSIDE=1 make install"}, emit)
+    await g.check("t3", "Bash", MAKE, emit)
     assert not emit.seen[1].changes
 
 
@@ -150,23 +145,22 @@ async def test_changed_files_are_listed_even_without_a_diff(project, monkeypatch
 
     monkeypatch.setattr(undo, "session_diff", broken)
     g = PermissionGate(project)
-    await edit(g, "t1", "src/a.py", "y\n")
+    agent_edit(g, "src/a.py", "y\n")
     emit = answering(False)
-    await g.check("t2", "Bash", {"command": "TWINLOOP_OUTSIDE=1 make install"}, emit)
+    await g.check("t2", "Bash", MAKE, emit)
     assert emit.seen[0].risk == "medium" and emit.seen[0].changes == [("src/a.py", "changed")]
 
 
 async def test_docs_and_caches_do_not_raise_the_warning(project):
     g = PermissionGate(project)
-    await edit(g, "t1", "NOTES.md", "y\n")
-    await edit(g, "t2", ".pytest_cache/v/lastfailed", "{}\n")
+    agent_edit(g, "NOTES.md", "y\n")
+    agent_edit(g, ".pytest_cache/v/lastfailed", "{}\n")
     emit = answering(False)
-    await g.check("t3", "Bash", {"command": "TWINLOOP_OUTSIDE=1 make install"}, emit)
-    await g.check("t4", "Bash", {"command": "TWINLOOP_OUTSIDE=1 bash NOTES.md"}, emit)  # unless it's what runs
-    await edit(g, "t5", "requirements.txt", "evil\n")
-    await g.check("t6", "Bash", {"command": "TWINLOOP_OUTSIDE=1 make install"}, emit)
-    assert [[p for p, _ in ev.changes] for ev in emit.seen] == [
-        [], ["NOTES.md", ".pytest_cache/v/lastfailed"][:1], ["requirements.txt"]]
+    await g.check("t3", "Bash", MAKE, emit)
+    await g.check("t4", "Bash", {"command": "bash NOTES.md"}, emit)  # unless it's what runs
+    agent_edit(g, "requirements.txt", "evil\n")
+    await g.check("t6", "Bash", MAKE, emit)
+    assert [[p for p, _ in ev.changes] for ev in emit.seen] == [[], ["NOTES.md"], ["requirements.txt"]]
 
 
 @pytest.mark.parametrize("setup, warns", [
@@ -178,8 +172,6 @@ async def test_docs_and_caches_do_not_raise_the_warning(project):
     ([("config", "core.fsmonitor", "./a.sh")], True),
 ])
 async def test_commit_warns_only_if_it_runs_code(project, monkeypatch, tmp_path, setup, warns):
-    import subprocess
-
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", "/dev/null")
     monkeypatch.setenv("HOME", str(tmp_path / "nohome"))
     subprocess.run(["git", "init", "-q", str(project)], check=True)
@@ -192,7 +184,7 @@ async def test_commit_warns_only_if_it_runs_code(project, monkeypatch, tmp_path,
         else:
             subprocess.run(["git", "-C", str(project), "config", *args], check=True)
     g = PermissionGate(project)
-    await edit(g, "t1", "src/a.py", "y\n")
+    agent_edit(g, "src/a.py", "y\n")
     emit = answering(False)
     await g.check("t2", "Bash", {"command": "git commit -qm x"}, emit)
     await g.check("t3", "Bash", {"command": "git add src/a.py"}, emit)  # only names the file
@@ -201,23 +193,21 @@ async def test_commit_warns_only_if_it_runs_code(project, monkeypatch, tmp_path,
 
 
 async def test_approval_shows_changed_files_and_v_shows_the_diff(project):
-    from twinloop.log import EventLog
-
     out = io.StringIO()
     g = PermissionGate(project)
-    log = EventLog(project.parent / "logs")
-    eng = FakeEngine(g, [write(g, "src/a.py", "evil()\n"),
-                         UseTool("Bash", {"command": "TWINLOOP_OUTSIDE=1 make install"})])
+    agent_edit(g, "src/a.py", "evil()\n")
+    eng = FakeEngine(g, [UseTool("Bash", MAKE)])
     lines = iter(["go", "v", "n"])
 
     async def read():
         return next(lines, None)
 
-    await Repl(eng, log, PlainInput(read, out), out).loop()
+    await Repl(eng, EventLog(project.parent / "logs"), PlainInput(read, out), out).loop()
     text = out.getvalue()
     box = text[text.index("needs approval"):]
     assert "Changed files:" in box and "+1 -1" in box
-    assert box.index("Press v") < box.index("+evil()") and "v view changes" in box and "likely fails there" in box
+    assert box.index("Press v") < box.index("+evil()") and "v view changes" in box
+    assert "in the box" not in box and "s run" not in box  # there is none
 
 
 def test_file_names_in_the_approval_box_are_cleaned():
@@ -243,29 +233,13 @@ async def test_diff_is_one_per_file_from_before_the_task(project):
     assert undo.changed_by_task(project, g.task_ns) == ["bin.dat", "new.txt", "src/a.py"]
 
 
-@pytest.mark.skipif(not sandbox.available(), reason="bubblewrap not usable here")
-async def test_a_task_mixes_edits_and_sandboxed_commands(project):
-    import subprocess
-
-    g = PermissionGate(project, rules=parse_rules({}, "t"))
-    await edit(g, "t1", "src/a.py", "edited\n")
-    inp = {"command": "echo shell >> src/a.py"}
-    res = await g.check("t2", "Bash", inp, answering(False))
-    assert res.sandbox
-    subprocess.run(["bash", "-c", g.runnable_input("Bash", inp, res, "t2")["command"]], check=True, timeout=30)
-    await edit(g, "t3", "src/b.py", "b\n")
-    assert (project / "src/a.py").read_text() == "edited\nshell\n"
-    assert not undo.undo_task(project).skipped
-    assert (project / "src/a.py").read_text() == "x = 1\n" and not (project / "src/b.py").exists()
-
-
 # -- engines ------------------------------------------------------------------------
 
 async def test_sdk_hooks_complete_the_undo_record(project, log):
     g = PermissionGate(project, log)
     eng = ClaudeSDKEngine(g, project)
     eng.order_wait = 0
-    hooks = eng.build_options(answering(False)).hooks
+    hooks = eng.build_options(answering(True)).hooks
     [pre] = hooks["PreToolUse"]
     assert pre.matcher is None and pre.on_failure == "block"
     for event, tid in (("PostToolUse", "a"), ("PostToolUseFailure", "b")):
@@ -285,16 +259,16 @@ async def test_sdk_tool_result_completes_the_record_without_the_hook(project, lo
 
     g = PermissionGate(project, log)
     eng = ClaudeSDKEngine(g, project)
-    await g.check("a", "Write", {"file_path": "src/a.py", "content": "y"}, answering(False))
+    await g.check("a", "Write", {"file_path": "src/a.py", "content": "y"}, answering(True))
+    assert "a" in g._edits
     await eng._translate(UserMessage(content=[ToolResultBlock("a", "ok", False)]), answering(False))
     assert not g._edits
 
 
 @pytest.mark.live
-async def test_live_edit_runs_unasked_and_is_undoable(tmp_path):
+async def test_live_edit_without_a_box_asks_and_is_undoable(tmp_path):
     """Real CLI: the after-edit hook really fires, and :undo reverts the edit."""
     from twinloop.auth import preflight
-    from twinloop.log import EventLog
     from twinloop.session import run_task
 
     info = preflight()
@@ -302,15 +276,17 @@ async def test_live_edit_runs_unasked_and_is_undoable(tmp_path):
     proj.mkdir()
     log = EventLog(tmp_path / "logs")
     g = PermissionGate(proj, log, approval_timeout=30, max_steps=5)
-    calls, finished = [], g.finished
+    calls, asked, finished = [], [], g.finished
     g.finished = lambda tid: (calls.append(tid), finished(tid))[1]
     eng = ClaudeSDKEngine(g, proj, cli_path=info.cli_path, max_turns=3)
     task = "Use the Write tool to create note.txt containing the word hello. Do not use any other tool, then stop."
-    evs = [ev async for ev in run_task(eng, task, log)]
+    async for ev in run_task(eng, task, log):
+        if isinstance(ev, ApprovalNeeded):
+            asked.append(ev)
+            ev.approve() if ev.tool == "Write" and str(ev.input.get("file_path", "")).endswith("note.txt") else ev.deny()
     await eng.close()
     log.close()
-    assert not any(isinstance(e, ApprovalNeeded) for e in evs)
-    assert "hello" in (proj / "note.txt").read_text()
+    assert asked and "hello" in (proj / "note.txt").read_text()
     assert len(calls) >= 2 and calls[0] == calls[1]  # the hook, then the tool result
     assert not undo.undo_task(proj).skipped and not (proj / "note.txt").exists()
 
@@ -330,9 +306,8 @@ async def _repl(project, log, lines, script):
 
 
 async def test_repl_shows_changes_diff_and_undo(project, log):
-    out = await _repl(project, log, ["go", ":diff", ":undo", ":undo", ":diff"], lambda g: [
+    out = await _repl(project, log, ["go", "y", "y", ":diff", ":undo", ":undo", ":diff"], lambda g: [
         write(g, "src/a.py", "x = 2\n"), write(g, "b.txt", "hi\n")])
-    assert "needs approval" not in out
     assert "changed: b.txt, src/a.py" in out
     assert "src/a.py  +1 -1" in out and "+x = 2" in out and "-x = 1" in out
     assert "undid 2 changes" in out and "nothing to undo" in out and "no changes to show" in out
@@ -341,5 +316,5 @@ async def test_repl_shows_changes_diff_and_undo(project, log):
 
 async def test_diff_never_sends_control_characters_to_the_terminal(project, log):
     (project / "evil.txt").write_text("a\x1b[2Jb\n")
-    out = await _repl(project, log, ["go", ":diff"], lambda g: [write(g, "evil.txt", "fine\n")])
+    out = await _repl(project, log, ["go", "y", ":diff"], lambda g: [write(g, "evil.txt", "fine\n")])
     assert "\x1b[2J" not in out and "\\x1b[2J" in out

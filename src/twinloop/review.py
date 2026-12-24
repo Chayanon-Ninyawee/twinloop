@@ -1,4 +1,4 @@
-"""Which changed lines are worth your eyes before code runs outside the sandbox.
+"""Which changed lines are worth your eyes before code runs on your computer.
 
 Nobody reads a diff of 500 lines in an approval box, so this picks the lines
 that could do harm: the network, other programs, your home folder, hidden

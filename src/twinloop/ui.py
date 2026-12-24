@@ -104,6 +104,15 @@ def memory_write_paths(tool: str, inp, gate) -> set[str]:
     return out
 
 
+class _Getting:
+    """Packages on their way for `:run`, for Ctrl+C: looks like its process."""
+
+    returncode = None
+
+    def __init__(self, task: asyncio.Future[Any]):
+        self.terminate = task.cancel
+
+
 class Repl:
     def __init__(self, engine: Engine, log: EventLog, input: LineInput, out: TextIO | None = None,
                  *, gate=None, notify: bool = False, notify_after: float = 10.0, memory=None):
@@ -113,7 +122,7 @@ class Repl:
         self._lint: asyncio.Task | None = None
         self._linted = False      # at most once per twinloop run
         self._notes: list[str] = []  # shown before the next prompt
-        self.gate = gate  # the shared PermissionGate (for :perms); may be None
+        self.gate = gate  # the shared PermissionGate (for :access); may be None
         self.notify = notify          # bell + desktop notification for approvals
         self.notify_after = notify_after
         self._out = out
@@ -123,7 +132,7 @@ class Repl:
         self.running = False
         self.exit_requested = False
         self._sigints = 0
-        self._run_proc: asyncio.subprocess.Process | None = None  # a `:run` command
+        self._run_proc: asyncio.subprocess.Process | _Getting | None = None  # a `:run` command
         self._interrupt = asyncio.Event()
         self._models: list[ModelInfo] | None = None
         self.turns: list[Turn] = []  # the current conversation (since :new)
@@ -241,7 +250,7 @@ class Repl:
                 asyncio.get_running_loop().create_task(self.engine.cancel())
         elif cmd == f"{PREFIX}exit":
             self.r.warn(f"a task is running: Ctrl+C cancels it, {PREFIX}q! cancels it and quits")
-        elif cmd in [f"{PREFIX}{c}" for c in ("help", "perms", "model", "diff", "away", "approvals")]:
+        elif cmd in [f"{PREFIX}{c}" for c in ("help", "access", "model", "diff", "away", "approvals")]:
             await self.command(line)
         else:
             self.r.warn(f"{cmd or line}: not while a task is running")
@@ -394,7 +403,7 @@ class Repl:
         if choice == "once":
             ev.approve()
             self._record_approval(ev.id, True)
-            self.r.line("  ✓ allowed" + (" (sandboxed)" if ev.sandboxed else ""), "green")
+            self.r.line("  ✓ allowed" + (" (in the box)" if ev.sandboxed else ""), "green")
         elif choice == "session":
             ev.approve(remember=True)
             self._record_approval(ev.id, True)
@@ -411,7 +420,7 @@ class Repl:
         elif choice == "sandbox":
             ev.approve(sandbox=True)
             self._record_approval(ev.id, True)
-            self.r.line("  ✓ allowed in the sandbox (no network; protected files kept out)", "green")
+            self.r.line("  ✓ allowed in the box, not on your computer (no network there)", "green")
         else:
             ev.deny(reason)
             self._record_approval(ev.id, False)
@@ -426,7 +435,7 @@ class Repl:
     def _approval_prompt(ev: ApprovalNeeded, left: float | None = None, at: int = 0, pages: int = 0) -> str:
         keys = ["y yes"]
         if ev.can_sandbox:
-            keys.append("s run in sandbox" + (" (likely fails there)" if ev.needs_outside else ""))
+            keys.append("s run it in the box instead")
         if ev.can_remember and ev.risk != "high":
             keys.append("a this session")
         if ev.site:
@@ -522,6 +531,8 @@ class Repl:
             from twinloop.access import one_line
 
             away += f"{one_line(self.gate)} · "
+        elif self.gate is not None:  # always there, so you never forget
+            away = f"NO BOX: real computer · {away}"
         if self.goal is not None:
             away = f"GOAL round {self.goal.round} · {away}"
         return f"{away}{self.engine.name} · {self.model_label()} · {ctx}"
@@ -563,10 +574,8 @@ class Repl:
             await self.handoff()
         elif cmd == f"{PREFIX}trust":
             await self.cmd_trust()
-        elif cmd == f"{PREFIX}access" or cmd == f"{PREFIX}perms" and self._in_box:
+        elif cmd == f"{PREFIX}access":
             await self.show_access()
-        elif cmd == f"{PREFIX}perms":
-            self.show_perms()
         elif cmd == f"{PREFIX}tools":
             await self.cmd_tools(arg)
         elif cmd == f"{PREFIX}sites":
@@ -674,6 +683,8 @@ class Repl:
 
         async def go() -> None:
             try:
+                if self._in_box:  # it works on the box's copy of the notes: what you wrote since goes in
+                    await self.gate.fill_box()
                 changes, summary = await memory_lint.run(self.lint_engine, self.memory, self.log, why)
             except asyncio.CancelledError:
                 raise
@@ -902,7 +913,7 @@ class Repl:
 
     def undo(self) -> None:
         """Put back what the last task changed: the agent's edits and its
-        sandboxed commands (twinloop's own backups; engine-independent)."""
+        work from the box (twinloop's own backups; engine-independent)."""
         from twinloop.undo import undo_task
 
         if self.gate is None:
@@ -910,7 +921,7 @@ class Repl:
             return
         res = undo_task(self.gate.project_root)
         if res.nothing:
-            self.r.dim("nothing to undo: no recent edits or sandboxed commands changed this project")
+            self.r.dim("nothing to undo: the agent's recent work changed no files here")
             return
         cmd = clean(res.command)[:80] or "?"
         self.r.line(f"  ↺ undid {len(res.restored)} change{'s' * (len(res.restored) != 1)} from: {cmd}", "green")
@@ -935,7 +946,7 @@ class Repl:
         checks = worth_checking(files)
         self._print_diff(files, max_lines, checks)
         self.r.worth_checking(checks)  # last, so it's what you see first
-        self.r.dim(f"  {PREFIX}undo reverts this · commands you approved outside the sandbox aren't covered (git diff)")
+        self.r.dim(f"  {PREFIX}undo reverts this · commands you approved on your computer aren't covered (git diff)")
 
     def _print_diff(self, files: list[tuple[str, list[str]]], left: int, checks: list[Any]) -> None:
         for (_, lines), rows in zip(files, _diff_rows(files, checks), strict=True):
@@ -1013,7 +1024,7 @@ class Repl:
 
     async def cmd_goal(self, arg: str) -> None:
         if not self._in_box:
-            self.r.warn("goals need --box: unfinished work stays there until the check passes")
+            self.r.warn("goals need the box (you started with --no-box): unfinished work stays there until the check passes")
             return
         saved, folder = self._saved_goal(), self.gate.box.dir
         if not arg and hasattr(self.input, "take_draft"):  # what you typed in the box is the goal
@@ -1078,7 +1089,7 @@ class Repl:
     def cmd_check(self, arg: str) -> None:
         """The command that decides whether a goal is reached, for this project."""
         if not self._in_box:
-            self.r.warn("goals and their check need --box")
+            self.r.warn("goals and their check need the box (you started with --no-box)")
             return
         saved = self._saved_goal()
         if arg.startswith("TWINLOOP_OUTSIDE="):
@@ -1162,7 +1173,7 @@ class Repl:
         from twinloop.review import worth_checking
 
         if not self._in_box:
-            self.r.dim("nothing waits: twinloop isn't running with --box")
+            self.r.dim("nothing waits: there is no box (you started with --no-box)")
             return
         if self._saved_goal().goal:
             self.r.warn(f"a goal stopped with its work in the box: {PREFIX}goal shows it, {PREFIX}goal out brings it out first")
@@ -1232,7 +1243,7 @@ class Repl:
                        + ("" if rules.web == "docs" else f' (not now: web = "{rules.web}")'))
 
     async def cmd_run(self, command: str) -> None:
-        """Run a command you typed, in the sandbox and nowhere else. The code
+        """Run a command you typed, in the box and nowhere else. The code
         is often the agent's, so secrets stay hidden from it and its output
         can't drive the terminal."""
         if self.gate is None:
@@ -1242,10 +1253,23 @@ class Repl:
             self.r.warn(f"usage: {PREFIX}run <command>")
             return
         if command.startswith("TWINLOOP_OUTSIDE="):
-            self.r.warn(f"{PREFIX}run only runs in the sandbox; use your own terminal for the rest")
+            self.r.warn(f"{PREFIX}run only runs in the box; use your own terminal for the rest")
             return
         if self._in_box:
             await self.fill_box()  # on your files as they are now
+            getting = asyncio.ensure_future(self.gate.user_packages(command))
+            self._run_proc, self._sigints = _Getting(getting), 0
+            try:
+                problem = await getting
+            except asyncio.CancelledError:
+                if asyncio.current_task().cancelling():
+                    raise
+                problem = "stopped while getting the packages"
+            finally:
+                self._run_proc, self._sigints = None, 0
+            if problem:
+                self.r.warn(f"not run: {clean(problem)}")
+                return
             async with self.gate.on_box, self.gate.shop.shut():
                 await self._run_yours(command)
         else:
@@ -1274,8 +1298,6 @@ class Repl:
             if shown > MAX_RUN_LINES:
                 return
             row = row.rstrip("\r").rsplit("\r", 1)[-1]  # a progress bar: its last state
-            if row.startswith("twinloop sandbox: "):  # written for the agent
-                row = row.replace("run it again starting with TWINLOOP_OUTSIDE=1 to ask the user", "use your own terminal")
             self.r.line("  " + clean(COLOURS.sub("", row)))
 
         try:
@@ -1298,7 +1320,8 @@ class Repl:
         if shown > MAX_RUN_LINES:
             self.r.dim(f"  ... {shown - MAX_RUN_LINES} more lines not shown")
         self.log.write("user_run", {"command": command, "exit": rc})
-        self.r.line(f"  {'✓' if rc == 0 else '✗'} exit {rc} · {_short_time(time.monotonic() - started)}",
+        how = f"exit {rc}" if rc >= 0 else "stopped"
+        self.r.line(f"  {'✓' if rc == 0 else '✗'} {how} · {_short_time(time.monotonic() - started)}",
                     "green" if rc == 0 else "red")
         self.r.dim("  the agent doesn't see this output")
 
@@ -1368,11 +1391,14 @@ class Repl:
         from twinloop.access import sections
 
         if not self._in_box:
-            self.r.dim(f"twinloop isn't running with --box; {PREFIX}perms shows what asks")
+            self._show_no_box()
             return
-        async with self.gate.on_box, self.gate.shop.shut():  # so the list is of now
-            mounts, _ = await asyncio.to_thread(self.gate.shop.plan)
-            found = await asyncio.to_thread(sections, self.gate, mounts, self.gate.preview)
+        if self.running:  # closing the box would stop what runs in it: show how it was opened
+            found = await asyncio.to_thread(sections, self.gate, list(self.gate.shop.mounts), self.gate.preview)
+        else:
+            async with self.gate.on_box, self.gate.shop.shut():  # so the list is of now
+                mounts, _ = await asyncio.to_thread(self.gate.shop.plan)
+                found = await asyncio.to_thread(sections, self.gate, mounts, self.gate.preview)
         for title, lines in found:
             self.r.line(title, "bold")
             for text in lines:
@@ -1388,7 +1414,7 @@ class Repl:
         from twinloop import tooldoor
 
         if not self._in_box:
-            self.r.dim("only for --box: there the agent sees no programs but the system's and these")
+            self.r.dim("there is no box (you started with --no-box): commands you approve can use every program you have")
             return
         words = arg.split()
         project, home = self.gate.project_root, self.gate.shop.home
@@ -1417,7 +1443,9 @@ class Repl:
         except (OSError, ValueError) as exc:
             self.r.warn(clean(str(exc)))
 
-    def show_perms(self) -> None:
+    def _show_no_box(self) -> None:
+        """`:access` without a box: there is no list of what it can reach,
+        because a command you approve can reach everything."""
         from twinloop.abilities import grouped
         from twinloop.policy import Verdict
         from twinloop.rules import overview
@@ -1427,6 +1455,7 @@ class Repl:
             self.r.warn("no permission gate attached")
             return
         found, reasons = grouped(rules, project, self.gate.preview)
+        self.r.line("NO BOX: the agent works on your real files, and commands run on your real computer", "bold red")
         for verdict, title, mark, color in ((Verdict.ALLOW, "Without your approval, the agent can", "✓", "green"),
                                             (Verdict.ASK, "Only with your approval, it can", "?", "yellow"),
                                             (Verdict.DENY, "It can never", "✗", "red")):
@@ -1436,8 +1465,6 @@ class Repl:
                     self.r.line(f"  {mark} {text}")
         for n, why in enumerate(reasons, 1):
             self.r.warn(f"  [{n}] stricter here than usual: {why}")
-        if rules.sandbox != "off":
-            self.r.dim("  In the sandbox a command has no network, sees an empty home folder, and can change only this project.")
         self.r.dim("  No answer, an error or Ctrl+C means no. Anything twinloop doesn't recognise asks.")
         self.r.line()
         rows = overview(rules, project) + [("this session", ", ".join(sorted(self.gate.session_allowed)) or "nothing extra allowed")]
@@ -1537,12 +1564,14 @@ class Repl:
         self.r.line(f"twinloop · engine: {self.engine.name} · model: {self.model_label()}", "bold")
         rules, project = self._rules()
         if project is not None:
-            from twinloop.rules import one_line
+            from twinloop.rules import no_box_line
 
-            text = one_line(rules, project, boxed=self.gate._why_no_sandbox() is None, undoable=self.gate._why_no_undo() is None)
             if self._in_box:
-                text = "in a box: nothing asks inside it, and ordinary changes reach your project after each task"
-            self.r.dim(f"{text} · {PREFIX}{'access shows everything it can reach' if self._in_box else 'perms for details'}")
+                self.r.dim("in a box: nothing asks inside it, and ordinary changes reach your project after each task · "
+                           f"{PREFIX}access shows everything it can reach")
+            else:
+                self.r.line(clean(no_box_line(rules, project)), "bold red")
+                self.r.dim(f"{PREFIX}access shows what asks")
         self.r.dim(f"log: {self.log.path} · {PREFIX}help · Ctrl+C cancels a task · {PREFIX}q or Ctrl+D exits")
         self.flush_transcript()
         if self._in_box and (saved := self._saved_goal()).goal:

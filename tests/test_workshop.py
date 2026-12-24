@@ -2,6 +2,8 @@
 
 import os
 import shutil
+import subprocess
+import sys
 import socket
 import threading
 
@@ -206,6 +208,65 @@ async def test_npm_in_the_box(shop, packages):
     await sh(shop, "cp source.py /run/twinloop/cache/stolen")
     cache = installs.tools_dir(shop.box.state, packages.resolve()) / "cache"
     assert cache.is_dir() and not any(b"my code" in p.read_bytes() for p in cache.rglob("*") if p.is_file())
+
+
+@needs_bwrap
+@needs_uv
+async def test_uv_pip_install_into_a_copy_of_your_venv(shop, packages):
+    subprocess.run(["uv", "venv", "-q", "--offline", "--python", sys.executable, str(packages / ".venv")], check=True)
+    before = sorted(str(p) for p in (packages / ".venv").rglob("*"))
+    await shop.fill_box()
+    ok, asked, out = await sh(shop, "uv pip install -r requirements.txt")
+    assert ok and not asked
+    assert "42" in (await sh(shop, ".venv/bin/python -c 'import demo_pkg; print(demo_pkg.VALUE)'"))[2], out
+    await shop.empty_box()
+    assert sorted(str(p) for p in (packages / ".venv").rglob("*")) == before
+
+
+@needs_bwrap
+@needs_npm
+async def test_a_hostile_copy_stays_in_the_box(shop, packages, tmp_path):
+    """Links planted in the box's own node_modules aren't followed outside it."""
+    victim = tmp_path / "victim"
+    victim.mkdir()
+    (victim / "f").write_text("keep")
+    (packages / "node_modules").mkdir()
+    await shop.fill_box()
+    await sh(shop, "npm install left-demo")
+    await sh(shop, f"ln -s {victim} node_modules/link; chmod 000 node_modules/left-demo")
+    (packages / "node_modules/mine").write_text("x")  # you change yours: the copy is deleted
+    await shop.fill_box()
+    out = (await sh(shop, "ls node_modules"))[2]
+    assert "mine" in out and "link" not in out and (victim / "f").read_text() == "keep"
+    left = installs.tools_dir(shop.box.state, packages.resolve())
+    assert not [p.name for p in left.iterdir() if p.name.startswith("node_modules") and p.name != "node_modules.from"]
+
+
+@needs_bwrap
+@needs_npm
+@pytest.mark.parametrize("perms", [{"installs": "ask"}, {"ask": ["Bash(npm install*)"]}])
+async def test_your_settings_decide_and_a_yes_really_installs(shop, perms):
+    shop.rules = parse_rules(perms, "t")
+    ok, asked, _ = await sh(shop, "npm install left-demo")
+    assert not ok and asked and not (await sh(shop, "ls node_modules/left-demo"))[2].startswith("hook")
+    ok, asked, out = await sh(shop, "npm install left-demo", yes=True)
+    assert ok and asked and "42" in (await sh(shop, "node -e \"console.log(require('left-demo'))\""))[2], out
+    shop.rules = parse_rules({"deny": ["Bash(npm *)"]}, "t")
+    assert (await sh(shop, "npm install left-demo"))[:2] == (False, False)
+
+
+@pytest.mark.live
+@needs_bwrap
+@needs_uv
+@needs_npm
+async def test_live_installs_from_the_real_registries(packages, log):  # noqa: F811
+    g = PermissionGate(packages, log, approval_timeout=5, rules=parse_rules(None, "t"), box=True)
+    await g.fill_box()
+    await sh(g, "uv add iniconfig")
+    assert "ok" in (await sh(g, "uv run python -c 'import iniconfig; print(\"ok\")'"))[2]
+    await sh(g, "npm install is-number")
+    assert "true" in (await sh(g, "node -e \"console.log(require('is-number')(5))\""))[2]
+    await g.shop.close()
 
 
 @needs_bwrap

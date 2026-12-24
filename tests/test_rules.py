@@ -30,7 +30,7 @@ def test_rule_parsing():
 
 
 @pytest.mark.parametrize("data", [
-    {"edits": "yes"}, {"web": "maybe"}, {"allow": "Bash"}, {"allow": ["Bash("]}, {"bogus": 1},
+    {"secrets": "yes"}, {"web": "maybe"},{"allow": "Bash"}, {"allow": ["Bash("]}, {"bogus": 1},
     {"approval_timeout": 0}, {"approval_timeout": True}, {"notify": "yes"},
 ])
 def test_bad_settings_rejected(data):
@@ -43,28 +43,21 @@ def test_default_verdicts(root):
     assert v("Edit", {"file_path": ".husky/pre-commit"}, root, r).verdict is Verdict.ASK
     assert v("WebFetch", {"url": "https://x.org"}, root, r).verdict is Verdict.ASK
     assert v("Bash", {"command": "git commit -qm x"}, root, r).verdict is Verdict.ASK
-    d = v("Bash", {"command": "make"}, root, r)  # needs nothing outside: sandboxed, no prompt
-    assert d.verdict is Verdict.ALLOW and d.sandbox
-    assert v("Bash", {"command": "make"}, root, R(shell="ask")).verdict is Verdict.ASK
-    assert v("Bash", {"command": "make"}, root, R(sandbox="off")).verdict is Verdict.ASK
+    assert v("Bash", {"command": "make"}, root, r).verdict is Verdict.ASK
 
 
-def test_allow_rule_for_test_command(root):
-    r = R(allow=["Bash(python3 -m unittest*)"], shell="ask")
-    assert v("Bash", {"command": "python3 -m unittest -q"}, root, r).verdict is Verdict.ALLOW
-    assert v("Bash", {"command": "python3 -m unittest && git status"}, root, r).verdict is Verdict.ALLOW
-    # every piece must be covered: an allowed prefix doesn't smuggle in rm
-    assert v("Bash", {"command": "python3 -m unittest; rm -rf ~"}, root, r).verdict is Verdict.ASK
-    assert v("Bash", {"command": "python3 -m unittest > out"}, root, r).verdict is Verdict.ASK
-    assert v("Bash", {"command": "python3 -m unittest $(rm x)"}, root, r).verdict is Verdict.ASK
-    assert v("Bash", {"command": "python3 evil.py"}, root, r).verdict is Verdict.ASK
+@pytest.mark.parametrize("data, named", [
+    ({"edits": "allow"}, "edits = 'allow'"), ({"shell": "ask"}, "shell = 'ask'"), ({"sandbox": "off"}, "sandbox = 'off'"),
+    ({"edits": "nonsense"}, "edits = 'nonsense'"),
+    ({"allow": ["Bash(make*)", "Read(/usr/**)"]}, "allow: Bash(make*)"), ({"allow": ["Edit(docs/**)"]}, "allow: Edit(docs/**)")])
+def test_what_no_longer_does_anything_is_named(data, named):
+    (line,) = parse_rules(data, "my file").unused
+    assert line.startswith("my file") and named in line and "Read" not in line
 
 
-def test_whole_bash_rule_allows_everything_but_deny_and_protected(root):
-    r = R(allow=["Bash"], deny=["Bash(git push*)"])
-    assert v("Bash", {"command": "make && echo $(date) > x"}, root, r).verdict is Verdict.ALLOW
-    assert v("Bash", {"command": "git push origin main"}, root, r).verdict is Verdict.DENY
-    assert v("Bash", {"command": "echo x >> .git/hooks/pre-commit"}, root, r).verdict is Verdict.ASK
+def test_settings_that_still_work_are_not_named():
+    r = R(allow=["Read(/usr/**)", "WebFetch(a.org)"], deny=["Bash(rm*)", "Edit(x)"], ask=["Bash(git push*)"], web="ask", secrets="show")
+    assert not r.unused
 
 
 @pytest.mark.parametrize("cmd", ["git push", "make && git push -f", "echo hi; git push", "x=$(git push)"])
@@ -84,19 +77,6 @@ def test_ask_rule_beats_builtin_safe(root):
     assert v("Bash", {"command": "git log"}, root, r).verdict is Verdict.ASK
 
 
-def test_edits_allow_only_inside_project(root):
-    r = R(edits="allow")
-    assert v("Edit", {"file_path": "src/a.py"}, root, r).verdict is Verdict.ALLOW
-    assert v("Write", {"file_path": str(root.parent / "x")}, root, r).verdict is Verdict.ASK
-
-
-@pytest.mark.parametrize("path", [".twinloop.toml", ".git/hooks/pre-commit", ".git/config", ".claude/settings.json",
-                                  ".envrc", "sub/.envrc"])
-def test_protected_files_always_ask_even_with_edits_allow(root, path):
-    r = R(edits="allow", allow=["Edit"])
-    d = v("Edit", {"file_path": path}, root, r)
-    assert d.verdict is Verdict.ASK and d.remember is None
-
 
 def test_protected_files_readable(root):
     assert v("Read", {"file_path": ".twinloop.toml"}, root, Rules()).verdict is Verdict.ALLOW
@@ -104,8 +84,8 @@ def test_protected_files_readable(root):
 
 
 def test_edit_rule_by_glob(root):
-    r = R(allow=["Edit(docs/**)"], edits="ask")
-    assert v("Write", {"file_path": "docs/a/b.md"}, root, r).verdict is Verdict.ALLOW
+    r = R(deny=["Edit(docs/**)"])
+    assert v("Write", {"file_path": "docs/a/b.md"}, root, r).verdict is Verdict.DENY
     assert v("Write", {"file_path": "src/a.py"}, root, r).verdict is Verdict.ASK
 
 
@@ -127,12 +107,12 @@ def test_web_settings_and_domains(root):
 
 
 def test_unknown_tool_rule(root):
-    assert v("mcp__x__y", {}, root, R(allow=["mcp__x__y"])).verdict is Verdict.ALLOW
-    assert v("mcp__x__z", {}, root, R(allow=["mcp__x__y"])).verdict is Verdict.ASK
+    assert v("mcp__x__y", {}, root, R(allow=["mcp__x__y"])).verdict is Verdict.ASK  # nobody knows what it does
+    assert v("mcp__x__y", {}, root, R(deny=["mcp__x__y"])).verdict is Verdict.DENY
 
 
 def test_credentials_still_denied_with_allow_everything(root):
-    r = R(allow=["Bash", "Read", "Edit"], edits="allow", web="allow")
+    r = R(allow=["Bash", "Read", "Edit"], web="allow")
     assert v("Read", {"file_path": "~/.claude/.credentials.json"}, root, r).verdict is Verdict.DENY
     assert v("Bash", {"command": "cat ~/.claude/.credentials.json"}, root, r).verdict is Verdict.DENY
 
@@ -144,12 +124,12 @@ def test_remember_keys(root):
 
 
 def test_merge_user_then_project():
-    user = R(allow=["Bash(make*)"], deny=["Bash(git push*)"], edits="allow")
+    user = R(allow=["Bash(make*)"], deny=["Bash(git push*)"], web="allow")
     proj = parse_rules({"allow": ["Bash(npm test)"]}, "proj", base=user)
     m = user.merged(proj)
     assert [str(r) for r in m.allow] == ["Bash(make*)", "Bash(npm test)"]
     assert [str(r) for r in m.deny] == ["Bash(git push*)"]
-    assert m.edits == "allow"  # project didn't set it, so the user's value stays
+    assert m.web == "allow"  # project didn't set it, so the user's value stays
 
 
 def test_project_file_trust_follows_content(root, tmp_path):
@@ -174,11 +154,11 @@ def test_project_file_errors_are_reported(root, tmp_path):
 # -- regressions from the security review -----------------------------------------
 
 def test_star_does_not_cross_folders_or_leave_project(root):
-    r = R(allow=["Edit(*.py)"], edits="ask")
-    assert v("Edit", {"file_path": "a.py"}, root, r).verdict is Verdict.ALLOW
+    r = R(deny=["Edit(*.py)"])
+    assert v("Edit", {"file_path": "a.py"}, root, r).verdict is Verdict.DENY
     assert v("Edit", {"file_path": "src/a.py"}, root, r).verdict is Verdict.ASK
-    assert v("Edit", {"file_path": "/home/u/.local/lib/python3/site-packages/sitecustomize.py"}, root, r).verdict is Verdict.ASK
-    assert v("Edit", {"file_path": "src/a.py"}, root, R(allow=["Edit(**/*.py)"])).verdict is Verdict.ALLOW
+    assert v("Edit", {"file_path": "/home/u/x.py"}, root, r).verdict is Verdict.ASK
+    assert v("Edit", {"file_path": "src/a.py"}, root, R(deny=["Edit(**/*.py)"])).verdict is Verdict.DENY
     assert v("Read", {"file_path": "/home/u/notes.md"}, root, R(allow=["Read(*.md)"])).verdict is Verdict.ASK
 
 
@@ -187,14 +167,13 @@ def test_star_does_not_cross_folders_or_leave_project(root):
     {"notebook_path": "ok.ipynb", "file_path": ".twinloop.toml"},
 ])
 def test_decoy_path_fields_cannot_hide_protected_file(root, inp):
-    r = R(edits="allow", allow=["Edit"])
-    d = v("NotebookEdit", inp, root, r)
+    d = v("NotebookEdit", inp, root, R(allow=["Edit"]))
     assert d.verdict is Verdict.ASK and d.remember is None
 
 
-def test_all_edit_paths_must_be_inside_for_edits_allow(root):
-    d = v("NotebookEdit", {"file_path": "ok.txt", "notebook_path": "/etc/x.ipynb"}, root, R(edits="allow"))
-    assert d.verdict is Verdict.ASK
+def test_every_path_of_an_edit_is_in_the_question(root):
+    d = v("NotebookEdit", {"file_path": "ok.txt", "notebook_path": "/etc/x.ipynb"}, root, Rules())
+    assert "outside project" in d.reason and "ok.txt, /etc/x.ipynb" in d.reason and "/etc/x.ipynb" in d.remember
 
 
 @pytest.mark.parametrize("url", [
@@ -212,5 +191,5 @@ def test_tricky_url_never_offers_session_allow(root):
 
 @pytest.mark.parametrize("path", ["sub/.git/config", "a/b/.envrc", ".vscode/tasks.json", ".mcp.json", "x/.claude/s.json"])
 def test_nested_and_ide_protected_paths_always_ask(root, path):
-    d = v("Write", {"file_path": path, "content": "x"}, root, R(edits="allow", allow=["Edit"]))
+    d = v("Write", {"file_path": path, "content": "x"}, root, R(allow=["Edit"]))
     assert d.verdict is Verdict.ASK and d.remember is None

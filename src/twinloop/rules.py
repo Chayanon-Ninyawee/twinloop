@@ -5,30 +5,20 @@ Sources (merged, project after user):
   <project>/.twinloop.toml         [permissions]   per project (must be trusted)
 
     [permissions]
-    edits = "auto"           # "auto": ordinary edits inside the project run without asking,
-                             #   and :undo reverts them; risky ones (.venv, .husky ...) ask
-                             # "ask": every edit asks; "allow": no edit inside the project asks
     web   = "docs"           # "docs": known documentation sites (DOC_SITES) don't ask, the
                              #   rest does; "ask": every site asks; "allow" | "deny"
-    sandbox = "auto"         # "auto": shell commands that run without asking are
-                             #   sandboxed; ones you approve run normally
-                             # "all": every shell command is sandboxed
-                             # "off": nothing is sandboxed
     approval_timeout = 120   # seconds before an unanswered approval is denied
     notify = true            # bell + desktop notification when approval is needed
-    shell = "sandbox"        # "sandbox": shell commands that need nothing outside the
-                             #   project (no network, no git writes, ...) run in the
-                             #   sandbox without asking; "ask": they ask
     long_commands = "split"  # "split": a long shell command that would need your
                              #   approval goes back to the agent, to be run as short
                              #   steps; "ask": ask about it as it is
-    secrets = "hide"         # "hide": reading .env, *.pem ... asks, and they look empty
-                             #   in the sandbox; "show": they are files like any other
-    installs = "sandbox"     # "sandbox": packages from PyPI and npm are installed for the
-                             #   sandbox only, without asking (installs.py); "ask": they ask
-    allow = ["Bash(python3 -m unittest*)", "WebFetch(docs.python.org)"]
+    secrets = "hide"         # "hide": .env, *.pem ... never go into the box (with --no-box
+                             #   reading them asks); "show": they are files like any other
+    installs = "sandbox"     # "sandbox": packages from PyPI and npm are downloaded for the
+                             #   box without asking (installs.py); "ask": asks each time
+    allow = ["WebFetch(docs.python.org)"]
     deny  = ["Bash(git push*)"]
-    ask   = ["Bash(git commit*)"]
+    ask   = ["Edit(migrations/**)"]
 
 Rule syntax: `Tool` (the whole tool) or `Tool(pattern)`:
   Bash(glob)        matched against each piece of a command (split on ; && || |)
@@ -36,8 +26,10 @@ Rule syntax: `Tool` (the whole tool) or `Tool(pattern)`:
                     * stays in one folder, ** spans folders. Edit also covers
                     Write, MultiEdit and NotebookEdit
   WebFetch(domain)  that host or any subdomain
-Precedence: deny > ask > allow. A project file is ignored until the user
-trusts it, and trust is dropped whenever the file changes.
+Precedence: deny > ask > allow. Allow rules are about reading and the web:
+in the box nothing else asks, and with --no-box every change and command
+does. A project file is ignored until the user trusts it, and trust is
+dropped whenever the file changes.
 """
 
 from __future__ import annotations
@@ -65,6 +57,8 @@ DOC_SITES = frozenset({
     "www.postgresql.org", "sqlite.org", "www.sqlite.org", "www.gnu.org", "man7.org",
 })
 EDIT_FAMILY = ("Edit", "Write", "MultiEdit", "NotebookEdit")
+# Settings from before the box. They do nothing now, and you're told so.
+OLD_SETTINGS = ("edits", "shell", "sandbox")
 _RULE = re.compile(r"^([A-Za-z_][\w-]*)(?:\((.*)\))?$", re.S)
 
 
@@ -177,13 +171,10 @@ class Rule:
 
 @dataclass(frozen=True)
 class Rules:
-    edits: str = "auto"
     web: str = "docs"
     approval_timeout: float = 120.0
     notify: bool = True
-    sandbox: str = "auto"
     long_commands: str = "split"
-    shell: str = "sandbox"
     secrets: str = "hide"
     installs: str = "sandbox"
     # Memory folders (set by the CLI from [memory], never from a project file):
@@ -200,22 +191,23 @@ class Rules:
     deny: tuple[Rule, ...] = ()
     ask: tuple[Rule, ...] = ()
     sources: tuple[str, ...] = field(default=())
+    unused: tuple[str, ...] = ()  # what these files set that does nothing any more, for you
 
     def merged(self, other: "Rules") -> "Rules":
         """`other` (the project) refines self (the user): lists add up, scalars
         override."""
         return Rules(
-            edits=other.edits, web=other.web, approval_timeout=other.approval_timeout, notify=other.notify,
-            sandbox=other.sandbox, long_commands=other.long_commands, shell=other.shell, secrets=other.secrets, installs=other.installs,
+            web=other.web, approval_timeout=other.approval_timeout, notify=other.notify,
+            long_commands=other.long_commands, secrets=other.secrets, installs=other.installs,
             memory=self.memory, memory_auto=self.memory_auto, sites=self.sites,
             allow=self.allow + other.allow, deny=self.deny + other.deny, ask=self.ask + other.ask,
-            sources=self.sources + other.sources,
+            sources=self.sources + other.sources, unused=self.unused + other.unused,
         )
 
     def describe(self) -> list[str]:
         """Every setting: this is what you're shown before trusting a project's file."""
-        out = [f"{name} = {getattr(self, name)}" for name in ("edits", "web", "sandbox", "shell", "secrets", "installs",
-                                                             "long_commands", "approval_timeout", "notify")]
+        out = [f"{name} = {getattr(self, name)}" for name in ("web", "secrets", "installs", "long_commands",
+                                                             "approval_timeout", "notify")]
         for name in ("allow", "ask", "deny"):
             for r in getattr(self, name):
                 out.append(f"{name}: {r}")
@@ -226,32 +218,22 @@ def parse_rules(data: Any, source: str, base: Rules | None = None) -> Rules:
     """Parse a [permissions] table. Unset scalars keep `base`'s values."""
     base = base or Rules()
     if data is None:
-        return Rules(edits=base.edits, web=base.web, approval_timeout=base.approval_timeout,
-                     notify=base.notify, sandbox=base.sandbox, long_commands=base.long_commands, shell=base.shell, secrets=base.secrets, installs=base.installs,
-                     sources=(source,))
+        return Rules(web=base.web, approval_timeout=base.approval_timeout, notify=base.notify, long_commands=base.long_commands,
+                     secrets=base.secrets, installs=base.installs, sources=(source,))
     if not isinstance(data, dict):
         raise RulesError(f"{source}: [permissions] must be a table")
-    unknown = set(data) - {"edits", "web", "approval_timeout", "notify", "sandbox", "long_commands", "shell", "secrets", "installs", "allow", "deny", "ask"}
+    unknown = set(data) - {"web", "approval_timeout", "notify", "long_commands", "secrets", "installs", "allow", "deny", "ask", *OLD_SETTINGS}
     if unknown:
         raise RulesError(f"{source}: unknown permission setting(s): {', '.join(sorted(unknown))}")
-    edits = data.get("edits", base.edits)
     web = data.get("web", base.web)
-    if edits not in ("auto", "ask", "allow"):
-        raise RulesError(f'{source}: edits must be "auto", "ask" or "allow"')
     if web not in ("docs", "ask", "allow", "deny"):
         raise RulesError(f'{source}: web must be "docs", "ask", "allow" or "deny"')
     timeout = data.get("approval_timeout", base.approval_timeout)
     if not isinstance(timeout, (int, float)) or isinstance(timeout, bool) or timeout <= 0:
         raise RulesError(f"{source}: approval_timeout must be a positive number of seconds")
-    box = data.get("sandbox", base.sandbox)
-    if box not in ("auto", "all", "off"):
-        raise RulesError(f'{source}: sandbox must be "auto", "all" or "off"')
     long_commands = data.get("long_commands", base.long_commands)
     if long_commands not in ("split", "ask"):
         raise RulesError(f'{source}: long_commands must be "split" or "ask"')
-    shell = data.get("shell", base.shell)
-    if shell not in ("sandbox", "ask"):
-        raise RulesError(f'{source}: shell must be "sandbox" or "ask"')
     secrets = data.get("secrets", base.secrets)
     if secrets not in ("hide", "show"):
         raise RulesError(f'{source}: secrets must be "hide" or "show"')
@@ -271,9 +253,12 @@ def parse_rules(data: Any, source: str, base: Rules | None = None) -> Rules:
         except RulesError as exc:
             raise RulesError(f"{source}: {exc}") from None
 
-    return Rules(edits=edits, web=web, approval_timeout=float(timeout), notify=notify, sandbox=box,
-                 long_commands=long_commands, shell=shell, secrets=secrets, installs=installs,
-                 allow=rules("allow"), deny=rules("deny"), ask=rules("ask"), sources=(source,))
+    allow = rules("allow")
+    unused = [f"{name} = {data[name]!r}" for name in OLD_SETTINGS if name in data]
+    unused += [f"allow: {r}" for r in allow if r.tool == "Bash" or r.tool in EDIT_FAMILY]
+    return Rules(web=web, approval_timeout=float(timeout), notify=notify, long_commands=long_commands, secrets=secrets,
+                 installs=installs, allow=allow, deny=rules("deny"), ask=rules("ask"), sources=(source,),
+                 unused=(f"{source}: {', '.join(unused)}",) if unused else ())
 
 
 def load_toml(path: Path) -> dict[str, Any]:
@@ -359,8 +344,8 @@ def _home(p: Path | str) -> str:
 
 
 def overview(rules: Rules, project: Path) -> list[tuple[str, str]]:
-    """Your own rules and where they come from (for :perms, under the list
-    of what asks and what doesn't: abilities.py)."""
+    """Your own rules and where they come from (for :access without a box,
+    under the list of what asks and what doesn't: abilities.py)."""
     rows = [("project", _home(project))]
     if rules.sites and rules.web == "docs":
         rows.append(("trusted sites", ", ".join(rules.sites)))
@@ -372,14 +357,7 @@ def overview(rules: Rules, project: Path) -> list[tuple[str, str]]:
     return rows
 
 
-def one_line(rules: Rules, project: Path, *, boxed: bool = True, undoable: bool = True) -> str:
-    """For startup. `boxed`, `undoable`: the sandbox and :undo work here."""
-    free = ["read"]
-    if rules.edits == "allow" or (rules.edits == "auto" and undoable):
-        free.append("edit (undoable)" if rules.edits == "auto" else "edit")
-    if rules.shell == "sandbox" and rules.sandbox != "off" and boxed:
-        free.append("build and test (sandboxed)")
-    n = len(rules.allow) + len(rules.ask) + len(rules.deny)
-    extra = f" · {n} rule{'s' * (n != 1)} of yours" if n else ""
+def no_box_line(rules: Rules, project: Path) -> str:
+    """For startup with --no-box."""
     web = {"docs": "documentation sites are open", "ask": "web asks", "allow": "web is open", "deny": "web is blocked"}[rules.web]
-    return f"in {_home(project)}, without asking: {', '.join(free)} · {web} · most else asks{extra}"
+    return f"NO BOX: the agent works on your real files in {_home(project)}. Every change and command asks, except simple reading · {web}"

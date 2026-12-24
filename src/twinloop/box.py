@@ -35,9 +35,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from twinloop import box_git, secretfiles
+from twinloop.copyback import GITDIR_MARKERS, MAX_BYTES, MAX_DELETES, CopyBack
+from twinloop.policy_paths import shown
 from twinloop.rules import Rule
-from twinloop.sandbox_run import GITDIR_MARKERS, MAX_BYTES, MAX_DELETES, CopyBack, _copy_sparse, shown
-from twinloop.undo import Backup, _real_dir_chain_ok, committed_tops, locked, project_dir, rebuildable
+from twinloop.undo import Backup, _copy, _real_dir_chain_ok, committed_tops, locked, project_dir, rebuildable
 
 # Installed packages: big, and never the agent's work. Commands see yours
 # through a throwaway layer (tool_folders).
@@ -45,6 +46,8 @@ ENV_DIRS = (".venv", "venv", "node_modules", ".tox", ".nox", ".direnv", ".pnpm-s
 # git: see above. .twinloop: memory has its own rules and its own undo.
 NEVER_IN_TREE = (".git", ".twinloop")
 MAX_REPOS = 50
+MAX_DEPTH = 200  # folders in folders: Python's own path functions give up at about 1000
+EMPTY = hashlib.sha256(b"").hexdigest()
 # What a worktree shares with its main repository. The rest there (index,
 # HEAD, a rebase going on) belongs to the main one's own files.
 SHARED_GIT = ("config", "packed-refs", "objects", "refs", "hooks", "info", "logs", "description", "shallow")
@@ -87,7 +90,7 @@ def _copy_file(src: Path, dst: str) -> None:
                 pass
     finally:
         os.close(fd)
-    _copy_sparse(src, dst)
+    _copy(src, dst)
 
 
 def _digest(path: Path | str)-> str:
@@ -177,6 +180,8 @@ class Box:
         for folder, dirs, files in os.walk(root, onerror=broken):
             rel_dir = os.path.relpath(folder, root)
             prefix = "" if rel_dir == "." else rel_dir + "/"
+            if side == "tree" and prefix.count("/") > MAX_DEPTH:
+                raise OSError(f"folders more than {MAX_DEPTH} deep, in {shown(prefix.split('/')[0])}")
             if prefix and side == "project" and (".git" in dirs or ".git" in files):
                 self.repos.append(rel_dir)
 
@@ -537,7 +542,7 @@ class Box:
             mine, theirs = self._scan("tree"), self._scan("project")
             backup = Backup(self.project, self.state, command, session, task=task, yours=committed_tops(self.project),
                             reviewed=bool(approved))
-            cb = CopyBack(self.tree, self.project, started_ns=started, backup=backup, **self.kept)
+            cb = CopyBack(self.tree, self.project, started_ns=started, **self.kept)
             todo: list[tuple[str, Entry | None]] = []
             for rel in sorted({*self.base, *mine}):
                 t, b, p = mine.get(rel), self.base.get(rel), theirs.get(rel)
@@ -554,9 +559,10 @@ class Box:
                     res.conflicts.append(rel)
                 elif not approved or ok:  # answering about held files moves nothing else
                     todo.append((rel, t))
-            gone = [(r, t) for r, t in todo if t is None and r not in approved]
+            gone = [(r, t) for r, t in todo if r not in approved
+                    and (t is None or (t.digest == EMPTY and t.kind == "file" and r in self.base))]
             if len(gone) > MAX_DELETES:
-                res.held += [Held(r, f"one of {len(gone)} files it deleted", None) for r, _ in gone]
+                res.held += [Held(r, f"one of {len(gone)} files it deleted or emptied", t) for r, t in gone]
                 todo = [x for x in todo if x not in gone]
             try:
                 for rel, entry in sorted(todo, key=lambda x: x[1] is not None):  # deletions first

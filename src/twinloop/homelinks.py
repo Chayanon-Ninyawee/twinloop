@@ -2,8 +2,8 @@
 
 Dotfiles are often kept in a repository, with links from the home folder
 (~/.bashrc -> ~/dotfiles/bashrc). Changing such a file changes your home
-folder, so it asks like any edit outside the project, and sandboxed commands
-can't change it. The same goes for twinloop's own settings and records,
+folder, so it waits for your yes when it comes out of the box, and always asks
+without one. The same goes for twinloop's own settings and records,
 wherever they are: one line in config.toml would allow everything.
 """
 
@@ -121,7 +121,7 @@ def _with_inner_links(root: Path, rels: list[str]) -> list[str]:
 def _protected_links(root: Path) -> list[Path]:
     """Links in the project with a protected name, or inside a protected
     folder (.vscode -> tools/vscode, .git/hooks/pre-commit -> ../../scripts/x)."""
-    from twinloop.sandbox_run import KEPT_OUT_DIRS, CopyBack
+    from twinloop.copyback import KEPT_OUT_DIRS, CopyBack
 
     out = []
     for folder, dirs, files in os.walk(root):

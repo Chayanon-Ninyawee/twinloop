@@ -348,7 +348,7 @@ class Renderer:
                     t.append("\nPress v to read the changes (you get more time), n if you're not sure.", style="bold")
             head += [t, Text("")]
         if ev.sandboxed:
-            head.append(Text("runs in the sandbox (sandbox = all)", style="green"))
+            head.append(Text("runs in the box, not on your computer", style="green"))
         body = Group(*head, *parts)
         level = ev.risk if ev.risk in RISK_STYLE else "low"
         color = {"high": "red", "medium": "yellow", "low": "yellow"}[level]

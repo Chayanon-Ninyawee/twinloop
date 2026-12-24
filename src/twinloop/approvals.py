@@ -44,7 +44,7 @@ def _answer(rec: dict[str, Any]) -> str:
     if rec.get("allowed") is True:
         if reason.startswith("approved by user for this session"):
             return "allowed for the session"
-        return "allowed in the sandbox" if reason.startswith("approved by user, sandboxed") else "allowed"
+        return "allowed in the box" if reason.startswith(("approved by user, sandboxed", "approved by user, in the box")) else "allowed"
     if reason.startswith("no answer"):
         return "no answer"
     return "denied" if reason.startswith("denied by user") else "not run"
