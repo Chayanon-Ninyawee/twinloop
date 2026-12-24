@@ -1,2 +1,2 @@
 - [[build-and-test]]: test suites and how to run them in parallel, installed copy vs repo, SDK facts (hooks, mid-task messages, thinking, Ctrl+C)
-- [[current-work]]: the box: steps 1-4 on `main`, step 5 (box always on, `--no-box`) on branch `box-only`, step 6 (more doors) next; the user's decisions on the box and approvals; gotchas; what still needs the user
+- [[current-work]]: the box: steps 1-4 on `main`, step 5 (box always on, `--no-box`) on branch `box-only`, step 6 (more doors) begun there with `:open`; two questions wait for the user; the user's decisions on the box and approvals; gotchas; what still needs the user

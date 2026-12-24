@@ -2,7 +2,11 @@
 
 ## Where it stands
 
-- Build order (`docs/box-design.md`): steps 1-4 are done on `main`; step 5 (the box is always on, `--no-box`, old sandbox deleted) is done on branch `box-only` (`47e72ce`, `20acdf5`). Next: step 6, better doors: `:open PATH [write]`, web search, one exact allowed command on the computer, then `git push`. <!-- src: docs/box-design.md, tool · seen: 2026-12-24 -->
+- Build order (`docs/box-design.md`): steps 1-4 are done on `main`; step 5 (the box is always on, `--no-box`, old sandbox deleted) is done on branch `box-only` (`47e72ce`, `20acdf5`, `2402793`, docs `99669a6`). Step 6 has begun there: `:open PATH` / `:close` to read another folder is committed (`90a455c`). Next: `:open PATH write`, web search, one exact allowed command on the computer, then `git push`. <!-- src: docs/box-design.md, tool · seen: 2026-12-24 -->
+- Asked the user on 2026-12-24, no answer yet: may the live tests run now, and may `box-only` be merged into `main` if they pass? <!-- src: tool · seen: 2026-12-24 -->
+- Tests: the full offline suite passed after step 5 (1,853 passed, 1 skipped). After `:open` most files were rerun and passed, not all: run the full suite before merging. <!-- src: tool · seen: 2026-12-24 -->
+- `:open` (`folderdoor.py`): the folder goes in as a read-only copy made by `Box`, not as a mount, so a secret or socket that appears later doesn't show up inside. Remembered per project until `:close`, shown at each start; the agent is told by a note in front of the next task. <!-- src: src/twinloop/folderdoor.py, src/twinloop/ui.py · seen: 2026-12-24 -->
+- Plan for `:open PATH write` (not built): bring work out with the folder's own `Box`; `:undo`, `:diff` and `:waiting` must cover the extra folders under the same task id; refuse folders on PATH or holding twinloop's own code; read and write copies kept apart. <!-- src: inferred · seen: 2026-12-24 -->
 - `box-only` is merged into `main` only after the user's yes. Until then a reinstall must come from `main` (`git switch main` first). <!-- src: user · seen: 2026-12-24 -->
 - Live tests (real Claude) passed on `main` for the box and goals, but haven't been run on `box-only`: `TWINLOOP_OUTSIDE=1 uv run pytest -q -m live`. <!-- src: tests/test_box_gate.py, tests/test_goal.py, tool · seen: 2026-12-24 -->
 - The user said (2026-12-24) to build all steps while away: ask for nothing, keep working, and list what needs approval at the end. When nothing needs their approval, don't stop and wait for "continue". <!-- src: user · seen: 2026-12-24 -->
