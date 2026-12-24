@@ -1,6 +1,6 @@
 # The box: design
 
-Status: **for review, not built.** What exists today (`--box`) is described in the README.
+Status: **agreed, being built.** What exists today (`--box`) is described in the README.
 
 ## The rule
 
@@ -159,8 +159,13 @@ working until step 5.
 
 ## To decide
 
-1. Use our own tools in the box, with "only twinloop's own MCP server" as the new rule?
-   Suggested: yes.
-2. Stop after 3 rounds without progress, unless "always continue" is on? Suggested: yes.
-3. Tool folders in your home (compilers, Node versions): listed by you once, or found
-   automatically and shown? Suggested: found automatically, read-only, shown at the start.
+1. **Decided: yes.** Our own tools in the box; the rule becomes "only twinloop's own MCP server".
+2. **Decided: yes.** Stop after 3 rounds without progress, unless "always continue" is on.
+   The number is a user setting, default 3.
+3. **Decided.** Tools are a door: programs come in, read-only, and using them is then free.
+   twinloop adds exact, well-known program folders by itself and shows them (by place, not by
+   judging what's in them: no links elsewhere, owned by you or the system, not writable by
+   others, secret-looking files hidden). Anything else on your PATH is only listed, and goes in
+   when you add it: `:tools add PATH`, for this project, or `everywhere`. Remembered outside the
+   project. Later (step 6): one exact command you allow to run on your computer, which lapses
+   when the program file changes.
