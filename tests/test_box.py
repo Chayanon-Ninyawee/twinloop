@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from twinloop import box as box_module
 from twinloop import sandbox
 from twinloop.box import Box
 from twinloop.rules import Rule
@@ -91,6 +92,34 @@ def test_your_changes_go_in_and_are_never_overwritten(proj):
     assert res.conflicts == ["src/a.py"] and (proj / "src/a.py").read_text() == "yours\n"
     assert box.refresh() == ["src/a.py"] and (box.tree / "src/a.py").read_text() == "agent\n"
     assert not (box.tree / "run.sh").exists() and not (proj / "run.sh").exists()
+
+
+def test_a_file_you_save_while_it_is_copied_in(proj, monkeypatch):
+    real = box_module._copy_file
+
+    def slow(src, dst):
+        if Path(src) == proj / "src/a.py":
+            st = os.stat(src)
+            Path(src).write_text("x = 9\n")  # the same size, and the old time put back
+            os.utime(src, ns=(st.st_atime_ns, st.st_mtime_ns))
+        real(src, dst)
+
+    monkeypatch.setattr(box_module, "_copy_file", slow)
+    box = Box(proj, sandbox.state_dir(create=True))
+    box.refresh()
+    monkeypatch.setattr(box_module, "_copy_file", real)
+    assert "src/a.py" not in box.base  # not noted as the old content
+    assert box.refresh() == [] and (box.tree / "src/a.py").read_text() == "x = 9\n"
+    assert box.bring_out().changed == []
+
+
+def test_a_change_with_the_old_time_put_back_still_comes_out(proj):
+    box = make(proj)
+    f = box.tree / "src/a.py"
+    st = f.stat()
+    f.write_text("x = 7\n")
+    os.utime(f, ns=(st.st_atime_ns, st.st_mtime_ns))
+    assert box.bring_out().changed == ["src/a.py"] and (proj / "src/a.py").read_text() == "x = 7\n"
 
 
 def test_a_lost_record_overwrites_nothing(proj):

@@ -71,10 +71,6 @@ class Brought:
     failed: list[str] = field(default_factory=list)
 
 
-def never_in_tree(rel: str) -> bool:
-    return any(part.casefold() in NEVER_IN_TREE for part in Path(rel).parts)
-
-
 def _copy_file(src: Path, dst: str) -> None:
     """Share the data on filesystems that can (btrfs, xfs), else copy it."""
     fd = os.open(src, os.O_RDONLY | os.O_NOFOLLOW)
@@ -90,13 +86,17 @@ def _copy_file(src: Path, dst: str) -> None:
     _copy_sparse(src, dst)
 
 
-def _digest(path: Path) -> str:
+def _digest(path: Path | str)-> str:
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
     with open(fd, "rb") as f:
         return hashlib.file_digest(f, "sha256").hexdigest()
 
 
-def _read_entry(path: Path, cached: list | None = None) -> tuple[Entry | None, list | None]:
+def _sig(st: os.stat_result) -> list[int]:
+    return [st.st_ino, st.st_mtime_ns, st.st_ctime_ns, st.st_size]
+
+
+def _read_entry(path: Path | str,cached: list | None = None) -> tuple[Entry | None, list | None]:
     """The entry at `path` (None: nothing, or not a file or link), and what
     to remember so an unchanged file isn't read again. ctime can't be set by
     a program, so a forged mtime doesn't hide a change."""
@@ -108,7 +108,7 @@ def _read_entry(path: Path, cached: list | None = None) -> tuple[Entry | None, l
         return Entry("link", os.readlink(path)), None
     if not stat.S_ISREG(st.st_mode):
         return None, None
-    sig = [st.st_ino, st.st_mtime_ns, st.st_ctime_ns, st.st_size]
+    sig = _sig(st)
     digest = cached[4] if cached and cached[:4] == sig else _digest(path)
     return Entry("file", digest, bool(st.st_mode & 0o100)), [*sig, digest]
 
@@ -170,21 +170,21 @@ class Box:
             prefix = "" if rel_dir == "." else rel_dir + "/"
 
             def skipped(name: str) -> bool:
-                rel = prefix + name
+                """By its own name: the walk never enters a skipped folder."""
                 # Build output stays on its own side: it's made again, and
                 # programs built in the box shouldn't run outside it.
-                return never_in_tree(name) or name in ENV_DIRS or (
-                    rebuildable(rel) and ("__pycache__" in Path(rel).parts or Path(rel).parts[0] not in mine))
+                return (name.casefold() in NEVER_IN_TREE or name in ENV_DIRS or name == "__pycache__"
+                        or (not prefix and rebuildable(name) and name not in mine))
 
             for name in [*files, *(d for d in dirs if os.path.islink(os.path.join(folder, d)))]:
-                rel = prefix + name
                 if skipped(name):
                     continue
+                rel, path = prefix + name, f"{folder}/{name}"
                 if side == "tree":
-                    size += self._settle(root / rel, old.get(rel))
+                    size += self._settle(path, old.get(rel))
                     if size > MAX_BYTES:
                         raise OSError(f"more than {MAX_BYTES >> 30} GiB of new files, such as {shown(rel)}")
-                entry, note = _read_entry(root / rel, old.get(rel))
+                entry, note = _read_entry(path, old.get(rel))
                 if entry is not None:
                     out[rel] = entry
                     if note is not None:
@@ -200,7 +200,7 @@ class Box:
         return out
 
     @staticmethod
-    def _settle(path: Path, cached: list | None) -> int:
+    def _settle(path: str,cached: list | None) -> int:
         """Make a file the agent left readable for us; its size if it's new."""
         st = os.lstat(path)
         if not stat.S_ISREG(st.st_mode):
@@ -245,6 +245,7 @@ class Box:
             theirs = {k: v for k, v in self._scan("project").items() if k not in secret and not self._unreadable(k)}
             mine = self._scan("tree")
             gone = [r for r in self.base if r not in theirs]
+            cb = CopyBack(self.project, self.tree)
             for rel in [*gone, *theirs]:  # deletions first: a folder may replace a file
                 p, t, b = theirs.get(rel), mine.get(rel), self.base.get(rel)
                 if p == b:
@@ -252,9 +253,13 @@ class Box:
                 if t != b and t != p:
                     conflicts.append(rel)
                     continue
-                if t != p and not self._put(self.project, self.tree, rel, p):
-                    conflicts.append(rel)
-                    continue
+                if t != p:
+                    seen = self.cache["project"].get(rel)
+                    if not self._put(self.project, self.tree, rel, p, cb, seen):
+                        conflicts.append(rel)
+                        continue
+                    if seen and p.kind == "file":  # so the next scan needn't read our own copy
+                        self.cache["tree"][rel] = [*_sig(os.lstat(self.tree / rel)), p.digest]
                 self._agree(rel, p)
             self._refresh_git()
             self._save()
@@ -266,11 +271,14 @@ class Box:
         else:
             self.base[rel] = entry
 
-    def _put(self, src_root: Path, dst_root: Path, rel: str, entry: Entry | None) -> bool:
+    def _put(self, src_root: Path, dst_root: Path, rel: str, entry: Entry | None, cb: CopyBack | None = None,
+             seen: list | None = None) -> bool:
         """Make dst_root/rel hold `entry`, read from src_root. Never goes
-        through a link, never removes a folder that isn't empty."""
+        through a link, never removes a folder that isn't empty. `seen`: the
+        note _read_entry() made of the source, to check it is still that
+        file without reading it twice (only for copying in)."""
         dst = dst_root / rel
-        cb = CopyBack(src_root, dst_root)
+        cb = cb or CopyBack(src_root, dst_root)
         if not cb.target_dir_ok(str(Path(rel).parent)):
             return False
         if entry is None:
@@ -295,7 +303,8 @@ class Box:
                 os.symlink(entry.digest, tmp)
             else:
                 _copy_file(src_root / rel, tmp)
-                if _digest(Path(tmp)) != entry.digest:  # changed since we looked
+                same = seen is not None and seen == [*_sig(os.lstat(src_root / rel)), entry.digest]
+                if not same and _digest(Path(tmp)) != entry.digest:  # changed since we looked
                     return False
                 os.chmod(tmp, (0o777 if entry.x else 0o666) & cb.mode_mask)
             os.replace(tmp, dst)
@@ -337,6 +346,8 @@ class Box:
                 return
         new = self.dir / f"git.new-{time.time_ns()}"
         for folder, dirs, files in os.walk(real):
+            if folder == str(real) and "worktrees" in dirs:
+                dirs.remove("worktrees")  # yours: not in the box, and git would call their branches taken
             to = new / os.path.relpath(folder, real)
             to.mkdir(parents=True, exist_ok=True, mode=0o700)
             for name in [*files, *(d for d in dirs if os.path.islink(os.path.join(folder, d)))]:
@@ -370,13 +381,15 @@ class Box:
             cb = CopyBack(self.tree, self.project, **self.kept)
             here = Entry("file", "")
             record: dict = {}
-            moved, waiting = box_git.bring_commits(
-                self.project, self.git, self.git_seen["branches"], self.git_seen["head"],
-                lambda rel: None if self._is_note(rel) else self._why_held(cb, rel, here, secret), record)
-            if record:  # its own step of the task: the newest, so :undo starts with it
-                backup = Backup(self.project, self.state, "the agent's commits", session, task=task)
-                backup.meta["git"] = record
-                backup.write()
+            try:
+                moved, waiting = box_git.bring_commits(
+                    self.project, self.git, self.git_seen["branches"], self.git_seen["head"],
+                    lambda rel: None if self._is_note(rel) else self._why_held(cb, rel, here, secret), record)
+            finally:  # also when it was interrupted halfway
+                if record:  # its own step of the task: the newest, so :undo starts with it
+                    backup = Backup(self.project, self.state, "the agent's commits", session, task=task)
+                    backup.meta["git"] = record
+                    backup.write()
             if moved:
                 yours, own = box_git.branches(real), box_git.branches(self.git)
                 same = {n: s for n, s in yours.items() if own.get(n) == s}

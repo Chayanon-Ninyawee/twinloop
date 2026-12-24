@@ -28,8 +28,9 @@ SHA = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 MAX_REFS = 2000
 MAX_PACK = 1 << 30
 # Extra files next to the objects that git would believe without checking.
-QUIET = ("-c", "core.commitGraph=false", "-c", "core.multiPackIndex=false", "-c", "core.fsmonitor=false",
-         "-c", "gc.auto=0", "-c", "maintenance.auto=false")
+# No hooks: yours may call a script in the project, which the agent just changed.
+QUIET = ("-c", "core.hooksPath=/dev/null", "-c", "core.commitGraph=false", "-c", "core.multiPackIndex=false",
+         "-c", "core.fsmonitor=false", "-c", "gc.auto=0", "-c", "maintenance.auto=false")
 
 
 class GitError(Exception):
@@ -99,6 +100,23 @@ def head(gitdir: Path) -> str | None:
     return name if NAME.fullmatch(name) else None
 
 
+def in_use(gitdir: Path) -> set[str]:
+    """Branches another worktree is on, or that a rebase will move when it ends."""
+    places = [gitdir]
+    try:
+        places += [gitdir / "worktrees" / n for n in os.listdir(gitdir / "worktrees")]
+    except OSError:
+        pass
+    found = {head(p) for p in places[1:]}
+    for p in places:
+        for name in ("rebase-merge/head-name", "rebase-apply/head-name"):
+            try:
+                found.add(_text(p / name, 1000).strip())
+            except OSError:
+                continue
+    return {n for n in found if n}
+
+
 def identity(root: Path) -> str:
     """Config lines that let commits work where your home folder isn't
     visible: your name, and no signing (your key isn't there either)."""
@@ -166,6 +184,7 @@ def bring_commits(root: Path, box_git: Path, base: dict[str, str], base_head: st
         return moved, ["its commits point to objects outside the box"]
     theirs, ours = branches(box_git), branches(real_git)
     now, wanted = head(real_git), head(box_git)
+    busy = in_use(real_git)
     for name, new in sorted(theirs.items()):
         old = base.get(name)
         short = name.removeprefix("refs/heads/")
@@ -174,6 +193,9 @@ def bring_commits(root: Path, box_git: Path, base: dict[str, str], base_head: st
         try:
             if ours.get(name) != old:
                 waiting.append(f"{short}: you changed this branch too")
+                continue
+            if name in busy:
+                waiting.append(f"{short}: in use in another worktree or a rebase")
                 continue
             on_it = name == now
             if on_it and old and git(root, "diff-index", "--cached", "--name-only", "HEAD", "--"):
@@ -203,7 +225,7 @@ def bring_commits(root: Path, box_git: Path, base: dict[str, str], base_head: st
         except GitError as exc:
             waiting.append(f"{short}: {exc}")
     # The agent started a branch or changed to one: follow, if you didn't move.
-    if wanted and wanted != now and now == base_head and theirs.get(wanted) == branches(real_git).get(wanted) is not None:
+    if wanted and wanted != now and wanted not in busy and now == base_head and theirs.get(wanted) == branches(real_git).get(wanted) is not None:
         try:
             if not git(root, "diff-index", "--cached", "--name-only", "HEAD", "--"):
                 git(root, "symbolic-ref", "-m", "twinloop: from the box", "HEAD", wanted)
@@ -223,33 +245,41 @@ def undo_commits(root: Path, record: dict) -> tuple[list[str], list[str]]:
     left: list[str] = []
     real = root / ".git"
     moved = {n: v for n, v in record.get("moved", {}).items() if NAME.fullmatch(n)}
-    ours, now = branches(real), head(real)
+    ours, now, busy = branches(real), head(real), in_use(real)
     before, after = record.get("head") or (None, None)
     back = now if now != after or not before else before  # the branch you'll be on
-    if (now in moved or back != now) and ours.get(now) == moved.get(now, [None, ours.get(now)])[1] \
-            and git(root, "diff-index", "--cached", "--name-only", "HEAD", "--"):
-        return [], ["commits (you have staged changes)"]
+    if (now in moved or back != now) and ours.get(now) == moved.get(now, [None, ours.get(now)])[1]:
+        target = moved.get(back, [ours.get(back)])[0]  # an index that is already there (a crash) loses nothing
+        if all(git(root, "diff-index", "--cached", "--name-only", c, "--") for c in ("HEAD", target) if c):
+            return [], ["commits (you have staged changes)"]
     if back != now:
-        if back in ours:
+        if back in ours and back not in busy:
             git(root, "symbolic-ref", "-m", "twinloop: undo", "HEAD", back)
             done.append(f"on {back.removeprefix('refs/heads/')} again")
         else:
-            left.append(f"the branch you were on ({back} is gone)")
+            left.append(f"the branch you were on ({back} is gone, or in use in another worktree)")
             back = now
     for name, (old, new) in moved.items():
         short = name.removeprefix("refs/heads/")
         if name not in ours:
             continue
-        if ours[name] != new:
-            left.append(f"commits on {short} (it has newer ones)")
-        elif old:
-            git(root, "update-ref", "-m", "twinloop: undo", name, old, new)
-            done.append(f"commits on {short}")
-        elif name == back:
-            left.append(f"branch {short} (you're on it)")
-        else:
-            git(root, "update-ref", "-d", name, new)
-            done.append(f"branch {short}")
+        try:
+            if ours[name] == old:
+                continue  # already back
+            if ours[name] != new:
+                left.append(f"commits on {short} (it has newer ones)")
+            elif name in busy:
+                left.append(f"branch {short} (in use in another worktree or a rebase)")
+            elif old:
+                git(root, "update-ref", "-m", "twinloop: undo", name, old, new)
+                done.append(f"commits on {short}")
+            elif name == back:
+                left.append(f"branch {short} (you're on it)")
+            else:
+                git(root, "update-ref", "-d", name, new)
+                done.append(f"branch {short}")
+        except GitError as exc:  # the others can still go back
+            left.append(f"branch {short} ({exc})")
     if done and back in branches(real):
         git(root, "read-tree", "HEAD")
     return done, left

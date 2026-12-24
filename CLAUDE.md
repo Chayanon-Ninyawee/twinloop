@@ -266,6 +266,8 @@ cli.py ──> ui.Repl ──> session.run_task ──> Engine.run(task) -> asyn
      - `bring_out()` holds what runs by itself, with the exact content for the
        yes; your version wins a conflict; your git reads only the box's
        object files. Commits only move forward.
+       It runs none of your hooks (`box_git.QUIET`): they may call a script
+       the agent just changed.
      - No sandbox: no command and no box, never a fallback to the project.
      Tests: `test_box.py`, `test_box_git.py`, `test_box_gate.py`,
      `test_box_break_in.py`, `test_openbox.py`, `test_workshop.py`,

@@ -134,7 +134,11 @@ running. After each task twinloop brings the work to your project by itself:
 - Ordinary files are copied to your project, and `:diff` and `:undo` work as usual. A file you changed too
   keeps your version.
 - New commits come with them, as long as they only add to yours. Rewritten
-  history, tags and stashes stay in the box.
+  history, tags and stashes stay in the box, and so do commits on a branch you have open in
+  another worktree or are rebasing. Your git hooks don't run for this, because they could
+  start a script the agent changed.
+- `:undo` takes back the files and the commits of a task together. A branch where you
+  committed since, or any branch while you have staged changes, stays as it is, and it says so.
 - Files that run by themselves (`.envrc`, `.vscode`, `.claude`, git hooks ...),
   files named like secrets, links that lead out of the project, whatever your `deny` and `ask` rules for
   `Edit(...)` cover, and more than 25 deletions **wait**, and so do commits

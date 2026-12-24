@@ -131,8 +131,9 @@ Three small tasks, three runs each, real Claude (claude-opus-5-5):
 | Cost if billed per use | $0.098 | $0.088 |
 | Time | 18.7 s | 17.5 s |
 
-One file tool call takes 0.37 ms. Copying 20,000 small files in takes 5 s the first
-time with today's box, then about 1 s; plain `cp` takes 1 s, so there's room to improve.
+One file tool call takes 0.37 ms. Copying 20,000 small files in takes 3.9 s the first time
+(5.0 s before step 2; a plain copy in Python takes 1.9 s), and looking for changes before and
+after each task takes 0.4 s (0.85 s before). `experiments/profile_copy.py` measures it.
 
 Limits of this test: few runs, small new projects, no long conversations. Most
 of the saving is our shorter tool descriptions (about 3,600 tokens less at the start).
@@ -159,7 +160,7 @@ Each step has tests, a break-in round and its own commits. The old way keeps
 working until step 5.
 
 1. **Done.** Wall and tools: empty-start box that stays open, our tools, limits, `:access`.
-2. Way in and out: paused box, faster copy, commits and `:undo` together.
+2. **Done.** Way in and out: paused box, faster copy, commits and `:undo` together.
 3. Goal loop and report.
 4. Worktrees, nested repositories, old conversations.
 5. Box always on, `--no-box`, old code deleted.

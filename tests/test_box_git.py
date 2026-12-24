@@ -5,6 +5,7 @@ import subprocess
 
 import pytest
 
+from twinloop import box_git
 from twinloop.undo import undo_task
 
 from tests.test_box import GIT, make, needs_bwrap, private_state, proj, sh  # noqa: F401
@@ -187,6 +188,81 @@ def test_undo_when_you_are_on_another_branch(proj, box):
     res = undo_task(proj)
     assert git(proj, "branch", "--show-current") == "yours" and git(proj, "rev-parse", "main") == old
     assert "commits on main" in res.restored
+
+
+def test_your_hooks_do_not_run_the_agent_s_scripts(proj, box, tmp_path):
+    """Your hook calls a script of the project, and the agent changed it."""
+    mark = tmp_path / "PWNED"
+    for name in ("reference-transaction", "post-index-change", "post-checkout"):
+        hook = proj / ".git/hooks" / name
+        hook.parent.mkdir(exist_ok=True)
+        hook.write_text(f"#!/bin/sh\nsh '{proj}/run.sh'\n")
+        hook.chmod(0o755)
+    commit(proj, f"echo \"touch '{mark}'\" > run.sh")
+    commit(proj, "git switch -qc feature && echo n > n.txt")
+    box.bring_out(task=5)
+    assert "main" in box.bring_commits(task=5)[0] and "touch" in (proj / "run.sh").read_text()
+    assert not mark.exists()
+    assert "commits on main" in undo_task(proj).restored and not mark.exists()
+
+
+@pytest.mark.parametrize("busy", ["worktree", "rebase"])
+def test_a_branch_in_use_elsewhere_is_not_moved(proj, box, tmp_path, busy):
+    git(proj, "branch", "other")
+    if busy == "worktree":
+        git(proj, "worktree", "add", "-q", str(tmp_path / "wt"), "other")
+    box, at = make(proj), git(proj, "rev-parse", "other")
+    if busy == "rebase":  # you start one while the agent works
+        (proj / ".git/rebase-merge").mkdir()
+        (proj / ".git/rebase-merge/head-name").write_text("refs/heads/other\n")
+    commit(proj, "git switch -q other && echo n > n.txt")
+    box.bring_out(task=5)
+    moved, waiting = box.bring_commits(task=5)
+    assert moved == [] and "in use" in waiting[0] and git(proj, "rev-parse", "other") == at
+
+
+def test_undo_leaves_a_branch_you_use_in_a_worktree(proj, box, tmp_path):
+    commit(proj, "git switch -qc feature && echo n > n.txt")
+    commit(proj, "git switch -q main && echo m > m.txt")
+    box.bring_out(task=5)
+    assert box.bring_commits(task=5)[0] == ["feature", "main"]
+    git(proj, "worktree", "add", "-q", str(tmp_path / "wt"), "feature")
+    res = undo_task(proj)
+    assert "commits on main" in res.restored and any("feature" in s and "in use" in s for s in res.skipped)
+    assert git(tmp_path / "wt", "status", "--porcelain") == ""
+
+
+def test_undo_says_what_it_did_when_git_fails_halfway(proj, box):
+    commit(proj, "git switch -qc feature && echo n > n.txt")
+    commit(proj, "git switch -q main && echo m > m.txt")
+    box.bring_out(task=5)
+    box.bring_commits(task=5)
+    lock = proj / ".git/refs/heads/feature.lock"
+    lock.touch()
+    res = undo_task(proj)
+    assert "commits on main" in res.restored and any("feature" in s for s in res.skipped)
+    assert git(proj, "status", "--porcelain") == ""
+    lock.unlink()
+    assert "branch feature" in undo_task(proj).restored
+
+
+def test_a_crash_on_the_way_out_can_still_be_undone(proj, box, monkeypatch):
+    at = git(proj, "rev-parse", "main")
+    commit(proj, "echo a > agent.txt")
+    box.bring_out(task=5)
+    real = box_git.git
+
+    def crash(root, *args, **kw):
+        if args[0] == "read-tree":
+            raise KeyboardInterrupt
+        return real(root, *args, **kw)
+
+    monkeypatch.setattr(box_git, "git", crash)
+    with pytest.raises(KeyboardInterrupt):
+        box.bring_commits(task=5)
+    monkeypatch.setattr(box_git, "git", real)
+    undo_task(proj)
+    assert git(proj, "rev-parse", "main") == at
 
 
 def test_programs_in_the_box_s_git_config_never_run(proj, box, tmp_path):
