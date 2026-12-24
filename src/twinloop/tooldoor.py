@@ -30,8 +30,8 @@ FOLDERS = (
 )
 # Homebrew keeps settings and databases in etc/ and var/: not those.
 BREW = "/home/linuxbrew/.linuxbrew"
-FOLDERS += tuple(f"{BREW}/{d}" for d in ("Cellar", "opt", "bin", "sbin", "lib", "libexec", "include", "share", "etc/ca-certificates",
-                                         "etc/openssl@3"))
+FOLDERS += tuple(f"{BREW}/{d}" for d in ("Cellar", "opt", "bin", "sbin", "lib", "libexec", "include", "share", "etc/ca-certificates"))
+OPENSSL = ("openssl.cnf", "cert.pem", "certs")  # of etc/openssl@<version>: not private/, where keys go
 # Downloaded code from public registries: names in there that look like
 # secrets are other people's test files. Programs also want to write there.
 PUBLIC = ("~/go/pkg/mod", "~/.cargo/registry", "~/.cargo/git", "/nix/store")
@@ -124,11 +124,27 @@ def _folder(path: Path, home: Path) -> bool:
     return any(path == f for pat in FOLDERS for f in _spread(pat, home))
 
 
+def _openssl(inside: list[Path], home: Path, project: Path) -> list[Path]:
+    """Homebrew's openssl doesn't start without its settings."""
+    out = []
+    for d in sorted(Path(BREW, "etc").glob("openssl@*")):
+        if not re.fullmatch(r"openssl@\d[\d.]*", d.name) or not _trusted_place(d) or why_not(d, home, project):
+            continue
+        for p in (d / n for n in OPENSSL):
+            if p.is_symlink():
+                if any(Path(os.path.realpath(p)).is_relative_to(i) for i in inside):
+                    out.append(p)
+            elif p.exists() and _trusted_place(p):
+                out.append(p)
+    return out
+
+
 def found(home: Path, project: Path) -> list[Path]:
     """What twinloop adds by itself."""
     out: list[Path] = []
     for pattern in FOLDERS:
         out += [p for p in _spread(pattern, home) if _trusted_place(p) and why_not(p, home, project) is None]
+    out += _openssl(out, home, project)
     tools = _full(UV_TOOLS, home)
     for d in _spread(f"{UV_TOOLS}/*", home):
         if d.name in PROGRAMS and _trusted_place(d):

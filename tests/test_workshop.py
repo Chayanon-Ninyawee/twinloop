@@ -123,6 +123,23 @@ def test_secrets_and_sockets_in_a_tool_folder_are_covered(home, proj, tmp_path):
     assert {os.path.basename(m.dst) for m in mounts if m.note == "covered" and m.dst.startswith(str(d))} == {".env", "id_rsa", "private.pem", "agent.sock"} and not notes
 
 
+def test_homebrew_openssl_gets_its_settings_but_never_its_keys(home, proj, monkeypatch):
+    """Any version: the list once named @3 only, and @4 didn't start in the box."""
+    brew = home / "brew"
+    monkeypatch.setattr(tooldoor, "BREW", str(brew))
+    monkeypatch.setattr(tooldoor, "FOLDERS", (f"{brew}/etc/ca-certificates",))
+    program(brew / "etc/ca-certificates/cert.pem")
+    program(home / ".ssh/id")
+    for version in ("openssl@3", "openssl@4", "openssl@4-backup"):
+        program(brew / "etc" / version / "openssl.cnf")
+        program(brew / "etc" / version / "private/mykey")
+    os.symlink(brew / "etc/ca-certificates/cert.pem", brew / "etc/openssl@4/cert.pem")
+    os.symlink(home / ".ssh", brew / "etc/openssl@4/certs")
+    os.symlink(home / ".ssh", brew / "etc/openssl@5")
+    assert {n.removeprefix("/brew/etc/") for n in names(home, proj)} == {
+        "ca-certificates", "openssl@3/openssl.cnf", "openssl@4/openssl.cnf", "openssl@4/cert.pem"}
+
+
 # -- where things are mounted -----------------------------------------------------------
 
 @pytest.mark.parametrize("folder", [True, False])
