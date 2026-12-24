@@ -167,11 +167,18 @@ Everything else is a door out of the box, each with its own risk:
 | A folder you open (`:open`) | only you can | the same, and what it read can leave through every other door |
 | The same to change (`:open ... write`) | only you can | also: whatever else uses that folder then runs the agent's code |
 | One exact command (`:allow`) | only you can | the agent and Claude's service see what it prints, and it runs whenever the agent likes |
-| `TWINLOOP_OUTSIDE=1 <command>` (`git push` ...) | yes (`a` allows the same command for the session, until code it could run changes) | full access to your computer and logins. The work comes out first, so you're shown what the command would run |
+| A plain `git push` | yes, every time | whoever can read that repository gets the commits, for good, and its host may run CI files in them |
+| Any other `TWINLOOP_OUTSIDE=1 <command>` | yes (`a` allows the same command for the session, until code it could run changes) | full access to your computer and logins. The work comes out first, so you're shown what the command would run |
 
 The `claude` program itself and its login stay outside the box, with its own file and shell
 tools turned off. The agent gets twinloop's, which run inside. The box
 needs bubblewrap, and twinloop stops if it can't be used.
+
+**`git push`.** For `git push`, `git push REMOTE` and `git push [-u] REMOTE BRANCH` in the project itself, you're shown where it goes, the
+commits, the changed files (`v` for the changes), and in red any CI file or file that looks like a secret in any of those commits.
+After your yes twinloop pushes exactly that, even if the branch moved meanwhile. Your pre-push hook doesn't run, because it could
+start code the agent wrote. A forced push, git-lfs, or git settings in the project that make a push do more ask as an ordinary command
+with full access.
 
 **Git in the box.** Each repository in the project has its own copy of its git data in the box: the
 project itself, submodules, worktrees and other repositories inside it (up to 50). Commits of each

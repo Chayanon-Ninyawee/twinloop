@@ -80,7 +80,8 @@ def doors(rules: Any, project: Path) -> list[Ability]:
                 _get("https://docs.python.org/3/")),
         Ability("files that run by themselves (.envrc, .vscode, .claude, hooks), that look like secrets, or many deletions: they "
                 "wait in :waiting, and nothing stops for it", verdict=Verdict.ASK),
-        Ability("a command on your computer itself, git push included: full access", _sh(f"{OUTSIDE_PREFIX} git push")),
+        Ability("a plain git push, every time: you see the commits and files, and twinloop sends exactly those", _sh(f"{OUTSIDE_PREFIX} git push")),
+        Ability("any other command on your computer itself: full access", _sh(f"{OUTSIDE_PREFIX} {EXAMPLE}")),
         Ability("any other web page: its address can carry data out", _get(f"https://{EXAMPLE}.com/")),
         Ability("a web search: its text can carry data out", (("WebSearch", {"query": "x"}),)),
         Ability("other files and folders on your computer", verdict=Verdict.DENY),

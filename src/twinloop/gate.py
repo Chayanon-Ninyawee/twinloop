@@ -51,6 +51,7 @@ class GateResult:
     sandbox: bool = False  # it runs in the box (gate.use), never as it is on the computer
     reviewed: bool = False  # you approved this very action (not "this session")
     door: bool = False  # a command you allowed with :allow (commanddoor.py)
+    push: Any = None  # the pushdoor.Push you said yes to: twinloop does it, the command doesn't run
 
 
 def _sandbox_available() -> bool:
@@ -368,6 +369,8 @@ class PermissionGate:
                 return Result(f"it couldn't be started: {exc}", True)
         if tool == "Bash" and not res.sandbox:
             try:
+                if res.push is not None:
+                    return await self._push(res.push, tool_input.get("timeout", 120))
                 return await on_computer(str(tool_input["command"]), self.project_root, tool_input.get("timeout", 120))
             finally:  # it may have changed the project: the box follows
                 try:
@@ -380,6 +383,35 @@ class PermissionGate:
         if tool in EDIT_TOOLS and (where := in_memory(str(tool_input.get("file_path", "")), self.shop)):
             self.shop.notes.asked.add(where[0])
         return await self.shop.run(tool, tool_input, fetch)
+
+    def _plan_push(self, command: str) -> Any:
+        """pushdoor.Push if this is a plain push, else None: then it asks
+        like any other command."""
+        from twinloop import pushdoor
+        from twinloop.box_git import GitError
+
+        try:
+            return pushdoor.plan(command, self.project_root, [b.project for b in self.shop.writable])
+        except (GitError, OSError, ValueError):
+            return None
+
+    async def _push(self, push: Any, timeout: float) -> Any:
+        """The push you said yes to, exactly."""
+        from twinloop import pushdoor
+        from twinloop.box_git import GitError
+        from twinloop.openbox import Answer as Result
+        from twinloop.workshop import on_computer
+
+        try:
+            if not await asyncio.to_thread(pushdoor.still, push, [b.project for b in self.shop.writable]):
+                return Result("Not pushed: where it goes changed since the user said yes. Run it again and they will be asked.", True)
+            argv, env = pushdoor.ready(push)
+            ans = await on_computer(argv, self.project_root, timeout, env)
+            if push.upstream and not ans.error:
+                await asyncio.to_thread(pushdoor.set_upstream, push)
+            return ans
+        except (GitError, OSError, ValueError) as exc:
+            return Result(f"the push failed: {exc}", True)
 
     def for_notes(self, rules: Any, max_steps: int) -> PermissionGate:
         """A gate for the memory cleanup: it reads what this one's agent can
@@ -762,6 +794,9 @@ class PermissionGate:
         if self.limit_hit or (step > self._step_limit and not await self._keep_going(tool_id, step, emit)):
             return GateResult(False, f"step limit reached ({self._step_limit}); the task was stopped here")
 
+        from twinloop.pushdoor import NothingToPush
+
+        push: Any = None
         try:
             rules = self.rules
             if self.results_dir and rules is not None:
@@ -774,7 +809,12 @@ class PermissionGate:
             if leaves and not self.away:
                 # It would run on the project itself: the work goes there
                 # first, so it runs on that and you're shown what's new.
-                await self.empty_box()
+                _, _, waiting = await self.empty_box()
+                try:
+                    push = await asyncio.to_thread(self._plan_push, str(tool_input.get("command", "")))
+                except NothingToPush as exc:
+                    return GateResult(False, f"nothing to push: {exc}" + (
+                        f". These commits aren't in the user's repository yet: {'; '.join(waiting)}" if waiting else ""))
         except Exception as exc:  # policy bug -> deny
             return GateResult(False, f"policy error: {exc!r}")
 
@@ -791,7 +831,7 @@ class PermissionGate:
         if decision.verdict is not Verdict.ASK:
             return GateResult(False, f"unexpected verdict {decision.verdict!r}")
 
-        if (decision.remember and decision.remember in self.session_allowed
+        if (push is None and decision.remember and decision.remember in self.session_allowed
                 and (box or not self._lapsed(decision.remember, tool, tool_input))):
             return GateResult(True, f"allowed earlier this session ({decision.reason})", sandbox=box)
 
@@ -811,14 +851,23 @@ class PermissionGate:
         diff: list[tuple[str, list[str]]] = []
         checks: list[Any] | None = None
         try:
-            from twinloop.risk import assess
+            from twinloop.risk import Assessment, assess
 
+            from twinloop.review import worth_checking
             from twinloop.undo import changed_since, load_seen
 
             # Also from before a restart: what counts is whether you saw it.
-            seen = load_seen(self.project_root) if tool == "Bash" else {}
-            recent = changed_since(self.project_root, 0, seen=seen) if tool == "Bash" else None
-            risk = assess(tool, tool_input, self.project_root, recent=recent)
+            # (A push by twinloop runs none of it, so you see what it sends.)
+            seen = load_seen(self.project_root) if tool == "Bash" and push is None else {}
+            recent = changed_since(self.project_root, 0, seen=seen) if tool == "Bash" and push is None else None
+            if push is not None:
+                risk = Assessment()
+                for level, note in push.notes:
+                    risk.add(level, note)
+                changes, diff = push.changes, push.diff
+                checks = worth_checking(diff) if len(diff) == len(changes) else None
+            else:
+                risk = assess(tool, tool_input, self.project_root, recent=recent)
             if risk.changed and recent:
                 changes, diff, same, checks = await self._what_changed(risk.changed, seen)
                 if same:  # back to how they were: nothing left to warn about
@@ -828,7 +877,7 @@ class PermissionGate:
 
             risk = Assessment()
             risk.add("high", f"twinloop couldn't analyse this ({exc!r}): read it carefully")
-        can_sandbox = (self.box is not None and tool == "Bash" and not box and isinstance(tool_input.get("command"), str)
+        can_sandbox = (self.box is not None and push is None and tool == "Bash" and not box and isinstance(tool_input.get("command"), str)
                        and self._why_no_box() is None)
         # No await between this check and registering `fut`: set_away() must
         # find every request that is waiting.
@@ -837,7 +886,7 @@ class PermissionGate:
         fut: asyncio.Future[Answer] = asyncio.get_running_loop().create_future()
         self._pending[tool_id] = fut
         # high risk: decide every time, never "for the session"
-        key = decision.remember if risk.level != "high" else None
+        key = decision.remember if risk.level != "high" and push is None else None
         if key is not None:
             self._keys[tool_id] = key
         site = self._site_to_offer(tool, tool_input, decision)
@@ -861,7 +910,7 @@ class PermissionGate:
                                           _on_remember=(lambda: self._allow_for_session(key, shown_ns)) if key is not None else None,
                                           timeout=self.approval_timeout, risk=risk.level, notes=risk.ranked(),
                                           long=risk.long, can_sandbox=can_sandbox, sandboxed=box,
-                                          changes=changes, _diff=diff, _checks=checks, _more_time=more_time,
+                                          about=push.about if push is not None else [], changes=changes, _diff=diff, _checks=checks, _more_time=more_time,
                                           _future=fut, site=site,
                                           _on_site=(lambda: self.trust_site(site)) if site else None))
                 asked_at = loop.time()
@@ -884,6 +933,8 @@ class PermissionGate:
         if ans.ok:
             if ans.sandbox and can_sandbox:
                 return GateResult(True, f"approved by user, in the box instead ({decision.reason})", sandbox=True)
+            if push is not None:
+                return GateResult(True, "approved by user: this push, done by twinloop", reviewed=True, push=push)
             if tool == "Bash" and not box:
                 if late := self._changed_meanwhile(tool_input, shown_ns):
                     if key is not None:

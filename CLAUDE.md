@@ -253,6 +253,9 @@ cli.py ──> ui.Repl ──> session.run_task ──> Engine.run(task) -> asyn
      - `:allow` (`commanddoor.py`): the agent may choose nothing about such a command but when it runs. Exact text, no
        shell, from the home folder, no word or program the agent can change, the program pinned by its contents, and all
        of it checked again right before it runs (`gate.use`). Deny and ask rules come first. Tests: `test_command_door.py`.
+     - `git push` (`pushdoor.py`): asks every time, never for the session. What is pushed is the commit the user was shown,
+       by twinloop, without hooks; where it goes is checked again after the yes (`still`). Any form or setting that could
+       send more or start a program makes `plan()` return None: an ordinary command. Tests: `test_push_door.py`.
      - A folder opened with `:open` (`folderdoor.py`) goes in as a read-only copy made by `Box`, never as a mount of
        the real folder: a file or socket that appears there later must not show up inside. Tests: `test_folderdoor.py`.
      - `:open ... write`: the copy is writable, kept apart from one to read, and comes out only through

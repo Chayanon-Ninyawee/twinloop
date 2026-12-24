@@ -324,6 +324,8 @@ class Renderer:
         if hidden_chars:
             head.append(Text("⚠ contains hidden control characters, shown as \\x.. below. "
                              "They are part of what will run.", style="bold red"))
+        if ev.about:
+            head += [Text("\n".join(shown_name(line) for line in ev.about), style="bold"), Text("")]
         notes = [(lvl, n) for lvl, n in ev.notes][:6]
         if notes:
             t = Text()
@@ -341,7 +343,9 @@ class Renderer:
                     t.append(f"\n  … and {len(ev.changes) - len(shown)} more", style="dim")
                 t.append("\n")
                 t.append_text(self._worth_checking(ev._checks, MAX_ALL_CHECKS if full else MAX_CHECKS))
-                if not ev.sandboxed:
+                if ev.about:
+                    t.append("\nThat's the difference from what is there now. Say yes only if all of it may be read there.", style="bold")
+                elif not ev.sandboxed:
                     t.append("\nIt runs with full access to your computer and your logins. Say yes only if these "
                              "changes look right to you.", style="bold")
                 if not full:

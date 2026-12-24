@@ -63,6 +63,9 @@ class ApprovalNeeded:
     long: bool = False
     can_sandbox: bool = False   # "run it in the box instead" is offered
     sandboxed: bool = False     # it runs in the box when allowed
+    # A push twinloop does itself (pushdoor.py): what goes where, line by
+    # line. `changes` are then the files it sends.
+    about: list[str] = field(default_factory=list)
     # Files it could run that changed without your approval: (path, "+3 -1").
     changes: list[tuple[str, str]] = field(default_factory=list)
     # Their diffs, for "view". Raw text, and never logged.
