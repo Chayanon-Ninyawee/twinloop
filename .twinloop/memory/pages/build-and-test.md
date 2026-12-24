@@ -1,5 +1,7 @@
 # Build and test
 
+- The box limits a file to 20 GiB (`RLIMIT_FSIZE`), so tests run in it can't make bigger ones, not even sparse. <!-- src: src/twinloop/box_helper.py, tests/test_box.py · seen: 2026-12-25 -->
+- `test_run.py::test_the_agent_has_no_way_to_call_it` lists which files may open doors: change it on purpose when a new caller is added. <!-- src: tests/test_run.py · seen: 2026-12-25 -->
 - The offline suite (about 2,050 tests) needs no approval: run it as six or more parallel calls, each under `timeout 100`. Slowest: test_busy_terminal, test_busy_input, test_break_in, test_box, test_installs, test_workshop: spread them over different calls. In the sandbox system files belong to "nobody", so owner checks on `/usr` programs fail there: tests use a program they make themselves. <!-- src: tool · seen: 2026-12-24 -->
 - The step limit (`--max-steps`, default 200) stops long work: 800 wasn't enough once. Commit each finished step early, and tell the user to raise it before they leave. <!-- src: tool, src/twinloop/cli.py · seen: 2026-12-24 · checked: 2026-12-25 -->
 - The groups of twinloop's own suite most likely to break there (box, installs, gate, terminal, attacks) also pass inside the new box: a sandbox in a sandbox works. The box refuses the repo when twinloop runs from its `.venv`, so a trial needs a copy of the repo, with its own `--basetemp` and `twinloop.pth` pointing at the copy. <!-- src: tool, src/twinloop/sandbox.py · seen: 2026-12-24 -->
