@@ -62,7 +62,7 @@ COMMANDS = {
     f"{PREFIX}handoff": "write the work in progress to memory (for Claude Code or a later session)",
     f"{PREFIX}access": "what the agent can reach, what asks you, what never happens",
     f"{PREFIX}tools": "programs in the box: show · add <path> [everywhere] · remove <path> [everywhere]",
-    f"{PREFIX}open": "let the agent read another folder: <folder> · nothing shows what is open",
+    f"{PREFIX}open": "let the agent read another folder: <folder>, or change it too: <folder> write · nothing shows what is open",
     f"{PREFIX}close": "take a folder you opened out of the box: <folder>",
     f"{PREFIX}sites": "web sites you trust: show · add <host> · remove <host>",
     f"{PREFIX}approvals": "what asked for your approval before, and your answers (all: more)",

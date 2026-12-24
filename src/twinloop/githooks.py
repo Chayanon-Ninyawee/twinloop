@@ -28,15 +28,24 @@ def _git(root: Path, *args: str) -> tuple[int, str]:
     return r.returncode, r.stdout
 
 
-def hooks_folder(root: Path) -> list[str]:
-    """The folder git runs hooks from (core.hooksPath), relative to the
-    project, when it's an ordinary folder in it, with any links that lead
-    there. .git/hooks is protected anyway."""
-    root = root.resolve()
+def hooks_path(root: Path) -> Path | None:
+    """Where git looks for this repository's hooks (core.hooksPath)."""
     try:
         code, out = _git(root, "rev-parse", "--git-path", "hooks")
-        found = route(root / out.rstrip("\n"), root) if code == 0 and out.strip() else []
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+        return None
+    return root / out.rstrip("\n") if code == 0 and out.strip() else None
+
+
+def hooks_folder(root: Path) -> list[str]:
+    """The folder git runs hooks from, relative to the project, when it's an
+    ordinary folder in it, with any links that lead there. .git/hooks is
+    protected anyway."""
+    root = root.resolve()
+    path = hooks_path(root)
+    try:
+        found = route(path, root) if path else []
+    except (OSError, ValueError, RuntimeError):
         return []
     return [rel for rel in found if ".git" not in Path(rel).parts]
 

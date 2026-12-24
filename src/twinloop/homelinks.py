@@ -83,9 +83,12 @@ def _scan(root: Path, home: Path) -> tuple[tuple[str, ...], str | None]:
 NIX_FILES = ("flake.nix", "flake.lock", "shell.nix", "default.nix", "devenv.nix", "devenv.yaml", "devenv.lock")
 
 
-def direnv_loads(root: Path) -> list[str]:
-    """Files that .envrc names. direnv asks again when .envrc changes, but
-    not when these do, and runs them when you enter the folder."""
+def direnv_loads(root: Path, into: Path | None = None) -> list[str]:
+    """Files that .envrc names, in the project or in `into`. direnv asks
+    again when .envrc changes, but not when these do, and runs them when you
+    enter the folder."""
+    into = into or root
+    home = str(Path.home())
     try:
         text = (root / ".envrc").read_text(encoding="utf-8", errors="replace")[:100_000]
     except OSError:
@@ -95,13 +98,14 @@ def direnv_loads(root: Path) -> list[str]:
         if line.lstrip().startswith("#"):
             continue
         line = re.sub(r"\$\{?PWD\}?/|\$\(pwd\)/", "", line)
+        line = re.sub(r"\$\{?HOME\}?/|(?<![\w./~])~/", lambda _: home + "/", line)
         if m := re.match(r"\s*use\s+(?:flake|nix|devenv)\b\s*([^\s#;&|]*)", line):
             out += [os.path.join(m.group(1) or ".", n) for n in NIX_FILES]
         for word in re.findall(r"[^\s\"'`$(){};&|<>=]+", line):
             there = os.path.lexists(root / word)
             if not os.path.isdir(root / word) and (there or "/" in word or "." in word):
                 out.append(word)
-    return [rel for word in dict.fromkeys(out) for rel in route(root / word, root)]
+    return [rel for word in dict.fromkeys(out) for rel in route(root / word, into)]
 
 
 _ends_seen: dict[Path, tuple[float, list[str]]] = {}
@@ -144,6 +148,21 @@ def protected_ends(root: Path) -> list[str]:
         ends = _with_inner_links(root, [rel for link in _protected_links(root) for rel in route(link, root)])
         _ends_seen[root] = (time.monotonic(), ends)
     return _ends_seen[root][1]
+
+
+def used_by(project: Path, root: Path) -> list[str]:
+    """What the project runs or obeys by itself that lies in another folder,
+    `root`: its git hooks, what its .envrc loads, and where its links with
+    protected names lead. ValueError: all of `root` is such a thing."""
+    from twinloop.githooks import hooks_path
+
+    project, root = project.resolve(), root.resolve()
+    ends = [p for p in (*_protected_links(project), hooks_path(project)) if p is not None]
+    for p in ends:
+        if root.is_relative_to(p.resolve()):
+            raise ValueError(f"your project uses all of it, through {p}")
+    found = [rel for p in ends for rel in route(p, root)]
+    return _with_inner_links(root, [*found, *direnv_loads(project, root)])
 
 
 def in_use(root: Path, home: Path | None = None) -> list[str]:

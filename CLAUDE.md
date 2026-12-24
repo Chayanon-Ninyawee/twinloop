@@ -252,6 +252,11 @@ cli.py ──> ui.Repl ──> session.run_task ──> Engine.run(task) -> asyn
      - Only ui.py calls `tooldoor.add/remove` and `folderdoor.open_/close`, with what the user typed.
      - A folder opened with `:open` (`folderdoor.py`) goes in as a read-only copy made by `Box`, never as a mount of
        the real folder: a file or socket that appears there later must not show up inside. Tests: `test_folderdoor.py`.
+     - `:open ... write`: the copy is writable, kept apart from one to read, and comes out only through
+       `Workshop.bring_out()` with the folder's own `Box` and all the project's rules, plus what the project itself
+       loads from there (`homelinks.used_by`). Its names are full paths (`Workshop.whose`), the project's are
+       relative. Undo records lie with the folder and carry `by`; `undo._runs_everywhere` joins them to the task.
+       Its installed packages are throwaway layers, like the project's. Tests: `test_folder_write.py`.
      - `bring_out()` holds what runs by itself, with the exact content for the
        yes; your version wins a conflict; your git reads only the box's
        object files. Commits only move forward.

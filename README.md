@@ -131,9 +131,15 @@ home folder itself and system state can't be added. Only you can do this, the ag
 the same rules as the project's: no files that look like secrets, nothing your `deny` rules cover, no sockets, and links
 out of the folder lead nowhere. The copy is renewed before each task. It can't be changed, so your folder stays as it is.
 
+`:open ~/code/library write` lets the agent **change it too**. Its files and commits there come out after each task by the
+same rules as the project's: your version wins, and what runs by itself waits in `:waiting`, also files your project
+loads from there (`.envrc`, git hooks, links such as `.vscode`). `:diff` and `:undo` cover both, with full paths for the other folder,
+also after you closed it. If work there hasn't come out yet, `:close` asks before throwing it away. Folders with programs on your `PATH`, or
+with twinloop's own code, can only be opened to read.
+
 - It stays open for this project until you close it, and twinloop shows it at each start.
 - Folders up to 200,000 files or 5 GiB. Your home folder, `~/.config`, `~/.ssh` and similar can't be opened.
-- Installed packages in it (`.venv`, `node_modules`) are left out. If it's a git repository, its history is in the copy.
+- Installed packages in it (`.venv`, `node_modules`) are left out, except with `write`: then the box has them like the project's. If it's a git repository, its history is in the copy.
 
 A box that uses more than three quarters of the memory or 2000 processes, or
 leaves less than 2 GB on the disk, is stopped and opened again. This is checked twice a second, so
@@ -150,6 +156,7 @@ Everything else is a door out of the box, each with its own risk:
 | Other web pages, web search | yes | the same, from anyone, and the address or search can carry your code out |
 | A tool you add (`:tools add`) | only you can | the agent can read everything in it, and Claude's service sees what it reads |
 | A folder you open (`:open`) | only you can | the same, and what it read can leave through every other door |
+| The same to change (`:open ... write`) | only you can | also: whatever else uses that folder then runs the agent's code |
 | `TWINLOOP_OUTSIDE=1 <command>` (`git push` ...) | yes (`a` allows the same command for the session, until code it could run changes) | full access to your computer and logins. The work comes out first, so you're shown what the command would run |
 
 The `claude` program itself and its login stay outside the box, with its own file and shell

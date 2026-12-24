@@ -141,7 +141,7 @@ class Repl:
 
         self.context = ContextConfig()   # [context]: when to compact (set by the CLI)
         self._pins_next: str | None = None  # your messages, sent in front of the next task after a compaction
-        self._folders_told: list[str] = []  # opened folders the agent knows of in this conversation
+        self._folders_told: list[Any] = []  # opened folders the agent knows of in this conversation
         self._typing: asyncio.Task | None = None  # the box that stays open while a task runs
         self._queue: list[tuple[str, str]] = []   # (id, text) sent while running, not read by the agent yet
         self._kind = "task"                       # what run_one() is running
@@ -977,8 +977,8 @@ class Repl:
             return
         if both:
             self.r.warn(f"changed by you and by the agent, so the agent still sees its own version: {self._some(both)}")
-        if self.gate.box.git_behind:
-            where = self._some([b for b in self.gate.box.git_behind if b])
+        if behind := self.gate.shop.git_behind():
+            where = self._some([b for b in behind if b])
             self.r.dim(f"your new commits{f' ({where})' if where else ''} aren't in the box: the agent has commits of its own that "
                        "didn't come out")
 
@@ -1195,17 +1195,19 @@ class Repl:
             return
         yes: dict[str, Any] = {}
         for h in res.held:
-            lines = self.gate.box.diff(h)
+            box, rel = self.gate.shop.whose(h.path)
+            lines = box.diff(dataclasses.replace(h, path=rel))
             files = [(h.path, lines)]
             checks = worth_checking(files)
             self.r.line(f"{shown(h.path)}: {clean(h.why)}", "bold")
             self._print_diff(files, 200, checks)
             self.r.worth_checking(checks)
-            ans = (await self.read_line("  y put it in the project · n drop it · Enter decide later ", "approval") or "").strip().lower()
+            where = "the project" if box is self.gate.box else "that folder"
+            ans = (await self.read_line(f"  y put it in {where} · n drop it · Enter decide later ", "approval") or "").strip().lower()
             if ans == "y":
                 yes[h.path] = h.entry
             elif ans == "n":
-                ok = self.gate.box.discard(h.path)
+                ok = box.discard(rel)
                 self.r.line("  dropped" if ok else "  couldn't drop it", "" if ok else "red")
         if yes:
             await self.empty_box(yes)
@@ -1457,6 +1459,11 @@ class Repl:
             return
         project, home = self.gate.project_root, self.gate.shop.home
         try:
+            path, write = (arg, False) if close else folderdoor.split(arg, home)
+            was = folderdoor.which(path, home, project) if path else None
+            if was is not None and was.write and not write and not await self._may_lose(was):
+                self.r.dim("  still open")
+                return
             if close and arg:
                 if gone := await asyncio.to_thread(folderdoor.close, arg, home, project):
                     self.log.write("folder", {"close": gone})
@@ -1466,14 +1473,17 @@ class Repl:
                 else:
                     self.r.warn(f"{shown(arg)} isn't open")
             elif arg:
-                p = await asyncio.to_thread(folderdoor.open_, arg, home, project)
-                self.log.write("folder", {"open": str(p)})
+                p = await asyncio.to_thread(folderdoor.open_, path, home, project, write)
+                self.log.write("folder", {"open": str(p), "write": write})
                 await self.fill_box()
                 box = next((b for b in self.gate.shop.folders if b.project == p), None)
                 if box is None:
                     self.r.warn("it can't be put in the box now: " + clean("; ".join(self.gate.shop.folder_notes)))
                     return
-                self.r.line(f"  {shown(str(p))} is open: the agent can read a copy of it, in this project, until {PREFIX}close", "green")
+                self.r.line(f"  {shown(str(p))} is open: the agent can read {'and change ' if write else ''}a copy of it, in this project, "
+                            f"until {PREFIX}close", "green")
+                if write:
+                    self.r.dim("  its changes there come out after each task, by the same rules as the project's")
                 hidden = await asyncio.to_thread(box.kept_back)
                 if hidden:
                     self.r.dim(f"  not in the copy, because they look like secrets or your rules say so: {self._some(hidden)}")
@@ -1481,19 +1491,29 @@ class Repl:
             else:
                 found, notes = await asyncio.to_thread(folderdoor.listed, home, project)
                 for f in found:
-                    self.r.line(f"  {shown(f.path)}  read only")
+                    self.r.line(f"  {shown(f.path)}  {'to change too' if f.write else 'read only'}")
                 for why in notes:
                     self.r.warn(f"not in the box: {shown(why)}")
-                self.r.dim(f"  {PREFIX}open <folder> lets the agent read another folder · {PREFIX}close <folder>" if found or notes else
-                           f"  only the project is in the box · {PREFIX}open <folder> lets the agent read another one")
+                self.r.dim(("" if found or notes else "  only the project is in the box\n")
+                           + f"  {PREFIX}open <folder> lets the agent read another folder · {PREFIX}open <folder> write: change it too · "
+                             f"{PREFIX}close <folder>")
         except (OSError, ValueError) as exc:
             self.r.warn(shown(str(exc)))
 
+    async def _may_lose(self, folder: Any) -> bool:
+        """Before a folder closes: work in its copy that didn't come out goes with it."""
+        left = await self.gate.left_in(folder)
+        if not left:
+            return True
+        self.r.warn(f"work there that isn't in your folder yet: {self._some(left)}")
+        ans = await self.read_line("  d throw it away · Enter keep the folder open ", "approval")
+        return (ans or "").strip().lower() == "d"
+
     def _folder_news(self) -> str:
         """For the agent, when you opened or closed a folder since it last heard."""
-        from twinloop.folderdoor import for_the_agent
+        from twinloop.folderdoor import Folder, for_the_agent
 
-        now = [str(b.project) for b in self.gate.shop.folders] if self._in_box else []
+        now = [Folder(str(b.project), b.by is not None) for b in self.gate.shop.folders] if self._in_box else []
         if now == self._folders_told:
             return ""
         self._folders_told = now
@@ -1627,8 +1647,9 @@ class Repl:
             if self._in_box:
                 self.r.dim("in a box: nothing asks inside it, and ordinary changes reach your project after each task · "
                            f"{PREFIX}access shows everything it can reach")
-                if opened := [str(b.project) for b in self.gate.shop.folders]:
-                    self.r.line(f"also open, to read: {self._some(opened)} · {PREFIX}close <folder>", "yellow")
+                for how, boxes in (("read", [b for b in self.gate.shop.folders if not b.by]), ("change", self.gate.shop.writable)):
+                    if boxes:
+                        self.r.line(f"also open, to {how}: {self._some([str(b.project) for b in boxes])} · {PREFIX}close <folder>", "yellow")
                 for why in self.gate.shop.folder_notes:
                     self.r.warn(f"not in the box: {shown(why)}")
             else:

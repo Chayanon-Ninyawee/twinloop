@@ -89,8 +89,11 @@ def undo_root(state: Path | None = None) -> Path:
 
 
 def project_dir(project: Path, state: Path | None = None) -> Path:
-    key = hashlib.sha256(str(project.resolve()).encode()).hexdigest()[:16]
-    return undo_root(state) / key
+    return _dir_for(str(project.resolve()), state)
+
+
+def _dir_for(resolved: str, state: Path | None) -> Path:
+    return undo_root(state) / hashlib.sha256(resolved.encode()).hexdigest()[:16]
 
 
 def _real_dir_chain_ok(project: Path, rel_dir: str) -> bool:
@@ -137,7 +140,7 @@ class Backup:
     """Records the state of each project path before its first change."""
 
     def __init__(self, project: Path, state: Path | None, command: str, session: int | None = None, *,
-                 task: int | None = None, reviewed: bool = False, yours: list[str] | tuple[str, ...] = ()):
+                 task: int | None = None, reviewed: bool = False, yours: list[str] | tuple[str, ...] = (), by: Path | None = None):
         self.project = project.resolve()
         self.session = session or 0
         self.yours = frozenset(yours)  # committed_tops(): kept although they look like build output
@@ -151,6 +154,9 @@ class Backup:
         self.meta = {"project": str(self.project), "command": command, "started": time.time_ns(),
                      "session": self.session, "task": task,
                      "reviewed": reviewed}  # you approved this very change
+        self.by, self.state = by, state  # the project whose agent changed this folder (`:open ... write`)
+        if by is not None:
+            self.meta["by"] = str(by)
 
     def rebuilt(self, rel: str) -> bool:
         return rebuildable(rel) and (Path(rel).parts[0] not in self.yours or "__pycache__" in Path(rel).parts)
@@ -203,6 +209,8 @@ class Backup:
 
     def write(self) -> None:
         self.dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        if self.by is not None:
+            _remember_folder(self.by, self.project, self.state)
         self.meta.update(finished=time.time_ns(), entries=self.entries)
         _write_manifest(self.dir, self.meta)
 
@@ -310,7 +318,10 @@ def _prune(pdir: Path, session: int = 0) -> None:
 
 def runs(project: Path, state: Path | None = None) -> list[dict]:
     """Recorded runs for this project, last finished first."""
-    pdir = project_dir(project, state)
+    return _runs_in(project_dir(project, state))
+
+
+def _runs_in(pdir: Path) -> list[dict]:
     out: list[dict] = []
     if not pdir.is_dir():
         return out
@@ -326,6 +337,51 @@ def runs(project: Path, state: Path | None = None) -> list[dict]:
     return out
 
 
+# Folders opened next to the project (`:open PATH write`) keep their own
+# records, so that a twinloop started there knows them too. Here they count
+# with the project's: one task, one :undo. Their paths are given in full.
+
+def _folders_file(project: Path, state: Path | None) -> Path:
+    return project_dir(project, state) / "folders.json"
+
+
+def _other_folders(project: Path, state: Path | None) -> list[str]:
+    """Folders this project's agent ever changed, also ones you closed since."""
+    try:
+        return [str(x) for x in json.loads(_folders_file(project, state).read_text())]
+    except (OSError, ValueError, TypeError):
+        return []
+
+
+def _remember_folder(project: Path, folder: Path, state: Path | None) -> None:
+    with locked(project, state):
+        known = _other_folders(project, state)
+        if str(folder) in known:
+            return
+        file = _folders_file(project, state)
+        file.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        tmp = file.with_suffix(".tmp")
+        tmp.write_text(json.dumps([*known, str(folder)]))
+        os.replace(tmp, file)
+
+
+def _runs_everywhere(project: Path, state: Path | None = None) -> list[dict]:
+    """runs(), with what this project's agent changed in other folders."""
+    root = str(project.resolve())
+    out = runs(project, state)
+    for folder in _other_folders(project, state):
+        # By the name it had: it can be a link by now, and that must be said.
+        out += [m for m in _runs_in(_dir_for(folder, state)) if m.get("by") == root and m.get("project") == folder]
+    out.sort(key=lambda m: (m.get("finished", 0), m["dir"]), reverse=True)
+    return out
+
+
+def _name(project: Path, meta: dict, rel: str) -> str:
+    """How a path of this run is called: in full when it's in another folder."""
+    folder = Path(meta["project"])
+    return rel if folder == project.resolve() else str(folder / rel)
+
+
 def _tasks(all_runs: list[dict]) -> list[list[dict]]:
     """Runs grouped by task, newest task first. A run without a task id is
     its own group."""
@@ -337,16 +393,14 @@ def _tasks(all_runs: list[dict]) -> list[list[dict]]:
 
 def changed_by_task(project: Path, task: int, state: Path | None = None) -> list[str]:
     """Files this task changed (no folders, build output or caches)."""
-    root = project.resolve()
-    first: dict[str, str] = {}  # what was there before the task
-    for m in reversed(runs(project, state)):
+    first: dict[str, tuple[str, str, Path]] = {}  # name -> what was there before the task, path, where it is
+    for m in reversed(_runs_everywhere(project, state)):
         if m.get("task") == task:
             for e in m.get("entries", []):
-                first.setdefault(e["path"], e.get("before", ""))
-    return sorted(p for p, before in first.items()
-                  if before != "dir" and not rebuildable(p)
-                  and (os.path.islink(root / p) or not os.path.isdir(root / p))
-                  and (before != "absent" or os.path.lexists(root / p)))  # not made and deleted again
+                first.setdefault(_name(project, m, e["path"]), (e.get("before", ""), e["path"], Path(m["project"]) / e["path"]))
+    return sorted(name for name, (before, rel, p) in first.items()
+                  if before != "dir" and not rebuildable(rel) and not _is_folder(p)
+                  and (before != "absent" or os.path.lexists(p)))  # not made and deleted again
 
 
 def _seen_file(project: Path, state: Path | None) -> Path:
@@ -385,13 +439,13 @@ def changed_since(project: Path, since_ns: int, state: Path | None = None,
     out what you've `seen` (load_seen)."""
     out = []
     seen = seen or {}
-    for meta in runs(project, state):
+    for meta in _runs_everywhere(project, state):
         when = meta.get("finished", 0)
         if when < since_ns or meta.get("reviewed"):
             continue
-        out += [(e["path"], when) for e in meta.get("entries", [])
-                if when > seen.get(e["path"], 0)
-                and not _is_folder(project / e["path"])]  # the files in it are listed themselves
+        out += [(name, when) for e in meta.get("entries", [])
+                if when > seen.get(name := _name(project, meta, e["path"]), 0)
+                and not _is_folder(Path(meta["project"]) / e["path"])]  # the files in it are listed themselves
     return out
 
 
@@ -403,7 +457,7 @@ def session_diff(project: Path, since_ns: int, only: set[str],
                  state: Path | None = None, seen: dict[str, int] | None = None) -> list[tuple[str, list[str]]]:
     """Like task_diff, for the files in `only`: from before the first change
     since `since_ns` that you didn't approve or see, to now."""
-    found = [m for m in runs(project, state) if m.get("finished", 0) >= since_ns and not m.get("reviewed")]
+    found = [m for m in _runs_everywhere(project, state) if m.get("finished", 0) >= since_ns and not m.get("reviewed")]
     return _diff(found, project, only, seen)
 
 
@@ -442,14 +496,21 @@ def undo_task(project: Path, state: Path | None = None) -> UndoResult:
     """Put back everything the last task changed, newest run first. A task
     that was already tried and has nothing left to restore (the rest is
     yours now) is passed over, so :undo can always go further back."""
-    for group in _tasks(runs(project, state)):
+    here = project.resolve()
+    for group in _tasks(_runs_everywhere(project, state)):
         total = UndoResult(command=", ".join(dict.fromkeys(
             (m.get("command") or "?").splitlines()[0][:60] for m in reversed(group))))
         for meta in group:
-            with locked(project, state):
-                res = _undo_run(meta, project, state)
-            total.restored += [p for p in res.restored if p not in total.restored]
-            total.skipped += [s for s in res.skipped if s not in total.skipped]
+            folder = Path(meta["project"])
+            where = "" if folder == here else f"{folder}: "
+            if where and (os.path.realpath(folder) != str(folder) or not folder.is_dir()):
+                res = UndoResult(skipped=["all of it (the folder isn't there any more, or is a link now)"], kept=True)
+                _write_manifest(Path(meta["dir"]), {**{k: v for k, v in meta.items() if k != "dir"}, "tried": True})
+            else:
+                with locked(folder, state):
+                    res = _undo_run(meta, folder, state)
+            total.restored += [p for x in res.restored if (p := where + x) not in total.restored]
+            total.skipped += [s for x in res.skipped if (s := where + x) not in total.skipped]
             total.kept = total.kept or res.kept
         if total.restored or not all(m.get("tried") for m in group):
             return total
@@ -462,23 +523,23 @@ MAX_DIFF_BYTES = 512 << 10  # per file
 def task_diff(project: Path, state: Path | None = None) -> list[tuple[str, list[str]]]:
     """(path, diff lines) from before the last task to now. A file changed
     several times is one diff. Lines are raw: clean them before printing."""
-    groups = _tasks(runs(project, state))
+    groups = _tasks(_runs_everywhere(project, state))
     return _diff(groups[0], project) if groups else []
 
 
 def _diff(found: list[dict], project: Path, only: set[str] | None = None,
           seen: dict[str, int] | None = None) -> list[tuple[str, list[str]]]:
     """Diffs over these runs (newest first)."""
-    root = project.resolve()
     seen = seen or {}
-    first: dict[str, tuple[dict, Path]] = {}
+    first: dict[str, tuple[dict, Path, Path]] = {}
     for meta in reversed(found):  # oldest first: its backup is the "before"
         for e in meta.get("entries", []):
-            if (only is None or e["path"] in only) and meta.get("finished", 0) > seen.get(e["path"], -1):
-                first.setdefault(e["path"], (e, Path(meta["dir"]) / "files"))
+            name = _name(project, meta, e["path"])
+            if (only is None or name in only) and meta.get("finished", 0) > seen.get(name, -1):
+                first.setdefault(name, (e, Path(meta["dir"]) / "files", Path(meta["project"])))
     out: list[tuple[str, list[str]]] = []
-    for rel, (e, files) in sorted(first.items()):
-        before = e.get("before")
+    for name, (e, files, root) in sorted(first.items()):
+        before, rel = e.get("before"), e["path"]
         if Path(rel).is_absolute() or ".." in Path(rel).parts:
             continue
         path = root / rel
@@ -488,7 +549,7 @@ def _diff(found: list[dict], project: Path, only: set[str] | None = None,
             before = "absent"  # a file where a folder was is a new file
         if before == "file" and not e.get("kept"):
             if not rebuildable(rel):
-                out.append((rel, ["(changed; the old version wasn't kept)"]))
+                out.append((name, ["(changed; the old version wasn't kept)"]))
             continue
         there = os.path.lexists(path) and _real_dir_chain_ok(root, str(Path(rel).parent))
         if before == "absent" and not there:
@@ -496,7 +557,7 @@ def _diff(found: list[dict], project: Path, only: set[str] | None = None,
         old = _side(files / rel, e.get("target")) if before in ("file", "symlink") else b""
         new = _side(path, os.readlink(path) if os.path.islink(path) else None) if there else b""
         if old is None or new is None:
-            out.append((rel, ["(changed; too big to show)"]))
+            out.append((name, ["(changed; too big to show)"]))
             continue
         if old == new and there and before != "absent":
             continue  # back to what it was
@@ -505,11 +566,11 @@ def _diff(found: list[dict], project: Path, only: set[str] | None = None,
                 raise ValueError("binary")
             a, b = (x.decode("utf-8").splitlines() for x in (old, new))
         except ValueError:
-            out.append((rel, ["(binary file changed)"]))
+            out.append((name, ["(binary file changed)"]))
             continue
-        lines = list(difflib.unified_diff(a, b, "/dev/null" if before == "absent" else f"a/{shown(rel)}",
-                                          f"b/{shown(rel)}" if there else "/dev/null", lineterm=""))
-        out.append((rel, lines or ["(new empty file)" if before == "absent"
+        lines = list(difflib.unified_diff(a, b, "/dev/null" if before == "absent" else f"a/{shown(name)}",
+                                          f"b/{shown(name)}" if there else "/dev/null", lineterm=""))
+        out.append((name, lines or ["(new empty file)" if before == "absent"
                                    else "(deleted)" if not there else "(only line endings changed)"]))
     return out
 

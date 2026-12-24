@@ -124,9 +124,10 @@ class Box:
     def __init__(self, project: Path, state: Path, *, unread: list[Rule] | tuple[Rule, ...] = (),
                  kept_folders: list[str] | tuple[str, ...] = (), kept_rules: list[str] | tuple[str, ...] = (),
                  on_path: tuple[list[str], str] = ([], ""), show_secrets: bool = False, notes: str | None = None,
-                 place: Path | None = None):
+                 place: Path | None = None, by: Path | None = None):
         """place: where to keep it, for a folder opened next to a project
-        (folderdoor.py): it can be a project of its own, with its own box."""
+        (folderdoor.py): it can be a project of its own, with its own box.
+        by: that project, if you let its agent change the folder too."""
         self.project = project.resolve()
         self.state = state = state.resolve()  # .../twinloop/sandbox: hidden from every command
         self.dir = place or state / "box" / project_dir(self.project, state).name
@@ -134,6 +135,7 @@ class Box:
         self.git = self.dir / "git"
         self.unread = tuple(unread)  # your deny rules for reading
         self.show_secrets = show_secrets
+        self.by = by
         self.notes = notes  # the memory folder in the project, if it is there
         self.kept = {"kept_folders": kept_folders, "kept_rules": kept_rules, "on_path": on_path}
         self.base: dict[str, Entry] = {}
@@ -489,7 +491,7 @@ class Box:
             moved, waiting = [], [str(exc)]
         finally:  # also when it was interrupted halfway
             if record:  # its own step of the task: the newest, so :undo starts with it
-                backup = Backup(self.project, self.state, "the agent's commits", session, task=task)
+                backup = Backup(self.project, self.state, "the agent's commits", session, task=task, by=self.by)
                 backup.meta["git"] = {**record, "repo": rel}
                 backup.write()
         if moved:
@@ -536,15 +538,15 @@ class Box:
                   session: int | None = None, task: int | None = None) -> Brought:
         """Copy the agent's changes to the project. `approved` holds the held
         changes you said yes to, with the exact content you were shown: if it
-        changed since, it waits again."""
+        changed since, it waits again. Then nothing else moves ({}: nothing)."""
         res = Brought()
-        approved = approved or {}
+        answering, approved = approved is not None, approved or {}
         with locked(self.tree, self.state), locked(self.project, self.state):
             started = time.time_ns()
             secret = self._not_for_the_agent()
             mine, theirs = self._scan("tree"), self._scan("project")
             backup = Backup(self.project, self.state, command, session, task=task, yours=committed_tops(self.project),
-                            reviewed=bool(approved))
+                            reviewed=answering, by=self.by)
             cb = CopyBack(self.tree, self.project, started_ns=started, **self.kept)
             todo: list[tuple[str, Entry | None]] = []
             for rel in sorted({*self.base, *mine}):
@@ -557,10 +559,10 @@ class Box:
                     res.held.append(Held(rel, why, t))
                 elif t == p:
                     self._agree(rel, t)
-                elif p != b or (p is None and os.path.lexists(self.project / rel)
-                                and not os.path.isdir(self.project / rel)):
+                elif p != b or (p is None and _real_dir_chain_ok(self.project, str(Path(rel).parent))  # not through a link
+                                and os.path.lexists(self.project / rel) and not os.path.isdir(self.project / rel)):
                     res.conflicts.append(rel)
-                elif not approved or ok:  # answering about held files moves nothing else
+                elif not answering or ok:  # answering about held files moves nothing else
                     todo.append((rel, t))
             gone = [(r, t) for r, t in todo if r not in approved
                     and (t is None or (t.digest == EMPTY and t.kind == "file" and r in self.base))]
@@ -602,6 +604,13 @@ class Box:
             mine = self._scan("tree")
         return {rel: "new" if rel not in self.base else "deleted" if rel not in mine else "changed"
                 for rel in sorted({*self.base, *mine}) if mine.get(rel) != self.base.get(rel)}
+
+    def left_behind(self) -> list[str]:
+        """The agent's work that would be lost with this copy."""
+        if not self.tree.is_dir():
+            return []
+        return [*self.changed(), *(f"commits{f' in {rel}' if rel else ''}" for rel in self.gits()
+                                   if self.git_seen[rel].get("box") != self._own_mark(rel))]
 
     def drop(self) -> None:
         """Throw away the agent's work: the next refresh() copies yours again."""

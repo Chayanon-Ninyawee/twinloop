@@ -117,7 +117,8 @@ BOX_GUIDANCE = (
     "Inside it nothing needs approval: edit, delete, build, test, run scripts and use git as you like, and work in a loop "
     "on your own (change, build, test, fix) until it works. Nothing else of the user's computer is in the box: not their "
     "home folder, and only the programs in /usr and in the tool folders on your PATH. If you need another program or "
-    "folder, say so at the end; only the user can add one (:tools add PATH for a program, :open PATH for a folder to read). When the "
+    "folder, say so at the end; only the user can add one (:tools add PATH for a program, :open PATH for a folder to read, "
+    ":open PATH write to change it too). When the "
     "task ends, twinloop copies your changes and commits to the user's project by itself, so don't try to. Files "
     "that run by themselves on the user's computer (.envrc, .vscode, .claude, git hooks ...) and commits holding them wait "
     "for the user's yes: mention them at the end. New commits only: rewriting commits the user already has isn't taken "
@@ -194,19 +195,21 @@ class PermissionGate:
 
     # -- the box ---------------------------------------------------------------
 
-    def _make_box(self) -> Any:
+    def _make_box(self, folder: Path | None = None, place: Path | None = None) -> Any:
+        """The copy of the project, or of a folder you opened to change."""
         from twinloop import sandbox
         from twinloop.box import Box
         from twinloop.githooks import hooks_folder
-        from twinloop.homelinks import in_use, on_path, protected_ends
+        from twinloop.homelinks import in_use, on_path, protected_ends, used_by
 
-        root = self.project_root
+        root = folder or self.project_root
         return Box(root, sandbox.state_dir(create=True), unread=self._unread(),
-                   kept_folders=[*hooks_folder(root), *in_use(root), *protected_ends(root)],
+                   kept_folders=[*hooks_folder(root), *in_use(root), *protected_ends(root), *(used_by(self.project_root, root) if folder else ())],
                    kept_rules=self._edit_rules(), on_path=on_path(root),
                    show_secrets=getattr(self.rules, "secrets", "hide") == "show",
-                   notes=next((str(Path(m).relative_to(root)) for m in getattr(self.rules, "memory", ()) if Path(m).is_relative_to(root)),
-                              None))
+                   notes=None if folder else next((str(Path(m).relative_to(root)) for m in getattr(self.rules, "memory", ())
+                                                   if Path(m).is_relative_to(root)), None),
+                   place=place, by=self.project_root if folder else None)
 
     def _unread(self) -> list[Any]:
         return [r for r in getattr(self.rules, "deny", ()) if r.tool in ("Read", "Grep") and r.pattern is not None]
@@ -218,7 +221,8 @@ class PermissionGate:
 
         found, notes = folderdoor.listed(self.shop.home, self.project_root)
         # Your deny rules count in there too, relative ones from the folder's own top.
-        return [Box(Path(f.path), sandbox.state_dir(create=True), unread=self._unread(),
+        return [self._make_box(Path(f.path), folderdoor.place(self.box.dir, f)) if f.write else
+                Box(Path(f.path), sandbox.state_dir(create=True), unread=self._unread(),
                     show_secrets=getattr(self.rules, "secrets", "hide") == "show", place=folderdoor.place(self.box.dir, f))
                 for f in found], notes
 
@@ -250,8 +254,7 @@ class PermissionGate:
         that are running finish first."""
         def leave() -> tuple[Any, list[str], list[str]]:
             self._notes_leave()
-            res = self.box.bring_out("the agent's work", approved=approved, session=self.started_ns, task=self.task_ns)
-            return res, *self.box.bring_commits(session=self.started_ns, task=self.task_ns)
+            return self.shop.bring_out(approved, self.started_ns, self.task_ns)
 
         async with self.on_box, self.shop.shut(wait):
             res, moved, waiting = await asyncio.to_thread(leave)
@@ -293,7 +296,7 @@ class PermissionGate:
         changed so far)."""
         async with self.on_box, self.shop.shut():
             res = await self.shop.run_check(command, seconds)
-            changed = await asyncio.to_thread(self.box.changed)
+            changed = await asyncio.to_thread(self.shop.changed)
         if self.log:
             self.log.write("check", {"command": command, "exit": res.code, "why": res.why, "seconds": round(res.seconds, 1)})
         return res, changed
@@ -301,10 +304,22 @@ class PermissionGate:
     async def drop_box(self) -> None:
         """You throw away what the agent did in the box. Only ui.py calls this."""
         async with self.on_box, self.shop.shut(False):
-            await asyncio.to_thread(self.box.drop)
+            await asyncio.to_thread(self.shop.drop)
             await asyncio.to_thread(self._fill)
         if self.log:
             self.log.write("box_dropped", {})
+
+    async def left_in(self, folder: Any) -> list[str]:
+        """The agent's work in a folderdoor.Folder that isn't in your folder
+        yet, and would be lost when it's closed."""
+        from twinloop import folderdoor, sandbox
+        from twinloop.box import Box
+
+        if not folder.write:
+            return []
+        box = Box(Path(folder.path), sandbox.state_dir(create=True), place=folderdoor.place(self.box.dir, folder))
+        async with self.on_box, self.shop.shut(False):
+            return await asyncio.to_thread(box.left_behind)
 
     def _count_door(self, tool: str, tool_input: dict[str, Any], result: GateResult) -> None:
         from twinloop import installs

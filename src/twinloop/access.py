@@ -51,8 +51,8 @@ def sections(gate: Any, mounts: list[Mount], preview: Callable) -> list[Section]
             lines.append(f"changes  {short(m.dst, home)} · {m.note}; what it changes there is gone when the box closes")
         elif m.how == "empty":
             lines.append(f"changes  {short(m.dst, home)} · {m.note}")
-    opened = [m for m in there if m.group == wall.FOLDERS and m.how == "read" and not m.dst.endswith("/.git")]
-    lines += [f"reads    {short(m.dst, home)} · {m.note} (:close takes it out)" for m in opened]
+    opened = [m for m in there if m.group == wall.FOLDERS and not m.dst.endswith("/.git")]
+    lines += [f"reads    {short(m.dst, home)} · {m.note} (:close takes it out)" for m in opened if m.how == "read"]
     system = sorted(m.dst for m in there if m.group == wall.SYSTEM and m.how != "link")
     lines.append(f"reads    {_some([p for p in system if not p.startswith('/etc/')])} · the system's programs")
     lines.append(f"reads    /etc: {_some([p.removeprefix('/etc/') for p in system if p.startswith('/etc/')], 30)}")
@@ -86,11 +86,14 @@ def sections(gate: Any, mounts: list[Mount], preview: Callable) -> list[Section]
         left.append(f"programs in {short(folder, home)}: {_some(names, 8)}")
     left += [f"not added: {r}" for r in [*shop.remarks, *shop.folder_notes, *shop.copy.git_left_out]]
     if left:
-        out.append(("Not in the box (:tools add PATH puts a program in, :open PATH a folder to read)", left))
+        out.append(("Not in the box (:tools add PATH puts a program in, :open PATH a folder to read, :open PATH write to change)", left))
     always = ["Claude's service sees whatever the agent reads. The box can't change that."]
     if opened:
         always.append("What it reads in the folders you opened can leave through every door above: a web address, a search, a "
                       "command on your computer, and files it writes in your project.")
+    if changes := [short(m.dst, home) for m in opened if m.how == "write"]:
+        always.append(f"Its work in {_some(changes)} comes out after each task like the project's. Whatever else uses that folder "
+                      "then runs the agent's code.")
     out.append(("Always", always))
     return out
 
@@ -99,5 +102,5 @@ def one_line(gate: Any) -> str:
     """Under the input while you work."""
     tools = {m.dst for m in gate.shop.mounts if m.group == wall.TOOLS and m.note != "covered"}
     web = getattr(gate.rules, "web", "ask")
-    n = len(gate.shop.folders)
-    return f"box: this project, " + (f"{n} open folder{'s' * (n != 1)}, " if n else "") + f"{len(tools)} tool{'s' * (len(tools) != 1)}" + (", web docs" if web == "docs" else "")
+    n, w = len(gate.shop.folders), len(gate.shop.writable)
+    return f"box: this project, " + (f"{n} open folder{'s' * (n != 1)}{f' ({w} to change)' if w else ''}, " if n else "") + f"{len(tools)} tool{'s' * (len(tools) != 1)}" + (", web docs" if web == "docs" else "")

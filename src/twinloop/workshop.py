@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Any
 
 from twinloop import box_helper, installs, sandbox, tooldoor, wall
-from twinloop.box import Box
+from twinloop.box import Box, Brought, Entry
 from twinloop.notes import Notes
 from twinloop.openbox import Answer, Limits, OpenBox, over_limit
 from twinloop.wall import FOLDERS, MEMORY, OWN, PACKAGES, PROJECT, Mount
@@ -90,6 +90,7 @@ class Workshop:
         self.memory: list[Path] = []  # trusted memory folders
         self.notes = Notes(copy.dir / "memory", copy.project)
         self.folders: list[Box] = []  # copies of folders you opened (folderdoor.py)
+        self.writable: list[Box] = []  # those whose changes come out
         self.folder_notes: list[str] = []  # why one of those isn't in the box
         self.remarks: list[str] = []  # what couldn't be put in, for you
         self.mounts: list[Mount] = []  # as of the last time it opened
@@ -149,9 +150,64 @@ class Workshop:
                 self.folders.remove(box)
                 self.folder_notes.append(f"{at}: {clash} is in the box already, and overlaps it")
                 continue
-            out.append(Mount("read", str(box.tree), str(at), FOLDERS, "a copy; you opened it"))
-            out += [Mount("read", str(there), str(at / rel / ".git"), FOLDERS, "its git") for rel, there in box.gits().items()]
+            how, note = ("write", "a copy; you opened it to change too") if box.by else ("read", "a copy; you opened it")
+            out.append(Mount(how, str(box.tree), str(at), FOLDERS, note))
+            out += [Mount(how, str(there), str(at / rel / ".git"), FOLDERS, "its git") for rel, there in box.gits().items()]
+            if box.by:  # to run its tests, as in the project
+                out += [Mount("layer", src, dst, PACKAGES, "your installed packages") for src, dst in box.tool_folders()]
         return out
+
+    def whose(self, name: str) -> tuple[Box, str]:
+        """The copy a changed file is in, and its path there. Names are
+        relative in the project and full paths in folders you opened."""
+        if not os.path.isabs(name):
+            return self.copy, name
+        for box in self.writable:
+            if Path(name).is_relative_to(box.project) and Path(name) != box.project:
+                return box, str(Path(name).relative_to(box.project))
+        raise ValueError(f"{name} isn't in a folder that is open to change")
+
+    def bring_out(self, approved: dict[str, Entry | None] | None, session: int, task: int) -> tuple[Brought, list[str], list[str]]:
+        """Everything the agent did goes to your project and to the folders
+        you opened to change: (what came out, branches moved, commits that
+        wait). Only while shut."""
+        mine: dict[Path, dict[str, Entry | None]] = {}
+        for name, entry in (approved or {}).items():
+            box, rel = self.whose(name)
+            mine.setdefault(box.dir, {})[rel] = entry
+
+        def leave(box: Box) -> tuple[Brought, list[str], list[str]]:
+            got = box.bring_out("the agent's work", approved=None if approved is None else mine.get(box.dir, {}), session=session, task=task)
+            return got, *box.bring_commits(session=session, task=task)
+
+        res, moved, waiting = leave(self.copy)
+        for box in self.writable:
+            at = box.project
+            try:
+                if Path(os.path.realpath(at)) != at or not at.is_dir():
+                    raise OSError("it isn't there any more, or is a link now")
+                got, there, waits = leave(box)
+            except (OSError, ValueError) as exc:  # the rest still comes out
+                res.failed.append(f"{at} ({exc})")
+                continue
+            res.changed += [str(at / x) for x in got.changed]
+            res.held += [replace(h, path=str(at / h.path)) for h in got.held]
+            res.conflicts += [str(at / x) for x in got.conflicts]
+            res.failed += [str(at / x) for x in got.failed]
+            moved += [f"{at}: {x}" for x in there]
+            waiting += [f"{at}: {x}" for x in waits]
+        return res, moved, waiting
+
+    def changed(self) -> dict[str, str]:
+        """What the agent changed and didn't come out, by name (see whose)."""
+        return {**self.copy.changed(), **{str(b.project / rel): how for b in self.writable for rel, how in b.changed().items()}}
+
+    def git_behind(self) -> list[str]:
+        return [*self.copy.git_behind, *(str(b.project / rel) for b in self.writable for rel in b.git_behind)]
+
+    def drop(self) -> None:
+        for box in (self.copy, *self.writable):
+            box.drop()
 
     def own_packages(self) -> list[str]:
         """Package folders the agent can change for good, not only until the box closes."""
@@ -246,29 +302,32 @@ class Workshop:
         """What you changed goes in. Only while shut."""
         both = self.copy.refresh()
         self.notes.refresh(self.memory)
-        self._refresh_folders()
+        both += self._refresh_folders()
         self.mounts = self.plan()[0]  # for the screen, before it first opens
         return both
 
-    def _refresh_folders(self) -> None:
+    def _refresh_folders(self) -> list[str]:
         """One that can't be copied is left out: the project still works."""
-        from twinloop.folderdoor import too_big
+        from twinloop.folderdoor import too_big, with_work
 
-        ready = []
+        ready, both = [], []
         for box in self.folders:
             try:
                 if why := too_big(box.project):
                     raise OSError(why)
-                box.refresh()
+                conflicts = box.refresh()
+                both += [str(box.project / rel) for rel in conflicts if box.by]
                 ready.append(box)
             except (OSError, ValueError) as exc:
                 self.folder_notes.append(f"{box.project}: {exc}")
         self.folders = ready
+        self.writable = [b for b in ready if b.by]
         # Copies of folders you closed.
-        kept = {b.dir for b in ready}
+        kept = {b.dir for b in ready} | with_work(self.copy.dir, self.copy.project)
         for old in (self.copy.dir / "open").glob("*"):
             if old not in kept:
                 sandbox.remove_tree(old)
+        return both
 
     async def close(self) -> None:
         await self.open.close()
