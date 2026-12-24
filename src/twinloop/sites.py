@@ -8,7 +8,8 @@ do, or the address itself carries your code to whoever runs the site. So:
   (allowing them once or for the session still works);
 - an address that could carry data (a query, a long or random-looking part)
   still asks, even on a trusted site.
-The list is a file outside every project, so no repository can add to it.
+The lists are files outside every project: one for all projects, and one for
+sites a project file asked for and you said yes to, which count only there.
 """
 
 from __future__ import annotations

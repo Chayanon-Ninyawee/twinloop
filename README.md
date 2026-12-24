@@ -1,15 +1,16 @@
 # twinloop
 
-A personal coding/PC agent harness. You type a task in a terminal chat, an
-agent does it, and you approve every risky action.
+A personal coding/PC agent harness. You type a task in a terminal chat, and an
+agent does it in a box: a private copy of your project, where nothing needs your
+approval. What leaves the box goes through a few doors, and the risky ones ask you.
 
 v0.1 runs on the Claude Agent SDK, driving your installed `claude` CLI with
 your existing Claude Code login.
 
 ## Install
 
-Requires Fedora (or any Linux), Python 3.15, [uv](https://docs.astral.sh/uv/)
-and a logged-in Claude Code CLI (`claude` on PATH).
+Requires Fedora (or any Linux), Python 3.15, [uv](https://docs.astral.sh/uv/),
+bubblewrap (`bwrap`, for the box) and a logged-in Claude Code CLI (`claude` on PATH).
 
 ```sh
 uv sync
@@ -656,7 +657,8 @@ auto = true
 `CLAUDE.md` and `AGENTS.md` at the project root go into the agent's
 instructions, but only text you trusted. twinloop asks at start, showing
 what changed since you last trusted it, and `:trust` does the same
-mid-session (it applies from `:new`). A file changed by the agent or a
+mid-session (it applies from `:new`). Only the first 24,000 characters of each
+file go in; twinloop says so at start if one is longer. A file changed by the agent or a
 `git pull` is left out until you trust it again. twinloop never loads
 Claude Code's own settings, so this is the only way these files reach the
 agent.
@@ -718,5 +720,5 @@ project.
 
 ```sh
 uv run pytest            # offline: fake engine + fake SDK client
-uv run pytest -m live    # real CLI: checks project settings can't skip the policy
+uv run pytest -m live    # real CLI, uses your login: the box, a goal, messages during a task, settings can't skip the policy
 ```

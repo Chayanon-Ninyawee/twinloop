@@ -1,5 +1,8 @@
 # Memory and compaction: plan (built; see Build order for what was left out)
 
+Written before the box existed: where it says "sandboxed commands", read "commands in the box". They work on a
+copy of the notes, which is checked when it comes out. The README describes what exists.
+
 The agent keeps a wiki of plain markdown files. Memory is updated
 automatically (no approval) and pruned automatically, and it's easy for you
 to review and prune it by hand. Context is compacted earlier than the CLI
@@ -194,7 +197,7 @@ You can also just edit or delete the files; they're plain markdown.
 2. **In-repo memory from someone else** (`git pull`, a cloned repo) is
    someone else's text going into your prompt. twinloop records a digest
    after its own writes. If the memory changed outside twinloop, it shows
-   the diff and asks once to trust it, like `.twinloop.toml`.
+   the diff and asks once to trust it.
 3. **Sandboxed commands can't write memory**, and shell commands that name
    it ask.
 4. **Secrets:** a content check for keys and tokens blocks the write and

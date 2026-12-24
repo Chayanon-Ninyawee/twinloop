@@ -2,10 +2,11 @@
 
 The SDK engine loads no Claude Code settings (setting_sources=[]), so the
 CLI never reads these by itself. twinloop puts them into the system prompt,
-but only text you trusted: the exact bytes (sha256, kept outside the repo,
-like .twinloop.toml). A copy of the trusted text is kept too, so `:trust`
+but only text you trusted: the exact bytes (sha256, kept outside the repo).
+A copy of the trusted text is kept too, so `:trust`
 can show what changed. A file that changed since (the agent edited it, a
-git pull) is left out until you trust it again.
+git pull) is left out until you trust it again. Only the first MAX_CHARS of a
+file go in, and both you and the agent are told when that cuts something off.
 """
 
 from __future__ import annotations
@@ -38,6 +39,18 @@ class InstructionFile:
     @property
     def trusted(self) -> bool:
         return self.data is not None and _load_store(trust_store_path()).get(str(self.path)) == self.digest
+
+    @property
+    def text(self) -> str:
+        return (self.data or b"").decode("utf-8", "replace")
+
+    @property
+    def cut(self) -> str:
+        """For you: how much of it doesn't reach the agent, or empty."""
+        if len(self.text) <= MAX_CHARS:
+            return ""
+        return (f"{self.path.name} is too long: the agent gets only the first {MAX_CHARS:,} of {len(self.text):,} characters. "
+                "Move details to another file and name it there")
 
     def _copy(self) -> Path:
         return _state() / (hashlib.sha256(str(self.path).encode()).hexdigest()[:16] + ".md")
@@ -83,9 +96,10 @@ def prompt_section(project: Path) -> str:
             parts.append(f"({f.path.name} exists but isn't included: the user hasn't trusted its current text. "
                          "Don't rely on it unless the user asks.)")
             continue
-        text = (f.data or b"").decode("utf-8", "replace")
-        if len(text) > MAX_CHARS:
-            text = text[:MAX_CHARS] + "\n… (truncated)"
+        text = f.text
+        if f.cut:
+            text = (text[:MAX_CHARS] + f"\n… (truncated: these are the first {MAX_CHARS:,} of {len(text):,} characters. Read the rest of "
+                    f"{f.path.name} before you start: it holds rules too)")
         parts.append(f"## {f.path.name}\n{text}")
     if not parts:
         return ""

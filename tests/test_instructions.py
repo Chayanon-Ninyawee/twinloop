@@ -1,6 +1,7 @@
 """CLAUDE.md / AGENTS.md go into the prompt only as text you trusted."""
 
 import io
+from pathlib import Path
 
 from tests.test_ui import scripted
 from twinloop import instructions as I
@@ -39,7 +40,24 @@ def test_symlinks_and_folders_are_ignored(project, tmp_path):
 def test_long_files_are_truncated(project):
     (project / "CLAUDE.md").write_text("x" * (I.MAX_CHARS + 100))
     I.find(project)[0].trust()
-    assert "truncated" in I.prompt_section(project)
+    assert "truncated" in I.prompt_section(project) and "Read the rest of CLAUDE.md" in I.prompt_section(project)
+
+
+async def test_you_are_told_what_doesnt_reach_the_agent(project, capsys):
+    from twinloop.cli import trust_instructions
+
+    (project / "AGENTS.md").write_text("x" * I.MAX_CHARS)
+    (project / "CLAUDE.md").write_text("x" * (I.MAX_CHARS + 1))
+    for _ in range(2):  # trusted or not
+        await trust_instructions(project)
+        err = capsys.readouterr().err
+        assert "CLAUDE.md is too long" in err and "AGENTS.md is too long" not in err
+        I.find(project)[0].trust()
+
+
+def test_our_own_rules_reach_the_agent_whole():
+    [ours] = [f for f in I.find(Path(__file__).parent.parent) if f.path.name == "CLAUDE.md"]
+    assert not ours.cut
 
 
 async def test_trust_command(project, log):

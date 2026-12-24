@@ -25,14 +25,13 @@ THE BOX          |
 ```
 
 - The CLI's own file and shell tools are switched off (`tools=`). Ours reach the
-  helper through **one** in-process SDK server. This changes the rule "no MCP
-  servers" in CLAUDE.md to "only twinloop's own".
+  helper through **one** in-process SDK server, the only MCP server there is.
 - twinloop never reads the login file, and the box never contains it.
 - `WebFetch` and `WebSearch` stay the CLI's own. They are doors and go through the gate.
 - The CLI's working folder is your real project, so old conversations continue. It
   runs git where it works, so it gets `GIT_DIR=/dev/null`; it never works in the
   box's files, whose git settings belong to the agent.
-- The wall sits behind a small interface (start, call, pause, stop), so a VM can
+- The wall sits behind a small interface (call, shut, close), so a VM can
   replace bubblewrap later.
 
 ## What the box contains
@@ -45,19 +44,20 @@ that same list.
 | Copy of the project | read, write. Without files that look like secrets |
 | Copy of the memory notes | read, write. Checked on the way out |
 | `/usr`, a few files from `/etc` | read only |
-| Tool folders you list, such as a compiler in your home folder | read only, shown |
+| Tool folders: well-known ones, and what you add (`:tools add`) | read only, shown |
+| Folders you open (`:open`) | a copy, to read or also to change |
 | `/tmp`, its own localhost | private |
 
-Today's sandbox does the opposite: it shows the whole computer read-only and hides parts.
+The sandbox before it did the opposite: it showed the whole computer read-only and hid parts.
 
-One box stays open per conversation. It needs limits for memory, number of processes and disk.
+One box stays open while twinloop runs. It has limits for memory, number of processes and disk.
 
 ## Doors
 
 | Door | Rule | What it adds to the risk |
 |---|---|---|
 | Project into the box | automatic, no secrets | secrets are recognised by name only, so one can slip in |
-| Work out of the box | at the goal, checked, one `:undo` | code you later run yourself |
+| Work out of the box | after each task (with `:goal`: when the check passes), checked, one `:undo` | code you later run yourself |
 | Files that run by themselves (`.envrc`, hooks, editor tasks) | wait in `:waiting`, never interrupt | they'd run outside the box without you starting them |
 | Packages (PyPI, npm) | automatic, exact hosts | a bad package runs, but only in the box |
 | Trusted sites | automatic, exact hosts | pages can try to trick the agent |
@@ -67,8 +67,13 @@ One box stays open per conversation. It needs limits for memory, number of proce
 | `git push` | ask, every time, showing exactly what goes where | the commits are out for good |
 | Your computer | ask | full access |
 
-The agent can ask for a door, never open one. The access screen warns about
-combinations: private files together with an open way out.
+The agent can ask for a door, never open one. With a folder open, the access screen says
+that what the agent reads there can leave through every other door.
+
+A project can ask for doors too, in `.twinloop.toml` (shared through git) or
+`.twinloop.local.toml` (only yours, out of git). Neither file opens anything: each door and each
+looser rule needs your yes at start, and your answers are kept outside the project, because a
+saved yes must be impossible to fake. README, "Sharing a project".
 
 ## What you see (`:access`)
 
@@ -115,7 +120,7 @@ for no-box mode, and `risk.py` / `review.py` for commands on your computer.
 - **Tools:** calls to any tool not ours; an answer that is huge, malformed or
   forged. Commands share the box with the helper and can fake its answers, so an
   answer is only ever text for the model, and nothing outside decides by it.
-- **Way out:** files swapped while they are read (the box is paused first), links,
+- **Way out:** files swapped while they are read (the box is closed first), links,
   names that draw fake lines, git settings or hooks, mass deletion, your own newer changes.
 - **Check:** the agent changing tests, the check, or leaving a program running that
   affects it.
@@ -139,7 +144,7 @@ after each task takes 0.4 s (0.85 s before). `experiments/profile_copy.py` measu
 
 Limits of this test: few runs, small new projects, no long conversations. Most
 of the saving is our shorter tool descriptions (about 3,600 tokens less at the start).
-They'll grow with the missing parts below.
+They may have grown since.
 
 ## Solved while building
 
@@ -175,7 +180,7 @@ working until step 5.
    Web search: "this session" covers only ordinary searches, not text that could carry data out.
    `git push`: you see the commits and files, and twinloop sends exactly those, without hooks.
 
-## To decide
+## Decided
 
 1. **Decided: yes.** Our own tools in the box; the rule becomes "only twinloop's own MCP server".
 2. **Decided: yes.** Stop after 3 rounds without progress, unless "always continue" is on.

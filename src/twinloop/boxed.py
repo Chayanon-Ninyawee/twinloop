@@ -2,8 +2,9 @@
 
 Inside the box nothing asks: the agent's file and shell tools run there and
 can't reach anything else, so there is nothing to judge but your own `deny`
-and `ask` rules. Doors are what's left, and policy.decide() judges them as
-always: the web, and commands on your computer.
+and `ask` rules. Doors are what's left: policy.decide() judges the web as
+always, and a command on your computer asks, unless you allowed exactly that
+one (commanddoor.py).
 """
 
 from __future__ import annotations

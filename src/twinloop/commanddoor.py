@@ -12,8 +12,8 @@ the program, and not a file it uses. So:
 What twinloop can't see: libraries and settings the program loads, and
 services it talks to. `:allow` says so.
 
-Only ui.py calls allow() and forget(), with what you typed. The list is kept
-per project, outside every project.
+Only ui.py, with what you typed, and projectdoors.py, after your yes at start,
+call allow() and forget(). The list is kept per project, outside every project.
 """
 
 from __future__ import annotations

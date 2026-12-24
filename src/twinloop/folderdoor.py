@@ -10,8 +10,8 @@ task by the project's rules: what runs by itself waits for your yes, your
 version wins, one :undo takes back all of it. The two kinds of copy are kept
 apart: a copy to read never turns into one whose changes come out.
 
-Only ui.py calls open_() and close(), with what you typed. The list is kept
-per project, outside every project, and shown at each start: an open door
+Only ui.py, with what you typed, and projectdoors.py, after your yes at start,
+call open_() and close(). The list is kept per project, outside every project, and shown at each start: an open door
 must not be forgotten.
 """
 

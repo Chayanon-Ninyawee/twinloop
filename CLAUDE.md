@@ -5,46 +5,24 @@
 ```
 cli.py ──> ui.Repl ──> session.run_task ──> Engine.run(task) -> async stream of Events
   │           (knows only Engine + Events)       │
-  │                                              └─ every tool call ─> gate.PermissionGate ─> policy.decide
-  └─ auth.preflight, log.EventLog, engines.make_engine
+  │                                              └─ every tool call ─> gate.PermissionGate ─> boxed.decide_boxed (the box)
+  │                                                    └─ gate.use ─> workshop: runs it in the box      or policy.decide (--no-box, the web)
+  └─ auth.preflight, log.EventLog, projectdoors (asks for doors), engines.make_engine
 ```
 
 - **UI**: `ui.Repl` holds the loop and commands. `render.Renderer` does all
   output with rich, and never treats engine text as markup. `inputs.py` has
   `PromptInput` (prompt_toolkit, for terminals) and `PlainInput` (pipes and
   tests). Ctrl+C inside a prompt comes back as `INTERRUPT`, not as SIGINT.
-  `PromptInput` changes prompt_toolkit's default layout:
-  - It passes `show_frame=True` on every `prompt_async` call, because that
-    method defaults it to False.
-  - The status line is inserted right under the box. `bottom_toolbar` would
-    pin it to the bottom of the terminal.
-  - Completions are listed under the box, not as a floating menu.
-  - The input fits its text (`dont_extend_height`, `reserve_space_for_menu=0`).
-  - `erase_when_done` clears the box, and a compact `❯ task` echo replaces it.
-  - Vim-style: `editing_mode=VI`, `multiline=True`. Enter never submits:
-    our eager bindings override prompt_toolkit's (vi navigation Enter and
-    Esc+Enter both accept by default). Ctrl+S and `:w` send. `:` in normal
-    mode opens a separate one-line command `Buffer` under the box; a command
-    ends the prompt with `Cmd(text)` and keeps the draft for the next prompt.
-    `PromptInput.commands_in_text = False`, so the Repl treats typed text as
-    a task; `PlainInput` (True) still parses `:commands` from lines.
+  The box is vim-style, and Enter never sends.
 
-- **While a task runs** the task box stays open (`read(kind="busy")`, only for
-  inputs with `busy_box = True`): `Repl._type_along()` reads it next to the
-  event loop. Live progress is `Renderer.live_rows()`, drawn by the box;
-  without a box, rich `Live` draws the same rows. All output goes through
-  `render._Screen`, which prints above an open box (`print_above`): never
-  write to stdout another way during a run. The latest tool calls are held in
-  `Renderer._held` (drawn by `live_rows()`) so repeats become one line with a
-  count: every method that prints calls `flush()` first. An approval first calls
-  `_take_keyboard()`: exactly one prompt owns the keyboard, and while the user
-  is `composing()` only Tab hands it over, so typed text can't approve
-  anything. Never weaken that. Every prompt passes `handle_sigint=False`, or
-  prompt_toolkit removes our Ctrl+C handler. The Repl owns the queue of unread
-  messages; the engine only reports `message_read`. Unread at `Done`:
-  `take_queued()` runs them as the next task, or puts them back in the box
-  after a cancel or error. Tests: `test_busy_input.py`, and
-  `test_busy_terminal.py` (the real UI in a pseudo-terminal).
+- **While a task runs** the task box stays open. All output goes through
+  `render._Screen`: never write to stdout another way during a run. Exactly
+  one prompt owns the keyboard (`_take_keyboard()`), and while the user is
+  `composing()` only Tab hands it over, so typed text can't approve anything.
+  Never weaken that. Every prompt passes `handle_sigint=False`, or
+  prompt_toolkit removes our Ctrl+C handler. Tests: `test_busy_input.py`,
+  `test_busy_terminal.py`.
 
 - **Swap point = the engine**, not the model. `engines/base.py::Engine` has
   `run(task) -> AsyncIterator[Event]`, `cancel()`, `reset()` and `close()`.
@@ -54,36 +32,12 @@ cli.py ──> ui.Repl ──> session.run_task ──> Engine.run(task) -> asyn
   single background task (`_session_main`), as the SDK docs recommend. Runs
   send requests to it through a queue. Model switches call
   `client.set_model()`, so the context is kept.
-- **Continuing** (`-c` / `--resume`): engines expose `conversation_id` and
-  `resume(id)`. `session.run_task` logs `turn_end` with the conversation id.
-  `transcript.py` rebuilds earlier turns from twinloop's OWN logs and never
-  reads engine storage such as `~/.claude`. The SDK engine passes
-  `resume=conversation_id` whenever it opens a client, so context also
-  survives a CLI crash. Only `reset()` (`:new`) clears it.
-- **Models**: every engine has `model` (None means engine default),
-  `set_model()` (applies from the next task) and `list_models()`.
-  `list_models()` returns a list of `ModelInfo` and must spend no usage. The
-  UI's `:model` command and the `--model` flag both go through these. Per-engine
-  defaults live in `config.py`, in `[engines.<name>] model = ...`.
-  Each `task` log record has `requested_model`. Each `done` event has `model`,
-  the concrete model that ran.
-- **Events** (`events.py`): `text`, `tool_request`, `tool_result`,
-  `approval_needed`, `usage`, `done`, `error`, plus `text_delta` (reply text
-  as it is generated, display only: not logged, not in transcripts; the full
-  `text` always follows) and `thinking_delta` (the same for thinking;
-  `events.LIVE_ONLY`), and `message_read` (the model has a message sent with
-  `Engine.add_message()` during the run; it must come before the reply to it).
-  The CLI may confirm that only on the result, so the SDK engine reports it at
-  the first `message_start` after the tool step, and sends `message_unread`
-  before `Done` if the confirmation never came (the UI queues it again). The SDK engine sends such messages
-  only at a tool step, with a uuid, and reads until a result covers them; if
-  one may still be pending when the task ends (cancel, error), it closes the
-  client so the CLI can't start a turn on its own. `usage` carries running token
-  totals for the task plus context size/limit; engines that can't count
-  tokens simply never send it. The SDK engine counts each API message once
-  (by message id) and asks `get_context_usage()` once per model for the
-  window size (token counting is not billed). The UI answers `approval_needed` with
-  `ev.approve()` or `ev.deny()`.
+- **Continuing** (`-c` / `--resume`): `transcript.py` rebuilds earlier turns
+  from twinloop's OWN logs and never reads engine storage such as `~/.claude`.
+- **Models**: `:model` and `--model` go through the engine's `set_model()` and
+  `list_models()`. Listing must spend no usage.
+- **Events** (`events.py`): what an engine tells the UI. `events.LIVE_ONLY`
+  ones are shown and never logged.
 - **Engines**: `claude_sdk.py` is real and is the ONLY module that imports
   `claude_agent_sdk`. `fake.py` is scripted and used in tests.
   `engines/_stream.py` turns a worker that emits events into the stream.
@@ -93,7 +47,7 @@ cli.py ──> ui.Repl ──> session.run_task ──> Engine.run(task) -> asyn
   `Store` snapshots memory around each task (`:memory undo`, log.md) and
   tracks a digest, so repo memory changed outside twinloop is left out of
   the prompt until trusted. The system prompt comes from
-  `gate.system_prompt()` (AGENT_GUIDANCE + `gate.prompt_sections`, such as
+  `gate.system_prompt()` (BOX_GUIDANCE, or AGENT_GUIDANCE without a box, + `gate.prompt_sections`, such as
   the memory indexes); every engine must use it.
   Staleness (source fingerprints, ageing, instruction-like notes) is
   computed by twinloop without a model. `memory_lint.py` runs cleanup only
@@ -106,29 +60,9 @@ cli.py ──> ui.Repl ──> session.run_task ──> Engine.run(task) -> asyn
   verdict, plus the step limit (a checkpoint: it asks "keep going?", and
   anything but yes sets `limit_hit`). It fails closed. `log.py` is the JSONL log,
   written by `session.run_task` and the gate.
-- **Later, not built**: an own agent loop on the Claude API, and local-model
-  adapters. The UI, policy and log must not change. To add one:
-  1. Create `engines/<name>.py` implementing the Engine protocol. Use
-     `engines/_stream.stream()` for the event stream.
-  2. The engine executes its own tools. Call `await gate.check(id, tool,
-     input, emit)` before EVERY tool runs, and run the tool only if the
-     result is allowed. Call `gate.finished(id)` right after it ran or
-     failed (it completes the undo record). Stop on `gate.limit_hit`.
-  3. Implement `add_message(id, text)` (give it to the model with the next
-     tool results, then emit `MessageRead`; forget it at `Done`).
-     Implement `compact(instructions)` (summarize the history, run no
-     tools, end with one Done; `compaction.py` decides when).
-     Implement `model`, `set_model()` and `list_models()`. Listing must not
-     spend usage. Keep the conversation history across `run()` calls, and
-     clear it in `reset()`. Release resources in `close()`.
-  4. Register the engine in `make_engine()` and `ENGINES`. Users set its
-     model with `[engines.<name>] model = ...`.
-  5. Add a factory with a scripted backend to
-     `tests/test_engine_contract.py::ENGINE_FACTORIES`, and make the contract
-     pass.
-  6. Auth: the Claude API needs an API key with pay-per-use billing. Never use
-     subscription or OAuth tokens. The no-API-key preflight in `auth.py` is
-     only for the `claude` engine.
+- **Details**: `docs/architecture.md` has the input box, events, continuing
+  and models in full, and the steps for adding an engine (an own loop on the
+  Claude API, local models: not built yet). Read it before changing those.
 
 ## Rules
 
@@ -155,8 +89,8 @@ cli.py ──> ui.Repl ──> session.run_task ──> Engine.run(task) -> asyn
    - Web (`web = "docs"`, the default): exact hosts in `rules.DOC_SITES`
      over https don't ask. Never add a site where strangers can post pages.
      The model's own judgement of a page never replaces an approval.
-     Sites the user trusts for good (`sites.py`, `Rules.sites`, only ever set
-     from the user's own list): exact hosts, none in `STRANGERS_POST`
+     Sites the user trusts for good (`sites.py`, `Rules.sites`: the user's own
+     list, and for one project what they said yes to at start): exact hosts, none in `STRANGERS_POST`
      (re-checked on every load and use), and addresses that
      `may_carry_data()` still ask. Tests: `test_sites.py`.
    - Secret files (`secretfiles.py`, by name; `secrets = "hide"`, the
@@ -262,7 +196,8 @@ cli.py ──> ui.Repl ──> session.run_task ──> Engine.run(task) -> asyn
        by it: commands in the box can fake it.
      - Nothing outside may run git in `tree/`, or in the box's `git/`.
      - Secret files and files under `deny Read(...)` never go in.
-     - Only ui.py calls `tooldoor.add/remove`, `folderdoor.open_/close` and `commanddoor.allow/forget`, with what the user typed.
+     - Doors are opened and closed only by ui.py, with what the user typed, and by projectdoors.py, after their yes at
+       start. `test_run.py::test_the_agent_has_no_way_to_call_it` lists who may call what.
      - `:allow` (`commanddoor.py`): the agent may choose nothing about such a command but when it runs. Exact text, no
        shell, from the home folder, no word or program the agent can change, the program pinned by its contents, and all
        of it checked again right before it runs (`gate.use`). Deny and ask rules come first. Tests: `test_command_door.py`.
@@ -314,7 +249,7 @@ cli.py ──> ui.Repl ──> session.run_task ──> Engine.run(task) -> asyn
      ask and is `risk.too_long()` (several lines, > 4 chained, or nested:
      `risk.nested_commands()`) is denied with `gate.SPLIT_MESSAGE`
      without asking (`long_commands = "split"`, the default).
-     `gate.AGENT_GUIDANCE` goes into every engine's system prompt. `s`
+     `s`
      answers with `Answer(sandbox=True)`, and the gate returns a box
      result.
      Tests: `test_risk.py`; add a case for every new risk pattern.
@@ -381,13 +316,15 @@ written by twinloop only). The index:
 ## Working inside twinloop
 
 When twinloop develops itself, it runs from an installed copy
-(`uv tool install --from . twinloop`): the repo's code is not what's
+(`uv tool install --force --from ~/git/twinloop twinloop`): the repo's code is not what's
 running. Commands run in the box: `uv run pytest -q` and git commits work there
 without asking. Commands needing the network or your login ask. The live tests
 need `TWINLOOP_OUTSIDE=1 uv run pytest -q -m live`. Don't install or
 reinstall twinloop yourself; the user does it after reviewing.
 CLAUDE.md/AGENTS.md reach the agent only as text the user trusted
-(`instructions.py`); never make that automatic.
+(`instructions.py`); never make that automatic. Only the first
+`instructions.MAX_CHARS` characters do, so keep this file below that (a test
+checks it) and put details in `docs/`.
 
 ## Commands
 
