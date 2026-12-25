@@ -11,12 +11,13 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from twinloop import commanddoor, folderdoor, projectfile, sandbox, sites, tooldoor, wall
+from twinloop import commanddoor, folderdoor, projectfile, sandbox, sites, tooldoor, vmdoor, wall
 from twinloop.abilities import doors, grouped
 from twinloop.browser import missing, pictures
 from twinloop.goal import Saved
 from twinloop.policy import Verdict
 from twinloop.screen import missing_text
+from twinloop.vm import missing_text as no_vm_text
 from twinloop.wall import Mount
 
 Section = tuple[str, list[str]]
@@ -61,6 +62,10 @@ def who_asked(gate: Any) -> list[Section]:
                 add("tool", t.path, f"use {short(t.path, home)} in the box", "you added it")
         for c in commanddoor.listed(project):
             add("command", c, f"run on your computer: {c}", "you allowed it")
+        for i in vmdoor.listed(home, project, [b.project for b in gate.shop.writable]):
+            lines.append(f"start VMs from {i.name} ({short(i.path, home)}) · you added it")
+        if vmdoor.kvm(project):
+            lines.append(f"use {vmdoor.KVM} · you opened it")
         if check := Saved.load(gate.box.dir).check:
             add("check", check, f"check for goals: {check}", "you set it")
     every = sites.load()
@@ -124,6 +129,18 @@ def sections(gate: Any, mounts: list[Mount], preview: Callable) -> list[Section]
         if does:
             lines.append(f"{does}a screen of its own (headless sway), for programs with windows · your display, clipboard, keyboard, D-Bus and GPU "
                          f"aren't there, and it ends with the box; screenshots are kept for you in {short(str(pictures()), home)}")
+    images = [m for m in there if m.group == wall.IMAGES]
+    fast = any(m.group == wall.DEVICES for m in there)
+    lines += [f"reads    {short(m.src, home)} · {m.note} for VMs, never changed (:vm remove takes it out)" for m in images]
+    lines += [f"uses     {m.dst} · {m.note}: every program in the box can use it (:vm kvm off closes it)" for m in there if m.group == wall.DEVICES]
+    no_vm = gate.vm.missing() if gate.vm is not None else []
+    if gate.vm is not None and not no_vm:
+        does = {Verdict.ALLOW: "starts   ", Verdict.ASK: "asks for "}.get(preview("VM", {"action": "stop"})[0].verdict)
+        if does and images:
+            lines.append(f"{does}a virtual machine from your images, one at a time · {gate.vm.limits()}; it reaches only the box, and ends with it; "
+                         + ("KVM is open" if fast else "KVM is closed, so it's slow (:vm kvm on)"))
+        elif does:
+            lines.append(f"         no virtual machine: you registered no image (:vm add <name> <file>) · KVM is {'open' if fast else 'closed'}")
     out: list[Section] = [("In the box, without asking (it has no network)", lines)]
 
     found, _ = grouped(gate.rules, project, preview, doors(gate.rules, project))
@@ -149,6 +166,8 @@ def sections(gate: Any, mounts: list[Mount], preview: Callable) -> list[Section]
         left.append(missing())
     if no_screen:
         left.append(missing_text(no_screen))
+    if no_vm:
+        left.append(no_vm_text(no_vm))
     if left:
         out.append(("Not in the box (:tools add PATH puts a program in, :open PATH a folder to read, :open PATH write to change)", left))
     always = ["Claude's service sees whatever the agent reads. The box can't change that."]
@@ -158,6 +177,8 @@ def sections(gate: Any, mounts: list[Mount], preview: Callable) -> list[Section]
     if changes := [short(m.dst, home) for m in opened if m.how == "write"]:
         always.append(f"Its work in {_some(changes)} comes out after each task like the project's. Whatever else uses that folder "
                       "then runs the agent's code.")
+    if fast:
+        always.append("With KVM open, programs in the box can talk to a part of your computer's kernel. With a bug in it, one could get out of the box.")
     out.append(("Always", always))
     return out
 
@@ -167,4 +188,5 @@ def one_line(gate: Any) -> str:
     tools = {m.dst for m in gate.shop.mounts if m.group == wall.TOOLS and m.note != "covered"}
     web = getattr(gate.rules, "web", "ask")
     n, w, c = len(gate.shop.folders), len(gate.shop.writable), len(commanddoor.listed(gate.project_root))
-    return f"box: this project, " + (f"{n} open folder{'s' * (n != 1)}{f' ({w} to change)' if w else ''}, " if n else "") + f"{len(tools)} tool{'s' * (len(tools) != 1)}" + (", web docs" if web == "docs" else "") + (f", {c} command{'s' * (c != 1)} on your computer" if c else "")
+    kvm = ", KVM" if any(m.group == wall.DEVICES for m in gate.shop.mounts) else ""
+    return f"box: this project, " + (f"{n} open folder{'s' * (n != 1)}{f' ({w} to change)' if w else ''}, " if n else "") + f"{len(tools)} tool{'s' * (len(tools) != 1)}" + (", web docs" if web == "docs" else "") + (f", {c} command{'s' * (c != 1)} on your computer" if c else "") + kvm

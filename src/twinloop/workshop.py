@@ -4,6 +4,7 @@
     wall.py      the list of what exists inside, as a bwrap command line
     openbox.py   that sandbox while it's open, with box_helper.py in it
     tooldoor.py  programs from outside /usr
+    vmdoor.py    images for virtual machines, and /dev/kvm
     notes.py     the copy of the memory
     this file    puts them together
 
@@ -26,7 +27,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
-from twinloop import box_browser, box_helper, box_screen, installs, sandbox, tooldoor, wall
+from twinloop import box_browser, box_helper, box_screen, box_vm, installs, sandbox, tooldoor, vmdoor, wall
 from twinloop.box import Box, Brought, Entry
 from twinloop.commanddoor import Ready
 from twinloop.notes import Notes
@@ -36,6 +37,7 @@ from twinloop.wall import FOLDERS, MEMORY, OWN, PACKAGES, PROJECT, Mount
 HELPER = "/run/twinloop/helper.py"
 DRIVER = "/run/twinloop/box_browser.py"  # the helper looks for these next to itself
 SCREEN = "/run/twinloop/box_screen.py"
+VM = "/run/twinloop/box_vm.py"
 
 
 def _schema(required: str, **props: Any) -> dict[str, Any]:
@@ -98,6 +100,7 @@ class Workshop:
         self.writable: list[Box] = []  # those whose changes come out
         self.folder_notes: list[str] = []  # why one of those isn't in the box
         self.remarks: list[str] = []  # what couldn't be put in, for you
+        self.images: dict[str, str] = {}  # what a VM can start from, {name: format}, as of the last plan()
         self.mounts: list[Mount] = []  # as of the last time it opened
         self.open = OpenBox(self._argv, copy.dir, limits)
         self.reading = False  # see for_reviewer()
@@ -155,6 +158,10 @@ class Workshop:
         if not self.reading:
             mounts.append(Mount("read", str(Path(box_browser.__file__).resolve()), DRIVER, OWN, "what drives the browser"))
             mounts.append(Mount("read", str(Path(box_screen.__file__).resolve()), SCREEN, OWN, "what drives the screen"))
+            mounts.append(Mount("read", str(Path(box_vm.__file__).resolve()), VM, OWN, "what drives virtual machines"))
+            more, self.images, left_out = vmdoor.mounts(self.home, project, [b.project for b in self.folders if b.by])
+            mounts += more
+            self.remarks = [*self.remarks, *left_out]
         mounts += self._opened(mounts)
         return mounts, self._env(mounts, env)
 

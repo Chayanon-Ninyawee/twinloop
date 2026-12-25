@@ -240,6 +240,7 @@ async def amain(args: argparse.Namespace) -> int:
     from twinloop.compaction import ContextConfig
     from twinloop.screen import Screen
     from twinloop.subagents import SubagentConfig, Subagents
+    from twinloop.vm import VM, VMConfig
 
     user_cfg = config_path()
     try:
@@ -247,6 +248,7 @@ async def amain(args: argparse.Namespace) -> int:
         context = ContextConfig.parse(settings.get("context"), str(user_cfg))
         goals = GoalConfig.parse(settings.get("goal"), str(user_cfg))
         subs = SubagentConfig.parse(settings.get("subagents"), str(user_cfg))
+        vms = VMConfig.parse(settings.get("vm"), str(user_cfg))
     except ValueError as exc:
         print(f"twinloop: {exc}", file=sys.stderr)
         log.close()
@@ -254,6 +256,7 @@ async def amain(args: argparse.Namespace) -> int:
     if boxed:
         gate.browser = Browser(gate)  # before the engine asks which tools there are
         gate.screen = Screen(gate)
+        gate.vm = VM(gate, vms)
     backstop = context.compact_at_tokens + 100_000 if context.auto else None
     engine = make_engine(engine_name, gate, project, cli_path=cli_path, max_turns=args.max_turns, model=model,
                          compact_window=backstop)
@@ -332,7 +335,7 @@ async def amain(args: argparse.Namespace) -> int:
         await engine.cancel()
         await gate.end_subagents()
         await engine.close()
-        gate.browser = gate.screen = None  # they end with the box
+        gate.browser = gate.screen = gate.vm = None  # they end with the box
         if gate.shop is not None:
             await gate.shop.close()
         log.write("exit", {"reason": "normal"})

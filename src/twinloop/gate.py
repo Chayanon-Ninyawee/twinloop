@@ -20,6 +20,7 @@ from twinloop.undo import EditBackup
 SUBAGENTS = "Subagents"  # subagents.TOOL
 BROWSER = "Browser"  # browser.TOOL
 SCREEN = "Screen"  # screen.TOOL
+VM = "VM"  # vm.TOOL
 Emit = Callable[[Event], Awaitable[None]]
 Policy = Callable[[str, dict[str, Any], Path], Decision]
 
@@ -225,6 +226,7 @@ class PermissionGate:
         self.subagents: Any = None  # subagents.Subagents, for the main agent in the box only (set by the CLI)
         self.browser: Any = None  # browser.Browser, the same
         self.screen: Any = None  # screen.Screen, the same
+        self.vm: Any = None  # vm.VM, the same
         self.doors: dict[str, int] = {}  # what the task reached outside the box, and how often
         self.start_run()
         if box:
@@ -536,8 +538,8 @@ class PermissionGate:
         res = found[2]
         if tool == SUBAGENTS:
             return await self.subagents.run(tool_input)
-        if tool in (BROWSER, SCREEN):
-            return await {BROWSER: self.browser, SCREEN: self.screen}[tool].run(tool_input)
+        if tool in (BROWSER, SCREEN, VM):
+            return await {BROWSER: self.browser, SCREEN: self.screen, VM: self.vm}[tool].run(tool_input)
         if res.door:
             # Looked at again: it may have changed since it was judged.
             ready = commanddoor.look(commanddoor.plain(str(tool_input["command"])), self.shop.home, self.project_root,
@@ -647,6 +649,7 @@ class PermissionGate:
         return [*(s for s in SPECS if self.offers(s[0])),
                 *([self.browser.spec()] if self.browser is not None and self.browser.program() else []),
                 *([self.screen.spec()] if self.screen is not None and not self.screen.missing() else []),
+                *([self.vm.spec()] if self.vm is not None and not self.vm.missing() else []),
                 *([self.subagents.spec()] if self.subagents is not None else [])]
 
     def _judge_subagents(self, tool_input: dict[str, Any], rules: Any) -> Decision:
@@ -665,9 +668,9 @@ class PermissionGate:
         return Decision(Verdict.ALLOW, "sub-agents only read, in the box", sandbox=True)
 
     def _judge_own(self, tool: str, owner: Any, tool_input: dict[str, Any], rules: Any, why_fine: str) -> Decision:
-        """Browser and Screen: owner is what runs them (or None)."""
+        """Browser, Screen and VM: owner is what runs them (or None)."""
         if owner is None or self.box is None:
-            return Decision(Verdict.DENY, f"there is no {tool.lower()} here")
+            return Decision(Verdict.DENY, f"there is no {tool if tool == VM else tool.lower()} here")
         for r in getattr(rules, "deny", ()):
             if r.applies_to(tool):
                 return Decision(Verdict.DENY, f"denied by rule {r}")
@@ -719,6 +722,8 @@ class PermissionGate:
             return self._judge_own(BROWSER, self.browser, tool_input, rules, "the browser runs in the box and reaches only servers there")
         if tool == SCREEN:
             return self._judge_screen(tool_input, rules)
+        if tool == VM:
+            return self._judge_own(VM, self.vm, tool_input, rules, "the virtual machine is in the box, and changes no image")
         if self.notes_only and (no := self._only_notes(tool, tool_input)):
             return no
         if self.shop is not None:
@@ -944,6 +949,10 @@ class PermissionGate:
             from twinloop.screen import missing_text
 
             parts.append(f"There is no Screen tool now: {missing_text(lacks)}. If the task needs one, tell the user this command; you can't run it.")
+        if self.vm is not None and (lacks := self.vm.missing()):
+            from twinloop.vm import missing_text as no_vm
+
+            parts.append(f"There is no VM tool now: {no_vm(lacks)}. If the task needs one, tell the user this command; you can't run it.")
         for section in self.prompt_sections:
             try:
                 text = section()

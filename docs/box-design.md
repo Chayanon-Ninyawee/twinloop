@@ -46,6 +46,8 @@ that same list.
 | `/usr`, a few files from `/etc` | read only |
 | Tool folders: well-known ones, and what you add (`:tools add`) | read only, shown |
 | Folders you open (`:open`) | a copy, to read or also to change |
+| Images for virtual machines (`:vm add`) | read only, shown |
+| `/dev/kvm` | only after `:vm kvm on` |
 | `/tmp`, its own localhost | private |
 
 The sandbox before it did the opposite: it showed the whole computer read-only and hid parts.
@@ -63,6 +65,8 @@ One box stays open while twinloop runs. It has limits for memory, number of proc
 | Trusted sites | automatic, exact hosts | pages can try to trick the agent |
 | Other sites, web search | ask | the address or search text can carry data out |
 | Another folder | only you open it: `:open PATH`, read-only unless you add `write` | its contents reach Claude |
+| An image for VMs | only you add it: `:vm add NAME FILE`, read only | its contents reach Claude |
+| `/dev/kvm` | only you open it: `:vm kvm on`, per project | every program in the box can reach a part of the kernel |
 | One exact command | only you allow it: `:allow COMMAND`, until its program changes | runs whenever the agent likes; its output reaches Claude |
 | `git push` | ask, every time, showing exactly what goes where | the commits are out for good |
 | Your computer | ask | full access |
@@ -204,6 +208,31 @@ for the browser.
 - **Limits**: 20 programs, the last 20,000 characters each prints, 30 s for a wait, 150 s for a call, 5,000 typed characters, 3.5 MB per picture. Memory and
   processes count for the box's own limits.
 
+## The virtual machine
+
+`vm.py` (outside), `box_vm.py` (in the box), `vmdoor.py` (the images and KVM), one tool: `VM(action, ...)`. Who gets it, how pictures are saved and what answers
+are worth is as for the browser.
+
+- **What runs.** One QEMU (`qemu-system-x86_64`, from fixed places in `/usr`), a process of the box that ends with it. Its options come from `box_vm.py`: no
+  defaults, no config files, no display.
+- **The image** is mounted read only at `/run/twinloop/images/<name>`; that is what keeps it unchanged. Each start makes a qcow2 layer over it in the box's `/tmp`,
+  and removes its name once QEMU has it open, so nothing is left however QEMU ends.
+- **Formats.** `vmdoor.look()` tells qcow2, raw and ISO apart by the first bytes, and QEMU is told which it is: it never guesses. A qcow2 file can name other
+  files (a backing file, a data file); those are refused. The file is looked at again each time the box opens: a link, or a place the agent's work comes
+  out to, takes it off.
+- **Network.** QEMU's user network makes ordinary connections from QEMU's own process, and that lives in the box's network namespace, where only
+  localhost is. `test_vm.py` runs a server outside, reaches it from outside, and shows that the VM reaches a server in the box but not that one.
+- **Files** go over a USB stick: a FAT16 file that `box_vm.py` writes and reads itself, so the VM needs no program of ours and no folder is
+  shared. What the VM wrote on it is read as hostile: sizes, loops and names are checked.
+- **Snapshots** are QEMU's own, in the layer: memory and disk. The stick is pulled out meanwhile and is no part of them.
+- **Serial console.** Every line the VM printed gets `| ` in front and loses its control characters, so none looks like a line of ours.
+- **Limits** come from `[vm]` in the user config and are added to each call outside the box (`VM.run`); `problem()` refuses such an input from the agent.
+  The disk limit is a limit on file size for the QEMU process. The agent can start its own QEMU with Bash: the box's limits hold for that one.
+- **KVM.** `/dev/kvm` is the only device that can be added (`wall.Mount(how="device")`), and only for the main box, the check, a goal's tester and `:run`. It gives every program there
+  the kernel's KVM interface: much more code of the host kernel than the box otherwise offers, some of it with a history of bugs that let a guest or a
+  local program take over the host. That's why it's a door of its own, never opened by an image or a project file.
+- **Limits of time**: at most 120 s for a wait (30 s if not said), about 130 s for a snapshot, 170 s for a call; 10 snapshots, 12,000 characters of the console at once.
+
 ## No-box mode
 
 `twinloop --no-box`, for changing the system or your dotfiles. Real files,
@@ -233,6 +262,8 @@ for no-box mode, and `risk.py` / `review.py` for commands on your computer.
   poses as another's; outliving the task; files that change under their box.
 - **Browser:** a page that reaches the internet or your computer; a faked picture; a page that hangs, floods the console or draws lines of ours; a profile or process that stays.
 - **Screen:** a program that reaches your display, clipboard, D-Bus or GPU; a faked picture; output or titles that draw lines of ours; a program that stays; a command that avoids a rule for Bash.
+- **VM:** a VM that writes to your image, reaches the network or your computer, or stays after the box; an image that names other files; a stick or console that
+  attacks what reads it; the agent bringing its own image or limits, or opening KVM.
 - **Doors:** data in web addresses, package names from elsewhere, a door opened by the agent.
 
 ## Measured (2026-12-24, `experiments/box_tools/`)

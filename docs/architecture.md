@@ -140,6 +140,7 @@ Tests that `CLAUDE.md` names itself aren't repeated here.
 | Sub-agents | `test_subagents.py` |
 | The browser | `test_browser.py` (the real Chromium; fails without it) |
 | The screen | `test_screen.py` (a real sway, Xwayland, foot and zenity; fails without them) |
+| Virtual machines, `:vm` | `test_vm.py` (a real QEMU with a tiny system from `tests/tiny_vm`, made with gcc; fails without them) |
 | Plain text in commands (`shelldata.mask()`) | `test_shelldata.py` |
 
 ## Adding an engine

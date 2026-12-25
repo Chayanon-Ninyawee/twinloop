@@ -2,4 +2,5 @@
 - [[current-work]]: the box and the project doors (`.twinloop.toml`, `.twinloop.local.toml`): built and in use; the user's decisions on the box and approvals; gotchas; what still needs the user
 - [[subagents]]: the `Subagents` tool (built): open items, why the main box shuts, a test gotcha
 - [[screen]]: the `Screen` tool (built): what is untested, SwayFX without a GPU, why not `wtype`
+- [[vm]]: the `VM` tool and `:vm` (built): what is untested, the test system in `tests/tiny_vm`, QEMU gotchas
 - [[browser]]: the `Browser` tool (built): what is untested, DevTools gotchas, a test-order trap with `cli.amain`

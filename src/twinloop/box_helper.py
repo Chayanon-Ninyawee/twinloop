@@ -7,8 +7,8 @@ reach. Commands run as the same user and could tamper with it, so twinloop
 takes its answers as text for the model and nothing more.
 
 Only the standard library, and nothing from twinloop: this file, and
-box_browser.py and box_screen.py next to it for the Browser and Screen
-tools, are all of twinloop that exists in the box.
+box_browser.py, box_screen.py and box_vm.py next to it for the Browser, Screen
+and VM tools, are all of twinloop that exists in the box.
 """
 
 import base64
@@ -222,7 +222,7 @@ def bash(command, timeout=120, _id=None):
     return text or "[no output]"
 
 
-_drivers = {}  # box_browser.py and box_screen.py, once they're needed
+_drivers = {}  # box_browser.py, box_screen.py and box_vm.py, once they're needed
 _driving = {}  # request id -> which of them has it
 _loading = threading.Lock()
 
@@ -254,14 +254,18 @@ def screen(_id=None, **args):
     return drive("box_screen", args, _id)
 
 
-TOOLS = {"Read": read, "Write": write, "Edit": edit, "Glob": glob, "Grep": grep, "Bash": bash, "Browser": browser, "Screen": screen}
+def vm(_id=None, **args):
+    return drive("box_vm", args, _id)
+
+
+TOOLS = {"Read": read, "Write": write, "Edit": edit, "Glob": glob, "Grep": grep, "Bash": bash, "Browser": browser, "Screen": screen, "VM": vm}
 _out = threading.Lock()
 
 
 def answer(req):
     try:
         args = {k: v for k, v in req["args"].items() if not k.startswith("_")}
-        if req["tool"] in ("Bash", "Browser", "Screen"):
+        if req["tool"] in ("Bash", "Browser", "Screen", "VM"):
             args["_id"] = req["id"]
         out, error = TOOLS[req["tool"]](**args), False
     except ToolError as exc:

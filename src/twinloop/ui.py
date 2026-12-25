@@ -146,6 +146,7 @@ class Repl:
         self._pins_next: str | None = None  # your messages, sent in front of the next task after a compaction
         self._folders_told: list[Any] = []  # opened folders the agent knows of in this conversation
         self._commands_told: list[str] = []  # the same for commands you allowed
+        self._images_told: tuple[list[Any], bool] = [], False  # the same for VM images, and KVM
         self._typing: asyncio.Task | None = None  # the box that stays open while a task runs
         self._queue: list[tuple[str, str]] = []   # (id, text) sent while running, not read by the agent yet
         self._kind = "task"                       # what run_one() is running
@@ -635,6 +636,8 @@ class Repl:
             await self.cmd_open(arg.strip(), close=cmd == f"{PREFIX}close")
         elif cmd == f"{PREFIX}allow":
             await self.cmd_allow(arg.strip())
+        elif cmd == f"{PREFIX}vm":
+            await self.cmd_vm(arg.strip())
         elif cmd == f"{PREFIX}sites":
             self.cmd_sites(arg.split())
         elif cmd == f"{PREFIX}approvals":
@@ -680,7 +683,7 @@ class Repl:
         self._pins_next = None
         self.runs.main.again("")
         self.runs.main.over(IDLE)
-        self._folders_told, self._commands_told = [], []
+        self._folders_told, self._commands_told, self._images_told = [], [], ([], False)
         if self.gate is not None:
             self.gate.results_dir = None
         self.log.write("reset", {})
@@ -842,7 +845,7 @@ class Repl:
         if done is None or done.reason != "completed":
             self.r.warn("compaction didn't finish; the conversation is unchanged")
             return
-        self._folders_told, self._commands_told = [], []  # the summary may have left them out
+        self._folders_told, self._commands_told, self._images_told = [], [], ([], False)  # the summary may have left them out
         self._pins_next = pins([text for t in self.turns
                                 for text in (t.task, *(e.text for e in t.events if isinstance(e, MessageRead)))])
         self.last_usage = None
@@ -1758,6 +1761,63 @@ class Repl:
         except (OSError, ValueError) as exc:
             self.r.warn(f"not allowed: {shown(str(exc))}")
 
+    async def cmd_vm(self, arg: str) -> None:
+        """The VM door: images, and KVM. Only you open it, like the others."""
+        from twinloop import vmdoor
+
+        if not self._in_box:
+            self.r.dim("there is no box (you started with --no-box), and virtual machines run only there")
+            return
+        project, shop = self.gate.project_root, self.gate.shop
+        writable = [b.project for b in shop.writable]
+        first, _, rest = arg.partition(" ")
+        name, _, path = rest.strip().partition(" ")
+        try:
+            if first == "add" and path.strip():
+                image = await asyncio.to_thread(vmdoor.add, name, path.strip(), shop.home, project, writable)
+                self.log.write("vm", {"add": image.name, "path": image.path})
+                self.r.line(f"  the agent can start VMs from {shown(image.name)} ({shown(image.path)}, {image.format}) from the next task on, "
+                            "in this project", "green")
+                self.r.dim("  the file is never changed: what a VM writes is thrown away")
+                self.r.dim("  the agent can read everything in it, also passwords, and Claude's service sees what it reads")
+            elif first == "remove" and name and not path:
+                if vmdoor.remove(name, project):
+                    self.log.write("vm", {"remove": name})
+                    self.r.line(f"  {shown(name)} is off the list from the next task on. The file stays", "green")
+                else:
+                    self.r.warn(f"there is no image {shown(name)}")
+            elif first == "kvm" and rest.strip() in ("on", "off"):
+                on = rest.strip() == "on"
+                vmdoor.set_kvm(on, project)
+                self.log.write("vm", {"kvm": on})
+                if on:
+                    self.r.line("  KVM is open for this project from the next task on: VMs run fast", "yellow")
+                    self.r.dim("  the risk: every program in the box can now talk to KVM, a part of your computer's kernel. With a bug in it, a program "
+                               f"could get out of the box or crash the computer · {PREFIX}vm kvm off closes it")
+                else:
+                    self.r.line("  KVM is closed from the next task on: VMs still work, but slowly", "green")
+            elif arg:
+                self.r.warn(f"usage: {PREFIX}vm [add <name> <file> | remove <name> | kvm on | kvm off]")
+            else:
+                found = await asyncio.to_thread(vmdoor.listed, shop.home, project, writable)
+                for i in found:
+                    self.r.line(f"  {shown(i.name)}  {shown(i.path)}" + (f"  (can't be used: {shown(i.why)})" if i.why else f"  ({i.format})"))
+                if not found:
+                    self.r.dim(f"  no images yet · {PREFIX}vm add <name> <file>")
+                gone = vmdoor.no_kvm()
+                if vmdoor.kvm(project):
+                    self.r.line("  KVM is open" + (f", but {gone}" if gone else ": VMs run fast"), "yellow")
+                else:
+                    self.r.dim(f"  KVM is closed: VMs work, but slowly · {PREFIX}vm kvm on opens it (the README explains the risk)")
+                if self.gate.vm is not None:
+                    from twinloop.vm import missing_text
+
+                    self.r.dim(f"  a VM gets {self.gate.vm.limits()} ([vm] in your user config)")
+                    if lacks := self.gate.vm.missing():
+                        self.r.warn(missing_text(lacks))
+        except (OSError, ValueError) as exc:
+            self.r.warn(f"not done: {shown(str(exc))}")
+
     async def _may_lose(self, folder: Any) -> bool:
         """Before a folder closes: work in its copy that didn't come out goes with it."""
         left = await self.gate.left_in(folder)
@@ -1768,9 +1828,9 @@ class Repl:
         return (ans or "").strip().lower() == "d"
 
     def _door_news(self) -> str:
-        """For the agent, when you opened or closed a folder, or allowed a
-        command, since it last heard."""
-        from twinloop import commanddoor, folderdoor
+        """For the agent, when you opened or closed a folder, allowed a
+        command, or registered an image, since it last heard."""
+        from twinloop import commanddoor, folderdoor, vmdoor
 
         if not self._in_box:
             return ""
@@ -1783,6 +1843,12 @@ class Repl:
         if commands != self._commands_told:
             self._commands_told = commands
             news.append(commanddoor.for_the_agent(commands))
+        project, shop = self.gate.project_root, self.gate.shop
+        images = [i for i in vmdoor.listed(shop.home, project, [b.project for b in shop.writable]) if not i.why]
+        fast = bool(images) and vmdoor.kvm(project) and vmdoor.no_kvm() is None
+        if (images, fast) != self._images_told:
+            self._images_told = images, fast
+            news.append(vmdoor.for_the_agent(images, fast))
         return "\n".join(news)
 
     def _show_no_box(self) -> None:
@@ -1936,8 +2002,10 @@ class Repl:
                         self.r.line(f"also open, to {how}: {self._some([str(b.project) for b in boxes])} · {PREFIX}close <folder>", "yellow")
                 for why in self.gate.shop.folder_notes:
                     self.r.warn(f"not in the box: {shown(why)}")
-                from twinloop import commanddoor
+                from twinloop import commanddoor, vmdoor
 
+                if vmdoor.kvm(project):
+                    self.r.line(f"programs in the box can use KVM, a part of your computer's kernel · {PREFIX}vm kvm off", "yellow")
                 if allowed := commanddoor.listed(project):
                     self.r.line(f"runs on your computer without asking: {self._some(allowed)} · {PREFIX}allow remove <command>", "yellow")
             else:

@@ -172,6 +172,8 @@ What must hold:
        pictures decide nothing outside. `test_browser.py`, `test_screen.py` and `test_vm.py` use real programs: never let them skip.
      - Screen (`screen.py`, `box_screen.py`): as the browser. Never add a device, socket or folder of the user's session to the box
        for it. Bash rules hold for `start`.
+     - VM (`vm.py`, `box_vm.py`, `vmdoor.py`): as the browser. Only `:vm` adds images or opens `/dev/kvm`; never a project file or the agent. Images
+       are mounted read only. Limits only from the user config.
      Tests: `test_box.py`, `test_box_git.py`, `test_box_gate.py`, `test_box_break_in.py`, `test_openbox.py`,
      `test_workshop.py`, `test_access.py`; add a case for every new door.
    - File names, notes and the agent's own words are printed with `policy_paths.shown()`, on one line: `clean()` keeps

@@ -18,13 +18,15 @@ from pathlib import Path
 
 SYSTEM, TOOLS, PROJECT, MEMORY, PACKAGES, OWN = "system", "tools", "project", "memory", "packages", "twinloop"
 FOLDERS = "folders"  # copies of other folders you opened (folderdoor.py)
+IMAGES, DEVICES = "images", "devices"  # for virtual machines (vmdoor.py)
 
 
 @dataclass(frozen=True)
 class Mount:
     """One thing in the box. how: "read" (read only), "write", "layer"
     (writable, but changes are gone when the box closes), "link" (src is the
-    link's target) or "empty" (a new empty folder in memory)."""
+    link's target), "empty" (a new empty folder in memory) or "device" (one of
+    the computer's own devices: only /dev/kvm, if you opened it)."""
 
     how: str
     src: str
@@ -40,7 +42,7 @@ ETC = ("ld.so.cache", "ld.so.conf", "ld.so.conf.d", "alternatives", "localtime",
        "ssl/certs", "ssl/openssl.cnf", "ssl/cert.pem", "ca-certificates", "pki/tls/certs", "pki/tls/cert.pem", "pki/tls/openssl.cnf",
        "pki/ca-trust/extracted", "fonts", "java")
 TOP_LINKS = ("/bin", "/sbin", "/lib", "/lib64", "/lib32", "/libx32")
-FLAGS = {"read": "--ro-bind", "write": "--bind"}
+FLAGS = {"read": "--ro-bind", "write": "--bind", "device": "--dev-bind"}
 
 
 def system() -> list[Mount]:

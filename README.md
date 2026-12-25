@@ -167,6 +167,8 @@ Everything else is a door out of the box, each with its own risk:
 | A tool you add (`:tools add`) | only you can | the agent can read everything in it, and Claude's service sees what it reads |
 | A folder you open (`:open`) | only you can | the same, and what it read can leave through every other door |
 | The same to change (`:open ... write`) | only you can | also: whatever else uses that folder then runs the agent's code |
+| An image for virtual machines (`:vm add`) | only you can | the agent can read everything in it, and Claude's service sees what it reads. The file itself never changes |
+| KVM, for faster virtual machines (`:vm kvm on`) | only you can | every program in the box can talk to a part of your computer's kernel; a bug in it could let one out of the box |
 | One exact command (`:allow`) | only you can | the agent and Claude's service see what it prints, and it runs whenever the agent likes |
 | A plain `git push` | yes, every time | whoever can read that repository gets the commits, for good, and its host may run CI files in them |
 | Any other `TWINLOOP_OUTSIDE=1 <command>` | yes (`a` allows the same command for the session, until code it could run changes) | full access to your computer and logins. The work comes out first, so you're shown what the command would run |
@@ -714,6 +716,56 @@ Save button works").
 - It doesn't ask, like everything in the box. `deny = ["Screen"]` turns it off, and `ask = ["Screen"]` asks before each step. Your rules for `Bash(...)`
   also hold for the command that starts a program, but not for what the agent then types into it (a terminal, for example).
 - The screen and all programs on it end when the box restarts, for example after an install, when sub-agents start, or when the task ends.
+
+Only for the main agent and a goal's tester, and only in the box, like the browser.
+
+### Testing in a virtual machine
+
+The agent can start a whole other system in the box and use it: read its serial console, look at its screen, type, press keys, click, carry files in and out,
+and go back to a snapshot. You choose which systems. Ask for it in your own words ("install the package in the debian VM and check that the service starts").
+
+```
+:vm add debian ~/vms/debian-13.qcow2    register an image, for this project
+:vm                                     show the images, and whether KVM is open
+:vm remove debian                       take it off the list (the file stays)
+:vm kvm on | off                        faster, less safe: see below
+```
+
+- **It needs QEMU on your computer**: on Fedora `sudo dnf install qemu-system-x86-core qemu-img`. If it's missing, `:access` and the agent tell you the
+  command for your system. For `uefi`, also `edk2-ovmf` (`ovmf` on Debian).
+- **Images** are files you have: qcow2, raw, or an ISO to install from (it gets an empty disk). Only x86-64. twinloop downloads none. Not possible: a layer
+  over another image, a packed file, other formats (`:vm add` says how to convert), and files in the project or in a folder you opened to change.
+- **Your image is never changed.** It's in the box read only, and every start writes to a new layer that is thrown away when the VM stops. Snapshots
+  last until then too. So an installation from an ISO is gone as well: to keep a system, install it yourself and register the result.
+- **The agent can read everything in an image**, also passwords and keys, and Claude's service sees what it reads. Use images without secrets.
+- **Its network ends at the box.** The VM reaches servers the agent runs there (at `10.0.2.2`), and the box reaches ports of the VM. No internet, and nothing on your
+  computer or your local network. None of your devices or folders are in it. Packages it needs must be in the image or be copied in.
+- **Files** travel on a USB stick (FAT, up to about 1 GB) that is plugged into the VM. The system in the VM may have to mount it.
+- **Cloud images** have no password. The agent can give them a cloud-init file that makes a user.
+- **Screenshots** go to the agent as pictures, and to you, as the browser's do.
+- One VM at a time. It ends when the box restarts: after an install, when sub-agents start, and when the task ends.
+- It doesn't ask, like everything in the box. `deny = ["VM"]` turns it off, and `ask = ["VM"]` asks before each step.
+
+What a VM may take is set in your own config:
+
+```toml
+[vm]               # ~/.config/twinloop/config.toml only: a project file can't change these
+memory = 2048      # MB
+processors = 2
+disk = 10          # GB for what it changes, snapshots included; at most 20
+```
+
+The limits for the whole box count too: a VM with more memory than those allow stops the box. The agent could also start QEMU itself with a command: then only the
+box's limits hold, and the wall is the same.
+
+**KVM** lets a VM run at nearly the full speed of your processor. Without it QEMU imitates a processor: everything works, but a normal system can take
+minutes to start, and twinloop says that it runs slowly. KVM is off until you type `:vm kvm on`, for this project only, and twinloop
+reminds you at each start while it's on.
+
+The risk: KVM is a part of your computer's kernel, reached through `/dev/kvm`. When it's open, every program in the box can talk to it, not only QEMU. If KVM has a bug,
+and such bugs have been found before, a malicious program could use it to get out of the box, with full power over your computer, or to
+crash it. Keep your kernel up to date, and leave KVM closed in projects whose packages or code you don't trust. Sub-agents, reviewers and drafts never get it. The check of a goal,
+its tester and `:run` do, because they run in the same kind of box as the agent.
 
 Only for the main agent and a goal's tester, and only in the box, like the browser.
 
