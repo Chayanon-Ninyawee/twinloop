@@ -78,6 +78,16 @@ Moved out of `CLAUDE.md`, which has to stay short enough to reach the agent whol
   `take_queued()` runs them as the next task, or puts them back in the box
   after a cancel or error. Tests: `test_busy_input.py`, and
   `test_busy_terminal.py` (the real UI in a pseudo-terminal).
+- **One app session per prompt** (`PromptInput._own_session()`, for every prompt and the viewer). Cause of a freeze: prompt_toolkit
+  keeps the running app in one slot of the `AppSession` that all prompts shared, and `set_app()` puts the old value back when an app ends. If
+  prompt A ends while B, opened after it, still runs, the slot is empty. Then every `get_app()` in a redraw of B builds a
+  `DummyApplication` with all vi bindings: at `refresh_interval=0.1` that took 100% CPU, and keys and engine events waited. In a session of
+  its own a prompt can't clear another's slot. The session is a context variable, so it counts for the task that awaits the prompt. That
+  task is the caller's (`read_line()`, `_type_along()`): a further one inside `read()` would let the prompt's `KeyboardInterrupt` out into
+  the event loop, and a cancel before its first step would lose the draft.
+- The keyboard itself (reader and raw mode) is still one per terminal, and prompt_toolkit puts back the old one in the same way. So prompts
+  must not overlap: `Repl.read_line()` waits until a prompt it cancelled (an approval out of time) has closed, which takes up to a
+  second if the terminal doesn't answer where the cursor is.
 
 ## Engines
 

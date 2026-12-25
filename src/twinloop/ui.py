@@ -226,7 +226,8 @@ class Repl:
             self._answering -= kind != "task"
             waiter.cancel()
         if not task.done():
-            task.cancel()
+            task.cancel()  # and wait: a prompt that closes late takes the keyboard from the next one
+            await asyncio.gather(task, return_exceptions=True)
             return None
         result = task.result()
         if result is INTERRUPT:

@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 from claude_agent_sdk import (AssistantMessage, ResultMessage, StreamEvent, TextBlock, ToolResultBlock, ToolUseBlock,
                               UserMessage)
-from prompt_toolkit.application import create_app_session
+from prompt_toolkit.application import create_app_session, get_app
 from prompt_toolkit.input import create_pipe_input
 from prompt_toolkit.output import DummyOutput
 
@@ -16,11 +16,14 @@ from tests.test_claude_sdk_engine import _hook_input, unpack
 from twinloop.engines.claude_sdk import ClaudeSDKEngine
 from twinloop.engines.fake import FakeEngine, Say, Think, UseTool, Wait
 from twinloop.events import ApprovalNeeded, MessageRead, ThinkingDelta, ToolRequest, ToolResult, Usage
+from twinloop.folds import Folds
 from twinloop.gate import PermissionGate
 from twinloop.inputs import INTERRUPT, Cmd, PromptInput
 from twinloop.render import Renderer
+from twinloop.runs import Runs
 from twinloop.session import run_task
 from twinloop.ui import Repl
+from twinloop.viewer import Screen
 
 ASKS = {"command": "git commit -qm hi"}
 
@@ -611,3 +614,58 @@ async def test_output_goes_above_an_open_box_only(box):
     assert "".join(x for _, x in b._live_text()) == "Working\nx"
     pipe.send_text("\x03")
     assert await asyncio.wait_for(t, 2) is INTERRUPT
+
+
+@pytest.mark.parametrize("first", ["approval", "reason", "question", "drop", "viewer"])
+async def test_a_prompt_that_ends_leaves_the_other_its_app(box, first):
+    """prompt_toolkit has one slot for the running app. If it's emptied while
+    the box is open, each redraw builds a DummyApplication: 100% CPU."""
+    b, _ = box
+    if first == "viewer":
+        b.view(Screen(Folds(), Runs()))
+        one = asyncio.ensure_future(b._view())
+        await asyncio.sleep(0.05)
+        assert b._view_open and not one.done()
+    else:
+        session = {"approval": b.approvals, "reason": b.reasons, "question": b.questions, "drop": b.drops}[first]
+        one = asyncio.ensure_future(b.read("? ", first))
+        while not session.app.is_running:
+            await asyncio.sleep(0.005)
+    seen = []
+    b.live = lambda w, h: seen.append(get_app()) or [[("activity", "Working")]]
+    b._viewer = None
+    two = await opened(b, "busy")
+    assert seen and all(app is b.tasks.app for app in seen)
+    await closed(one)
+    assert not two.done() and b.tasks.app.is_running
+    seen.clear()
+    await asyncio.sleep(0.3)  # it redraws every 0.1 s
+    assert seen and all(app is b.tasks.app for app in seen)
+    assert b.tasks.app.context.copy().run(get_app) is b.tasks.app
+    await closed(two)
+
+
+async def test_the_box_has_the_keyboard_after_an_approval_ran_out_of_time(project, log, tmp_path):
+    """The approval's prompt waits for the terminal's answer before it lets go
+    of the keyboard. A box opened before that would lose its keys."""
+    class Terminal(DummyOutput):
+        responds_to_cpr = True
+
+        def get_rows_below_cursor_position(self):
+            raise NotImplementedError  # as on Linux: it has to ask the terminal
+
+    with create_pipe_input() as pipe, create_app_session(input=pipe, output=Terminal()):
+        b = PromptInput(model_names=lambda: [], toolbar=lambda: "", history_file=tmp_path / "history")
+        repl = Repl(FakeEngine(PermissionGate(project, log), []), log, b, io.StringIO())
+        over = asyncio.get_running_loop().create_future()
+        asking = asyncio.ensure_future(repl.read_line("? ", "approval", abort=over))
+        while not b.approvals.app.is_running:
+            await asyncio.sleep(0.005)
+        over.set_result(None)
+        assert await asyncio.wait_for(asking, 5) is None
+        t = await opened(b, "busy")
+        await asyncio.sleep(1.2)  # longer than prompt_toolkit waits for that answer
+        pipe.send_text("still here")
+        await asyncio.sleep(0.1)
+        assert b.tasks.default_buffer.text == "still here"
+        await closed(t)

@@ -680,8 +680,9 @@ class PromptInput:
 
         self._view_open, self.answer_now = True, False
         try:
-            stopped = await self._viewer.run(waiting=lambda: self.waiting, tab=tab, pressed=lambda: self._key_pressed(None), style=_style(),
-                                             input=self.tasks.app.input, output=self.tasks.app.output)
+            with self._own_session():
+                stopped = await self._viewer.run(waiting=lambda: self.waiting, tab=tab, pressed=lambda: self._key_pressed(None), style=_style(),
+                                                 input=self.tasks.app.input, output=self.tasks.app.output)
             self._viewer = None
             return stopped
         finally:
@@ -903,6 +904,20 @@ class PromptInput:
         parts = [("class:command", cmd), ("class:echo.text", text[len(cmd):])] if cmd else [("class:echo.text", text)]
         print_formatted_text(FormattedText(parts), style=_style())
 
+    def _own_session(self):
+        """For one prompt or the viewer: prompt_toolkit's slot for the running
+        app, which get_app() reads. In a shared one, a prompt that ends while
+        another runs empties it, and each redraw of the other then builds a
+        DummyApplication (100% CPU). It counts for the calling task only, and
+        a task waits for one prompt at a time."""
+        from prompt_toolkit.application import create_app_session
+
+        return create_app_session(input=self.tasks.app.input, output=self.tasks.app.output)
+
+    async def _prompt(self, session, message, **options):
+        with self._own_session():
+            return await session.prompt_async(message, **options)
+
     async def read(self, prompt: str, kind: Kind) -> str | Cmd | Drop | None | object:
         from prompt_toolkit.formatted_text import FormattedText
 
@@ -919,12 +934,13 @@ class PromptInput:
             if kind == "drop":
                 self._unlocked_until = 0.0
                 try:
-                    return await self.drops.prompt_async(lambda: self._drop_prompt(prompt), style=_style(approval=True), show_frame=True,
+                    return await self._prompt(self.drops, lambda: self._drop_prompt(prompt), style=_style(approval=True), show_frame=True,
                                               handle_sigint=False, refresh_interval=0.5)
                 finally:
                     self._unlocked_until = 0.0
             if kind == "question":
-                return await self.questions.prompt_async(
+                return await self._prompt(
+                    self.questions,
                     FormattedText([("bold ansimagenta", " " + prompt)]),
                     placeholder=FormattedText([("class:placeholder", "Enter alone: the agent decides")]),
                     style=_style(border="ansimagenta"),
@@ -932,7 +948,8 @@ class PromptInput:
                     handle_sigint=False,
                 )
             if kind == "approval":
-                answer = await self.approvals.prompt_async(
+                answer = await self._prompt(
+                    self.approvals,
                     FormattedText([("bold ansiyellow", " " + prompt)]),
                     style=_style(approval=True),
                     show_frame=True,  # prompt_async defaults this to False, not None
@@ -940,7 +957,8 @@ class PromptInput:
                 )
                 return answer
             if kind == "reason":
-                answer = await self.reasons.prompt_async(
+                answer = await self._prompt(
+                    self.reasons,
                     FormattedText([("bold ansiyellow", " " + prompt)]),
                     placeholder=FormattedText([("class:placeholder", "tell the agent what to do instead")]),
                     style=_style(approval=True),
@@ -961,7 +979,8 @@ class PromptInput:
             hint = ("Type a message for the agent · it reads it without stopping" if self._busy
                     else "Type a task · Ctrl+S sends · Esc then : for commands")
             try:
-                result = await self.tasks.prompt_async(
+                result = await self._prompt(
+                    self.tasks,
                     FormattedText([("class:prompt", " ❯ ")]),
                     default=draft,
                     placeholder=FormattedText([("class:placeholder", hint)]),
