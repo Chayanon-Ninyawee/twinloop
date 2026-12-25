@@ -6,11 +6,13 @@ one JSON answer per line on stdout ({"id", "text", "error"}, plus "image" and
 reach. Commands run as the same user and could tamper with it, so twinloop
 takes its answers as text for the model and nothing more.
 
-Only the standard library, and nothing from twinloop: this file is all of
-twinloop that exists in the box.
+Only the standard library, and nothing from twinloop: this file, and
+box_browser.py next to it for the Browser tool, are all of twinloop that
+exists in the box.
 """
 
 import base64
+import importlib.util
 import json
 import os
 import resource
@@ -220,14 +222,42 @@ def bash(command, timeout=120, _id=None):
     return text or "[no output]"
 
 
-TOOLS = {"Read": read, "Write": write, "Edit": edit, "Glob": glob, "Grep": grep, "Bash": bash}
+_drivers = {}  # box_browser.py, once it's needed
+_driving = {}  # request id -> which of them has it
+_loading = threading.Lock()
+
+
+def drive(name, args, _id):
+    with _loading:
+        if name not in _drivers:
+            path = Path(__file__).with_name(f"{name}.py")
+            if not path.is_file():
+                raise ToolError(f"there is no {name.removeprefix('box_')} in this box")
+            spec = importlib.util.spec_from_file_location(name, path)
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            _drivers[name] = module
+    driver = _driving[_id] = _drivers[name]
+    try:
+        return driver.run(args, _id)
+    except driver.Problem as exc:
+        raise ToolError(str(exc)) from None
+    finally:
+        _driving.pop(_id, None)
+
+
+def browser(_id=None, **args):
+    return drive("box_browser", args, _id)
+
+
+TOOLS = {"Read": read, "Write": write, "Edit": edit, "Glob": glob, "Grep": grep, "Bash": bash, "Browser": browser}
 _out = threading.Lock()
 
 
 def answer(req):
     try:
         args = {k: v for k, v in req["args"].items() if not k.startswith("_")}
-        if req["tool"] == "Bash":
+        if req["tool"] in ("Bash", "Browser"):
             args["_id"] = req["id"]
         out, error = TOOLS[req["tool"]](**args), False
     except ToolError as exc:
@@ -258,6 +288,8 @@ def main():
                         os.killpg(p.pid, signal.SIGKILL)
                     except OSError:
                         pass
+                elif (driver := _driving.get(req["cancel"])) is not None:
+                    driver.cancel(req["cancel"])
             else:
                 pool.submit(answer, req)
 

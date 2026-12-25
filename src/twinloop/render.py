@@ -23,6 +23,7 @@ from rich.text import Text
 from rich.theme import Theme
 
 from twinloop import look
+from twinloop.browser import SAVED
 from twinloop.engines.base import ModelInfo
 from twinloop.events import (ApprovalNeeded, Done, Error, Event, MessageRead, Text as TextEv, ToolRequest, ToolResult,
                              Usage)
@@ -52,6 +53,10 @@ DONE_STYLE = {
 
 
 def summarize_input(tool: str, inp: dict[str, Any], limit: int = 300) -> str:
+    if tool in ("Browser", "Screen", "VM") and "action" in inp:  # open http://localhost:8000 · type e5 Ann · click 300,200
+        inp = {k: v for k, v in inp.items() if k != "y"} | {"x": f"{inp['x']},{inp['y']}"} if {"x", "y"} <= set(inp) else inp
+        plain = ("action", "url", "target", "text", "key", "command", "x", "image", "name", "path")
+        inp = {"command": " ".join(str(v) if k in plain else f"{k}={v}" for k, v in inp.items())}
     for key in ("command", "file_path", "notebook_path", "url", "query", "pattern", "path"):
         if key in inp:
             s = str(inp[key])
@@ -188,6 +193,8 @@ def _result_rows(name: str, ev: ToolResult) -> tuple[list[str], str]:
     text = ev.output.rstrip() or "(no output)"
     if name in COUNT_ONLY and not ev.is_error and (n := len(text.splitlines())) > 1:
         return ["  ⎿ "], f"{n} lines"
+    if name in ("Browser", "Screen", "VM") and not ev.is_error and any(x.startswith(SAVED) for x in text.splitlines()):
+        return ["  ⎿ " + text.splitlines()[0]], "the picture"  # Ctrl+O has where it is
     rows, note = preview(text, MAX_PREVIEW_LINES if ev.is_error else FEW_LINES, name in ENDS_MATTER)
     return [("  ⎿ ✗ " if ev.is_error else "  ⎿ ") + rows[0][4:], *rows[1:]], note
 

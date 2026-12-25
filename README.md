@@ -678,6 +678,24 @@ If the agent asks for more than `at_once`, none of them starts, and it's told to
 answer longer than 8,000 characters is cut and says so. The token limit is checked each time the engine reports its use, so
 one can go a little over it. A wrong value stops twinloop at the start, with the reason.
 
+### Testing web apps in a browser
+
+The agent can use a web app the way a person does: open a page, click, type, press keys, choose from lists, scroll, wait for a text, look at
+the page and take screenshots, and read console messages and failed requests. Ask for it in your own words ("start the app, fill in the
+sign-up form and find out why Send does nothing").
+
+- **It needs Chromium on your computer** (`/usr/bin/chromium-browser`, or `chromium`): on Fedora `sudo dnf install chromium`. Without one, `:access` and the
+  agent tell you the command. After installing it, type `:new` or start twinloop again.
+- **It runs in the box**, without a window and with an empty profile that is gone when it closes. Your own browser, its profile and its logins are never
+  touched. The box has no network, so it only reaches servers the agent started there: not the internet, and not servers on your computer.
+- **Screenshots** go to the agent as pictures, and to you: Ctrl+O shows where each one is saved (`~/.local/state/twinloop/screenshots`, the latest 200).
+- Pages that ask something (`confirm`, `alert`) get OK, and the agent is told. Downloads are stopped. A missing `favicon.ico` isn't reported, and a page is
+  always told it's online (`navigator.onLine`), because many apps stop working otherwise.
+- It doesn't ask, like everything in the box. `deny = ["Browser"]` turns it off, and `ask = ["Browser"]` asks before each step.
+- The browser ends when the box restarts, for example after an install, when sub-agents start, or when the task ends.
+
+It works with every engine, but only for the main agent and a [goal's tester](#goals-goal), and only in the box: not with `--no-box`.
+
 ## Memory
 
 The agent keeps notes across sessions as plain markdown, and updates them

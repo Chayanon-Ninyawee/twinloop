@@ -13,6 +13,7 @@ from typing import Any
 
 from twinloop import commanddoor, folderdoor, projectfile, sandbox, sites, tooldoor, wall
 from twinloop.abilities import doors, grouped
+from twinloop.browser import missing, pictures
 from twinloop.goal import Saved
 from twinloop.policy import Verdict
 from twinloop.wall import Mount
@@ -109,6 +110,13 @@ def sections(gate: Any, mounts: list[Mount], preview: Callable) -> list[Section]
         lines.append(f"         {hidden} file{'s' * (hidden != 1)} in those look like secrets or are sockets, and are empty in the box")
     if gate.subagents is not None:
         lines.append(f"starts   sub-agents, up to {gate.subagents.cfg.at_once} at once · they only read what it can read here, and end with the task")
+    program = gate.browser.program() if gate.browser is not None else None
+    if program:
+        how = preview("Browser", {"action": "read"})[0].verdict
+        does = {Verdict.ALLOW: "starts   ", Verdict.ASK: "asks for "}.get(how)
+        if does:
+            lines.append(f"{does}a browser of its own ({program}), to test web apps · it reaches only servers in the box, has none of your logins, "
+                         f"and ends with the box; screenshots are kept for you in {short(str(pictures()), home)}")
     out: list[Section] = [("In the box, without asking (it has no network)", lines)]
 
     found, _ = grouped(gate.rules, project, preview, doors(gate.rules, project))
@@ -130,6 +138,8 @@ def sections(gate: Any, mounts: list[Mount], preview: Callable) -> list[Section]
     for folder, names in tooldoor.not_in_the_box(there, sandbox.SANDBOX_PATH or os.environ.get("PATH", ""), project).items():
         left.append(f"programs in {short(folder, home)}: {_some(names, 8)}")
     left += [f"not added: {r}" for r in [*shop.remarks, *shop.folder_notes, *shop.copy.git_left_out]]
+    if gate.browser is not None and not program:
+        left.append(missing())
     if left:
         out.append(("Not in the box (:tools add PATH puts a program in, :open PATH a folder to read, :open PATH write to change)", left))
     always = ["Claude's service sees whatever the agent reads. The box can't change that."]

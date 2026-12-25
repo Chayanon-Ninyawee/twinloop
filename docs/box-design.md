@@ -161,6 +161,23 @@ tests, so the report must make changed tests easy to see.
   Their log records have a type of their own, so continuing and `:approvals` leave them out.
 - The CLI may move a long tool call to the background; `CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS=0` turns that off.
 
+## The browser
+
+`browser.py` (outside), `box_browser.py` (in the box), one tool: `Browser(action, ...)`.
+
+- **Where it runs.** The helper loads `box_browser.py`, which starts the installed Chromium and speaks DevTools with it over a pipe: no port, no
+  WebSocket, no new dependency. It's a process of the box, so its limits count and closing the box ends it. The profile lies in the box's memory.
+- **What it reaches** is decided by the wall: the box has no network. `browser.why_not_there()` refuses other addresses earlier only to give a better
+  answer. Chromium's own switches are no part of the protection, so its certificate checks can be off for local servers.
+- **Who gets it.** Like sub-agents: `gate.specs()` offers it only if `gate.browser` is set (by the CLI, for the main agent in the box, until the session
+  ends; by `gate.for_test` for a goal's tester) and a browser is found, only in fixed places in `/usr`. `check()` denies it anywhere else, and wrong inputs too, before they reach the box.
+- **Naming elements.** `read` prints the accessibility tree with a name per element (`e5`), valid for that document in that tab. A CSS selector must match
+  exactly one element. A click is a real mouse click, and refused if it would land on something else: that is a bug a person would hit too.
+- **What it says** is text for the model. Texts of the page are put on one line, so they can't look like twinloop's. A picture is saved
+  outside (`browser.save`), under a name of ours, only with the first bytes of a PNG or JPEG, never too big, and only the latest 200.
+- **Limits**: 30 s for a wait, 10 s for a command the page must answer, 150 s for a call, 30,000 characters, 3.5 MB per picture, 200 messages.
+- One page, one action at a time: calls at the same moment take turns.
+
 ## No-box mode
 
 `twinloop --no-box`, for changing the system or your dotfiles. Real files,
@@ -188,6 +205,7 @@ for no-box mode, and `risk.py` / `review.py` for commands on your computer.
   affects it.
 - **Sub-agents:** editing, running or asking anyway; starting more than allowed over several calls; an answer that
   poses as another's; outliving the task; files that change under their box.
+- **Browser:** a page that reaches the internet or your computer; a faked picture; a page that hangs, floods the console or draws lines of ours; a profile or process that stays.
 - **Doors:** data in web addresses, package names from elsewhere, a door opened by the agent.
 
 ## Measured (2026-12-24, `experiments/box_tools/`)

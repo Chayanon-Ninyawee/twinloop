@@ -213,3 +213,16 @@ async def test_speed(box, capsys):
     for _ in range(300):
         await box.call("Read", {"file_path": "a.txt"})
     assert (time.perf_counter() - start) / 300 < 0.02
+
+
+async def test_shut_means_that_every_program_is_gone(box):
+    """Also those whose output goes elsewhere, and that take a moment to end."""
+    from twinloop.openbox import _tree
+
+    hog = "python3 -c 'x = bytearray(200 << 20); import time; time.sleep(99)' >/dev/null 2>&1 &"
+    for _ in range(3):
+        await sh(box, f"{hog} {hog} {hog} sleep 0.6")
+        inside = list(_tree(box._proc.pid))
+        assert len(inside) > 4
+        async with box.shut():
+            assert [p for p in inside if Path(f"/proc/{p}").exists()] == []

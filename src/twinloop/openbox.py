@@ -13,6 +13,7 @@ import contextlib
 import itertools
 import json
 import os
+import select
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -29,6 +30,7 @@ class Answer:
     error: bool
     image: str | None = None  # base64
     type: str | None = None
+    saved: Path | None = None  # where twinloop kept the picture for you (browser.keep); never set by what the box says
 
 
 @dataclass(frozen=True)
@@ -69,12 +71,23 @@ def _tree(root: int) -> dict[int, int]:
     return out
 
 
+def _first_inside(outer: int) -> int | None:
+    """A handle on the first process in the box (bwrap's child). The kernel
+    lets it end only after all the others in there are gone."""
+    inside = list(_tree(outer))[1:2]
+    try:
+        return os.pidfd_open(inside[0]) if inside else None
+    except OSError:
+        return None
+
+
 class OpenBox:
     def __init__(self, argv: Callable[[], list[str]], disk: Path, limits: Limits = Limits()):
         self.argv = argv  # made anew each time it opens: what's in the box can change
         self.disk, self.limits = disk, limits
         self.opened = 0  # how often, so callers can tell that programs in it are gone
         self._proc: asyncio.subprocess.Process | None = None
+        self._first: int | None = None  # a handle on the box's own first process (pidfd)
         self._tasks: list[asyncio.Task] = []
         self._ids = itertools.count(1)
         self._waiting: dict[int, asyncio.Future[Answer]] = {}
@@ -167,6 +180,7 @@ class OpenBox:
         if first.error:
             await asyncio.wait([self._tasks[2]], timeout=1)
             raise OSError(b"".join(said).decode("utf-8", "replace").strip()[-500:] or "it stopped at once")
+        self._first = await asyncio.to_thread(_first_inside, proc.pid)
         self.opened += 1
 
     async def _stop(self) -> None:
@@ -179,6 +193,13 @@ class OpenBox:
             await proc.wait()
             with contextlib.suppress(asyncio.TimeoutError):
                 await asyncio.wait_for(self._gone(proc), 5)
+        first, self._first = self._first, None
+        if first is not None:
+            # A program whose output goes elsewhere doesn't hold ours, and is still ending now.
+            try:
+                await asyncio.to_thread(select.select, [first], [], [], 5)
+            finally:
+                os.close(first)
         tasks, self._tasks = self._tasks, []
         for t in tasks:
             t.cancel()
