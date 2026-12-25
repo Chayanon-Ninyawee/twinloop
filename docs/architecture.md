@@ -98,7 +98,8 @@ Moved out of `CLAUDE.md`, which has to stay short enough to reach the agent whol
   tokens simply never send it. The SDK engine counts each API message once
   (by message id) and asks `get_context_usage()` once per model for the
   window size (token counting is not billed). The UI answers `approval_needed` with
-  `ev.approve()` or `ev.deny()`.
+  `ev.approve()` or `ev.deny()`, and `question` with `ev.answer(Reply(...))`, which can't approve anything (`questions.py`).
+
 
 ## Memory
 
@@ -145,6 +146,7 @@ Tests that `CLAUDE.md` names itself aren't repeated here.
 | Goal drafts | `test_goal_draft.py`, `test_draft_warning.py` |
 | Goal queue | `test_goal_queue.py` |
 | Sub-agents | `test_subagents.py` |
+| Questions of the agent | `test_questions.py` |
 | The browser | `test_browser.py` (the real Chromium; fails without it) |
 | The screen | `test_screen.py` (a real sway, Xwayland, foot and zenity; fails without them) |
 | Virtual machines, `:vm` | `test_vm.py` (a real QEMU with a tiny system from `tests/tiny_vm`, made with gcc; fails without them) |

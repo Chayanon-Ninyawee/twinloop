@@ -238,6 +238,7 @@ async def amain(args: argparse.Namespace) -> int:
     await trust_instructions(project)
     from twinloop.browser import Browser
     from twinloop.compaction import ContextConfig
+    from twinloop.questions import Questions
     from twinloop.screen import Screen
     from twinloop.subagents import SubagentConfig, Subagents
     from twinloop.vm import VM, VMConfig
@@ -257,6 +258,7 @@ async def amain(args: argparse.Namespace) -> int:
         gate.browser = Browser(gate)  # before the engine asks which tools there are
         gate.screen = Screen(gate)
         gate.vm = VM(gate, vms)
+        gate.questions = Questions(gate)
     backstop = context.compact_at_tokens + 100_000 if context.auto else None
     engine = make_engine(engine_name, gate, project, cli_path=cli_path, max_turns=args.max_turns, model=model,
                          compact_window=backstop)
@@ -342,7 +344,7 @@ async def amain(args: argparse.Namespace) -> int:
         await engine.cancel()
         await gate.end_subagents()
         await engine.close()
-        gate.browser = gate.screen = gate.vm = None  # they end with the box
+        gate.browser = gate.screen = gate.vm = gate.questions = None  # they end with the box
         if gate.shop is not None:
             await gate.shop.close()
         log.write("exit", {"reason": "normal"})

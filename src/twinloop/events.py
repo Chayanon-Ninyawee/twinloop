@@ -120,6 +120,43 @@ class ApprovalNeeded:
             self._future.set_result(answer)
 
 
+@dataclass(frozen=True)
+class Reply:
+    """What came of a question of the agent's (questions.py). Not an Answer:
+    it can't approve anything."""
+
+    how: Literal["chose", "said", "left", "nobody", "stopped"]
+    choice: int = 0  # from 1, for "chose"
+    words: str = ""  # yours, for "said"
+
+
+@dataclass(eq=False)
+class QuestionAsked:
+    """The main agent waits for the user's answer to a question. No approval,
+    and nothing in here can become one. If nobody answers in time, the agent
+    is told so and decides itself."""
+
+    kind: ClassVar[str] = "question"
+    question: str
+    choices: list[str]
+    timeout: float | None = None  # seconds until the agent goes on without an answer
+    _future: asyncio.Future[Reply] | None = field(default=None, repr=False)
+    _at_least: Callable[[float], float] | None = field(default=None, repr=False)
+
+    @property
+    def over(self) -> bool:
+        """Nobody waits for an answer any more."""
+        return self._future is None or self._future.done()
+
+    def wait(self, seconds: float) -> float | None:
+        """Wait at least this much longer. Returns the seconds left, if known."""
+        return self.timeout if self.over or self._at_least is None else self._at_least(seconds)
+
+    def answer(self, reply: Reply) -> None:
+        if self._future is not None and not self._future.done():
+            self._future.set_result(reply)
+
+
 DoneReason = Literal["completed", "cancelled", "step_limit", "max_turns", "error"]
 
 
@@ -204,7 +241,7 @@ class Error:
     message: str
 
 
-Event = (Text | TextDelta | ThinkingDelta | ToolRequest | ToolResult | ApprovalNeeded | MessageRead
+Event = (Text | TextDelta | ThinkingDelta | ToolRequest | ToolResult | ApprovalNeeded | QuestionAsked | MessageRead
          | MessageUnread | Usage | Done | Error)
 
 
@@ -214,7 +251,7 @@ def event_to_dict(ev: Event) -> dict[str, Any]:
     return {"kind": ev.kind, **data}
 
 
-_KINDS: dict[str, type] = {c.kind: c for c in (Text, TextDelta, ThinkingDelta, ToolRequest, ToolResult, ApprovalNeeded,
+_KINDS: dict[str, type] = {c.kind: c for c in (Text, TextDelta, ThinkingDelta, ToolRequest, ToolResult, ApprovalNeeded, QuestionAsked,
                                                MessageRead, MessageUnread, Usage, Done, Error)}
 
 

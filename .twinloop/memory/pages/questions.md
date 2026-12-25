@@ -1,0 +1,8 @@
+# The Question tool
+
+- Built 2026-12-25 (`questions.py`, `Repl.question` in `ui.py`, `tests/test_questions.py`); design in `docs/box-design.md`, "Questions". Not tried with the real Claude (no live test), and it needs the user's reinstall. <!-- src: src/twinloop/questions.py, src/twinloop/ui.py, tests/test_questions.py · seen: 2026-12-25 -->
+- Decided by the agent, not confirmed by the user: only Tab leads to a question even when the box is idle (an approval takes an idle box by itself); a digit picks at once; Enter alone leaves it to the agent; not with `--no-box` (`CLAUDE.md` allows an MCP server only with the box). <!-- src: src/twinloop/questions.py, src/twinloop/inputs.py, CLAUDE.md · seen: 2026-12-25 -->
+- `gate.specs()` must list it before `Subagents` (frozen tests read `specs()[-1]`), and `cli.amain` sets `gate.questions = None` when it closes. <!-- src: src/twinloop/gate.py, src/twinloop/cli.py, tests/test_subagents.py · seen: 2026-12-25 -->
+- The goal's check passed in the agent's box on 2026-12-25 (47 question tests, then the whole suite). The work was left uncommitted, in a tree that already had other uncommitted changes. <!-- src: tool · seen: 2026-12-25 -->
+- An answer is an `events.Reply`, never an `events.Answer`, so the gate's approvals can't accept it: keep them apart. `render.words()` prints the agent's text plain, because markdown can hide or change text. <!-- src: src/twinloop/events.py, src/twinloop/render.py, src/twinloop/gate.py · seen: 2026-12-25 -->
+- A new `PromptSession` in `inputs.py` must be in the `_fit_to_content` loop, or its frame is far too tall. To see the real screen, print `t.screen` in a `Term` test and run it with `-s`. <!-- src: src/twinloop/inputs.py, tests/test_busy_terminal.py · seen: 2026-12-25 -->

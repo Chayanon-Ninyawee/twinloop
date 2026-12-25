@@ -22,6 +22,7 @@ SUBAGENTS = "Subagents"  # subagents.TOOL
 BROWSER = "Browser"  # browser.TOOL
 SCREEN = "Screen"  # screen.TOOL
 VM = "VM"  # vm.TOOL
+QUESTION = "Question"  # questions.TOOL
 Emit = Callable[[Event], Awaitable[None]]
 Policy = Callable[[str, dict[str, Any], Path], Decision]
 
@@ -243,6 +244,7 @@ class PermissionGate:
         self.browser: Any = None  # browser.Browser, the same
         self.screen: Any = None  # screen.Screen, the same
         self.vm: Any = None  # vm.VM, the same
+        self.questions: Any = None  # questions.Questions, the same
         self.doors: dict[str, int] = {}  # what the task reached outside the box, and how often
         self.start_run()
         if box:
@@ -556,6 +558,8 @@ class PermissionGate:
         res = found[2]
         if tool == SUBAGENTS:
             return await self.subagents.run(tool_input)
+        if tool == QUESTION:
+            return await self.questions.run(tool_input, emit)
         if tool in (BROWSER, SCREEN, VM):
             ans = await {BROWSER: self.browser, SCREEN: self.screen, VM: self.vm}[tool].run(tool_input)
             return self._count_picture(tool_input, ans) if self.testing else ans
@@ -716,6 +720,7 @@ class PermissionGate:
                 *([self.browser.spec()] if self.browser is not None and self.browser.program() else []),
                 *([self.screen.spec()] if self.screen is not None and not self.screen.missing() else []),
                 *([self.vm.spec()] if self.vm is not None and not self.vm.missing() else []),
+                *([self.questions.spec()] if self.questions is not None else []),
                 *([self.subagents.spec()] if self.subagents is not None else [])]
 
     def _judge_subagents(self, tool_input: dict[str, Any], rules: Any) -> Decision:
@@ -732,6 +737,19 @@ class PermissionGate:
             if r.applies_to(subagents.TOOL):
                 return Decision(Verdict.ASK, f"rule {r} always asks", sandbox=True)
         return Decision(Verdict.ALLOW, "sub-agents only read, in the box", sandbox=True)
+
+    def _judge_question(self, tool_input: dict[str, Any], rules: Any) -> Decision:
+        """Asking is allowed, and allows nothing. An ask rule changes nothing: it asks you anyway."""
+        from twinloop.questions import problem
+
+        if self.questions is None or self.box is None:
+            return Decision(Verdict.DENY, "there is nobody to ask here")
+        for r in getattr(rules, "deny", ()):
+            if r.applies_to(QUESTION):
+                return Decision(Verdict.DENY, f"denied by rule {r}")
+        if why := problem(tool_input):
+            return Decision(Verdict.DENY, f"not asked: {why}")
+        return Decision(Verdict.ALLOW, "a question for the user, which approves nothing", sandbox=True)
 
     def _judge_own(self, tool: str, owner: Any, tool_input: dict[str, Any], rules: Any, why_fine: str) -> Decision:
         """Browser, Screen and VM: owner is what runs them (or None)."""
@@ -786,6 +804,8 @@ class PermissionGate:
             return Decision(Verdict.DENY, "only testing the app is possible here" if self.testing else "only reading files is possible here")
         if tool == SUBAGENTS:
             return self._judge_subagents(tool_input, rules)
+        if tool == QUESTION:
+            return self._judge_question(tool_input, rules)
         if tool == BROWSER:
             return self._judge_own(BROWSER, self.browser, tool_input, rules, "the browser runs in the box and reaches only servers there")
         if tool == SCREEN:
@@ -806,6 +826,8 @@ class PermissionGate:
     def start_run(self) -> None:
         if self.subagents is not None:
             self.subagents.begin()
+        if self.questions is not None:
+            self.questions.begin()
         self.steps = 0
         self._asked = 0  # approval prompts since the task began or the last nudge
         self.limit_hit = False
@@ -893,19 +915,24 @@ class PermissionGate:
         return tool_id in self._approved
 
     def deny_pending(self) -> None:
-        """Answer every open approval with deny, and stop the sub-agents (used on Ctrl+C / shutdown)."""
+        """Answer every open approval with deny, and stop the sub-agents and questions (used on Ctrl+C / shutdown)."""
         if self.subagents is not None:
             self.subagents.cancel()
+        if self.questions is not None:
+            self.questions.cancel()
         for fut in list(self._pending.values()):
             if not fut.done():
                 fut.set_result(Answer(False))
 
     def set_away(self, away: bool) -> None:
         """While away, whatever would ask is denied at once and kept in
-        `missed`. Requests that are already waiting are denied too."""
+        `missed`. Requests that are already waiting are denied too, and a
+        question of the agent's gets no answer."""
         self.away = away
         if self.log:
             self.log.write("away_mode", {"on": away})
+        if away and self.questions is not None:
+            self.questions.leave()
         if away:
             for fut in list(self._pending.values()):
                 if not fut.done():

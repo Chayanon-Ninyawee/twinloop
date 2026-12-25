@@ -170,6 +170,8 @@ What must hold:
        SDK's own stay off. `gate.for_subagent` only reads, asks nobody and gives them only their task. Their box opens only
        while the main one is shut and `gate.on_box` is held. None outlives its task (`gate.end_subagents`). Limits only from
        the user config; a call over them is refused whole, never queued. Their tokens count for the goal.
+     - Questions (`questions.py`): only the boxed main agent asks. An answer (`Reply`) is text for the model and never approves anything. It must not look
+       like an approval, and with the box open only Tab leads there. Away, in a goal or too late: the agent decides, and the user gets a list.
      - Browser (`browser.py`, `box_browser.py`): only the boxed main agent and a goal's tester have it. It runs in the box and ends with it; the
        wall keeps it off the network, not its flags. Never use the user's browser or profile. Page text, console and
        pictures decide nothing outside. `test_browser.py`, `test_screen.py` and `test_vm.py` use real programs: never let them skip.

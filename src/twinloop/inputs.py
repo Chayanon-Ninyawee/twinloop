@@ -33,7 +33,8 @@ from twinloop.runs import Runs
 from twinloop.viewer import Screen, tab_names
 
 # "busy": the task box while a task runs (only inputs with busy_box = True).
-Kind = Literal["task", "busy", "approval", "reason"]
+# "question": your answer to a question of the agent's (questions.py).
+Kind = Literal["task", "busy", "approval", "reason", "question"]
 
 # Approval answers: single keys in a terminal (no Enter needed).
 APPROVAL_KEYS = {"y": "once", "a": "session", "t": "site", "s": "sandbox", "n": "deny", "e": "explain", "v": "view"}
@@ -240,6 +241,7 @@ STYLE = {
     "live.count": "bold",
     "live.error": "ansired",
     "status.waiting": "bold ansiyellow",
+    "status.asked": "bold ansimagenta",
     # Ctrl+O (viewer.py)
     "view.title": "ansicyan",
     "view.error": "ansired",
@@ -321,6 +323,8 @@ class PromptInput:
         self._stray_until = 0.0
         self.live: Callable[[int, int], list] | None = None  # (width, height) -> render.LiveRow list
         self.waiting = False        # an approval waits for Tab
+        self.asked = False          # what waits is a question of the agent's, not an approval
+        self.choices = 0            # how many choices that has
         self.answer_now = False     # Tab was pressed
         self.folds: Folds | None = None  # what Ctrl+O shows
         self.show_message: Callable[[str], None] | None = None  # prints what you sent
@@ -419,6 +423,21 @@ class PromptInput:
         self.approvals = PromptSession(history=InMemoryHistory(), key_bindings=akb, **common)
         self.reasons = PromptSession(history=InMemoryHistory(), **common)
 
+        qkb = KeyBindings()
+        for n in range(1, 10):
+            # One key picks a choice, unless you're writing your own answer.
+            @qkb.add(str(n), filter=Condition(lambda n=n: n <= self.choices and not self.questions.default_buffer.text), eager=True)
+            def _(event, n=n):
+                if time.monotonic() >= self._stray_until:
+                    event.current_buffer.text = str(n)
+                    event.current_buffer.validate_and_handle()
+
+        @qkb.add("enter", filter=Condition(lambda: time.monotonic() < self._stray_until), eager=True)
+        def _(event):
+            pass
+
+        self.questions = PromptSession(history=InMemoryHistory(), key_bindings=qkb, **common)
+
         # Under the task box: the command line while it's open, else the status.
         container = self.tasks.layout.container
         container.children.insert(1, ConditionalContainer(self._cmd_window,
@@ -433,7 +452,7 @@ class PromptInput:
         container.children.insert(0, ConditionalContainer(  # last: the others count from the box
             Window(FormattedTextControl(self._live_text), dont_extend_height=True),
             filter=~is_done & Condition(lambda: self._busy)))
-        for session in (self.tasks, self.approvals, self.reasons):
+        for session in (self.tasks, self.approvals, self.reasons, self.questions):
             self._fit_to_content(session)
 
     # -- command line -------------------------------------------------------------
@@ -656,6 +675,8 @@ class PromptInput:
         from prompt_toolkit.application import get_app_or_none
         from prompt_toolkit.formatted_text import FormattedText
 
+        if self.waiting and self.asked:
+            return FormattedText([("class:status.asked", " ? the agent asks you something above · Tab to answer it (your text is kept)")])
         if self.waiting:
             return FormattedText([("class:status.waiting", " ▲ approval waiting above · Tab to answer it (your text is kept)")])
         mode = self._mode()
@@ -705,13 +726,22 @@ class PromptInput:
         # handle_sigint=False everywhere: prompt_toolkit would otherwise
         # remove twinloop's own Ctrl+C handler (cli.py) when a prompt ends.
         try:
-            if kind == "approval":
+            if kind in ("approval", "question"):
                 from prompt_toolkit.input.typeahead import clear_typeahead
 
                 now = time.monotonic()
                 if now - self._last_key < 60:  # the box was in use: drop keys meant for it
                     clear_typeahead(self.approvals.app.input)
                     self._stray_until = now + STRAY_KEYS
+            if kind == "question":
+                return await self.questions.prompt_async(
+                    FormattedText([("bold ansimagenta", " " + prompt)]),
+                    placeholder=FormattedText([("class:placeholder", "Enter alone: the agent decides")]),
+                    style=_style(border="ansimagenta"),
+                    show_frame=True,
+                    handle_sigint=False,
+                )
+            if kind == "approval":
                 answer = await self.approvals.prompt_async(
                     FormattedText([("bold ansiyellow", " " + prompt)]),
                     style=_style(approval=True),
@@ -773,7 +803,7 @@ class PromptInput:
             return None
 
 
-def _style(approval: bool = False, high: bool = False):
+def _style(approval: bool = False, high: bool = False, border: str = ""):
     from prompt_toolkit.styles import Style
 
     # Here and not in STYLE: they depend on NO_COLOR.
@@ -782,4 +812,6 @@ def _style(approval: bool = False, high: bool = False):
          "completion-menu.completion.current": here, "completion-menu.meta.completion.current": here}
     if approval:
         d["frame.border"] = "ansired" if high else "ansiyellow"
+    if border:
+        d["frame.border"] = border
     return Style.from_dict(d)

@@ -504,6 +504,33 @@ how long it took. `:approvals all` shows up to 200. It only reads twinloop's log
 All tool and engine output is shown with control characters made visible, so it can't clear the
 screen, fake an approval or write your clipboard.
 
+### When the agent asks you something
+
+If your answer changes what it does and the files don't say, the agent can ask you a question with 2 to 4 choices:
+
+```
+? The agent asks you
+  │ Which database should the app use?
+  1 │ SQLite: one file, nothing to install
+  2 │ PostgreSQL: better with many users at once
+  Tab, then 1 to 2, or your own answer and Enter · without one the agent decides in 2m
+  the words after a bar are the agent's · an answer approves nothing
+```
+
+- **Tab goes to it, and nothing else does.** Until then the box stays yours: a number you type there is part of your message, however long
+  you wait. Your text is kept.
+- Then **a number picks a choice** at once, or you **type your own answer** and Enter sends it. If your own answer starts with such a number, type a
+  space first. Enter alone leaves it to the agent.
+- **It's not an approval.** Those come in a yellow or red box with "needs approval". Whatever a question says and whatever you answer, nothing gets
+  allowed by it: what needs your yes still asks for it. A bar (`│`) marks the agent's words, shown exactly as it wrote them.
+- **If nobody answers**, the agent is told so, chooses sensibly itself, and is told to say in its reply what it chose. That happens after
+  `approval_timeout` (going to the question gives you at least 5 minutes), and at once while you're `:away` or during a goal.
+  Those questions are listed when the task or goal ends, or at `:away off`. If you want something else, just tell the agent.
+- Only the main agent can ask, one question at a time. Sub-agents, the reviewer, the tester and drafts can't. It works with every engine, but only in the
+  box: with `--no-box` the agent can only ask in its reply.
+
+`deny = ["Question"]` under `[permissions]` turns it off. The bell and the desktop notification work as for approvals.
+
 ### Rules
 
 You can put rules in your own config, `~/.config/twinloop/config.toml`, and/or in a project's `.twinloop.toml`:

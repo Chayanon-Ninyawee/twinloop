@@ -25,7 +25,7 @@ from rich.theme import Theme
 from twinloop import look
 from twinloop.browser import SAVED
 from twinloop.engines.base import ModelInfo
-from twinloop.events import (ApprovalNeeded, Done, Error, Event, MessageRead, Text as TextEv, ToolRequest, ToolResult,
+from twinloop.events import (ApprovalNeeded, Done, Error, Event, MessageRead, QuestionAsked, Text as TextEv, ToolRequest, ToolResult,
                              Usage)
 from twinloop.folds import Fold, Folds
 from twinloop.policy_paths import shown as shown_name
@@ -57,6 +57,8 @@ def summarize_input(tool: str, inp: dict[str, Any], limit: int = 300) -> str:
         inp = {k: v for k, v in inp.items() if k != "y"} | {"x": f"{inp['x']},{inp['y']}"} if {"x", "y"} <= set(inp) else inp
         plain = ("action", "url", "target", "text", "key", "command", "x", "image", "name", "path")
         inp = {"command": " ".join(str(v) if k in plain else f"{k}={v}" for k, v in inp.items())}
+    if tool == "Question" and "question" in inp:
+        inp = {"command": inp["question"]}
     for key in ("command", "file_path", "notebook_path", "url", "query", "pattern", "path"):
         if key in inp:
             s = str(inp[key])
@@ -390,6 +392,33 @@ class Renderer:
             self.dim(f"    {note} · {self.unfold}")
             self.folds.add(title, whole)
 
+    def words(self, lead: str, text: str, style: str = "") -> None:
+        """A model's plain text, all of it and exactly as it is: lead and a bar
+        in front of every line on the screen."""
+        self.flush()
+        for n, row in enumerate(self.word_rows(lead, text)):
+            self.console.print(Text.assemble((" " * len(lead) if n else lead, style), ("│ ", "dim"), row))
+
+    def word_rows(self, lead: str, text: str) -> list[str]:
+        """The lines on the screen that words() makes of it."""
+        room = max(12, self.console.width - len(lead) - 3)
+        return [row.plain.rstrip() for line in clean(text).strip("\n").expandtabs(4).split("\n")
+                for row in Text(line).wrap(self.console, room, no_wrap=False, overflow="fold") or [Text("")]]
+
+    def question(self, question: str, choices: list[str], how: str) -> None:
+        """What the agent asks you. No box, no yellow or red: that is what
+        approvals look like. how: twinloop's own line about answering."""
+        self.line()
+        self.line("? The agent asks you", "bold magenta")
+        self.choices(question, choices)
+        self.dim(f"  {how}")
+        self.dim("  the words after a bar are the agent's · an answer approves nothing")
+
+    def choices(self, question: str, choices: list[str]) -> None:
+        self.words("  ", question)
+        for n, text in enumerate(choices, 1):
+            self.words(f"  {n} ", text, "bold magenta")
+
     def show_fold(self, fold: Fold) -> None:
         self.line(fold.title, "bold red" if fold.error else "bold cyan")
         for row in fold.rows(max(20, self.console.width - 5)):
@@ -655,7 +684,7 @@ class Renderer:
                     if last is not None and last[0] == t and last[0].spans == t.spans:
                         last = (t, last[1] + 1)
                         continue
-                elif isinstance(ev, (ToolResult, Usage, ApprovalNeeded)):
+                elif isinstance(ev, (ToolResult, Usage, ApprovalNeeded, QuestionAsked)):
                     continue  # not shown here
                 else:
                     t = None

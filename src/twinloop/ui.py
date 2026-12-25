@@ -18,13 +18,14 @@ from typing import Any, TextIO
 
 from twinloop import goalqueue, pictures
 from twinloop.engines.base import Engine, ModelInfo, describe_model
-from twinloop.events import (LIVE_ONLY, ApprovalNeeded, Done, Error, Event, MessageRead, MessageUnread, Text, TextDelta,
-                             ThinkingDelta, ToolRequest, ToolResult, Usage)
+from twinloop.events import (LIVE_ONLY, ApprovalNeeded, Done, Error, Event, MessageRead, MessageUnread, QuestionAsked, Reply, Text,
+                             TextDelta, ThinkingDelta, ToolRequest, ToolResult, Usage)
 from twinloop.goal import GoalConfig, GoalLoop, Saved
 from twinloop.inputs import ALIASES, COMMANDS, INTERRUPT, PREFIX, Cmd, Kind, LineInput, parse_approval, parse_command
 from twinloop.log import EventLog
 from twinloop.pictures import Picture
 from twinloop.policy_paths import shown
+from twinloop.questions import ANSWERING, read as read_reply
 from twinloop.render import Renderer, clean, cut, has_control, safe_event, summarize_input, with_pictures
 from twinloop.runs import IDLE, Runs, how_it_ended
 from twinloop.session import run_task
@@ -188,6 +189,10 @@ class Repl:
         waits = {task, waiter} | ({abort} if abort is not None else set())
         try:
             await asyncio.wait(waits, return_when=asyncio.FIRST_COMPLETED)
+        except asyncio.CancelledError:  # only one prompt may have the keyboard: this one ends first
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+            raise
         finally:
             waiter.cancel()
         if not task.done():
@@ -376,18 +381,19 @@ class Repl:
         await self._not_composing(lambda: ev._future is not None and ev._future.done())
         await self._stop_typing()
 
-    async def _not_composing(self, over: Callable[[], bool] = lambda: False) -> None:
-        """Wait until the user isn't typing in the open box, or hands over with Tab."""
+    async def _not_composing(self, over: Callable[[], bool] = lambda: False, question: bool = False) -> None:
+        """Wait until the user isn't typing in the open box, or hands over with
+        Tab. question: only Tab counts, however long they type nothing."""
         if self._typing is None:
             return
-        self.input.answer_now = False
+        self.input.answer_now, self.input.asked = False, question
         try:
-            while (self.input.composing() and not self.input.answer_now and not self._typing.done()
+            while ((question or self.input.composing()) and not self.input.answer_now and not self._typing.done()
                    and not self._interrupt.is_set() and not over()):
                 self.input.waiting = True
                 await asyncio.sleep(0.05)
         finally:
-            self.input.waiting = False
+            self.input.waiting = self.input.asked = False
 
     async def when_free(self, work: Coroutine[Any, Any, Any], ready: str) -> Any:
         """For busy(), when a question comes next: the box stays open while
@@ -430,6 +436,9 @@ class Repl:
     async def handle(self, ev: Event) -> None:
         if isinstance(ev, ApprovalNeeded):
             await self.ask(ev)  # shown via safe_event() inside ask()
+            return
+        if isinstance(ev, QuestionAsked):
+            await self.question(ev)
             return
         ev = safe_event(ev)  # never let engine/tool text drive the terminal
         match ev:
@@ -490,7 +499,8 @@ class Repl:
             return
         self.r.pause_activity()
         self.r.approval(safe_event(ev), hidden_chars=has_control(ev.input))
-        alert = asyncio.ensure_future(self._alert(ev)) if self.notify else None
+        alert = asyncio.ensure_future(self._alert(
+            "twinloop needs approval", f"{ev.tool}: {summarize_input(ev.tool, ev.input)[:120]}")) if self.notify else None
         ans: str | None = None
         reason = ""
         choice = "deny"
@@ -588,7 +598,63 @@ class Repl:
         wait = f" · auto-no in {_short_time(left)}" if left else ""
         return " · ".join(keys) + wait + "  "
 
-    async def _alert(self, ev: ApprovalNeeded) -> None:
+    async def question(self, ev: QuestionAsked) -> None:
+        """The agent asks you something (questions.py). Nothing here can
+        approve anything. While the box is open, only Tab leads to the answer."""
+        if ev.over:  # you left, it was stopped, or an approval took all of its time
+            return
+        self.r.pause_activity()
+        tab = self._typing is not None
+        left = ev.wait(ev.timeout or 0)
+        n = len(ev.choices)
+        self.r.question(ev.question, ev.choices, f"{'Tab, then ' if tab else ''}1 to {n}, or your own answer and Enter" + (f" · without one the agent decides in {_short_time(left)}" if left else ""))
+        alert = asyncio.ensure_future(self._alert("twinloop: the agent asks you something", shown(ev.question)[:120])) if self.notify else None
+        text: str | None = None
+        try:
+            await self._not_composing(lambda: ev.over, question=True)
+            if not ev.over and not self._interrupt.is_set():
+                await self._stop_typing()
+                if tab:
+                    left = ev.wait(ANSWERING)
+                self.input.choices = n
+                text = await self.read_line(f"1 to {n}, or your own answer{f' · {_short_time(left)}' if left else ''}: ", "question", abort=ev._future)
+        finally:
+            if alert is not None:
+                alert.cancel()
+            self.r.resume_activity()
+            if self._typing is None:
+                self._start_typing()
+        if self._interrupt.is_set():
+            ev.answer(Reply("stopped"))
+            return
+        if ev.over:
+            self.r.line(f"  … {'you are away' if self._is_away else 'no answer in time'}: the agent decides itself, and the question is listed for you", "magenta")
+            return
+        reply = read_reply(text or "", ev.choices)
+        ev.answer(reply)
+        if reply.how == "chose":
+            self.r.words(f"  → you chose {reply.choice} ", ev.choices[reply.choice - 1], "magenta")
+        elif reply.how == "said":
+            self.r.line("  → you answered: " + clean(reply.words), "magenta")
+        else:
+            self.r.line("  → you leave it to the agent", "magenta")
+
+    def _show_unanswered(self) -> None:
+        """Questions nobody answered. Off the list once you've seen them."""
+        questions = getattr(self.gate, "questions", None)
+        if questions is None or not (them := questions.unanswered):
+            return
+        self.r.line(f"  the agent asked {'this' if len(them) == 1 else f'these {len(them)} questions'}, nobody answered, and it decided itself:", "yellow")
+        for u in them[:50]:
+            self.r.choices(u.question, u.choices)
+            self.r.dim(f"    {u.why}" + (f" · {u.times}x" if u.times > 1 else ""))
+        if len(them) > 50:
+            self.r.dim(f"  (+{len(them) - 50} more in the log)")
+        self.r.dim("  its reply should say what it chose. Tell it if you want something else")
+        if not self._is_away:
+            questions.unanswered = []
+
+    async def _alert(self, title: str, body: str) -> None:
         """Ring the terminal bell now; if still unanswered after a while, send a
         desktop notification. Never raises."""
         try:
@@ -596,7 +662,7 @@ class Repl:
             out.write("\a")
             out.flush()
             await asyncio.sleep(self.notify_after)
-            await desktop_notify("twinloop needs approval", f"{ev.tool}: {summarize_input(ev.tool, ev.input)[:120]}")
+            await desktop_notify(title, body)
         except asyncio.CancelledError:
             raise
         except Exception:
@@ -1447,7 +1513,8 @@ class Repl:
         return text
 
     def show_put_off(self) -> None:
-        """Commands for your computer the goal went without."""
+        """Commands for your computer and answers the goal went without."""
+        self._show_unanswered()
         missed = self.gate.missed
         if missed:
             self.r.line("  not run, because it needs your computer or your approval:", "yellow")
@@ -1668,11 +1735,14 @@ class Repl:
             self._show_missed(missed)
             if missed:
                 self.r.dim("  none of it ran. Tell the agent to go on, and it asks for what it still needs")
+            self._show_unanswered()
         elif self._is_away:
             self.r.dim(f"already away · {PREFIX}away off when you're back")
         else:
             self.gate.set_away(True)
             self.r.line("away: whatever needs your approval is denied at once and listed for later", "bold")
+            if getattr(self.gate, "questions", None) is not None:
+                self.r.dim("  the agent's questions get no answer: it decides itself, and they are listed too")
             self.r.dim(f"  everything else runs as usual · {PREFIX}away off when you're back")
 
     def _show_missed(self, missed) -> None:
@@ -2063,6 +2133,11 @@ class Repl:
                     if self._is_away and self.gate.missed:
                         n = len(self.gate.missed)
                         self.r.warn(f"{n} action{'s' * (n != 1)} needed your approval while you're away · "
+                                    f"{PREFIX}away off lists {'them' if n != 1 else 'it'}")
+                    if not self._is_away:
+                        self._show_unanswered()
+                    elif n := len(getattr(getattr(self.gate, "questions", None), "unanswered", ())):
+                        self.r.warn(f"the agent asked {n} question{'s' * (n != 1)} while you're away and decided itself · "
                                     f"{PREFIX}away off lists {'them' if n != 1 else 'it'}")
             self._memory_after(task, agent_paths)
         return last

@@ -182,6 +182,20 @@ tests, so the report must make changed tests easy to see.
   Their log records have a type of their own, so continuing and `:approvals` leave them out.
 - The CLI may move a long tool call to the background; `CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS=0` turns that off.
 
+## Questions
+
+`questions.py`, one tool: `Question(question, choices)`. The main agent asks the user, and waits.
+
+- **Kept apart from approvals.** `check()` allows the call, `gate.use()` asks. The event is `QuestionAsked`, the answer a `Reply`; the gate's approvals only
+  accept an `events.Answer`, and the two wait in different places. So no mistake in the UI can turn one into the other. What the agent gets says it approves nothing.
+- **Who gets it.** `gate.specs()` offers it only if `gate.questions` is set (by the CLI, for the main agent in the box). `check()` denies it anywhere else.
+  A deny rule turns it off; an ask rule changes nothing, because it asks you anyway.
+- **The keyboard.** While the box is open, only Tab leads to the answer, also after a pause in typing: stricter than an approval, because an answer may be any
+  text. Then one digit picks a choice, but only as the first key. Keys in the first 0.3 s are dropped, as for approvals.
+- **Its look.** `render.question()`: no frame, magenta, and `render.words()` puts a bar before every line of the agent's text. Not markdown, which can hide text.
+- **Nobody answers**: away, a goal, or no answer in time. The agent is told why and to decide, and the question goes on `Questions.unanswered` until it was shown.
+- One at a time (a lock), so the next one's time starts when it's asked. Ctrl+C ends the one that waits and those behind it.
+
 ## The browser
 
 `browser.py` (outside), `box_browser.py` (in the box), one tool: `Browser(action, ...)`.
