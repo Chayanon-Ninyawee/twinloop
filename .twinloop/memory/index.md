@@ -9,3 +9,4 @@
 - [[todo]]: the `Todo` task list tool (built): not tried with a real model, decisions the user hasn't confirmed
 - [[skills]]: the `Skill` tool and `:skill` (built): not tried with a real model, decisions the user hasn't confirmed
 - [[mcp]]: MCP servers in the box, `:mcp` (built): not tried with a published server or the real model, decisions the user hasn't confirmed, a gotcha with schemas
+- [[mentions]]: `@` files in the input box (built): an open hole with `--no-box`, decisions the user hasn't confirmed

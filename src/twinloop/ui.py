@@ -23,6 +23,7 @@ from twinloop.events import (LIVE_ONLY, ApprovalNeeded, Done, Error, Event, Mess
 from twinloop.goal import GoalConfig, GoalLoop, Saved
 from twinloop.inputs import ALIASES, COMMANDS, INTERRUPT, PREFIX, Cmd, Kind, LineInput, parse_approval, parse_command
 from twinloop.log import EventLog
+from twinloop.mentions import Files
 from twinloop.pictures import Picture
 from twinloop.policy_paths import shown
 from twinloop.questions import ANSWERING, read as read_reply
@@ -187,6 +188,8 @@ class Repl:
             value.folds, value.runs, value.before_view = self.r.folds, self.runs, self.r.flush
             value.show_message = lambda text: self.r.user_message(text, self._labels(self.attached))
             value.attached = lambda: self._labels(self.attached)
+            if self.gate is not None:  # what `@` offers
+                value.files = Files(self.gate.project_root, lambda: getattr(self.gate.rules, "secrets", "hide") == "show")
             self.r.screen.above = value.print_above
             self.r.unfold = "Ctrl+O"
 
@@ -850,7 +853,7 @@ class Repl:
             self.r.dim(f"  {PREFIX}model <name> switches ('default' resets) · Ctrl+C cancels a task · Ctrl+D exits")
             if not getattr(self.input, "commands_in_text", True):
                 self.r.dim("  typing: Enter = new line, Ctrl+S = send · Esc = normal mode (vim keys), "
-                           f"{PREFIX} there = command line, i = back to typing")
+                           f"{PREFIX} there = command line, i = back to typing · @ = the project's files")
         else:
             self.r.warn(f"unknown command {cmd}; try {PREFIX}help")
         return True

@@ -108,8 +108,11 @@ def harden(opts: ClaudeAgentOptions, *, gate_hook, after_edit, can_use_tool, pro
         # the box that is your project, not the agent's copy, so: nothing.
         # ENABLE_TOOL_SEARCH: offer our tools from the start, not in a search.
         # CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS: a long call of ours is waited for, not moved to the background.
+        # CLAUDE_CODE_DISABLE_FILE_MENTIONS: or the CLI puts the file of an `@path` in your message into the
+        # conversation itself, from your project: past the gate, and a .env too.
         env={"CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR": "1",
-             **({"GIT_DIR": "/dev/null", "ENABLE_TOOL_SEARCH": "false", "CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS": "0"} if box_server is not None else {}),
+             **({"GIT_DIR": "/dev/null", "ENABLE_TOOL_SEARCH": "false", "CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS": "0",
+                 "CLAUDE_CODE_DISABLE_FILE_MENTIONS": "1"} if box_server is not None else {}),
              **({"CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1"} if no_notes else {}),
              **({"CLAUDE_CODE_AUTO_COMPACT_WINDOW": str(compact_window)} if compact_window else {})},
     )

@@ -1,0 +1,6 @@
+# `@` in the input box
+
+- Built 2026-12-25 (`mentions.py`, `FileCompleter` in `inputs.py`, `tests/test_mentions.py`); how it works is in `docs/architecture.md`, "The input box". Not tried with the real CLI, and it needs the user's reinstall. <!-- src: src/twinloop/mentions.py, src/twinloop/inputs.py, tests/test_mentions.py · seen: 2026-12-25 -->
+- The Claude CLI expands an `@path` in a prompt itself, past the gate; `CLAUDE_CODE_DISABLE_FILE_MENTIONS=1` (2.1.299 or later) stops it. `CLAUDE_CODE_DISABLE_ATTACHMENTS` turns off all attachment processing, not only mentions. https://code.claude.com/docs/en/env-vars <!-- src: web · seen: 2026-12-25 -->
+- Open: with `--no-box` that variable isn't set, because `test_options_hardened_against_loosening_extras` fixes the exact environment and was frozen for this goal. A hand-typed `@.env` may be attached there. Needs the user's yes to change the test. <!-- src: src/twinloop/engines/claude_sdk.py, tests/test_claude_sdk_engine.py · seen: 2026-12-25 -->
+- Decided by the agent, not confirmed by the user: nothing is selected at first, so Enter is a new line until Tab or an arrow chooses; the `@` is dropped from the message; empty folders aren't offered; a paste never opens the list, Tab does. <!-- src: src/twinloop/mentions.py, src/twinloop/inputs.py · seen: 2026-12-25 -->

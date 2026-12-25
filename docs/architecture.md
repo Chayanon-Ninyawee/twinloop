@@ -27,6 +27,12 @@ Moved out of `CLAUDE.md`, which has to stay short enough to reach the agent whol
   ends the prompt with `Cmd(text)` and keeps the draft for the next prompt.
   `PromptInput.commands_in_text = False`, so the Repl treats typed text as
   a task; `PlainInput` (True) still parses `:commands` from lines.
+- `@` (`mentions.py`): `Files` lists the project with `git ls-files` (its own call: no fsmonitor, no fetching, for a folder without
+  a repository an empty one elsewhere, so `.gitignore` still counts), in a daemon thread, anew at each typed `@`. Secret files go by
+  `secretfiles.py`, as for the box, and names through `shown()`. `FileCompleter` opens only for an `@` the user typed (`_at`), so
+  a paste never opens it. The path replaces the `@`: the CLI attaches the file of an `@path` itself, past the gate.
+  `CLAUDE_CODE_DISABLE_FILE_MENTIONS` turns that off, but only with the box (`test_options_hardened_against_loosening_extras`
+  fixes the environment without one).
 ## Telling things apart
 
 - `look.py` has the only backgrounds: your messages, queued ones, and what is selected. Each sets text and background, so it
@@ -125,6 +131,7 @@ Tests that `CLAUDE.md` names itself aren't repeated here.
 | Your messages, the viewer's header, the selection | `test_look.py` (colors and attributes of the drawn cells) |
 | Other runs (tabs) | `test_runs.py` |
 | Typing while a task runs | `test_busy_input.py`, `test_busy_terminal.py` |
+| `@` in the input box | `test_mentions.py` |
 | Pictures in messages (`:image`) | `test_images.py` |
 | Reading with git | `test_git_reading.py` |
 | The home folder with `--no-box` | `test_no_box_home.py` |

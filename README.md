@@ -634,6 +634,28 @@ Approvals are single keys (see above) and aren't saved to history. When
 stdin is a pipe or a file, twinloop reads plain lines instead, and there a
 line starting with `:` is a command.
 
+### Mentioning files (`@`)
+
+Type `@` at the start of a word, and the project's files and folders are listed under the box, best matches first. Keep typing to
+filter: a part of the name or path, or only some letters of it in the right order (`@srcinp` finds `src/inputs.py`).
+
+| Key | What it does |
+|---|---|
+| Tab or `↓`, Shift+Tab or `↑` | Choose an entry. Its path takes the place of what you typed. |
+| Enter | Closes the list if you chose something. If you didn't, it's a new line as always. It never sends. |
+| Space, or just typing on | Ignores the list. After a folder, typing on filters what is in it. |
+
+- **Only the path goes into your message**, without the `@`. twinloop doesn't read the file: the agent does, with its normal
+  tools and rules. In the box, Claude Code's own habit of attaching an `@path` you typed by hand is off too. With `--no-box`
+  it isn't: a file you write as `@path` without choosing it from the list can be attached without asking you.
+- Files that `.gitignore` covers aren't offered, also when the project isn't a git repository. Nor are packages (`node_modules`,
+  `.venv` ...), empty folders, and secret files hidden from the agent (`.env`, `*.pem` ...).
+- A name with spaces goes in quotes: `"my file.txt"`. To type the space while filtering, start with a quote: `@"my f`.
+  Characters in a name that can't be printed are shown as codes such as `\x0a`, in the message too.
+- An email address or pasted code (`@dataclass`) doesn't open the list. Tab after it does.
+- The list is made anew at each `@`, in the background. If that takes over 20 seconds, the status line says there are too many files.
+- While an approval waits, Tab goes to the approval; use the arrows for the list.
+
 ### Pictures (`:image`)
 
 | Command | What it does |

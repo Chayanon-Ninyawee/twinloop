@@ -3,6 +3,7 @@
 - PromptInput: interactive terminal (prompt_toolkit), vim-style: Enter is a
   newline, Ctrl+S or :w sends, Esc goes to normal mode, and `:` there opens a
   command line under the box. Persistent history, Tab completion of commands.
+  `@` offers the project's files (mentions.py).
 - PlainInput: anything else (pipes, files, tests). Ctrl+C arrives as SIGINT.
 
 read() returns the text, a Cmd (a command from the command line), None on
@@ -29,6 +30,7 @@ from prompt_toolkit.lexers import Lexer
 
 from twinloop import look
 from twinloop.folds import Folds
+from twinloop.mentions import FileCompleter, Files
 from twinloop.runs import Runs
 from twinloop.viewer import Screen, tab_names
 
@@ -265,6 +267,8 @@ BUSY_HINTS = {
     "normal": f":w queue message · {PREFIX} command · i insert",
     "command": HINTS["command"],
 }
+CHOOSING = "Tab or ↓ choose · Enter keep it"  # the list of files is open
+MENU_ROWS = 8
 WATCH = "  Ctrl+O to watch"
 TYPING_PAUSE = 2.0   # an approval doesn't take the keyboard this soon after a key in the task box
 STRAY_KEYS = 0.3     # keys this soon after it did were meant for the box: ignored, too short to notice
@@ -286,6 +290,9 @@ class PromptInput:
     approval comes, the UI asks composing(): typed text must never answer it,
     so while you're typing it sets `waiting` and only Tab (`answer_now`)
     hands over the keyboard. Unsent text survives all of this.
+
+    `@` lists the project's files under the box, with none selected: Enter
+    stays a newline until you choose one, and then only closes the list.
 
     Ctrl+O shows the folded outputs (viewer.py) in place of the box. What is
     printed meanwhile waits in _late until that screen closes.
@@ -309,6 +316,7 @@ class PromptInput:
         from prompt_toolkit.history import FileHistory, InMemoryHistory
         from prompt_toolkit.key_binding import KeyBindings
         from prompt_toolkit.key_binding.vi_state import InputMode
+        from prompt_toolkit.keys import Keys
         from prompt_toolkit.layout import ConditionalContainer, Window
         from prompt_toolkit.layout.controls import BufferControl, FormattedTextControl
 
@@ -337,6 +345,7 @@ class PromptInput:
         self._viewer: Screen | None = None  # until you go back from it, also while it has to close for a moment
         self._view_open = False
         self._late: list[Callable[[], None]] = []
+        self._at_files = FileCompleter(lambda: self.tasks.app.output.get_size().columns - 6)
 
         self.cmd = Buffer(
             completer=SlashCompleter(model_names),
@@ -357,7 +366,30 @@ class PromptInput:
 
         @kb.add("enter", filter=in_task & vi_insert_mode, eager=True)
         def _(event):
+            state = event.current_buffer.complete_state
+            if state is not None and state.current_completion is not None:
+                event.current_buffer.complete_state = None  # the path is in the text already
+                return
             event.current_buffer.newline(copy_margin=False)
+
+        @kb.add("@", filter=in_task & vi_insert_mode)
+        def _(event):
+            self._at_files.typed_at(event.current_buffer.document.text_before_cursor)
+            event.current_buffer.insert_text("@")
+
+        @kb.add(Keys.BracketedPaste, filter=in_task)
+        def _(event):  # as prompt_toolkit does it, but an "@" in it isn't one you typed
+            self._at_files.done()
+            text = event.data.replace("\r\n", "\n").replace("\r", "\n")
+            event.current_buffer.insert_text(text)
+
+        @kb.add("backspace", filter=in_task & vi_insert_mode & Condition(
+            lambda: self._at_files.mention(self.tasks.default_buffer.document.text_before_cursor) is not None))
+        def _(event):  # the list follows a correction too
+            b = event.current_buffer
+            b.delete_before_cursor(count=event.arg)
+            if self._at_files.mention(b.document.text_before_cursor) is not None:
+                b.start_completion()
 
         @kb.add("enter", filter=in_task & vi_navigation_mode, eager=True)
         def _(event):  # vim: Enter = start of next line; it never sends
@@ -406,6 +438,8 @@ class PromptInput:
             editing_mode=EditingMode.VI,
             key_bindings=kb,
             enable_history_search=False,
+            completer=self._at_files,
+            complete_while_typing=True,
             **common,
         )
         # Esc must switch modes at once, not wait for a possible Alt+key.
@@ -458,6 +492,15 @@ class PromptInput:
         for session in (self.tasks, self.approvals, self.reasons, self.questions):
             self._fit_to_content(session)
 
+    @property
+    def files(self) -> Files | None:
+        """What `@` offers (set by the UI). None: nothing."""
+        return self._at_files.files
+
+    @files.setter
+    def files(self, files: Files | None) -> None:
+        self._at_files.files = files
+
     # -- command line -------------------------------------------------------------
 
     def _open_cmd(self, app) -> None:
@@ -500,6 +543,7 @@ class PromptInput:
         if not buf.text.strip():
             self._message = "write something to go with the picture" if self.attached() else "nothing to send"
             return
+        self._at_files.done()
         buf.validate_and_handle()  # saves history, ends the prompt with the text
 
     # -- Ctrl+O -------------------------------------------------------------------
@@ -573,6 +617,8 @@ class PromptInput:
             return FormattedText([])
         size = self.tasks.app.output.get_size()
         box = min(self.tasks.default_buffer.document.line_count, size.rows // 3)
+        if (state := self.tasks.default_buffer.complete_state) is not None:
+            box += min(MENU_ROWS, len(state.completions))
         parts: list[tuple[str, str]] = []
         for i, row in enumerate(self.live(size.columns, max(4, size.rows - box - 8 - bool(self.runs.active) - bool(self.attached())))):
             parts += [("", "\n")] if i else []
@@ -625,7 +671,7 @@ class PromptInput:
         from prompt_toolkit.filters import has_completions, to_filter
         from prompt_toolkit.layout import ConditionalContainer, VSplit, Window
 
-        menu = CompletionsMenu(max_height=8, scroll_offset=1)
+        menu = CompletionsMenu(max_height=MENU_ROWS, scroll_offset=1)
         menu.content.dont_extend_height = to_filter(True)  # only as tall as its entries
         # after the command line, so the list hangs under what's being typed
         session.layout.container.children.insert(2, ConditionalContainer(
@@ -684,9 +730,12 @@ class PromptInput:
             return FormattedText([("class:status.waiting", " ▲ approval waiting above · Tab to answer it (your text is kept)")])
         mode = self._mode()
         badge = f" {mode.upper()} "
-        info = "  " + (self._message or self._toolbar())
+        typing_at = mode == "insert" and self.files is not None and self._at_files.mention(self.tasks.default_buffer.document.text_before_cursor)
+        info = "  " + (self._message or (typing_at and self.files.problem) or self._toolbar())
         table = BUSY_HINTS if self._busy else HINTS
         hints = table.get(mode, table["normal"])
+        if (state := self.tasks.default_buffer.complete_state) is not None and state.completions:
+            hints = CHOOSING
         app = get_app_or_none()
         width = app.output.get_size().columns if app else 80
         room = width - len(badge) - len(hints) - 4
