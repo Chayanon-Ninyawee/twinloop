@@ -103,6 +103,10 @@ Moved out of `CLAUDE.md`, which has to stay short enough to reach the agent whol
 - The system prompt is BOX_GUIDANCE (AGENT_GUIDANCE without a box) and `gate.prompt_sections`, such as the memory indexes.
 - Staleness: source fingerprints, ageing, and notes that read like instructions.
 - `memory_lint.py` runs cleanup only when `reasons()` finds work, with a throwaway engine.
+- `memory_facts.py`: the cleanup can't run git, so `look_up()` asks `git cat-file` (through `box_git`) about each commit hash in
+  trusted notes: exists, missing or unknown. "Missing" needs certainty; any doubt is unknown. The answers go into the
+  cleanup's prompt, and `Facts.refuse` (the cleanup gate's `notes_check`) denies edits that claim more. It compares with the
+  notes as the cleanup found them, so what they already said may stay. It only turns a yes into a no.
 - Compaction: `compaction.py` and `Engine.compact()`; the Repl adds the memory checkpoint and the pins.
 
 ## Which tests cover what
@@ -121,6 +125,7 @@ Tests that `CLAUDE.md` names itself aren't repeated here.
 | Installs: fresh packages for a check | `test_fresh_packages.py` |
 | Undo | `test_edit_undo.py`, `test_box.py`, `test_old_attacks.py` |
 | Memory, and its exception in the rules | `test_memory.py` |
+| Commits that notes name: the lookup, and cleanup edits that are refused | `test_memory_facts.py` |
 | Checking code before a yes | `test_review.py` |
 | Protected names that are links | `test_break_in.py` |
 | `:access` | `test_abilities.py` |

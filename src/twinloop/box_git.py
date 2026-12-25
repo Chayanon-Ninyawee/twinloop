@@ -92,6 +92,12 @@ def _follow(start: Path, written: str) -> Path:
 
 def git(root: Path, *args: str, data: bytes | None = None, objects: Path | None = None, ok: tuple[int, ...] = (0,)) -> bytes:
     """Your git, in YOUR repository. `objects`: also look in this folder."""
+    return git_said(root, *args, data=data, objects=objects, ok=ok)[0]
+
+
+def git_said(root: Path, *args: str, data: bytes | None = None, objects: Path | None = None,
+             ok: tuple[int, ...] = (0,)) -> tuple[bytes, bytes]:
+    """The same, with what it complained about: (output, errors)."""
     exe = shutil.which("git", path=SYSTEM_PATH)
     if exe is None:
         raise GitError("git not found")
@@ -107,7 +113,7 @@ def git(root: Path, *args: str, data: bytes | None = None, objects: Path | None 
         raise GitError(f"git {args[0]}: {type(exc).__name__}") from None
     if r.returncode not in ok:
         raise GitError(f"git {args[0]} failed: {r.stderr.decode(errors='replace').strip()[:200]}")
-    return r.stdout
+    return r.stdout, r.stderr
 
 
 def _text(path: Path, limit: int = 1 << 20) -> str:

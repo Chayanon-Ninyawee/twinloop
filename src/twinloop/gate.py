@@ -214,6 +214,9 @@ class PermissionGate:
         # :undo takes back everything.
         self.goal: int | None = None
         self.notes_only = False  # see for_notes()
+        # The memory cleanup: why an edit of a note can't be made, or None
+        # (memory_facts.Facts.refuse). Only ever turns a yes into a no.
+        self.notes_check: Callable[[str, dict[str, Any]], str | None] | None = None
         self.reviewing = False  # it only reads: see _for_reading()
         self.task_only = False  # a sub-agent: engines add nothing of their own to its task either
         self.guidance = ""  # what such an engine is told instead of BOX_GUIDANCE
@@ -663,6 +666,13 @@ class PermissionGate:
         return Decision(Verdict.DENY, "the memory cleanup only reads files and writes memory notes")
 
     def _judge(self, tool: str, tool_input: dict[str, Any], rules: Any) -> Decision:
+        d = self._judge_tool(tool, tool_input, rules)
+        if self.notes_check is not None and tool in EDIT_TOOLS and d.verdict is not Verdict.DENY and (
+                why := self.notes_check(tool, tool_input)):
+            return Decision(Verdict.DENY, f"memory: {why}")
+        return d
+
+    def _judge_tool(self, tool: str, tool_input: dict[str, Any], rules: Any) -> Decision:
         if not self.offers(tool):
             return Decision(Verdict.DENY, "only reading files is possible here")
         if tool == SUBAGENTS:

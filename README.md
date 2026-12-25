@@ -761,8 +761,26 @@ it looks for:
 - memory near its size caps.
 
 It re-checks stale notes against the files they name, settles conflicts
-(you > files > inferred > web), merges duplicates, and deletes what it
-can't support. Its gate only reads and writes trusted memory: it never asks
+(you > files > inferred > web), merges duplicates, and fixes or deletes what
+the files show to be wrong. What it can't check stays as it was.
+
+It can't run git, so twinloop looks up the commit hashes in the notes itself
+and tells it the result. That runs no hooks or other code of the repository
+and fetches nothing:
+- **exists**, with the commit's title;
+- **doesn't exist** in any repository of the project;
+- **unknown**, whenever there is doubt: no repository, a shallow or partial
+  clone, a short hash that fits several objects, a commit that is still in the
+  box, or one missing here but named in your user memory (it can be another
+  project's).
+
+twinloop rejects a cleanup edit that newly says something is "not recorded" or
+that a commit doesn't exist, unless the lookup says so. It also rejects one
+that rewords what a note says about an unknown commit, or that adds a commit
+hash. The check reads English wording, so an unusual phrase can slip through;
+`:memory undo` reverts the cleanup.
+
+Its gate only reads and writes trusted memory: it never asks
 you anything (anything that would ask is denied), and it ignores your allow
 rules. A task you start meanwhile waits for it. Its changes are one
 `:memory undo` step. Untrusted memory is never shown to any model. Turn it
