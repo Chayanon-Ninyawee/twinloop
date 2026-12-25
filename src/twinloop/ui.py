@@ -25,7 +25,7 @@ from twinloop.inputs import ALIASES, COMMANDS, INTERRUPT, PREFIX, Cmd, Kind, Lin
 from twinloop.log import EventLog
 from twinloop.policy_paths import shown
 from twinloop.render import Renderer, clean, cut, has_control, safe_event, summarize_input
-from twinloop.runs import Runs
+from twinloop.runs import IDLE, Runs, how_it_ended
 from twinloop.session import run_task
 from twinloop.transcript import Turn
 
@@ -170,6 +170,7 @@ class Repl:
         self._input = value
         if self._hosts_box:  # Ctrl+O works in its box, with or without a task
             value.folds, value.runs, value.before_view = self.r.folds, self.runs, self.r.flush
+            value.show_message = lambda text: self.r.user_message(text)
             self.r.screen.above = value.print_above
             self.r.unfold = "Ctrl+O"
 
@@ -677,6 +678,8 @@ class Repl:
         self.turns = []
         self.last_usage = None
         self._pins_next = None
+        self.runs.main.again("")
+        self.runs.main.over(IDLE)
         self._folders_told, self._commands_told = [], []
         if self.gate is not None:
             self.gate.results_dir = None
@@ -759,7 +762,7 @@ class Repl:
             try:
                 if self._in_box:  # it works on the box's copy of the notes: what you wrote since goes in
                     await self.gate.fill_box()
-                with self.runs.start("memory cleanup") as run:
+                with self.runs.start("memory cleanup", f"tidies the notes: {'; '.join(why)}") as run:
                     changes, summary = await memory_lint.run(self.lint_engine, self.memory, self.log, why, run.event)
             except asyncio.CancelledError:
                 raise
@@ -1343,8 +1346,9 @@ class Repl:
         self._show_queue()
         if text:
             self.r.user_message(text)
-            if self.turns:  # yours: kept across a compaction like any other
-                self.turns[-1].events.append(MessageRead("", text))
+            if self.turns:  # yours: kept across a compaction and in the log like any other
+                self.turns[-1].events.append(read := MessageRead("", text))
+                self.log.event(read)
         return text
 
     def show_put_off(self) -> None:
@@ -1850,6 +1854,8 @@ class Repl:
         self._kind = "task" if kind == "goal_round" else kind
         self._last_done = None
         await self.fill_box()
+        main = self.runs.main
+        main.again({"checkpoint": "saves what matters to memory", "compact": "makes the conversation shorter"}.get(kind, turn.task))
         if kind in ("task", "goal_round") and (note := self._door_news()):
             send = f"{note}\n\n{send or task}"
         if self._hosts_box:
@@ -1863,10 +1869,13 @@ class Repl:
                     turn.events.append(ev)
                 if isinstance(ev, ToolRequest):
                     agent_paths |= memory_write_paths(ev.name, ev.input, self.gate)
+                    main.steps += 1
                 await self.handle(ev)
                 if isinstance(ev, Done):
                     last = self._last_done = ev
+                    main.over(how_it_ended(ev))
         finally:
+            main.over()
             if self.gate is not None:
                 await self.gate.end_subagents()  # before anything needs the box
             self.r.stop_activity()

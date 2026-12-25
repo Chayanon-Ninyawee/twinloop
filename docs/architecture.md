@@ -19,7 +19,7 @@ Moved out of `CLAUDE.md`, which has to stay short enough to reach the agent whol
   pin it to the bottom of the terminal.
 - Completions are listed under the box, not as a floating menu.
 - The input fits its text (`dont_extend_height`, `reserve_space_for_menu=0`).
-- `erase_when_done` clears the box, and a compact `❯ task` echo replaces it.
+- `erase_when_done` clears the box, and `Renderer.user_message()` prints your message in its place.
 - Vim-style: `editing_mode=VI`, `multiline=True`. Enter never submits:
   our eager bindings override prompt_toolkit's (vi navigation Enter and
   Esc+Enter both accept by default). Ctrl+S and `:w` send. `:` in normal
@@ -27,6 +27,14 @@ Moved out of `CLAUDE.md`, which has to stay short enough to reach the agent whol
   ends the prompt with `Cmd(text)` and keeps the draft for the next prompt.
   `PromptInput.commands_in_text = False`, so the Repl treats typed text as
   a task; `PlainInput` (True) still parses `:commands` from lines.
+## Telling things apart
+
+- `look.py` has the only backgrounds: your messages, queued ones, and what is selected. Each sets text and background, so it
+  works on light and dark terminals, and is reverse video with `NO_COLOR`. Nothing else may print a background
+  (`render.NO_BACKGROUND` takes them out of markdown), or a reply could pass for your message. Every one also has a word or mark.
+- The viewer's header (`viewer.Screen.top()`) shows a `Run`: `title`, `state` and `task`. `Run.name` stays `sub-agent 2` (the gate
+  and the log use it), `Run.label` is what its tab says. A task may be a model's text: it goes through `shown()`, and in a tab
+  `│ [ ]` are replaced, so it can't draw a tab. `Runs.main` is the main agent's state, set by `Repl.run_one()`.
 
 ## While a task runs
 
@@ -104,6 +112,7 @@ Tests that `CLAUDE.md` names itself aren't repeated here.
 | Part | Tests |
 |---|---|
 | Folded output, the Ctrl+O viewer | `test_folds.py`, `test_busy_terminal.py` |
+| Your messages, the viewer's header, the selection | `test_look.py` (colors and attributes of the drawn cells) |
 | Other runs (tabs) | `test_runs.py` |
 | Typing while a task runs | `test_busy_input.py`, `test_busy_terminal.py` |
 | Reading with git | `test_git_reading.py` |

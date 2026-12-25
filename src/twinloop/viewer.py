@@ -1,5 +1,7 @@
 """Ctrl+O: a screen of its own, with a tab for the folded outputs and one for
-each run besides the main one (runs.py), to unfold and read.
+each run besides the main one (runs.py), to unfold and read. The top says
+where you are: the tabs, which agent this is and what it does, and which of
+its outputs is selected. That stays there while you scroll.
 
 It runs inside PromptInput.read(), in place of the box, so there is still
 only one prompt that owns the keyboard. No key in here answers anything: when
@@ -8,16 +10,16 @@ an approval waits, it says so, and only Tab goes there.
 
 from __future__ import annotations
 
-import time
 from collections.abc import Callable
 from typing import Any
 
-from twinloop.folds import Fold, Folds
-from twinloop.runs import Run, Runs
+from twinloop.folds import Fold, Folds, wrapped
+from twinloop.runs import IDLE, Run, Runs
 
-HINT = " ↑↓ move · Enter unfold/fold · n p next/previous · g G start/end · q back "
+HINT = " ↑↓ move · Enter unfold/fold · n p next/prev · g G start/end · q back "
 TABS = 3  # shown at once, besides main
 TABS_HINT = " ←→ tab ·" + HINT
+MARK = "> "  # in front of the selected line
 
 
 class Viewer:
@@ -31,6 +33,7 @@ class Viewer:
         self._known: set[Fold] = set()
         self.at: tuple[Fold | None, int] = (folds.items[-1] if folds.items else None, 0)  # row 0: its title
         self.top = 0
+        self.line: int | None = None  # which one of the lines drawn last is selected
         self._key: Any = None
         self._list: list[tuple[Fold, int]] = []
         self._start: dict[Fold, int] = {}
@@ -86,18 +89,20 @@ class Viewer:
         from twinloop.render import _fit
 
         rows = self.layout(width)
+        self.line = None
         if not rows:
             return [("class:status", "  nothing yet")]
         at = self.where(width)
         if self._fresh:
             self.top, self._fresh = at, False
         self.top = max(0, min(max(min(self.top, at), at - height + 1), len(rows) - height))
+        self.line = at - self.top
         out: list[tuple[str, str]] = []
         for i, (fold, row) in enumerate(rows[self.top:self.top + height], self.top):
             here = " class:view.here" if i == at else ""
             if row == 0:
                 note = f"{fold.lines} line{'s' * (fold.lines != 1)}" if fold.note is None else fold.note
-                count = f" · {note}" if note else ""
+                count = (f" · {note}" if note else "") + " · ✗ failed" * fold.error
                 title = _fit(f"{'▾' if fold in self.open else '▸'} {fold.title}", max(4, width - len(count) - 1))
                 out += [("class:view.error" + here if fold.error else "class:view.title" + here, title), ("class:status" + here, count)]
             else:
@@ -105,22 +110,56 @@ class Viewer:
             out.append(("", "\n"))
         return out[:-1]
 
+    def selected(self, width: int, most: int) -> list[str]:
+        """Which one you're at and its whole title, for the header."""
+        self.where(width)
+        items, fold = self.folds.items, self.at[0]
+        if not items:
+            return [" no outputs yet"]
+        if fold not in items:
+            fold = items[0]
+        rows = wrapped(f"{items.index(fold) + 1} of {len(items)} · {fold.title}", width - 1)
+        return [" " + row for row in rows[:most - 1]] + [" " + rows[most - 1] + "…" * (len(rows) > most)] if len(rows) >= most else \
+            [" " + row for row in rows]
 
-def tab_names(runs: Runs, current: Run | None = None, only_active: bool = False) -> list[tuple[str, str]]:
-    """main · reviewer 12 steps 1m20s, for the line under the box and the tabs."""
-    from twinloop.render import SPINNER, _elapsed
 
-    out = [("class:tab.on" if current is None else "class:tab", " main ")]
+def _about(run: Run) -> str:
+    from twinloop.render import _elapsed
+
+    return f" · {run.steps} step{'s' * (run.steps != 1)} · {_elapsed(run.seconds)}"
+
+
+def tab_names(runs: Runs, current: Run | None = None, only_active: bool = False, width: int = 80) -> list[tuple[str, str]]:
+    """[main]│ ⠋ reviewer · 12 steps · 1m20s, for the line under the box and
+    the tabs. The one you're in has brackets. Names are cut to fit the width."""
+    from rich.cells import cell_len
+
+    from twinloop.render import _fit
+
+    def tab(text: str, on: bool) -> tuple[str, str]:
+        return ("class:tab.on", f"[{text}]") if on else ("class:tab", f" {text} ")
+
+    out = [tab("main", current is None)]
     every = (runs.active if only_active else runs.items)[::-1]  # the latest first
     first = max(0, min(every.index(current) - 1, len(every) - TABS)) if current in every else 0
-    if first:
-        out.append(("class:status.hint", f"│ ‹{first} "))
-    for run in every[first:first + TABS]:
-        mark = SPINNER[int(time.monotonic() * 5) % len(SPINNER)] if not run.how else "✓" if run.how == "done" else "■"
-        about = f" · {run.steps} step{'s' * (run.steps != 1)} · {_elapsed(run.seconds)}" if run is current or not run.how else ""
-        out += [("class:status.hint", "│"), ("class:tab.on" if run is current else "class:tab", f" {mark} {run.name}{about} ")]
-    if (rest := len(every) - first - TABS) > 0:
-        out.append(("class:status.hint", f"│ {rest}› "))
+    before = f"│ ‹{first} " if first else ""
+    after = f"│ {rest}› " if (rest := len(every) - first - TABS) > 0 else ""
+    some = every[first:first + TABS]
+    left = width - 6 - len(before) - len(after) - 5 * len(some)
+    labels: dict[Run, str] = {}
+    for i, run in enumerate(sorted(some, key=lambda r: cell_len(r.label))):  # what a short name doesn't need goes to the longer ones
+        labels[run] = _fit(run.label, max(4, left // (len(some) - i)))
+        left -= cell_len(labels[run])
+    for run in some:
+        if (run is current or not run.how) and (about := _about(run)) and len(about) <= left:
+            labels[run] += about
+            left -= len(about)
+    if before:
+        out.append(("class:status.hint", before))
+    for run in some:
+        out += [("class:status.hint", "│"), tab(f"{run.mark} {labels[run]}", run is current)]
+    if after:
+        out.append(("class:status.hint", after))
     return out
 
 
@@ -147,20 +186,56 @@ class Screen:
         at = tabs.index(self.current) if self.current in tabs else 0
         self.current = tabs[max(0, min(at + by, len(tabs) - 1))]
 
+    def top(self, width: int, height: int) -> list[list[tuple[str, str]]]:
+        """The header, line by line."""
+        from twinloop.render import _fit
+
+        view, run = self.tab, self.current or self.runs.main  # tab first: it leaves a run that was dropped
+        out = [tab_names(self.runs, self.current, width=width)] if self.runs.items else []
+        name = f" {run.mark} {run.title} · {run.state}"
+        about = _about(run) if run.how != IDLE and width >= 60 else ""
+        task = f" · {run.task}" if run.task else ""
+        out.append([("class:view.agent", name), ("class:view.about", _fit(about + task, max(0, width - len(name) - 1)))])
+        out += [[("class:view.selected", row)] for row in view.selected(width - len(MARK), max(1, height // 3))]
+        if height >= 12:
+            out.append([("class:view.rule", "─" * width)])
+        return out
+
+    def body(self, width: int, height: int) -> list[tuple[str, str]]:
+        """The outputs, with a mark and a bar as wide as the screen where you are."""
+        from prompt_toolkit.formatted_text import fragment_list_width, split_lines
+
+        out: list[tuple[str, str]] = []
+        for i, line in enumerate(split_lines(self.tab.text(width - len(MARK), height))):
+            here = i == self.tab.line
+            style = "class:view.here" if here else ""
+            row = [(style, MARK if here else " " * len(MARK)), *line]
+            out += [("", "\n")] * bool(i) + row
+            if here:
+                out.append((style, " " * max(0, width - fragment_list_width(row))))
+        return out
+
     async def run(self, *, waiting: Callable[[], bool], tab: Callable[[], None], pressed: Callable[[], None], style: Any,
                   **app: Any) -> bool:
         """Until you go back. True: Ctrl+C."""
         from prompt_toolkit.application import Application
         from prompt_toolkit.key_binding import KeyBindings
-        from prompt_toolkit.filters import Condition
-        from prompt_toolkit.layout import ConditionalContainer, HSplit, Layout, Window
+        from prompt_toolkit.layout import HSplit, Layout, Window
         from prompt_toolkit.layout.controls import FormattedTextControl
 
         kb = KeyBindings()
 
-        def size() -> tuple[int, int]:
+        def top() -> list[list[tuple[str, str]]]:
             s = view.output.get_size()
-            return s.columns, max(1, s.rows - 1 - bool(self.runs.items))
+            return self.top(s.columns, s.rows)
+
+        def size() -> tuple[int, int]:
+            """Of the outputs' part of the screen."""
+            s = view.output.get_size()
+            return s.columns, max(1, s.rows - 1 - len(top()))
+
+        def lines() -> int:  # as the tab counts them: without the mark
+            return size()[0] - len(MARK)
 
         def on(*keys: str) -> Callable[[Callable[[], None]], None]:
             def add(do: Callable[[], None]) -> None:
@@ -169,17 +244,17 @@ class Screen:
             return add
 
         def go(by: int) -> None:
-            self.tab.move(self.tab.where(size()[0]) + by, size()[0])
+            self.tab.move(self.tab.where(lines()) + by, lines())
 
         def end() -> None:
-            self.tab.move(len(self.tab.layout(size()[0])), size()[0])
+            self.tab.move(len(self.tab.layout(lines())), lines())
             self.tab.follow = self.current is not None and not self.current.how
 
         on("up", "k")(lambda: go(-1))
         on("down", "j")(lambda: go(1))
         on("pageup", "c-b", "c-u")(lambda: go(1 - size()[1]))
         on("pagedown", "c-f", "c-d")(lambda: go(size()[1] - 1))
-        on("g", "home")(lambda: self.tab.move(0, size()[0]))
+        on("g", "home")(lambda: self.tab.move(0, lines()))
         on("G", "end")(end)
         on("n")(lambda: self.tab.step(1))
         on("p")(lambda: self.tab.step(-1))
@@ -195,9 +270,8 @@ class Screen:
                 ("class:status.hint", TABS_HINT if self.runs.items else HINT)]
 
         view: Application[bool] = Application(
-            layout=Layout(HSplit([Window(FormattedTextControl(lambda: self.tab.text(*size()), focusable=True, show_cursor=False)),
-                                  ConditionalContainer(Window(FormattedTextControl(lambda: tab_names(self.runs, self.current)), height=1),
-                                                       filter=Condition(lambda: bool(self.runs.items))),
+            layout=Layout(HSplit([Window(FormattedTextControl(lambda: [p for row in top() for p in [*row, ("", "\n")]][:-1]), height=lambda: len(top())),
+                                  Window(FormattedTextControl(lambda: self.body(*size()), focusable=True, show_cursor=False)),
                                   Window(FormattedTextControl(status), height=1)])),
             key_bindings=kb, style=style, full_screen=True, refresh_interval=0.2, **app)
         view.ttimeoutlen = 0.05

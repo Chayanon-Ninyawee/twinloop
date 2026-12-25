@@ -42,7 +42,7 @@ def test_a_command_shows_its_end_and_a_file_only_its_size():
 def test_an_error_shows_more():
     lines, r = shown("Bash", ROWS, error=True)
     assert len(lines) == 9 and lines[-1] == "    row 100" and r.folds.items[0].error
-    assert "    row 1" not in lines and shown("Read", ROWS, error=True)[0][0] == "  ⎿ row 1"
+    assert "    row 1" not in lines and shown("Read", ROWS, error=True)[0][0] == "  ⎿ ✗ row 1"
 
 
 def test_short_output_is_not_folded_and_a_cut_line_says_so():

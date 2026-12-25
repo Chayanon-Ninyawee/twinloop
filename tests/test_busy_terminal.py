@@ -71,6 +71,12 @@ asyncio.run(main())
 SEQ = re.compile(r"\x1b\[([?>]?)([\d;]*)([A-Za-z])|\x1b\][^\x07]*\x07|\x1b[()][A-Z0-9]|\x1b[=>78]")
 
 
+class Cell(str):
+    """A character on the screen, with the look it was drawn with."""
+
+    look = frozenset()
+
+
 class Term:
     """Just enough of a terminal for what rich and prompt_toolkit send."""
 
@@ -84,6 +90,7 @@ class Term:
         self.x = self.y = 0
         self.normal = None  # the normal screen, while a program shows the other one
         self.buf = ""
+        self.look = {}  # what the latest codes set: fg, bg, bold, dim, reverse ...
         self.dec = codecs.getincrementaldecoder("utf-8")("replace")
 
     def pump(self, seconds):
@@ -125,7 +132,8 @@ class Term:
                 if self.x >= COLS:
                     self.x = 0
                     self.down()
-                self.lines[self.y][self.x] = c
+                self.lines[self.y][self.x] = cell = Cell(c)
+                cell.look = frozenset(self.look.items())
                 self.x += 1
 
     def down(self):
@@ -134,6 +142,25 @@ class Term:
             self.lines.append([" "] * COLS)
         else:
             self.y += 1
+
+    def sgr(self, codes):
+        codes = [int(c or 0) for c in codes.split(";")]
+        while codes:
+            c = codes.pop(0)
+            if c == 0:
+                self.look = {}
+            elif c in (38, 48):
+                n = 3 if codes[0] == 2 else 1
+                self.look["fg" if c == 38 else "bg"] = tuple(codes[:n + 1])
+                del codes[:n + 1]
+            elif 30 <= c <= 37 or 90 <= c <= 97:
+                self.look["fg"] = c
+            elif 40 <= c <= 47 or 100 <= c <= 107:
+                self.look["bg"] = c
+            elif c in (39, 49):
+                self.look.pop("fg" if c == 39 else "bg", None)
+            elif c in (1, 2, 7):
+                self.look[{1: "bold", 2: "dim", 7: "reverse"}[c]] = True
 
     def csi(self, private, args, op):
         n = int(args.split(";")[0] or 0) if args else 0
@@ -145,7 +172,9 @@ class Term:
                 (self.lines, self.x, self.y), self.normal = self.normal, None
         if private:
             return
-        if op == "A":
+        if op == "m":
+            self.sgr(args)
+        elif op == "A":
             self.y = max(0, self.y - step)
         elif op == "B":
             self.y = min(ROWS - 1, self.y + step)
@@ -386,7 +415,7 @@ def test_watching_the_reviewer(start):
     t.send("\x1b")
     t.send(":goal\r")
     t.until("Ctrl+O to watch")
-    assert re.search(r" main │ . reviewer · \d steps? · \d+s", t.screen)
+    assert re.search(r"\[main\]│ . reviewer · \d steps? · \d+s", t.screen)
     t.send("\x0f")
     t.until("Point one is fine.")
     assert "Read  n.txt" in t.screen and "←→ tab" in t.screen

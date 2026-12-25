@@ -20,6 +20,8 @@
 - The session runs the installed twinloop, so repo fixes apply only after the user reinstalls (`uv tool install --force --from ~/git/twinloop twinloop`, README) and restarts. The agent never reinstalls. <!-- src: README.md, user · seen: 2026-12-23 · checked: 2026-12-25 -->
 - If many box tests fail with `bwrap: Can't bind mount /etc/ld.so.cache`, the computer replaced that file while the agent's box was open. `uv sync` restarts the box and fixes it. <!-- src: tool (the message isn't in src/twinloop/wall.py) · seen: 2026-12-25 · checked: 2026-12-25 -->
 
+- Tests that look at the drawn screen use `Term` in `tests/test_busy_terminal.py`: each cell is a `Cell` with `.look` (fg, bg, bold, dim, reverse). `tests/test_look.py` sets `terminal.COLS` to 80 and runs everything with colors and with `NO_COLOR`. <!-- src: tests/test_busy_terminal.py, tests/test_look.py · seen: 2026-12-25 -->
+
 ## SDK and terminal facts
 
 - The bundled CLI (2.1.355, inside the installed `claude-agent-sdk`; `pyproject.toml` needs `>=0.2.202`; not in the repo) loads neither `bunfig.toml` nor `.env` from its folder. Check again with a much newer CLI. <!-- src: tool, pyproject.toml · seen: 2026-12-23 · checked: 2026-12-25 -->

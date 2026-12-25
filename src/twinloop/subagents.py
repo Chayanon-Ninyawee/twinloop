@@ -261,7 +261,7 @@ class Subagents:
         """(what it said last, why that's no answer, which limit made it
         answer early). Never raises, unless it's cancelled."""
         try:
-            with self.runs.start("sub-agent") as run:
+            with self.runs.start("sub-agent", task) as run:
                 run.folds.add("its task", task, note="", expand=True)
                 early = ""
                 try:

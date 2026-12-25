@@ -346,7 +346,8 @@ def test_live_rows_show_thinking_tool_and_queue():
     r.text("Hello")
     assert "  new" in rows(r) and "Hello" not in rows(r)
     r.queued = ["first\nline", "b", "c", "d"]
-    assert [x.strip() for x in rows(r)[-5:]] == ["↳ queued: first", "line", "↳ queued: b", "↳ queued: c", "↳ queued: d"]
+    assert [x.strip() for x in rows(r)[-5:]] == ["you ↳ queued 1 of 4: first", "line", "you ↳ queued 2 of 4: b",
+                                                   "you ↳ queued 3 of 4: c", "you ↳ queued 4 of 4: d"]
     r.text_delta("reply " * 200)
     assert len(rows(r, h=12)) <= 12 and all(len(x) <= 60 for x in rows(r))
     r.stop_activity()
@@ -359,7 +360,7 @@ def test_queued_messages_are_shown_in_full():
     words = [f"word{i}" for i in range(60)]
     r.queued = [" ".join(words), "short"]
     got = rows(r, w=50, h=30)
-    assert " ".join(got).split()[-64:-3] == ["queued:", *words] and all(len(x) <= 50 for x in got)
+    assert " ".join(got).split()[-73:] == ["you", "↳", "queued", "1", "of", "2:", *words, "you", "↳", "queued", "2", "of", "2:", "short"] and all(len(x) <= 50 for x in got)
     small = rows(r, w=50, h=8)  # doesn't fit: says so, and the activity line stays
     assert len(small) <= 8 and "more lines (the agent" in small[-1] and any("Working…" in x for x in small)
 
@@ -393,7 +394,7 @@ def test_a_failed_edit_is_never_hidden_in_a_count():
     r, out = live([edit(0), ToolResult("0", "ok"), edit(1), ToolResult("1", "no match", is_error=True),
                    edit(2), ToolResult("2", "fine")])
     r.stop_activity()
-    assert out.getvalue().splitlines() == ["⏺ Edit  a.md", "  ⎿ ok", "⏺ Edit  a.md", "  ⎿ no match",
+    assert out.getvalue().splitlines() == ["⏺ Edit  a.md", "  ⎿ ok", "⏺ Edit  a.md", "  ⎿ ✗ no match",
                                            "⏺ Edit  a.md", "  ⎿ fine"]
 
 

@@ -591,11 +591,16 @@ time, tokens sent and received, and how full the context is. Replies appear as
 they're written. Thinking is only shown, never logged. The finish line shows
 the task's totals, and the status line under the box shows context use.
 
+**Your own messages** are blocks as wide as the screen, with a background and the label `you`. Nothing else twinloop prints has a
+background, so a reply can't look like one. It's the same when you continue an old conversation. With `NO_COLOR` set, blocks and
+selections are in reverse video, and words and marks (`you`, `queued`, `✗`, `>`) always say the same as the colors.
+
 The box stays open, so you can type to the agent without stopping it:
 
-- **Ctrl+S (or `:w`) queues a message.** It waits as `↳ queued: ...`, shown in
-  full, until the agent reads it, normally together with the next tool results.
-  Then it moves up into the conversation, above the reply to it.
+- **Ctrl+S (or `:w`) queues a message.** It waits as a dimmer block, `you ↳ queued: ...`
+  (`queued 1 of 2` if there are several), shown in full, until the agent reads
+  it, normally together with the next tool results. Then it moves up into the
+  conversation as a normal message of yours, above the reply to it.
 - If the task finishes first, your queued messages become the next task. If
   you cancel it or it fails, they go back into the box instead.
 - `:help`, `:access`, `:model` (from the next task), `:diff`, `:away` and
@@ -612,7 +617,17 @@ Ctrl+O (or `:show`) opens the long outputs of this session on their own screen, 
 or folds one, `n` and `p` go to the next and previous one, `q` goes back. twinloop keeps the latest 200 (fewer if they're
 very long), and the middle of an output over a million characters is left out. `:show 2` prints the second latest here instead.
 
-**Sub-agents, the reviewer, a goal's draft and memory cleanup have tabs there.** They run beside the main conversation, and while one works, a line under
+The top of that screen always says where you are, also while you scroll:
+
+```
+ main │[⠸ 2: compare the parsers]│ ✓ 1: look for TODO comments     the tabs; [ ] is the one you're in
+ ⠸ sub-agent 2 · running · 12 steps · 1m20s · compare the parsers  which agent, how it is, and its task
+ 3 of 17 · Read  src/parse/lexer.py                                the selected output, with its full title
+```
+
+An agent is `running`, `done`, `stopped` or `failed` (with the reason). The selected line has a bar as wide as the screen and a `>` at the left.
+
+**Sub-agents, a goal's reviewer and draft, and memory cleanup have tabs there.** They run beside the main conversation, and while one works, a line under
 the box shows its steps and time. Ctrl+O then opens its tab, which follows what it reads, thinks and says; `←` and `→` switch tabs.
 It's only for watching: what you type still goes to the main agent. twinloop keeps the latest 10 runs, and never drops one that still works.
 
@@ -639,7 +654,7 @@ give back a short answer, so the main conversation stays small. The agent decide
   `ask` rules cover is refused. A `deny` or `ask` rule for `Subagents` itself blocks them, or asks you before each start.
 - **They know only their task**, as the agent wrote it: not your conversation, the memory notes or `CLAUDE.md` as instructions.
 - The agent waits until all have ended. If one fails or reaches a limit, the agent is told which and why, and still gets the other answers.
-- **Watch them with Ctrl+O:** each has a tab with its task, what it reads and how it ended. Ctrl+C stops all of them with the task.
+- **Watch them with Ctrl+O:** each has a tab named after its task, with what it reads and how it ended. Ctrl+C stops all of them with the task.
 - **Their box needs the agent's box shut.** A program the agent left running with `&`, such as a server, ends when sub-agents start. The agent is told.
 - Their use counts toward your usage and toward a goal's `max_tokens`. Their answers can be wrong, like any model's.
 

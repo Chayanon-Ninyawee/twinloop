@@ -39,7 +39,7 @@ def test_a_run_shows_its_steps_as_they_come():
         run.event(Text("It is fine."))
         assert text(pane).endswith("▾ says\n  │ It is fine.") and "writes" not in text(pane)
         run.event(Done("completed"))
-    assert run.how == "done" and not runs.active and "✓ reviewer" in names(runs) and names(runs, only_active=True) == " main "
+    assert run.how == "done" and not runs.active and "✓ reviewer" in names(runs) and names(runs, only_active=True) == "[main]"
 
 
 def test_following_ends_when_you_move():
@@ -114,7 +114,7 @@ def test_many_tabs_fit():
         with runs.start("reviewer"):
             pass
     s = Screen(Folds(), runs)
-    assert names(runs).startswith(" main │ ■ reviewer 6 ") and "3›" in names(runs)
+    assert names(runs).startswith("[main]│ ■ reviewer 6 ") and "3›" in names(runs)
     seen = []
     for _ in range(7):
         s.switch(1)

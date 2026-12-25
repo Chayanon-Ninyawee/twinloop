@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from twinloop.events import ApprovalNeeded, Done, Event, event_from_dict
+from twinloop.events import ApprovalNeeded, Done, Event, MessageRead, event_from_dict
 
 
 @dataclass
@@ -82,6 +82,8 @@ def load_turns(log_dir: Path, conversation_id: str) -> list[Turn]:
                 if last is not None:
                     current, decisions = last, dict(last.approvals)
             elif current is None:
+                if last is not None and typ == "event" and isinstance(ev := event_from_dict(rec), MessageRead):
+                    last.events.append(ev)  # you said it between two rounds of a goal
                 continue
             elif typ == "event":
                 ev = event_from_dict(rec)

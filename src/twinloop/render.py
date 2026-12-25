@@ -20,7 +20,9 @@ from rich.segment import Segment
 from rich.syntax import Syntax
 from rich.table import Table
 from rich.text import Text
+from rich.theme import Theme
 
+from twinloop import look
 from twinloop.engines.base import ModelInfo
 from twinloop.events import (ApprovalNeeded, Done, Error, Event, MessageRead, Text as TextEv, ToolRequest, ToolResult,
                              Usage)
@@ -98,6 +100,13 @@ def _wrapped(element: Any) -> Any:
 class _Markdown(Markdown):
     elements = {**Markdown.elements,
                 **{k: _wrapped(Markdown.elements[k]) for k in Markdown.elements if k != "paragraph_open"}}
+
+    def __init__(self, markup: str, **how: Any):
+        super().__init__(markup, code_theme=THEME, **how)
+
+
+# No background in a reply: only your own messages have one (look.py).
+NO_BACKGROUND = Theme({"markdown.code": "bold cyan", "markdown.code_block": "cyan"})
 
 
 class _Screen:
@@ -180,14 +189,16 @@ def _result_rows(name: str, ev: ToolResult) -> tuple[list[str], str]:
     if name in COUNT_ONLY and not ev.is_error and (n := len(text.splitlines())) > 1:
         return ["  ⎿ "], f"{n} lines"
     rows, note = preview(text, MAX_PREVIEW_LINES if ev.is_error else FEW_LINES, name in ENDS_MATTER)
-    return ["  ⎿ " + rows[0][4:], *rows[1:]], note
+    return [("  ⎿ ✗ " if ev.is_error else "  ⎿ ") + rows[0][4:], *rows[1:]], note
 
 
-LIVE_STYLE = {"reply": "", "thinking": "dim italic", "activity": "cyan", "detail": "dim", "queued": "dim",
+LIVE_STYLE = {"reply": "", "thinking": "dim italic", "activity": "cyan", "detail": "dim",
               "toolname": "bold cyan", "tool": "cyan", "count": "bold", "error": "red"}
 THINKING_LINES = 5
 SPINNER = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
-LiveRow = list[tuple[str, str]]  # (one of LIVE_STYLE, text) pieces of one screen line
+LiveRow = list[tuple[str, str]]  # (one of LIVE_STYLE or "queued", text) pieces of one screen line
+YOU = " you "
+SENT = "❯ "
 
 
 class Renderer:
@@ -195,7 +206,7 @@ class Renderer:
 
     def __init__(self, out: TextIO | None = None):
         self.screen = _Screen(out or sys.stdout)
-        self.console = Console(file=self.screen, highlight=False, soft_wrap=True, emoji=False)  # type: ignore[arg-type]
+        self.console = Console(file=self.screen, highlight=False, soft_wrap=True, emoji=False, theme=NO_BACKGROUND)  # type: ignore[arg-type]
         self.queued: list[str] = []  # your messages the agent hasn't read yet
         self._held: list[_Call] = []  # the latest tool calls, while the same one may follow
         self._printed: dict[str, _Call] = {}  # calls printed before their result came
@@ -228,7 +239,27 @@ class Renderer:
         self._thinking_over()
 
     def user_message(self, text: str) -> None:
-        self.line("❯ " + clean(text), "bold cyan")
+        """What you sent: a block as wide as the screen. Nothing else that is
+        printed has a background (look.py)."""
+        self.flush()
+        if not self.console.is_terminal:  # a pipe or a file: as you wrote it
+            self.console.print(Text(YOU + SENT + clean(text).replace("\n", "\n" + " " * len(YOU + SENT))))
+            return
+        width = self.console.width
+        rows = [_filled(row, width) for row in self._your_rows(SENT, text, width)]
+        self.console.print(Text("\n".join(rows), style=look.for_rich("mine")))
+
+    def _your_rows(self, mark: str, text: str, width: int) -> list[str]:
+        """Your words in full, wrapped, with who says them in front."""
+        out: list[str] = []
+        lines = clean(text).strip("\n").expandtabs(4).split("\n")
+        for i, line in enumerate(lines):
+            # The mark counts as part of the first word, so a long one doesn't leave it alone on its line.
+            held = "x" * len(mark) if i == 0 else ""
+            for w in Text(held + line).wrap(self.console, max(12, width - len(YOU + SENT) - 1)) or [Text("")]:
+                row = w.plain.rstrip()
+                out.append(YOU + mark + row[len(mark):] if not out else " " * len(YOU + SENT) + row)
+        return out
 
     def text_delta(self, piece: str) -> None:
         """Reply text as it's written: shown live above the activity line,
@@ -311,7 +342,8 @@ class Renderer:
         if rows == ["  ⎿ "]:
             return [f"  ⎿ {note} · {self.unfold}"]
         note = f"{note} · {self.unfold}"
-        return ["  ⎿ " + note, "    " + rows[0][4:], *rows[1:]] if name in ENDS_MATTER else [*rows, "    " + note]
+        lead = "  ⎿ ✗ " if rows[0].startswith("  ⎿ ✗ ") else "  ⎿ "
+        return [lead + note, "    " + rows[0][len(lead):], *rows[1:]] if name in ENDS_MATTER else [*rows, "    " + note]
 
     def output(self, title: str, text: str, most: int = MAX_PREVIEW_LINES) -> None:
         """The end of a command's output, for a report. The rest is folded."""
@@ -527,8 +559,8 @@ class Renderer:
         waiting = self._queued_rows(width)
         fits = max(1, height - 3)  # a blank line, the activity line and one line of the rest
         if len(waiting) > fits:  # only when the screen is too small for them
-            waiting = waiting[:fits - 1] + [f"    … {len(waiting) - fits + 1} more lines (the agent gets all of it)"]
-        below: list[LiveRow] = [self._activity_row(width), *([("queued", _fit(s, width))] for s in waiting)]
+            waiting = waiting[:fits - 1] + [f"{' ' * len(YOU)}… {len(waiting) - fits + 1} more lines (the agent gets all of it)"]
+        below: list[LiveRow] = [self._activity_row(width), *([("queued", _filled(s, width))] for s in waiting)]
         room = max(1, height - len(below) - 2)
         held = self._held_rows(width, room)
         room -= len(held)
@@ -543,14 +575,9 @@ class Renderer:
 
     def _queued_rows(self, width: int) -> list[str]:
         """Your waiting messages, complete, wrapped to the width."""
-        out: list[str] = []
-        for text in self.queued:
-            first = True
-            for line in clean(text).strip().expandtabs(4).split("\n"):
-                for w in Text(line).wrap(self.console, max(10, width - 13)) or [Text("")]:
-                    out.append(("  ↳ queued: " if first else " " * 12) + w.plain.rstrip())
-                    first = False
-        return out
+        n = len(self.queued)
+        return [row for i, text in enumerate(self.queued, 1)
+                for row in self._your_rows(f"↳ queued {i} of {n}: " if n > 1 else "↳ queued: ", text, width)]
 
     def _tail(self, text: str, width: int, lines: int) -> list[str]:
         """The last lines of `text`, wrapped to the width."""
@@ -606,7 +633,7 @@ class Renderer:
             self.dim(f"… {hidden} earlier task{'s' if hidden != 1 else ''}")
         for turn in turns[hidden:]:
             self.line()
-            self.line("❯ " + clean(turn.task), "bold cyan")
+            self.user_message(turn.task)
             last: tuple[Text, int] | None = None  # the latest tool line and how often it came
             for ev in [*turn.events, None]:
                 ev = safe_event(ev) if ev is not None else None  # logs hold untrusted text too
@@ -686,7 +713,7 @@ class _Activity:
     def __rich__(self):
         # Only the tail fits on screen; the full reply is printed when done.
         size = self.r.console.size
-        return Group(*(Text.assemble(*((text, LIVE_STYLE.get(kind, "")) for kind, text in row))
+        return Group(*(Text.assemble(*((text, look.for_rich(kind) if kind == "queued" else LIVE_STYLE.get(kind, "")) for kind, text in row))
                        for row in self.r.live_rows(size.width, max(6, size.height - 2))))
 
 
@@ -696,6 +723,14 @@ def _fit(s: str, width: int) -> str:
 
     s = s.expandtabs(1).replace("\n", " ")
     return s if cell_len(s) <= width else set_cell_size(s, max(0, width - 1)) + "…"
+
+
+def _filled(s: str, width: int) -> str:
+    """One line, exactly as wide as the screen."""
+    from rich.cells import cell_len
+
+    s = _fit(s, width)
+    return s + " " * (width - cell_len(s))
 
 
 def tokens(n: int) -> str:

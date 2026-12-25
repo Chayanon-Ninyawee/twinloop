@@ -241,7 +241,7 @@ class Drafting:
             await reviewer.end(eng)
 
     async def _turn(self, text: str) -> tuple[str, Any, str]:
-        with self.ui.runs.start("draft") as run:
+        with self.ui.runs.start("draft", f"drafts a goal: {self.idea}") as run:
             return await reviewer.turn(self.eng, text, self.ui.log, "goal_draft", self._usage, run.event)
 
     async def _ask(self, text: str) -> None:

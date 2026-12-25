@@ -315,7 +315,7 @@ async def amain(args: argparse.Namespace) -> int:
             if sys.stdin.isatty():
                 remember(task)
             if cid:
-                repl.r.line("❯ " + task, "bold cyan")
+                repl.r.user_message(task)
             done = await repl.run_one(task)
             while (more := repl.take_queued()) is not None:  # typed while it ran
                 done = await repl.run_one(more)

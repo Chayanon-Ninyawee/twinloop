@@ -27,6 +27,7 @@ from prompt_toolkit.completion import Completer, Completion
 from prompt_toolkit.document import Document
 from prompt_toolkit.lexers import Lexer
 
+from twinloop import look
 from twinloop.folds import Folds
 from twinloop.runs import Runs
 from twinloop.viewer import Screen, tab_names
@@ -211,14 +212,12 @@ STYLE = {
     "status": "#8a8a8a",
     # completion list under the box
     "completion-menu": "bg:default",
-    "completion-menu.completion": "bg:default #bcbcbc",
-    "completion-menu.completion.current": "bg:default bold ansicyan",
+    "completion-menu.completion": "bg:default",
     "completion-menu.meta.completion": "bg:default #6c6c6c",
-    "completion-menu.meta.completion.current": "bg:default #8a8a8a",
     "scrollbar.background": "bg:default",
     "scrollbar.button": "bg:#5f5f5f",
     "status.hint": "#6c6c6c",
-    # echo of submitted input
+    # echo of what was entered (a message is printed by render.user_message)
     "echo": "bold ansicyan",
     "echo.text": "",
     "command": "bold #af87ff",
@@ -233,7 +232,6 @@ STYLE = {
     "live.thinking": "#8a8a8a italic",
     "live.activity": "ansicyan",
     "live.detail": "#8a8a8a",
-    "live.queued": "#8a8a8a",
     "live.toolname": "ansicyan bold",
     "live.tool": "ansicyan",
     "live.count": "bold",
@@ -243,8 +241,10 @@ STYLE = {
     "view.title": "ansicyan",
     "view.error": "ansired",
     "tab": "#8a8a8a",
-    "tab.on": "bold ansicyan",
-    "view.here": "bg:#3a3a3a bold",
+    "view.agent": "bold",
+    "view.selected": "bold",
+    "view.about": "",
+    "view.rule": "#8a8a8a",
 }
 
 HINTS = {
@@ -257,6 +257,7 @@ BUSY_HINTS = {
     "normal": f":w queue message · {PREFIX} command · i insert",
     "command": HINTS["command"],
 }
+WATCH = "  Ctrl+O to watch"
 TYPING_PAUSE = 2.0   # an approval doesn't take the keyboard this soon after a key in the task box
 STRAY_KEYS = 0.3     # keys this soon after it did were meant for the box: ignored, too short to notice
 SEND_COMMANDS = (f"{PREFIX}w", f"{PREFIX}send", f"{PREFIX}wq", f"{PREFIX}x")
@@ -302,7 +303,6 @@ class PromptInput:
         from prompt_toolkit.key_binding.vi_state import InputMode
         from prompt_toolkit.layout import ConditionalContainer, Window
         from prompt_toolkit.layout.controls import BufferControl, FormattedTextControl
-        from prompt_toolkit.styles import Style
 
         _round_frame_corners()
         path = history_file or history_path()
@@ -320,6 +320,7 @@ class PromptInput:
         self.waiting = False        # an approval waits for Tab
         self.answer_now = False     # Tab was pressed
         self.folds: Folds | None = None  # what Ctrl+O shows
+        self.show_message: Callable[[str], None] | None = None  # prints what you sent
         self.before_view: Callable[[], None] = lambda: None
         self.runs = Runs()         # its other tabs; while one works, a line under the box says so
         self._viewer: Screen | None = None  # until you go back from it, also while it has to close for a moment
@@ -382,7 +383,7 @@ class PromptInput:
         def _(event):
             self.answer_now = True
 
-        style = Style.from_dict(STYLE)
+        style = _style()
         # reserve_space_for_menu=0: otherwise the framed box grows to fill the
         # rows prompt_toolkit keeps free for the completion menu.
         common = dict(style=style, erase_when_done=True, include_default_pygments_style=False,
@@ -419,7 +420,7 @@ class PromptInput:
         container.children.insert(1, ConditionalContainer(self._cmd_window,
                                                           filter=Condition(lambda: self._cmd_active)))
         container.children.insert(2, ConditionalContainer(
-            Window(FormattedTextControl(lambda: [*tab_names(self.runs, only_active=True), ("class:status.hint", "  Ctrl+O to watch")]), height=1),
+            Window(FormattedTextControl(lambda: [*tab_names(self.runs, only_active=True, width=self.tasks.app.output.get_size().columns - len(WATCH)), ("class:status.hint", WATCH)]), height=1),
             filter=~is_done & Condition(lambda: bool(self.runs.active))))
         self._add_status_line(self.tasks)
         self._completions_below_box(self.tasks)
@@ -662,6 +663,12 @@ class PromptInput:
             parts += [("", "\n" + " " * len(prompt)), ("class:echo.text", extra)]
         print_formatted_text(FormattedText(parts), style=_style())
 
+    def _echo_message(self, text: str) -> None:
+        """After the box is erased, what you sent stays, as a block."""
+        from twinloop.render import Renderer
+
+        (self.show_message or Renderer().user_message)(text)
+
     @staticmethod
     def _echo_cmd(text: str) -> None:
         from prompt_toolkit import print_formatted_text
@@ -736,7 +743,7 @@ class PromptInput:
                 self._echo_cmd(result.text)
                 return result
             if result.strip():
-                self._echo("class:echo", "❯ ", result)
+                self._echo_message(result)
             return result
         except KeyboardInterrupt:
             self._cmd_active = False
@@ -748,7 +755,10 @@ class PromptInput:
 def _style(approval: bool = False, high: bool = False):
     from prompt_toolkit.styles import Style
 
-    d = dict(STYLE)
+    # Here and not in STYLE: they depend on NO_COLOR.
+    here = look.for_prompt("selected")
+    d = {**STYLE, "live.queued": look.for_prompt("queued"), "view.here": here, "tab.on": here,
+         "completion-menu.completion.current": here, "completion-menu.meta.completion.current": here}
     if approval:
         d["frame.border"] = "ansired" if high else "ansiyellow"
     return Style.from_dict(d)
