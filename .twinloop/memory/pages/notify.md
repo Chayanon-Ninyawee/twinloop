@@ -1,0 +1,8 @@
+# Mails while you're away
+
+- Built 2026-12-25 (`notify.py`, `Repl.cmd_notify` in `ui.py`, `tests/test_notify.py`); how it works: "Mails" in `docs/architecture.md`. Only tried with a fake mail program: `msmtp` isn't in the box. <!-- src: src/twinloop/notify.py, src/twinloop/ui.py, tests/test_notify.py · seen: 2026-12-25 -->
+- Decided by the agent, not confirmed by the user: `approval_minutes = 1` by default (an approval is denied after 2 minutes by default, so 5 would never send); nothing is sent for what the user stops with Ctrl+C; a failed mail isn't tried again; only the exit code is told, never the program's output (it could hold a password); events within 20 s become one mail; questions of the agent (`Question`) send none. <!-- src: src/twinloop/notify.py · seen: 2026-12-25 -->
+- A new sentence in `goal.py` for why a goal stops must be added to `notify.REASONS`, or the mail only says "see twinloop". <!-- src: src/twinloop/notify.py, src/twinloop/goal.py · seen: 2026-12-25 -->
+- In tests, Ctrl+C sent while the box is still being filled is lost: wait for a file the agent made first. <!-- src: tool, tests/test_notify.py · seen: 2026-12-25 -->
+- State on 2026-12-25: full suite 3,385 passed, 1 skipped in 10 min, with one failure (`CLAUDE.md` too long) fixed afterwards; only docs and notes changed since. Uncommitted, in a tree with other uncommitted work. Needs the user's reinstall, `msmtp` set up, `[notify]` in the user config, then `:notify test`. <!-- src: tool · seen: 2026-12-25 -->
+- `approval_timeout` (`[permissions]`) must be longer than `approval_minutes`, or no approval mail comes; twinloop warns at start and in `:notify`. <!-- src: src/twinloop/ui.py, src/twinloop/notify.py · seen: 2026-12-25 -->

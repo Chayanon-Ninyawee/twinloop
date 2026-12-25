@@ -188,6 +188,8 @@ What must hold:
        are mounted read only. Limits only from the user config.
      - MCP servers (`mcpdoor.py`, `mcpservers.py`, `box_mcp.py`): only the boxed main agent has them, never the SDK. None is remote or
        has a login. All they say is data; schemas are built anew (`inputs()`), as the SDK runs them outside.
+     - Mails (`notify.py`): settings only from the user config. Fixed words only, never the agent's, code or file contents. Never read the
+       mail program's output or a password. Only ui.py, goal.py and goalqueue.py report events; none waits for a mail.
      Tests: `test_box.py`, `test_box_git.py`, `test_box_gate.py`, `test_box_break_in.py`, `test_openbox.py`,
      `test_workshop.py`, `test_access.py`; add a case for every new door.
    - File names, notes and the agent's own words are printed with `policy_paths.shown()`, on one line: `clean()` keeps

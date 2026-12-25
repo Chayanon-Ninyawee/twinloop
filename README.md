@@ -357,6 +357,38 @@ the summary says where the goal's version is.
 **After a restart** the queue is still there, also if twinloop ended in the middle of a goal, but nothing runs until you type
 `:queue start`. The agent can't reach the list: no tool changes it, and nothing it says or writes is read as a command.
 
+#### Mails while you're away (`:notify`)
+
+twinloop can email you when a goal passed, failed or needs you, when the queue ends, and when an approval has waited for some minutes.
+It's off until you put this into your own config (a project's file can't turn it on or change it):
+
+```toml
+[notify]                    # ~/.config/twinloop/config.toml only
+email = "me@example.com"    # one address; without it, no mails
+command = "msmtp"           # your mail program, options too: "msmtp -a work"
+events = ["passed", "failed", "needs_you", "queue", "approval"]   # leave out what you don't want
+approval_minutes = 1        # how long an approval waits before you get a mail
+```
+
+Then restart twinloop and type `:notify test`, which sends one now. `:notify` shows what is set, what would keep mails from coming, and how the latest went.
+
+- **You need a mail program** that takes a mail on its standard input and the address as its last word, as `msmtp` and `sendmail` do. Set it up
+  and try it first: `printf 'Subject: hi\n\nhi\n' | msmtp me@example.com`. Your password stays in its settings (for msmtp best with `passwordeval`):
+  twinloop never reads, stores or logs one, and throws away unread what the program prints, because that could hold one. It only tells you the exit code.
+- twinloop starts it itself, on your computer and not in the box, without a shell and without your terminal, so it can't ask you for a password.
+  It isn't started if it, or a file its options name, is in a folder the agent can change.
+- **What a mail says**: the project's name, the first line of the goal, the result, the time and the new tokens. For the queue, that line and result for each goal.
+  No code, no file contents and nothing the agent wrote: if it needs you, the mail says so, and the question is in twinloop.
+- **Approvals** are denied after `approval_timeout` (2 minutes by default). To have time to come back, raise both, for example
+  `approval_timeout = 1800` under `[permissions]` and `approval_minutes = 5`. twinloop warns you if an approval would be denied before the mail.
+  If you answer in time, no mail goes out. Pressing `v` starts the minutes anew.
+- What you stop yourself with Ctrl+C sends nothing.
+- **Sending only.** twinloop never reads a reply. The agent has no way to send or change a mail.
+- Events within 20 seconds become one mail. A mail that fails never stops or delays a goal: you see one line about it, and it isn't tried again.
+  When you quit, a mail that still waits goes out first, for 15 seconds at most.
+
+The bell and the desktop notification are something else: `notify` under `[permissions]`.
+
 #### Where there's no box
 
 twinloop refuses to start, and says why, when a box can't protect you: the project is `/` or your home folder
@@ -517,7 +549,7 @@ The keys:
 - `v` shows the whole action, then asks again.
 
 When an approval is waiting, the terminal bell rings. If you haven't answered after 10 seconds, you also get a
-desktop notification. If nobody answers within `approval_timeout` (2 minutes by default), the action is denied, and
+desktop notification, and later a mail if you [turned that on](#mails-while-youre-away-notify). If nobody answers within `approval_timeout` (2 minutes by default), the action is denied, and
 the agent is told to carry on with the rest of the task and list what still needs your approval at the
 end. So a missing answer never runs anything, and it doesn't stall the task either.
 
@@ -801,7 +833,7 @@ The box stays open, so you can type to the agent without stopping it:
 - If the task finishes first, your queued messages become the next task. If
   you cancel it or it fails, they go back into the box instead.
 - `:help`, `:access`, `:model` (from the next task), `:diff`, `:away`,
-  `:approvals`, `:image`, `:drop` and `:todo` work meanwhile, and so does dragging files in.
+  `:approvals`, `:image`, `:drop`, `:todo` and `:notify` work meanwhile, and so does dragging files in.
   `:q!` cancels the task and quits. Other commands wait until it's done.
 
 The same action several times in a row is one line with a count, such as

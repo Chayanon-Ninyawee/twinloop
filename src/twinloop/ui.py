@@ -27,6 +27,7 @@ from twinloop.goal import GoalConfig, GoalLoop, Saved
 from twinloop.inputs import ALIASES, COMMANDS, INTERRUPT, PREFIX, Cmd, Kind, LineInput, parse_approval, parse_command
 from twinloop.log import EventLog
 from twinloop.mentions import Files
+from twinloop.notify import EVENTS, Mailer
 from twinloop.pictures import Picture
 from twinloop.policy_paths import shown
 from twinloop.questions import ANSWERING, read as read_reply
@@ -135,6 +136,8 @@ class Repl:
         self.gate = gate  # the shared PermissionGate (for :access); may be None
         self.notify = notify          # bell + desktop notification for approvals
         self.notify_after = notify_after
+        self.mail = Mailer()          # [notify]: mails while you're away (set by the CLI)
+        self._answering = 0           # a question is on the screen: nothing prints next to it
         self._out = out
         self.log = log
         self.r = Renderer(out)
@@ -211,6 +214,7 @@ class Repl:
         task = asyncio.ensure_future(self.input.read(prompt, kind))
         waiter = asyncio.ensure_future(self._interrupt.wait())
         waits = {task, waiter} | ({abort} if abort is not None else set())
+        self._answering += kind != "task"
         try:
             await asyncio.wait(waits, return_when=asyncio.FIRST_COMPLETED)
         except asyncio.CancelledError:  # only one prompt may have the keyboard: this one ends first
@@ -218,6 +222,7 @@ class Repl:
             await asyncio.gather(task, return_exceptions=True)
             raise
         finally:
+            self._answering -= kind != "task"
             waiter.cancel()
         if not task.done():
             task.cancel()
@@ -402,6 +407,8 @@ class Repl:
             self.show_mcp()
         elif cmd == f"{PREFIX}goal" and self.goal is not None and parsed[1].split()[:1] == ["also"]:
             self._add_to_goal(parsed[1].removeprefix("also").strip())
+        elif cmd == f"{PREFIX}notify" and not parsed[1].strip():
+            self.show_notify()
         elif cmd == f"{PREFIX}rewind":
             self.r.warn(f"{cmd}: not now, {rewind.refused(self) or 'twinloop is busy'}")
         elif cmd == f"{PREFIX}queue" and (parsed[1].split() or ["show"])[0] in ("show", "add", "move", "remove"):
@@ -556,6 +563,7 @@ class Repl:
         self.r.approval(safe_event(ev), hidden_chars=has_control(ev.input))
         alert = asyncio.ensure_future(self._alert(
             "twinloop needs approval", f"{ev.tool}: {summarize_input(ev.tool, ev.input)[:120]}")) if self.notify else None
+        waiting = self.mail.approval(ev.timeout)
         ans: str | None = None
         reason = ""
         choice = "deny"
@@ -570,6 +578,7 @@ class Repl:
                 choice = parse_approval(ans)
                 if choice == "view":  # as often as you like: reading is the point
                     left = ev.reading()
+                    waiting.again()
                     if at == 0:
                         self.r.approval(safe_event(ev), hidden_chars=has_control(ev.input), full=True)
                         pages = _pages(ev._diff, ev._checks or []) if ev.changes else []
@@ -599,6 +608,7 @@ class Repl:
                 why = await self.read_line("why not / what instead? ", "reason", abort=ev._future)
                 choice, reason = "deny", (why or "").strip()
         finally:
+            waiting.over(ans is not None or self._interrupt.is_set())
             if alert is not None:
                 alert.cancel()
             self.r.resume_activity()
@@ -866,6 +876,8 @@ class Repl:
             self.cmd_approvals(arg.strip())
         elif cmd == f"{PREFIX}away":
             self.cmd_away(arg.strip())
+        elif cmd == f"{PREFIX}notify":
+            await self.cmd_notify(arg.strip())
         elif cmd == f"{PREFIX}waiting":
             await self.cmd_waiting()
         elif cmd == f"{PREFIX}goal":
@@ -1726,6 +1738,63 @@ class Repl:
         if self.notify:
             (self._out or sys.stdout).write("\a")
             await desktop_notify("twinloop", text)
+
+    # -- mails while you're away (notify.py) -------------------------------------------
+
+    def mail_failed(self, text: str) -> None:
+        """One line, but never next to a question or in the middle of a prompt."""
+        if self._answering or not (self.running or self.goal is not None or self.queue_run is not None or self._hosts_box):
+            self._notes.append(text)
+        else:
+            self.r.warn(text)
+
+    async def close_mail(self) -> None:
+        """twinloop ends: mails that still wait go out first."""
+        await self.mail.close()
+        for note in self._notes:
+            self.r.dim(note)
+        self._notes.clear()
+
+    async def cmd_notify(self, arg: str) -> None:
+        if arg not in ("", "test"):
+            self.r.warn(f"usage: {PREFIX}notify · {PREFIX}notify test")
+        elif not arg or not self.mail.on:
+            self.show_notify()
+        else:
+            why = await self.busy("sending a test mail", self.mail.test())
+            if why is None:
+                self.r.warn("stopped: the mail may not have gone out")
+            elif why:
+                self.r.warn(f"no mail was sent: {why}")
+            else:
+                self.r.line(f"  {shown(self.mail.config.command)} took the mail for {self.mail.config.email}: see if it arrives", "green")
+
+    def show_notify(self) -> None:
+        mail, cfg = self.mail, self.mail.config
+        if not mail.on:
+            self.r.dim("mails are off. To get one when a goal ends or an approval waits, put this into your own ~/.config/twinloop/config.toml "
+                       "and start twinloop again:")
+            self.r.line('  [notify]\n  email = "me@example.com"\n  command = "msmtp"')
+            return
+        self.r.line(f"  mails go to {cfg.email} with {shown(cfg.command)}")
+        self.r.line(f"  when: {', '.join(e for e in EVENTS if e in cfg.events) or 'never'}"
+                    + (f" (after {cfg.approval_minutes:g} min)" if mail.wants("approval") else ""))
+        if mail.last:
+            self.r.line(f"  the latest: {mail.last}")
+        self._mail_problems()
+        self.r.dim(f"  {PREFIX}notify test sends one")
+
+    def _mail_problems(self) -> None:
+        """What would keep mails from coming, before you rely on them."""
+        mail = self.mail
+        if not mail.on:
+            return
+        if why := mail.problem():
+            self.r.warn(f"no mails: {why}")
+        timeout = getattr(self.gate, "approval_timeout", None)
+        if mail.wants("approval") and timeout is not None and mail.config.approval_minutes * 60 >= timeout:
+            self.r.warn(f"no mails about approvals: one is denied after {_short_time(timeout)}, before the {mail.config.approval_minutes:g} minutes "
+                        "of [notify] approval_minutes are over. Raise approval_timeout under [permissions]")
 
     async def cmd_waiting(self) -> None:
         """Go through what waits in the box. A yes is for exactly the
@@ -2704,6 +2773,7 @@ class Repl:
         if self._in_box:
             goalqueue.at_start(self)
             self._skill_notes(after=True)
+        self._mail_problems()
         while not self.exit_requested:
             for note in self._notes:
                 self.r.dim(note)

@@ -12,4 +12,5 @@
 - [[search]]: the `:search` command (built): not tried with the real CLI, decisions the user hasn't confirmed
 - [[mentions]]: `@` files in the input box (built): an open hole with `--no-box`, decisions the user hasn't confirmed
 - [[rewind]]: the `:rewind` command (built): not tried with a real model, decisions the user hasn't confirmed, a gotcha with undo stamps
+- [[notify]]: mails while away, `:notify` (built): not tried with a real mail program, decisions the user hasn't confirmed
 - [[drop]]: files dragged into the input box, `:drop`, uploads over SSH (built): not tried with a real file manager or `scp`, decisions the user hasn't confirmed

@@ -137,6 +137,18 @@ Moved out of `CLAUDE.md`, which has to stay short enough to reach the agent whol
   window size (token counting is not billed). The UI answers `approval_needed` with
   `ev.approve()` or `ev.deny()`, and `question` with `ev.answer(Reply(...))`, which can't approve anything (`questions.py`).
 
+## Mails (`notify.py`, `:notify`)
+
+- `NotifyConfig` is `[notify]` of the user config, read by `cli.py` only. `Repl.mail` is a `Mailer`, off unless `cli.py` sets one. `GoalLoop._report()`,
+  `goalqueue.Run.run()` and `Repl.ask()` report events. None of these calls waits or raises: `add()` starts one background task, which
+  gathers for `GATHER` seconds and sends one mail at a time. `Repl.close_mail()` sends the rest when twinloop ends.
+- What gets in: `reason()` knows the sentences with which goal.py says why a goal stopped, and cuts what follows a `": "` (the agent's words, an error, a file name). An
+  unknown one becomes "see twinloop", so a new sentence in goal.py needs a place in `REASONS`. The project's name and the goal go through `shown()`: no line breaks.
+  The address is the program's last word, checked to be one plain address, so no header could add a recipient (never use `-t`).
+- `program()` is looked at before each mail: not in the project or a folder open for writing, also by link, and no option that leads there
+  (`commanddoor`'s checks). `deliver()` starts it in a session of its own, from `/`, with its output thrown away: a mail program's debug output can hold a password.
+- `Waiting` is one approval: its timer starts when it's shown, anew at each `v`, and an answer takes back a mail that isn't out yet.
+- A failure is one line (`Repl.mail_failed()`), kept for later while a question is on the screen.
 
 ## Memory
 
@@ -186,6 +198,7 @@ Tests that `CLAUDE.md` names itself aren't repeated here.
 | The tester | `test_tester.py` (also with the real Chromium and a real QEMU; fails without them) |
 | Goal drafts | `test_goal_draft.py`, `test_draft_warning.py` |
 | Goal queue | `test_goal_queue.py` |
+| Mails, `:notify` | `test_notify.py` (with a fake mail program) |
 | Sub-agents | `test_subagents.py` |
 | Questions of the agent | `test_questions.py` |
 | The agent's task list, `:todo` | `test_todo.py` |

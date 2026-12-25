@@ -415,6 +415,9 @@ class GoalLoop:
                                    "again": again})
         try:
             why = await self._rounds(again)
+        except Exception:
+            self.ui.mail.goal(goalqueue.FAILED, self.goal, why, time.monotonic() - self._started, self.tokens)
+            raise
         finally:
             self.ui.goal = None
             gate.end_goal()
@@ -683,9 +686,10 @@ class GoalLoop:
     # -- the report
 
     async def _report(self, why: str, seconds: float) -> None:
+        from twinloop.goalqueue import outcome
         from twinloop.ui import _short_time
 
-        ui, r = self.ui, self.ui.r
+        ui, r, whole = self.ui, self.ui.r, True
         facts = [f"{self.round} round{'s' * (self.round != 1)}", _short_time(seconds)]
         if self.tokens:
             facts.append(f"{self.tokens:,} new tokens")
@@ -725,6 +729,7 @@ class GoalLoop:
             if not whole:
                 r.warn("  so your project isn't exactly what the check ran on")
             self._report_conclusion()
+        ui.mail.goal(outcome(self, why)[0], self.goal, why, seconds, self.tokens, whole)
         await ui.tell(f"goal {'not reached' if why else 'reached'}")
 
     def _report_conclusion(self) -> None:

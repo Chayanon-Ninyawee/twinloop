@@ -239,6 +239,7 @@ async def amain(args: argparse.Namespace) -> int:
     from twinloop.browser import Browser
     from twinloop.compaction import ContextConfig
     from twinloop.mcpservers import Servers
+    from twinloop.notify import Mailer, NotifyConfig
     from twinloop.questions import Questions
     from twinloop.screen import Screen
     from twinloop.skills import Skills
@@ -253,6 +254,7 @@ async def amain(args: argparse.Namespace) -> int:
         goals = GoalConfig.parse(settings.get("goal"), str(user_cfg))
         subs = SubagentConfig.parse(settings.get("subagents"), str(user_cfg))
         vms = VMConfig.parse(settings.get("vm"), str(user_cfg))
+        mails = NotifyConfig.parse(settings.get("notify"), str(user_cfg))
     except ValueError as exc:
         print(f"twinloop: {exc}", file=sys.stderr)
         log.close()
@@ -283,6 +285,12 @@ async def amain(args: argparse.Namespace) -> int:
     else:
         repl = Repl(engine, log, PlainInput(await _make_readline()), gate=gate, memory=memory)
     repl.context, repl.goal_config = context, goals
+
+    def agents_folders() -> list[Path]:
+        """Where the agent can put a program or a settings file."""
+        return [p for p in (project, *(b.project for b in (gate.shop.writable if gate.shop is not None else []))) if boxed or not holds_home]
+
+    repl.mail = Mailer(mails, project, folders=agents_folders, failed=repl.mail_failed, log=log)
     if memory.lint and memory.auto:
         from twinloop.memory_lint import lint_rules
 
@@ -359,6 +367,7 @@ async def amain(args: argparse.Namespace) -> int:
             gate.browser = gate.screen = gate.vm = gate.questions = gate.todo = gate.skills = gate.mcp = None  # they end with the box
             if gate.shop is not None:
                 await gate.shop.close()
+            await repl.close_mail()
             log.write("exit", {"reason": "normal"})
             log.close()
         finally:

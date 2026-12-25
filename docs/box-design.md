@@ -156,6 +156,9 @@ tests, so the report must make changed tests easy to see.
 - `:waiting` and `:queue out` run the usual `bring_out()` on that place
   (`gate.kept_shop`), with all its rules. Nothing ever runs there.
 
+Mails about goals, the queue and approvals (`notify.py`) aren't a door: the agent can't reach them, and nothing it writes gets into one.
+See "Mails" in `architecture.md`.
+
 ## Sub-agents
 
 `subagents.py`, one tool: `Subagents(tasks: [...])`. The main agent hands out questions and goes on when all have ended.
@@ -360,6 +363,7 @@ for no-box mode, and `risk.py` / `review.py` for commands on your computer.
   attacks what reads it; the agent bringing its own image or limits, or opening KVM.
 - **MCP servers:** a tool that takes the name of ours; descriptions that give orders or change later; a schema that opens an address or never ends when the SDK
   checks it outside; an answer that is huge, wrong or never comes; a server that crashes, reads nothing or stays after the box; a remote one, or a password in the command.
+- **Mails:** the agent's words, or a name with line breaks, in a mail; a mail program or settings file the agent can change; a password in the log.
 - **Dropped files:** pasted text that looks like a drop; typing or a paste that answers the question; a link, or a file swapped after the question; names that draw
   lines or break out of the `scp` command; a copy or upload folder that stays.
 - **Doors:** data in web addresses, package names from elsewhere, a door opened by the agent.

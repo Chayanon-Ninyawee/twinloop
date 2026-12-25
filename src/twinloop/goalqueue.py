@@ -107,16 +107,20 @@ def began(loop: Any) -> None:
     update(loop.folder, loop.queued, state=RUNNING, why="", held=[])
 
 
-def ended(loop: Any, why: str) -> None:
+def outcome(loop: Any, why: str) -> tuple[str, str]:
+    """(the state, why) of a goal that ended."""
     question = "the agent needs you: "
     if not why:
-        state = PASSED
-    elif why.startswith(question):
-        state, why = NEEDS_YOU, why.removeprefix(question)
-    elif loop.stopped or loop.ui.exit_requested or why in ("you stopped it", "it was interrupted"):
-        state = STOPPED
-    else:
-        state = FAILED
+        return PASSED, why
+    if why.startswith(question):
+        return NEEDS_YOU, why.removeprefix(question)
+    if loop.stopped or loop.ui.exit_requested or why in ("you stopped it", "it was interrupted"):
+        return STOPPED, why
+    return FAILED, why
+
+
+def ended(loop: Any, why: str) -> None:
+    state, why = outcome(loop, why)
     update(loop.folder, loop.queued, state=state, why=why, also=list(loop.also), told=loop.told)
 
 
@@ -478,6 +482,7 @@ class Run:
         self.ui, self.folder = ui, ui.gate.box.dir
         self.stopped = False  # Ctrl+C, set by the Repl
         self.at = ""          # for the bottom bar
+        self.tokens = 0       # of all its goals
 
     @property
     def _over(self) -> bool:
@@ -488,7 +493,7 @@ class Run:
         ui = self.ui
         ui.queue_run, self.at = self, "starting"
         ui.log.write("queue", {"skip": ui.goal_config.queue == "skip"})
-        note = "it was interrupted"
+        note, began = "it was interrupted", time.monotonic()
         try:
             note = await self._goals(first)
         finally:
@@ -496,6 +501,8 @@ class Run:
             if not ui.exit_requested:
                 ui._interrupt.clear()
             self._summary(note)
+            if not self._over:
+                ui.mail.queue([i for i in load(self.folder) if i.state != EARLIER], time.monotonic() - began, self.tokens)
         await ui.tell("the queue ended")
         ui._maybe_lint()
 
@@ -517,7 +524,10 @@ class Run:
                 loop = await self._ready(item, again)
             except (OSError, ValueError) as exc:
                 return f"the box isn't ready: {exc}"
-            reached = await loop.run(again)
+            try:
+                reached = await loop.run(again)
+            finally:
+                self.tokens += loop.tokens
             self._unread()
             if reached:
                 broken = 0

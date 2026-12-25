@@ -89,6 +89,7 @@ COMMANDS = {
     f"{PREFIX}check": "the command that decides if a goal is reached (off: the agent proposes one)",
     f"{PREFIX}freeze": "files the agent can't change during a goal: <files or folders> · off",
     f"{PREFIX}away": "deny what needs approval at once and list it for later (off: you're back)",
+    f"{PREFIX}notify": "mails to you while you're away: nothing shows what is set · test (sends one now)",
     f"{PREFIX}trust": "review and trust changed CLAUDE.md / AGENTS.md / memory / skills of the project",
     f"{PREFIX}run": "run <command> yourself, in the box (Ctrl+C stops it)",
     f"{PREFIX}show": "unfold long output (Ctrl+O) · <n> prints the nth latest here",
