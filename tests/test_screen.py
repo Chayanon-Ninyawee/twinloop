@@ -180,6 +180,67 @@ async def test_click_a_button_and_see_the_result(desk, backend, size):
         assert (await look(desk)).count((x, y, w, h), light) == 0
 
 
+AGAIN = """
+import sys, time
+sys.path.insert(0, "/run/twinloop")
+from box_screen import XServer
+with XServer(":0") as x:
+    there = [w for w in x.of_root(b"_NET_CLIENT_LIST_STACKING")[1] if x.shown(w)]
+    print("windows", len(there), "none", x.shown(0x7fffff), x.of_root(b"_NOT_THERE"))
+    x.show_again(there[0])
+    time.sleep(0.5)
+    print("after", [w for w in x.of_root(b"_NET_CLIENT_LIST_STACKING")[1] if x.shown(w)] == there)
+"""
+
+
+async def test_a_window_shown_again_still_works(desk):
+    """What brings back an X11 window that never got to sway."""
+    await ok(desk, "start", command=f"{X11}zenity --question --title=Ask --text=Sure")
+    said = await sh(desk, f"python3 -c '{AGAIN}'")
+    assert "windows 1 none False (0, ())" in said and "after True" in said
+    x, y, w, h = window(await ok(desk, "windows"), "Ask")
+    assert (await look(desk)).count((x, y, w, h), light) > w * h / 2
+    assert "ended with code 0" in await ok(desk, "click", x=int(x + w * 0.71), y=int(y + h * 0.79))
+
+
+def test_only_a_window_that_stays_lost_is_shown_again(monkeypatch):
+    now, listed, again = [100.0], {1, 2, 3}, []
+
+    class Server:
+        def __init__(self, display):
+            if display != ":0":
+                raise OSError("gone")
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            pass
+
+        def of_root(self, name):
+            return 33, tuple(listed)
+
+        def shown(self, w):
+            return w != 3  # a menu
+
+        def show_again(self, w):
+            again.append((now[0], w))
+
+    monkeypatch.setattr(box_screen, "XServer", Server)
+    monkeypatch.setattr(box_screen.time, "monotonic", lambda: now[0])
+    s = box_screen.Screen.__new__(box_screen.Screen)
+    s.lost, s.looked, s.display = {}, 0, ":0"
+    for now[0] in (100, 100.5, 101, 101.1, 101.5, 102):
+        s._find_lost({1})
+    assert again == [(101, 2), (102, 2)]  # not at once, and not all the time
+    listed.remove(2)
+    now[0] = 103
+    s._find_lost({1})
+    assert s.lost == {} and len(again) == 2
+    s.display, now[0] = ":1", 104
+    s._find_lost(set())  # without Xwayland nothing happens
+
+
 MOUSE = r"""foot bash -c "stty raw -echo; printf '\033[?1003h\033[?1006h\033[?1016h'; exec cat > mouse.txt" """
 
 

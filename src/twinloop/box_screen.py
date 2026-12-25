@@ -57,6 +57,7 @@ SETTLE, CALM = 1.5, 0.2      # after an action: at most so long, until so long n
 WAIT, MAX_WAIT, STILL = 10.0, 30.0, 0.6  # the same for wait
 CARET = (4, 64)         # a change no bigger than this is a blinking text cursor
 KEY_GAP = 0.004         # between two keys
+LOST = 1                # before an X11 window that sway doesn't show is shown again
 NEW_KEYS = 0.25         # for X11 programs to learn a new key map
 
 CONFIG = """xwayland force
@@ -431,6 +432,7 @@ class Screen:
         self.size = size
         self.blocks = 1  # its sides are multiples of this
         self.programs, self.count = [], 0
+        self.lost, self.looked = {}, 0  # X11 windows that sway doesn't show, and since when; when that was looked at
         self.ipc = self.hands = None
         self.log = open(f"{self.dir}/log", "w+b")
         self.proc = None
@@ -557,13 +559,33 @@ class Screen:
                         tab = above["rect"]["x"] + d["x"] + d["width"] // 2, above["rect"]["y"] + d["y"] + d["height"] // 2
                 props = node.get("window_properties") or {}
                 found.append({"id": node["id"], "title": node.get("name") or "", "app": node.get("app_id") or props.get("class") or "?",
-                              "x11": node["shell"] == "xwayland", "at": (r["x"], r["y"], r["width"], r["height"]),
+                              "x11": node["shell"] == "xwayland", "x11_id": node.get("window"), "at": (r["x"], r["y"], r["width"], r["height"]),
                               "focused": bool(node.get("focused")), "visible": bool(node.get("visible")), "tab": tab})
             for kid in [*node.get("nodes", []), *node.get("floating_nodes", [])]:
                 look(kid, node)
 
         look(self.ask(4), None)
+        self._find_lost({w["x11_id"] for w in found})
         return found
+
+    def _find_lost(self, there):
+        """Now and then an X11 window never gets to sway, although X11 shows
+        it (seen with wlroots 0.20 on a busy computer: 1 in 20). Its program
+        waits for ever. Hidden and shown again, it comes."""
+        now = time.monotonic()
+        if now < self.looked + LOST / 4:
+            return
+        self.looked = now
+        try:
+            with XServer(self.display) as x:
+                lost = {w for w in x.of_root(b"_NET_CLIENT_LIST_STACKING")[1] if w not in there and x.shown(w)}
+                self.lost = {w: self.lost.get(w, now) for w in lost}
+                for w, since in self.lost.items():
+                    if now - since >= LOST:
+                        x.show_again(w)
+                        self.lost[w] = time.monotonic()
+        except (OSError, ValueError, struct.error):
+            pass  # X11 programs are all it's about
 
     def about(self, w):
         fx, fy = (p / s for p, s in zip(self.picture, self.size))
@@ -689,27 +711,70 @@ def _clear_x11():
                 pass
 
 
+class XServer:
+    """A few requests to Xwayland, without a library for it. Whatever goes wrong is an OSError, a ValueError or a struct.error."""
+
+    def __init__(self, display):
+        self.sock = socket.socket(socket.AF_UNIX)
+        try:
+            self.sock.settimeout(1)
+            self.sock.connect(f"{X11}/X{int(display.lstrip(':').partition('.')[0])}")
+            self.answers = self.sock.makefile("rb")
+            self.sock.sendall(struct.pack("<BxHHHHxx", 0x6C, 11, 0, 0, 0))
+            ok, size = struct.unpack("<Bx4xH", self.answers.read(8))
+            setup = self.answers.read(size * 4)
+            if ok != 1:
+                raise ValueError("refused")
+            vendor, _, _, formats = struct.unpack_from("<HHBB", setup, 16)
+            self.root = struct.unpack_from("<I", setup, 32 + (vendor + 3) // 4 * 4 + 8 * formats)[0]
+        except BaseException:
+            self.sock.close()
+            raise
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self.answers.close()
+        self.sock.close()
+
+    def ask(self, request):
+        """The answer to a request. Events aren't asked for, so what comes is that or an error."""
+        self.sock.sendall(request)
+        head = self.answers.read(32)
+        if head[:1] != b"\1":
+            raise ValueError("an X11 error")
+        return head + self.answers.read(struct.unpack_from("<I", head, 4)[0] * 4)
+
+    def of_root(self, name):
+        """A property of the root window: (its type, 0 when it isn't set, and up to 1000 numbers)."""
+        padded = name + bytes(-len(name) % 4)
+        atom = struct.unpack_from("<I", self.ask(struct.pack("<BBHHxx", 16, 1, 2 + len(padded) // 4, len(name)) + padded), 8)[0]
+        if not atom:
+            return 0, ()
+        got = self.ask(struct.pack("<BBHIIIII", 20, 0, 6, self.root, atom, 0, 0, 1000))
+        kind, _, count = struct.unpack_from("<III", got, 8)
+        return kind, struct.unpack_from(f"<{count}I", got, 32) if kind and got[1] == 32 else ()
+
+    def shown(self, window):
+        """Whether X11 shows it as a window of its own (not a menu, which sway doesn't list)."""
+        try:
+            return self.ask(struct.pack("<BxHI", 3, 2, window))[26:28] == b"\2\0"
+        except ValueError:  # it's gone
+            return False
+
+    def show_again(self, window):
+        self.sock.sendall(struct.pack("<BxHI", 10, 2, window))
+        time.sleep(0.05)
+        self.sock.sendall(struct.pack("<BxHI", 8, 2, window))
+        self.of_root(b"_NET_SUPPORTED")  # its answer comes after both were done
+
+
 def _managed(display):
     """Whether Xwayland is up and sway manages its windows: one that opens sooner is never shown."""
     try:
-        with socket.socket(socket.AF_UNIX) as s:
-            s.settimeout(1)
-            s.connect(f"{X11}/X{int(display.lstrip(':').partition('.')[0])}")
-            with s.makefile("rb") as f:
-                s.sendall(struct.pack("<BxHHHHxx", 0x6C, 11, 0, 0, 0))
-                ok, size = struct.unpack("<Bx4xH", f.read(8))
-                setup = f.read(size * 4)
-                if ok != 1:
-                    return False
-                vendor, _, screens, formats = struct.unpack_from("<HHBB", setup, 16)
-                root = struct.unpack_from("<I", setup, 32 + (vendor + 3) // 4 * 4 + 8 * formats)[0]
-                name = b"_NET_SUPPORTING_WM_CHECK"
-                s.sendall(struct.pack("<BBHHxx", 16, 1, 2 + len(name) // 4, len(name)) + name)
-                atom = struct.unpack_from("<I", f.read(32), 8)[0]
-                if not atom:
-                    return False
-                s.sendall(struct.pack("<BBHIIIII", 20, 0, 6, root, atom, 0, 0, 1))
-                return struct.unpack_from("<I", f.read(32), 8)[0] != 0  # the type of its value: 0 when it isn't set
+        with XServer(display) as x:
+            return x.of_root(b"_NET_SUPPORTING_WM_CHECK")[0] != 0
     except (OSError, ValueError, struct.error):
         return False
 
