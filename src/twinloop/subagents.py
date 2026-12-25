@@ -34,6 +34,7 @@ TOOL = "Subagents"
 MOST_AT_ONCE = 10      # what the setting can be raised to: more answers don't fit in one result
 MAX_ANSWER = 8_000     # characters of one answer, with the note that it was cut
 MAX_TASK = 20_000      # characters of one task
+ANSWER_AT = 0.7        # of its tokens: from here on it gets no more tools, only the chance to answer
 SECONDS = 1200.0       # for one sub-agent
 CUT = "\n[twinloop cut this answer here: it was longer than {most:,} characters]"
 
@@ -131,7 +132,8 @@ class Subagents:
             "A sub-agent only has Read, Grep and Glob, on the files as they are now: no edits, commands, web, questions to the user or "
             "sub-agents of its own. It knows nothing but the task you write: not this conversation, your notes or the project's instructions. "
             "So put everything it needs into the task: what to find out and why, where to look, the project rules that matter for it, and "
-            f"what the answer should contain. Each has {self.cfg.steps} tool calls and answers with at most {MAX_ANSWER:,} characters. "
+            f"what the answer should contain. Each has {self.cfg.steps} tool calls and {self.cfg.max_tokens:,} new tokens for all it reads and "
+            f"writes, so give it no more than about {int(self.cfg.max_tokens * ANSWER_AT * 2):,} characters of files to read, or name the parts that matter. It answers with at most {MAX_ANSWER:,} characters. "
             "You go on when all have ended. If one fails you're told why, and still get the others. Their answers can be wrong: check what "
             "matters. Your box closes while they work, so programs you left running in it with & end."
         )
@@ -237,36 +239,41 @@ class Subagents:
             async with asyncio.TaskGroup() as group:  # waits for all of them, also when it's cancelled
                 kids = [group.create_task(self._one(task, shop, place)) for task, place in zip(tasks, places)]
         finally:
-            await self._leave()
+            try:
+                await self._leave()
+            except Exception as exc:  # the locks are free again, and the answers still count
+                if self.gate.log is not None:
+                    self.gate.log.write("subagent_box_error", {"error": repr(exc)[:500]})
         # A mark they can't know, so an answer can't pass for the next one's.
         mark, parts, failed = secrets.token_hex(4), [], 0
         for i, kid in enumerate(kids, 1):
-            said, why = kid.result()
+            said, why, early = kid.result()
             failed += bool(why)
             head = f"Sub-agent {i} of {len(kids)}"
             if why:
                 head += f" did not finish: {why}." + (" What it said last:" if said else " It said nothing.")
             else:
-                head += " answers:"
+                head += f" answers (it had to stop reading, having used {early}, so parts may be missing):" if early else " answers:"
             parts.append(f"{head}\n<answer-{mark}>\n{said}\n</answer-{mark}>" if said else head)
         return Answer("\n\n".join(parts), failed == len(kids))
 
-    async def _one(self, task: str, shop: Any, place: object) -> tuple[str, str]:
-        """(what it said last, why that's no full answer). Never raises,
-        unless it's cancelled."""
+    async def _one(self, task: str, shop: Any, place: object) -> tuple[str, str, str]:
+        """(what it said last, why that's no answer, which limit made it
+        answer early). Never raises, unless it's cancelled."""
         try:
             with self.runs.start("sub-agent") as run:
                 run.folds.add("its task", task, note="", expand=True)
+                early = ""
                 try:
-                    said, why = await self._work(task, shop, run)
+                    said, why, early = await self._work(task, shop, run)
                 except Exception as exc:
                     said, why = "", f"twinloop error: {exc!r}"[:500]
                     run.event(Done("error", why))
-                return cut(said.strip()), why
+                return cut(said.strip()), why, early
         finally:
             self._live.discard(place)
 
-    async def _work(self, task: str, shop: Any, run: Run) -> tuple[str, str]:
+    async def _work(self, task: str, shop: Any, run: Run) -> tuple[str, str, str]:
         from twinloop.session import run_task
 
         gate = self.gate.for_subagent(self.cfg, shop, run.name)
@@ -289,6 +296,8 @@ class Subagents:
                         if used >= self.cfg.max_tokens:
                             why, run.how = f"it reached its limit of {self.cfg.max_tokens:,} new tokens", "token limit"
                             break
+                        if used >= self.cfg.max_tokens * ANSWER_AT and not gate.used_up:
+                            gate.used_up = f"most of its {self.cfg.max_tokens:,} new tokens"
                     elif isinstance(ev, Done):
                         done = ev
         except TimeoutError:
@@ -302,11 +311,22 @@ class Subagents:
                    "step_limit": f"it reached its limit of {self.cfg.steps} steps",
                    "max_turns": f"it reached its limit of {self.cfg.steps} steps",
                    "cancelled": "it was stopped"}.get(done.reason, f"it stopped with an error{': ' + done.detail[:500] if done.detail else ''}")
-        return said, why if done is not None or why else "it stopped without a result"
+        return said, why if done is not None or why else "it stopped without a result", gate.used_up
 
 
 async def _close(eng: Any) -> None:
-    """Its box isn't its own: Subagents closes that."""
-    for step in (eng.cancel, eng.close):
-        with contextlib.suppress(Exception):
-            await step()
+    """Its box isn't its own: Subagents closes that. All of it happens, also
+    when this is cancelled halfway: else its program would go on."""
+    async def both() -> None:
+        for step in (eng.cancel, eng.close):
+            with contextlib.suppress(Exception):
+                await step()
+
+    job, cancelled = asyncio.create_task(both()), None
+    while not job.done():
+        try:
+            await asyncio.shield(job)
+        except asyncio.CancelledError as exc:
+            cancelled = exc
+    if cancelled is not None:
+        raise cancelled

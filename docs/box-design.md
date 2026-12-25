@@ -141,7 +141,7 @@ tests, so the report must make changed tests easy to see.
   the reviewer, a draft, memory cleanup or a sub-agent. `check()` denies it anywhere else.
 - **Their gate** (`gate.for_subagent`) is the reviewer's kind: only Read, Grep and Glob. What
   would ask is denied. They get their task and `SUBAGENT_GUIDANCE`, nothing else;
-  `task_only` also turns the CLI's own memory off.
+  the CLI's own memory is off (for the reviewer and drafts too).
 - **One box, only while the main one is shut.** bwrap follows links to mount points, so
   a box may only open while nothing can write to the files. So `_enter()` takes `gate.on_box`
   and shuts the main box; then all that run share one read-only box; the last one closes it. Refreshing,
@@ -152,6 +152,9 @@ tests, so the report must make changed tests easy to see.
 - **Ending.** Each call runs in a task of its own and is cancelled at most once, so closing
   the box is never broken off. Ctrl+C, a limit or an error end in
   `gate.end_subagents()`, which returns when all are gone; new ones need a new task.
+- **Near a limit** (70% of the tokens, or all steps used) the gate denies every further call and says to answer
+  now (`_must_answer`). It only denies. Without it, four real sub-agents used 400,000 tokens and said nothing (2026-12-25).
+  One big step can still pass the hard limit, which stops it at once.
 - **Answers** are text for the model, cut at 8,000 characters, each between marks made up for that
   call, so one can't pass for another's.
 - **Tokens** go to the goal's limit as they are used, not into the size of the main conversation.

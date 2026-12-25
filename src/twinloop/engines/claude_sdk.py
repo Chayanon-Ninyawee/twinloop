@@ -70,11 +70,11 @@ SYSTEM_APPEND = AGENT_GUIDANCE
 
 def harden(opts: ClaudeAgentOptions, *, gate_hook, after_edit, can_use_tool, project_root: Path, cli_path: Path | None,
            hook_timeout: float, compact_window: int | None = None, box_server: Any = None, web: bool = True,
-           task_only: bool = False) -> ClaudeAgentOptions:
+           no_notes: bool = False) -> ClaudeAgentOptions:
     """Force every permission-relevant option. Applied last, so nothing a
     caller passed in can loosen the policy. web=False: not even the web
-    tools (an engine that only reads). task_only: nor Claude Code's own notes
-    about the project."""
+    tools (an engine that only reads). no_notes: nor Claude Code's own notes
+    about the project, which the main agent can write."""
     return dataclasses.replace(
         opts,
         cwd=str(project_root),
@@ -107,7 +107,7 @@ def harden(opts: ClaudeAgentOptions, *, gate_hook, after_edit, can_use_tool, pro
         # CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS: a long call of ours is waited for, not moved to the background.
         env={"CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR": "1",
              **({"GIT_DIR": "/dev/null", "ENABLE_TOOL_SEARCH": "false", "CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS": "0"} if box_server is not None else {}),
-             **({"CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1"} if task_only else {}),
+             **({"CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1"} if no_notes else {}),
              **({"CLAUDE_CODE_AUTO_COMPACT_WINDOW": str(compact_window)} if compact_window else {})},
     )
 
@@ -329,7 +329,7 @@ class ClaudeSDKEngine:
             hook_timeout=2 * self.gate.approval_timeout + MAX_READING + 30,
             compact_window=self.compact_window,
             web=self.gate.box is None or self.gate.offers("WebFetch"),
-            task_only=self.gate.task_only,
+            no_notes=self.gate.reviewing,
         )
 
     def _tool_name(self, name: str) -> str:

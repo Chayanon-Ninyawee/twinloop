@@ -255,7 +255,7 @@ async def amain(args: argparse.Namespace) -> int:
     if boxed and subs.at_once:
         def make_subagent(sgate):
             # One turn more than its steps: the one that answers.
-            return make_engine(engine_name, sgate, project, cli_path=cli_path, max_turns=subs.steps + 1, model=subs.model or engine.model)
+            return make_engine(engine_name, sgate, project, cli_path=cli_path, max_turns=subs.steps + 3, model=subs.model or engine.model)
 
         gate.subagents = Subagents(gate, make_subagent, subs)
 

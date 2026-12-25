@@ -635,7 +635,8 @@ give back a short answer, so the main conversation stays small. The agent decide
 ("use sub-agents to compare the three parsers").
 
 - **They only read.** Each has Read, Grep and Glob, on the box's copy of your project, in a box where nothing can be changed. No edits, no
-  commands, no web, no sub-agents of their own, and they never ask you anything. Your deny rules and hidden files with passwords or keys hold for them too.
+  commands, no web, no sub-agents of their own, and they never ask you anything. Your deny rules and hidden files with passwords or keys hold for them too, and what your
+  `ask` rules cover is refused. A `deny` or `ask` rule for `Subagents` itself blocks them, or asks you before each start.
 - **They know only their task**, as the agent wrote it: not your conversation, the memory notes or `CLAUDE.md` as instructions.
 - The agent waits until all have ended. If one fails or reaches a limit, the agent is told which and why, and still gets the other answers.
 - **Watch them with Ctrl+O:** each has a tab with its task, what it reads and how it ended. Ctrl+C stops all of them with the task.
@@ -651,6 +652,9 @@ steps = 40                  # tool calls for each
 max_tokens = 100000         # new tokens for each, cached ones not counted
 model = ""                  # empty: the model the main agent uses at that moment
 ```
+
+At 70% of its tokens, or after its last step, a helper gets no more tools and is told to answer with what it has; the agent is told that parts may be missing.
+By default that's enough for about 140 KB of files each, so big reviews need small parts or a higher limit.
 
 If the agent asks for more than `at_once`, none of them starts, and it's told to combine the work into fewer. Each also ends after 20 minutes, and an
 answer longer than 8,000 characters is cut and says so. The token limit is checked each time the engine reports its use, so

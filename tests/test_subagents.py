@@ -394,7 +394,7 @@ async def test_one_that_fails_does_not_take_the_others_along(gate, log, monkeypa
     monkeypatch.setattr(subagents, "SECONDS", 1.5)
     look = UseTool("Glob", {"pattern": "*"})
     ui, out = make(gate, log, [ask("crash", "service", "steps", "tokens", "time", "silent", "good"), Say("went on")])
-    kids = Kids(gate, {"crash": [Crash("boom")], "service": [Fail("no login", False)], "steps": [Say("so far"), look, look, look, Say("never")],
+    kids = Kids(gate, {"crash": [Crash("boom")], "service": [Fail("no login", False)], "steps": [Say("so far")] + [look] * 40 + [Say("never")],
                        "tokens": [Say("a"), Say("b" * 8000), look, Say("never")], "time": [Say("early"), Wait(60)], "silent": []},
                 at_once=7, steps=2, max_tokens=2500)
     ui = Repl(ui.engine, log, PlainInput(scripted([])), out, gate=gate)
@@ -407,6 +407,29 @@ async def test_one_that_fails_does_not_take_the_others_along(gate, log, monkeypa
     how = [r.how for r in ui.runs.items]
     assert how == ["error", "error", "step limit", "token limit", "took too long", "done", "done"] and all_gone(kids)
     assert [r.name for r in ui.runs.items][:2] == ["sub-agent", "sub-agent 2"] and "its task" in ui.runs.items[0].folds.items[0].title
+
+
+@needs_bwrap
+async def test_near_a_limit_it_gets_no_more_tools_but_can_answer(gate):
+    look = UseTool("Glob", {"pattern": "*"})
+    kids = Kids(gate, {"steps": [look, look, look, Say("what I have")], "tokens": [Say("b" * 2400), Wait(0.1), look, Say("what I have")],
+                       "enough": [look, look, Say("all of it")]}, steps=2, max_tokens=2500)
+    text = (await start(gate, "steps", "tokens", "enough")).text
+    assert re.search(r"1 of 3 answers \(it had to stop reading, having used all of its 2 steps[^\n]*:\n<answer-\w+>\nwhat I have", text), text
+    assert re.search(r"2 of 3 answers \(it had to stop reading, having used most of its 2,500 new tokens[^\n]*:\n<answer-\w+>\nwhat I have", text), text
+    assert "3 of 3 answers:" in text and "all of it" in text
+    assert [len(e.executed) for e in kids.made] == [2, 0, 2]
+    told = [f.text for f in kids.subs.runs.items[0].folds.items]
+    assert any("Write your answer now" in x for x in told) and "2,500 new tokens" in kids.made[0].gate.system_prompt()
+
+
+@needs_bwrap
+async def test_one_that_does_not_listen_is_stopped(gate):
+    look = UseTool("Glob", {"pattern": "*"})
+    kids = Kids(gate, {"a": [look] * 40 + [Say("never")]}, steps=2)
+    text = (await start(gate, "a")).text
+    assert "did not finish: it reached its limit of 2 steps" in text and "never" not in text
+    assert len(kids.made[0].executed) == 2 and all_gone(kids)
 
 
 @needs_bwrap
@@ -480,7 +503,7 @@ async def test_the_model_follows_the_main_agent_or_the_setting(proj, tmp_path, m
         await start(ui.gate, "t")
 
     code, ui, made = await started(proj, tmp_path, monkeypatch, "[subagents]\nsteps = 7\n", "--model", "small", then=go)
-    assert code == 0 and made[0][1]["model"] == "small" and made[1][1]["model"] == "large" and made[1][1]["max_turns"] == 8
+    assert code == 0 and made[0][1]["model"] == "small" and made[1][1]["model"] == "large" and made[1][1]["max_turns"] == 10
     assert made[1][0].max_steps == 7 and ui.gate.subagents.runs is ui.runs
     code, ui, made = await started(proj, tmp_path, monkeypatch, '[subagents]\nmodel = "cheap"\n', "--model", "small", then=go)
     assert made[1][1]["model"] == "cheap"
@@ -600,6 +623,47 @@ async def test_none_outlives_the_task(gate, log, how):
     assert all_gone(kids)
     late = await gate.use(TOOL, {"tasks": ["b"]}, noone)  # a call that comes too late
     assert late.error and len(kids.made) == 1
+
+
+@needs_bwrap
+async def test_ctrl_c_while_one_is_closing_still_closes_it(gate):
+    kids, closing, closed = Kids(gate), asyncio.Event(), []
+
+    class Slow(FakeEngine):
+        async def cancel(self):
+            closing.set()
+            await asyncio.sleep(0.3)
+
+        async def close(self):
+            closed.append(1)
+
+    kids.subs.make = lambda g: Slow(g, [Say("done")])
+    call = asyncio.create_task(start(gate, "a"))
+    await closing.wait()
+    await gate.end_subagents()
+    assert closed == [1] and all_gone(kids)
+    await asyncio.gather(call, return_exceptions=True)
+
+
+@needs_bwrap
+async def test_answers_survive_a_box_that_fails_to_close(gate, monkeypatch):
+    from twinloop.workshop import Workshop
+
+    kids, real = Kids(gate), Workshop.close
+
+    async def broken(shop):
+        await real(shop)
+        raise OSError("no")
+
+    with monkeypatch.context() as m:
+        m.setattr(Workshop, "close", broken)
+        assert "answer to a" in (await start(gate, "a")).text and all_gone(kids)
+
+
+def test_no_reading_agent_gets_the_cli_s_own_notes(gate):
+    """The main agent can write them, so they'd be its words to the reviewer."""
+    for g, off in ((gate, False), (gate.for_review(5), True), (gate.for_draft(5), True)):
+        assert ("CLAUDE_CODE_DISABLE_AUTO_MEMORY" in ClaudeSDKEngine(g, gate.project_root).build_options(noone).env) is off
 
 
 @needs_bwrap
