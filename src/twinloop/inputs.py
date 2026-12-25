@@ -85,6 +85,7 @@ COMMANDS = {
     f"{PREFIX}trust": "review and trust changed CLAUDE.md / AGENTS.md / memory",
     f"{PREFIX}run": "run <command> yourself, in the box (Ctrl+C stops it)",
     f"{PREFIX}show": "unfold long output (Ctrl+O) · <n> prints the nth latest here",
+    f"{PREFIX}todo": "the agent's task list for longer work: what is done, what it works on, what is left",
     f"{PREFIX}diff": "what the last task changed",
     f"{PREFIX}undo": "undo what the last task changed (again: one further back)",
     f"{PREFIX}memory": "memory: show · review · undo · edit [page] · trust",

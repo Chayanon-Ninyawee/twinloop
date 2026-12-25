@@ -1,0 +1,6 @@
+# The Todo tool
+
+- Built 2026-12-25 (`todo.py`, `Repl.show_todo` in `ui.py`, `tests/test_todo.py`); design in `docs/box-design.md`, "The task list". Not tried with the real Claude, and it needs the user's reinstall. <!-- src: src/twinloop/todo.py, src/twinloop/ui.py, tests/test_todo.py · seen: 2026-12-25 -->
+- Decided by the agent, not confirmed by the user: "3 of 7" is the current step's place in the list, not how many are done; the step replaces "Working"/"Running" on the live line; when all steps are done the line shows none; in Ctrl+O `t` goes to the list; not with `--no-box`; a new goal doesn't empty the list (the queue does, through a new conversation). <!-- src: src/twinloop/todo.py, src/twinloop/render.py, src/twinloop/viewer.py · seen: 2026-12-25 -->
+- The list is restored from `todo` log records (`todo.load()`): `reset` cuts it off, `resume`/`turn_end` say whose it is; `restore()` logs it again. After a compaction or a continue, `TodoList.tell` makes `note()` go in front of the next task, once. <!-- src: src/twinloop/todo.py, src/twinloop/ui.py · seen: 2026-12-25 -->
+- State on 2026-12-25: full suite 3,018 passed, 1 failed (the command list in `tests/test_commands.py`, fixed after; not run in full again). Left uncommitted, in a tree with other uncommitted work. <!-- src: tool · seen: 2026-12-25 -->

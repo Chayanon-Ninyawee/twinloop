@@ -196,6 +196,18 @@ tests, so the report must make changed tests easy to see.
 - **Nobody answers**: away, a goal, or no answer in time. The agent is told why and to decide, and the question goes on `Questions.unanswered` until it was shown.
 - One at a time (a lock), so the next one's time starts when it's asked. Ctrl+C ends the one that waits and those behind it.
 
+## The task list
+
+`todo.py`, one tool: `Todo(items: [{text, state}])`. The main agent sends the whole list each time; without `items` it gets the list back.
+
+- **Only shown.** `Repl` reads it for the live line (`Renderer.step`), `:todo`, the viewer (`Folds.pinned`) and a goal's report. `goal.py` only prints
+  it, after everything is decided. The reviewer and the tester never get it.
+- **Who gets it.** As `Question`: `gate.specs()` offers it if `gate.todo` is set (by the CLI). `deny` and `ask` rules for `Todo` hold.
+- **It lives in twinloop**, not in the conversation. After a compaction `TodoList.note()` puts it in front of the next task, once. Each change is a
+  `todo` record in the log; `todo.load()` finds the latest one of a conversation when you continue, also from a task that was cut off (its log has no
+  `turn_end`). `restore()` logs it again, so the next continue finds it too. `:new` empties it (`reset` in the log).
+- **Its text is a model's.** One line for each item, through `shown()` on every way to the screen, also in the line of the tool call (`todo.brief()`).
+
 ## The browser
 
 `browser.py` (outside), `box_browser.py` (in the box), one tool: `Browser(action, ...)`.

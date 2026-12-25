@@ -51,6 +51,21 @@ class Folds:
     def __init__(self, most_chars: int | None = None) -> None:
         self.most_chars = most_chars  # None: ALL_CHARS
         self.items: list[Fold] = []  # the latest last
+        self.pinned: Fold | None = None  # above them in the viewer, and never dropped: the task list (todo.py)
+
+    @property
+    def all(self) -> list[Fold]:
+        return [self.pinned, *self.items] if self.pinned is not None else self.items
+
+    def pin(self, title: str, text: str) -> None:
+        """The task list as it is now; an empty text takes it away."""
+        if not text:
+            self.pinned = None
+            return
+        if self.pinned is None:
+            self.pinned = Fold("", "", note="", expand=True)
+        self.pinned.title = shown(title)
+        self.set(self.pinned, text)
 
     def add(self, title: str, text: str, error: bool = False, note: str | None = None, expand: bool = False) -> Fold:
         fold = Fold(shown(title), "", error, note, expand)

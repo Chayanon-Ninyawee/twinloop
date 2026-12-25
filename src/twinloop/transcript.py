@@ -33,6 +33,7 @@ class Turn:
     events: list[Event] = field(default_factory=list)
     approvals: dict[str, bool] = field(default_factory=dict)  # approval id -> approved?
     pictures: dict[str, list[str]] = field(default_factory=dict)  # labels by message id; "": those of the task
+    todo: list[dict[str, str]] = field(default_factory=list)  # the task list when it began
 
     @property
     def done(self) -> Done | None:
@@ -72,6 +73,7 @@ def find_last_conversation(log_dir: Path, project: Path, engine: str) -> str | N
 
 def _walk(path: Path) -> Iterator[tuple[dict[str, Any], Turn | None]]:
     """(its turn_end record, the task) for each finished task in a log file."""
+    steps: list[dict[str, str]] = []  # the task list
     current: Turn | None = None
     last: Turn | None = None  # the latest finished one
     decisions: dict[str, bool] = {}
@@ -79,11 +81,15 @@ def _walk(path: Path) -> Iterator[tuple[dict[str, Any], Turn | None]]:
     for rec in _records(path):
         typ = rec.get("type")
         if typ == "task":
-            current, decisions = Turn(str(rec.get("task", ""))), {}
+            current, decisions = Turn(str(rec.get("task", "")), todo=steps), {}
             if labels := pictures.labels(rec.get("pictures")):
                 current.pictures[""] = labels
         elif typ == "pictures":
             sent[str(rec.get("id"))] = pictures.labels(rec.get("pictures"))
+        elif typ in ("reset", "resume"):  # another conversation from here on
+            steps = []
+        elif typ == "todo":
+            steps = _todo_items(rec.get("items"))
         elif typ == "goal_round":  # the same task goes on (goal.py)
             if last is not None:
                 current, decisions = last, dict(last.approvals)
@@ -105,6 +111,12 @@ def _walk(path: Path) -> Iterator[tuple[dict[str, Any], Turn | None]]:
             current.approvals = {k: v for k, v in decisions.items() if k in asked}
             last, current = current, None
             yield rec, last
+
+
+def _todo_items(items: Any) -> list[dict[str, str]]:
+    from twinloop.todo import problem
+
+    return items if problem({"items": items}) is None else []
 
 
 def load_turns(log_dir: Path, conversation_id: str) -> list[Turn]:

@@ -6,3 +6,4 @@
 - [[tester]]: the tester of a goal (built): not tried with a real model, decisions the user hasn't confirmed
 - [[browser]]: the `Browser` tool (built): what is untested, DevTools gotchas, a test-order trap with `cli.amain`
 - [[questions]]: the `Question` tool (built): not tried with a real model, decisions the user hasn't confirmed
+- [[todo]]: the `Todo` task list tool (built): not tried with a real model, decisions the user hasn't confirmed

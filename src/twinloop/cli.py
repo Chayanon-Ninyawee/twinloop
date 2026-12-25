@@ -241,6 +241,7 @@ async def amain(args: argparse.Namespace) -> int:
     from twinloop.questions import Questions
     from twinloop.screen import Screen
     from twinloop.subagents import SubagentConfig, Subagents
+    from twinloop.todo import TodoList, load as load_todo
     from twinloop.vm import VM, VMConfig
 
     user_cfg = config_path()
@@ -259,6 +260,7 @@ async def amain(args: argparse.Namespace) -> int:
         gate.screen = Screen(gate)
         gate.vm = VM(gate, vms)
         gate.questions = Questions(gate)
+        gate.todo = TodoList(gate)
     backstop = context.compact_at_tokens + 100_000 if context.auto else None
     engine = make_engine(engine_name, gate, project, cli_path=cli_path, max_turns=args.max_turns, model=model,
                          compact_window=backstop)
@@ -322,9 +324,7 @@ async def amain(args: argparse.Namespace) -> int:
             turns = load_turns(log.path.parent, cid)
             if args.resume and not turns:
                 repl.r.warn(f"no logged tasks for conversation {cid}; resuming it anyway")
-            await engine.resume(cid)
-            log.write("resume", {"conversation_id": cid, "tasks": len(turns)})
-            repl.show_transcript(turns, cid)
+            await repl.adopt(cid, turns, load_todo(log.path.parent, cid))
     try:
         if args.task:
             repl.flush_transcript()
@@ -344,7 +344,7 @@ async def amain(args: argparse.Namespace) -> int:
         await engine.cancel()
         await gate.end_subagents()
         await engine.close()
-        gate.browser = gate.screen = gate.vm = gate.questions = None  # they end with the box
+        gate.browser = gate.screen = gate.vm = gate.questions = gate.todo = None  # they end with the box
         if gate.shop is not None:
             await gate.shop.close()
         log.write("exit", {"reason": "normal"})

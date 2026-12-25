@@ -710,6 +710,7 @@ class GoalLoop:
             r.warn(f"  but the agent's last words were: {self.gave_up[0]}, {shown(self.gave_up[1])}")
         if self.last is not None:
             self._report_changes()
+        ui.show_open_steps()
         ui.show_doors()
         ui.show_put_off()
         if why:

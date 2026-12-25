@@ -31,7 +31,7 @@ class Viewer:
         self.follow = follow
         self.open: set[Fold] = set() if follow else set(folds.items[-1:])
         self._known: set[Fold] = set()
-        self.at: tuple[Fold | None, int] = (folds.items[-1] if folds.items else None, 0)  # row 0: its title
+        self.at: tuple[Fold | None, int] = (folds.all[-1] if folds.all else None, 0)  # row 0: its title
         self.top = 0
         self.line: int | None = None  # which one of the lines drawn last is selected
         self._key: Any = None
@@ -43,7 +43,7 @@ class Viewer:
 
     def layout(self, width: int) -> list[tuple[Fold, int]]:
         """Every line there is: (output, 0 for its title or its row from 1)."""
-        items = self.folds.items
+        items = self.folds.all
         if new := set(items) - self._known:
             self.open |= {f for f in new if f.expand}
             self._known = set(items)
@@ -79,11 +79,18 @@ class Viewer:
 
     def step(self, by: int) -> None:
         """To the next or previous output; back to the title of this one first."""
-        items, (fold, row) = self.folds.items, self.at
+        items, (fold, row) = self.folds.all, self.at
         self.follow = False
         if fold in items:
             i = items.index(fold) + (0 if by < 0 and row else by)
             self.at = (items[max(0, min(i, len(items) - 1))], 0) if 0 <= i < len(items) else self.at
+
+    def to_pinned(self) -> None:
+        """To the task list, unfolded."""
+        if (fold := self.folds.pinned) is not None:
+            self.follow = False
+            self.open.add(fold)
+            self.at, self._fresh = (fold, 0), True
 
     def text(self, width: int, height: int) -> list[tuple[str, str]]:
         from twinloop.render import _fit
@@ -113,7 +120,7 @@ class Viewer:
     def selected(self, width: int, most: int) -> list[str]:
         """Which one you're at and its whole title, for the header."""
         self.where(width)
-        items, fold = self.folds.items, self.at[0]
+        items, fold = self.folds.all, self.at[0]
         if not items:
             return [" no outputs yet"]
         if fold not in items:
@@ -186,6 +193,12 @@ class Screen:
         at = tabs.index(self.current) if self.current in tabs else 0
         self.current = tabs[max(0, min(at + by, len(tabs) - 1))]
 
+    def to_list(self) -> None:
+        """To the main agent's task list, if there is one."""
+        if self.folds.pinned is not None:
+            self.current = None
+            self.tab.to_pinned()
+
     def top(self, width: int, height: int) -> list[list[tuple[str, str]]]:
         """The header, line by line."""
         from twinloop.render import _fit
@@ -196,6 +209,9 @@ class Screen:
         about = _about(run) if run.how != IDLE and width >= 60 else ""
         task = f" · {run.task}" if run.task else ""
         out.append([("class:view.agent", name), ("class:view.about", _fit(about + task, max(0, width - len(name) - 1)))])
+        if run is self.runs.main and (todo := self.folds.pinned) is not None:
+            hint = " · t shows it"
+            out.append([("class:view.about", _fit(f" {todo.title}", max(0, width - len(hint) - 1))), ("class:status.hint", hint)])
         out += [[("class:view.selected", row)] for row in view.selected(width - len(MARK), max(1, height // 3))]
         if height >= 12:
             out.append([("class:view.rule", "─" * width)])
@@ -258,6 +274,7 @@ class Screen:
         on("G", "end")(end)
         on("n")(lambda: self.tab.step(1))
         on("p")(lambda: self.tab.step(-1))
+        on("t")(self.to_list)
         on("enter", "space")(lambda: self.tab.toggle())
         on("right", "l")(lambda: self.switch(1))
         on("left", "h")(lambda: self.switch(-1))

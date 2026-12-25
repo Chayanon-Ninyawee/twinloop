@@ -164,6 +164,10 @@ class Repl:
         self.tester_engine = None  # (gate) -> Engine for a goal's tester, the same; used only with [goal] tester = true
         if (subagents := getattr(gate, "subagents", None)) is not None:
             subagents.runs, subagents.on_tokens = self.runs, self._subagent_tokens
+        if (todo := getattr(gate, "todo", None)) is not None:
+            todo.changed = self._todo_changed
+            # Not on the live line of twinloop's own steps, such as a check or a compaction.
+            self.r.step = lambda: todo.step() if self._kind == "task" else ""
         self.draft_engine = None  # () -> Engine for `:goal draft` (set by the CLI)
 
     # -- input -------------------------------------------------------------------
@@ -363,7 +367,7 @@ class Repl:
                 asyncio.get_running_loop().create_task(self.engine.cancel())
         elif cmd == f"{PREFIX}exit":
             self.r.warn(f"a task is running: Ctrl+C cancels it, {PREFIX}q! cancels it and quits")
-        elif cmd in [f"{PREFIX}{c}" for c in ("help", "access", "model", "diff", "away", "approvals", "show", "image")]:
+        elif cmd in [f"{PREFIX}{c}" for c in ("help", "access", "model", "diff", "away", "approvals", "show", "image", "todo")]:
             await self.command(line)
         elif cmd == f"{PREFIX}goal" and self.goal is not None and parsed[1].split()[:1] == ["also"]:
             self._add_to_goal(parsed[1].removeprefix("also").strip())
@@ -668,6 +672,14 @@ class Repl:
         except Exception:
             pass
 
+    async def adopt(self, conversation_id: str, turns: list[Turn], steps: list[dict[str, str]]) -> None:
+        """Go on with an earlier conversation. steps: its task list."""
+        await self.engine.resume(conversation_id)
+        self.log.write("resume", {"conversation_id": conversation_id, "tasks": len(turns)})
+        if self._todo is not None:
+            self._todo.restore(steps)
+        self.show_transcript(turns, conversation_id)
+
     def show_transcript(self, turns: list[Turn], conversation_id: str) -> None:
         """Adopt an earlier conversation we are continuing; it is printed after
         the startup banner (or right away via flush_transcript())."""
@@ -678,6 +690,8 @@ class Repl:
         cid, self._pending_transcript = getattr(self, "_pending_transcript", None), None
         if cid:
             self.r.transcript(self.turns, cid)
+            if self._todo is not None and (step := self._todo.step()):
+                self.r.line(f"task list: {step} · {PREFIX}todo shows all of it")
 
     def _record_approval(self, approval_id: str, ok: bool) -> None:
         if self.turns:
@@ -809,6 +823,8 @@ class Repl:
             await self.cmd_run(arg.strip())
         elif cmd == f"{PREFIX}show":
             self.cmd_show(arg.strip())
+        elif cmd == f"{PREFIX}todo":
+            self.show_todo()
         elif cmd == f"{PREFIX}diff":
             self.diff()
         elif cmd == f"{PREFIX}undo":
@@ -832,6 +848,8 @@ class Repl:
         self.turns = []
         self.last_usage = None
         self._pins_next = None
+        if self._todo is not None:
+            self._todo.clear()
         self.runs.main.again("")
         self.runs.main.over(IDLE)
         self._folders_told, self._commands_told, self._images_told = [], [], ([], False)
@@ -999,6 +1017,8 @@ class Repl:
         self._folders_told, self._commands_told, self._images_told = [], [], ([], False)  # the summary may have left them out
         self._pins_next = pins([text for t in self.turns
                                 for text in (t.task, *(e.text for e in t.events if isinstance(e, MessageRead)))])
+        if self._todo is not None:
+            self._todo.tell = True
         self.last_usage = None
         self.log.write("compacted", {"before_tokens": used, "manual": manual})
         self.r.line("context compacted · your messages so far go along with the next task", "bold")
@@ -1621,6 +1641,34 @@ class Repl:
             self.r.dim("  used without asking in every project, besides the built-in documentation sites"
                        + ("" if rules.web == "docs" else f' (not now: web = "{rules.web}")'))
 
+    # -- the agent's task list (todo.py): only shown, never used to decide anything
+
+    @property
+    def _todo(self) -> Any:
+        return getattr(self.gate, "todo", None)
+
+    def _todo_changed(self) -> None:
+        from twinloop.todo import count
+
+        if self._todo is not None:
+            title = f"task list · {self._todo.step() or 'all steps'} · {count(self._todo.items)}"
+            self.r.folds.pin(title, "\n".join(f"{mark}  {text}" for mark, text in self._todo.rows()))
+
+    def show_todo(self) -> None:
+        from twinloop.todo import count
+
+        if self._todo is None:
+            self.r.warn("there is no task list here: it needs the box (you started with --no-box)")
+        elif not self._todo.items:
+            self.r.dim("no task list: the agent makes one for longer work")
+        else:
+            self.r.todo(f"the agent's task list: {count(self._todo.items)}", self._todo.rows())
+
+    def show_open_steps(self) -> None:
+        """For a goal's report. It says nothing about whether the goal is reached."""
+        if self._todo is not None and (rows := self._todo.rows(open_only=True)):
+            self.r.todo(f"  still open on the agent's task list ({len(rows)} of {len(self._todo.items)}), which doesn't decide about the goal:", rows)
+
     def cmd_show(self, arg: str) -> None:
         """A folded output in full: the latest, or the nth latest."""
         folds = self.r.folds.items
@@ -2058,7 +2106,7 @@ class Repl:
         self._sigints = 0
         self._interrupt.clear()
         last: Done | None = None
-        turn = Turn(task)
+        turn = Turn(task, todo=list(self._todo.items) if self._todo is not None else [])
         with_it: list[Picture] = []
         if kind in ("task", "goal_round"):
             with_it, self._carried = self._carried, []
@@ -2068,6 +2116,8 @@ class Repl:
             turn = self.turns[-1]
         elif kind == "task":
             self.turns.append(turn)
+        if kind in ("task", "goal_round") and self._todo is not None and (note := self._todo.note()):
+            send = f"{note}\n\n---\n\n{send or task}"
         if kind in ("task", "goal_round") and self._pins_next:
             send, self._pins_next = f"{self._pins_next}\n\n---\n\n{send or task}", None
         if kind == "task" and self.goal is None and self._in_box and self._saved_goal().goal:

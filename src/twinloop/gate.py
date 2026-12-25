@@ -23,6 +23,7 @@ BROWSER = "Browser"  # browser.TOOL
 SCREEN = "Screen"  # screen.TOOL
 VM = "VM"  # vm.TOOL
 QUESTION = "Question"  # questions.TOOL
+TODO = "Todo"  # todo.TOOL
 Emit = Callable[[Event], Awaitable[None]]
 Policy = Callable[[str, dict[str, Any], Path], Decision]
 
@@ -245,6 +246,7 @@ class PermissionGate:
         self.screen: Any = None  # screen.Screen, the same
         self.vm: Any = None  # vm.VM, the same
         self.questions: Any = None  # questions.Questions, the same
+        self.todo: Any = None  # todo.TodoList, the same
         self.doors: dict[str, int] = {}  # what the task reached outside the box, and how often
         self.start_run()
         if box:
@@ -560,6 +562,8 @@ class PermissionGate:
             return await self.subagents.run(tool_input)
         if tool == QUESTION:
             return await self.questions.run(tool_input, emit)
+        if tool == TODO:
+            return await self.todo.run(tool_input)
         if tool in (BROWSER, SCREEN, VM):
             ans = await {BROWSER: self.browser, SCREEN: self.screen, VM: self.vm}[tool].run(tool_input)
             return self._count_picture(tool_input, ans) if self.testing else ans
@@ -720,6 +724,7 @@ class PermissionGate:
                 *([self.browser.spec()] if self.browser is not None and self.browser.program() else []),
                 *([self.screen.spec()] if self.screen is not None and not self.screen.missing() else []),
                 *([self.vm.spec()] if self.vm is not None and not self.vm.missing() else []),
+                *([self.todo.spec()] if self.todo is not None else []),
                 *([self.questions.spec()] if self.questions is not None else []),
                 *([self.subagents.spec()] if self.subagents is not None else [])]
 
@@ -750,6 +755,21 @@ class PermissionGate:
         if why := problem(tool_input):
             return Decision(Verdict.DENY, f"not asked: {why}")
         return Decision(Verdict.ALLOW, "a question for the user, which approves nothing", sandbox=True)
+
+    def _judge_todo(self, tool_input: dict[str, Any], rules: Any) -> Decision:
+        from twinloop.todo import problem
+
+        if self.todo is None or self.box is None:
+            return Decision(Verdict.DENY, "there is no task list here")
+        for r in getattr(rules, "deny", ()):
+            if r.applies_to(TODO):
+                return Decision(Verdict.DENY, f"denied by rule {r}")
+        if why := problem(tool_input):
+            return Decision(Verdict.DENY, f"the list is as it was: {why}")
+        for r in getattr(rules, "ask", ()):
+            if r.applies_to(TODO):
+                return Decision(Verdict.ASK, f"rule {r} always asks", sandbox=True)
+        return Decision(Verdict.ALLOW, "a list for you to see, which changes nothing else", sandbox=True)
 
     def _judge_own(self, tool: str, owner: Any, tool_input: dict[str, Any], rules: Any, why_fine: str) -> Decision:
         """Browser, Screen and VM: owner is what runs them (or None)."""
@@ -806,6 +826,8 @@ class PermissionGate:
             return self._judge_subagents(tool_input, rules)
         if tool == QUESTION:
             return self._judge_question(tool_input, rules)
+        if tool == TODO:
+            return self._judge_todo(tool_input, rules)
         if tool == BROWSER:
             return self._judge_own(BROWSER, self.browser, tool_input, rules, "the browser runs in the box and reaches only servers there")
         if tool == SCREEN:

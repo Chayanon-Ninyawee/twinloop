@@ -9,6 +9,7 @@ from __future__ import annotations
 import difflib
 import json
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import PurePath
 from typing import Any, TextIO
@@ -22,7 +23,7 @@ from rich.table import Table
 from rich.text import Text
 from rich.theme import Theme
 
-from twinloop import look
+from twinloop import look, todo
 from twinloop.browser import SAVED
 from twinloop.engines.base import ModelInfo
 from twinloop.events import (ApprovalNeeded, Done, Error, Event, MessageRead, QuestionAsked, Text as TextEv, ToolRequest, ToolResult,
@@ -59,6 +60,8 @@ def summarize_input(tool: str, inp: dict[str, Any], limit: int = 300) -> str:
         inp = {"command": " ".join(str(v) if k in plain else f"{k}={v}" for k, v in inp.items())}
     if tool == "Question" and "question" in inp:
         inp = {"command": inp["question"]}
+    if tool == "Todo" and (said := todo.brief(inp)) is not None:
+        inp = {"command": said}
     for key in ("command", "file_path", "notebook_path", "url", "query", "pattern", "path"):
         if key in inp:
             s = str(inp[key])
@@ -225,6 +228,7 @@ class Renderer:
         self._held: list[_Call] = []  # the latest tool calls, while the same one may follow
         self._printed: dict[str, _Call] = {}  # calls printed before their result came
         self.folds = Folds()
+        self.step: Callable[[], str] = lambda: ""  # where the agent is in its task list, for the live line: 3 of 7: write the tests
         self.unfold = ":show"  # how you see the rest of a folded output
 
     # -- primitives ------------------------------------------------------------
@@ -418,6 +422,12 @@ class Renderer:
         self.words("  ", question)
         for n, text in enumerate(choices, 1):
             self.words(f"  {n} ", text, "bold magenta")
+
+    def todo(self, title: str, rows: list[tuple[str, str]]) -> None:
+        """The agent's task list, with a bar in front of its words."""
+        self.line(title, "bold")
+        for mark, text in rows:
+            self.words(f"  {mark} ", text, "green" if mark[0] == todo.MARKS[todo.DONE] else "bold cyan" if mark[0] == todo.MARKS[todo.DOING] else "")
 
     def show_fold(self, fold: Fold) -> None:
         self.line(fold.title, "bold red" if fold.error else "bold cyan")
@@ -649,6 +659,13 @@ class Renderer:
             if (pct := context_percent(u)) is not None:
                 bits.append(f"context {pct}%")
         bits.append("Ctrl+C to cancel")
+        if step := self.step():  # the tool that runs is shown above; the step gets half of the line before the numbers do
+            from rich.cells import cell_len
+
+            what = step
+            room = width - 2 - min(cell_len(what) + 3, width // 2)
+            while len(bits) > 2 and len(" · ".join(bits)) + 3 > room:
+                del bits[-2]
         detail = _fit(" (" + " · ".join(bits) + ")", max(0, width - 14))
         spin = SPINNER[int(now * 12.5) % len(SPINNER)]
         return [("activity", _fit(f"{spin} {what}…", max(12, width - len(detail) - 1))), ("detail", detail)]

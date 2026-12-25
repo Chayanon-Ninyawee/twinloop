@@ -147,6 +147,7 @@ Tests that `CLAUDE.md` names itself aren't repeated here.
 | Goal queue | `test_goal_queue.py` |
 | Sub-agents | `test_subagents.py` |
 | Questions of the agent | `test_questions.py` |
+| The agent's task list, `:todo` | `test_todo.py` |
 | The browser | `test_browser.py` (the real Chromium; fails without it) |
 | The screen | `test_screen.py` (a real sway, Xwayland, foot and zenity; fails without them) |
 | Virtual machines, `:vm` | `test_vm.py` (a real QEMU with a tiny system from `tests/tiny_vm`, made with gcc; fails without them) |

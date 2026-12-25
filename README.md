@@ -261,7 +261,7 @@ fresh box whose changes are thrown away, and shows how it ends now. A check that
   anyway) or `:goal drop`. It's still there after a restart. An ordinary task also brings it out.
 - The report ends with **the agent's own conclusion**: what works now, how to try it, and what is missing. The agent writes it, so
   it proves nothing; a bar (`│`) marks a model's words. The reviewer's answer is a short summary, and Ctrl+O unfolds all of it.
-- One report at the end: the check, what changed, what went through a door,
+- One report at the end: the check, what changed, what is still open on the agent's [task list](#the-task-list-todo), what went through a door,
   and **which test files and test settings the agent touched**. One `:undo` takes back all of it, commits too.
 
 A passing check proves only what it checks. The agent can write a test that proves
@@ -393,7 +393,7 @@ The agent works on your real files, with your real programs, logins and network.
   obey, a program you run by name, or twinloop's own.
 - Git can be set up to run programs even for `git status`. If this repository is, reading with git asks too.
 - `:diff` and `:undo` cover edits made with the file tools. **What a command changes can't be undone.**
-- Goals, `:queue`, `:run`, `:waiting`, `:tools`, `:open` and `:allow` need the box.
+- Goals, `:queue`, `:run`, `:waiting`, `:tools`, `:open`, `:allow` and the task list (`:todo`) need the box.
 
 ### Web pages
 
@@ -674,7 +674,7 @@ The box stays open, so you can type to the agent without stopping it:
 - If the task finishes first, your queued messages become the next task. If
   you cancel it or it fails, they go back into the box instead.
 - `:help`, `:access`, `:model` (from the next task), `:diff`, `:away`,
-  `:approvals` and `:image` work meanwhile.
+  `:approvals`, `:image` and `:todo` work meanwhile.
   `:q!` cancels the task and quits. Other commands wait until it's done.
 
 The same action several times in a row is one line with a count, such as
@@ -712,6 +712,30 @@ Ctrl+D at the prompt exits.
 
 If `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` or `CLAUDE_CODE_OAUTH_TOKEN`
 is set, twinloop warns and stops.
+
+### The task list (`:todo`)
+
+For longer work the agent keeps a short list of steps, and you see where it is. While it works, the live line has the current step and its place in the list:
+
+```
+⠹ 3 of 7: write the tests for the parser… (1m20s · ↑ 41.2k ↓ 3.1k tokens · Ctrl+C to cancel)
+```
+
+`:todo` shows the whole list, also while a task runs. So does Ctrl+O: the current step is at the top of the main tab, and `t` goes to the list.
+
+```
+the agent's task list: 2 of 7 done
+  ✓  1 │ read the old parser
+  ✓  2 │ write the new one
+  ▸  3 │ write the tests for the parser
+  ☐  4 │ update the README
+```
+
+- **It's the agent's own view, and proves nothing.** A step is done because the agent says so. The report of a goal names the steps that are still open,
+  but only the check (and the reviewer and tester, if they are on) decides whether the goal is reached.
+- It stays when the conversation is compacted and when you continue it later (`-c`, `--resume`). `:new` starts with an empty one.
+- The agent decides when a list is worth it. Ask for one if you want it ("keep a task list"). `deny = ["Todo"]` under `[permissions]` turns it off.
+- It needs the box: with `--no-box` there is none.
 
 ### Sub-agents
 
