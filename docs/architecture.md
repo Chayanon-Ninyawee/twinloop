@@ -92,6 +92,10 @@ Moved out of `CLAUDE.md`, which has to stay short enough to reach the agent whol
   reads engine storage such as `~/.claude`. The SDK engine passes
   `resume=conversation_id` whenever it opens a client, so context also
   survives a CLI crash. Only `reset()` (`:new`) clears it.
+- **Searching** (`search.py`, `:search`): `ended_tasks()` in `transcript.py` gives the finished tasks of one log, for `load_turns()` and
+  the search. The first record says which project a log is about, so others aren't read, and tool output is skipped before it's parsed.
+  `to_read()` makes a `Run` of a conversation, which the Repl shows in a `viewer.Screen` of its own (`PromptInput.view()`), without this
+  session's tabs. `Repl.adopt()` continues one, for `:search continue` and for `-c`/`--resume`. Links in the log folder are never followed.
 - **Models**: every engine has `model` (None means engine default),
   `set_model()` (applies from the next task) and `list_models()`.
   `list_models()` returns a list of `ModelInfo` and must spend no usage. The
@@ -145,6 +149,7 @@ Tests that `CLAUDE.md` names itself aren't repeated here.
 |---|---|
 | Folded output, the Ctrl+O viewer | `test_folds.py`, `test_busy_terminal.py` |
 | Your messages, the viewer's header, the selection | `test_look.py` (colors and attributes of the drawn cells) |
+| Earlier conversations (`:search`) | `test_search.py` |
 | Other runs (tabs) | `test_runs.py` |
 | Typing while a task runs | `test_busy_input.py`, `test_busy_terminal.py` |
 | `@` in the input box | `test_mentions.py` |

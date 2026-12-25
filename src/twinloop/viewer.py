@@ -14,7 +14,7 @@ from collections.abc import Callable
 from typing import Any
 
 from twinloop.folds import Fold, Folds, wrapped
-from twinloop.runs import IDLE, Run, Runs
+from twinloop.runs import EARLIER, IDLE, Run, Runs
 
 HINT = " ↑↓ move · Enter unfold/fold · n p next/prev · g G start/end · q back "
 TABS = 3  # shown at once, besides main
@@ -84,6 +84,11 @@ class Viewer:
         if fold in items:
             i = items.index(fold) + (0 if by < 0 and row else by)
             self.at = (items[max(0, min(i, len(items) - 1))], 0) if 0 <= i < len(items) else self.at
+
+    def start_at(self, fold: Fold) -> None:
+        """Before it's first shown: with this one at the top."""
+        self.open.clear()  # those with expand open by themselves
+        self.at, self._fresh = (fold, 0), True
 
     def to_pinned(self) -> None:
         """To the task list, unfolded."""
@@ -206,7 +211,7 @@ class Screen:
         view, run = self.tab, self.current or self.runs.main  # tab first: it leaves a run that was dropped
         out = [tab_names(self.runs, self.current, width=width)] if self.runs.items else []
         name = f" {run.mark} {run.title} · {run.state}"
-        about = _about(run) if run.how != IDLE and width >= 60 else ""
+        about = _about(run) if run.how not in (IDLE, EARLIER) and width >= 60 else ""
         task = f" · {run.task}" if run.task else ""
         out.append([("class:view.agent", name), ("class:view.about", _fit(about + task, max(0, width - len(name) - 1)))])
         if run is self.runs.main and (todo := self.folds.pinned) is not None:

@@ -48,7 +48,8 @@ def wrapped(line: str, width: int) -> list[str]:
 
 
 class Folds:
-    def __init__(self, most_chars: int | None = None) -> None:
+    def __init__(self, most_chars: int | None = None, most: int = MOST) -> None:
+        self.most = most
         self.most_chars = most_chars  # None: ALL_CHARS
         self.items: list[Fold] = []  # the latest last
         self.pinned: Fold | None = None  # above them in the viewer, and never dropped: the task list (todo.py)
@@ -82,5 +83,5 @@ class Folds:
         fold.text, fold.version = clean(text).strip("\n"), fold.version + 1
         fold._rows.clear()
         most = ALL_CHARS if self.most_chars is None else self.most_chars
-        while len(self.items) > MOST or len(self.items) > 1 and sum(len(f.text) for f in self.items) > most:
+        while len(self.items) > self.most or len(self.items) > 1 and sum(len(f.text) for f in self.items) > most:
             del self.items[0]

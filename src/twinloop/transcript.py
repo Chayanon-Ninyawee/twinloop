@@ -40,10 +40,14 @@ class Turn:
         return next((e for e in reversed(self.events) if isinstance(e, Done)), None)
 
 
-def _records(path: Path) -> Iterator[dict[str, Any]]:
+def _records(path: Path, skip: tuple[str, ...] = ()) -> Iterator[dict[str, Any]]:
+    """skip: kinds of events to leave out without parsing them (most of a log is tool output)."""
+    marks = [f'"type": "event", "kind": "{kind}"' for kind in skip]  # as log.py writes it; inside a text the quotes are escaped
     try:
-        with open(path, encoding="utf-8") as fh:
+        with open(path, encoding="utf-8", errors="replace") as fh:  # a hard exit can cut a character in two
             for line in fh:
+                if marks and any(m in line[:250] for m in marks):
+                    continue
                 try:
                     rec = json.loads(line)
                 except json.JSONDecodeError:
@@ -55,7 +59,8 @@ def _records(path: Path) -> Iterator[dict[str, Any]]:
 
 
 def _log_files(log_dir: Path) -> list[Path]:
-    return sorted(log_dir.glob("*.jsonl")) if log_dir.is_dir() else []
+    """Oldest first. A link isn't one of ours: it could lead to an engine's own storage."""
+    return sorted(p for p in log_dir.glob("*.jsonl") if p.is_file() and not p.is_symlink()) if log_dir.is_dir() else []
 
 
 def find_last_conversation(log_dir: Path, project: Path, engine: str) -> str | None:
@@ -71,14 +76,21 @@ def find_last_conversation(log_dir: Path, project: Path, engine: str) -> str | N
     return None
 
 
-def _walk(path: Path) -> Iterator[tuple[dict[str, Any], Turn | None]]:
+def ended_tasks(path: Path, skip: tuple[str, ...] = ()) -> Iterator[tuple[dict[str, Any], Turn]]:
+    """(its turn_end record, the task) for each finished task in a log file.
+    A goal's task comes again after each round, as the same Turn with more in
+    it. skip: see _records()."""
+    return ((rec, turn) for rec, turn in _walk(path, skip) if turn is not None)
+
+
+def _walk(path: Path, skip: tuple[str, ...] = ()) -> Iterator[tuple[dict[str, Any], Turn | None]]:
     """(its turn_end record, the task) for each finished task in a log file."""
     steps: list[dict[str, str]] = []  # the task list
     current: Turn | None = None
     last: Turn | None = None  # the latest finished one
     decisions: dict[str, bool] = {}
     sent: dict[str, list[str]] = {}  # labels of the pictures of messages, read or not
-    for rec in _records(path):
+    for rec in _records(path, skip):
         typ = rec.get("type")
         if typ == "task":
             current, decisions = Turn(str(rec.get("task", "")), todo=steps), {}

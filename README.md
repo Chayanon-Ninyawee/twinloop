@@ -49,6 +49,31 @@ agent keeps its full context, with the pictures you gave it; the printed
 conversation names them. The transcript comes from twinloop's own logs,
 so deleting the logs means `-c` has nothing to show.
 
+### Finding an earlier conversation (`:search`)
+
+```
+:search login timeout
+2 earlier conversations with login timeout, best first:
+   1  2026-12-20 14:03 · 5 tasks
+      first │ the login page hangs
+      you   │ now fix the login timeout too
+      agent │ The login timeout was 3 s, and the server needs 5.
+```
+
+| Command | What it does |
+|---|---|
+| `:search <words>` | Lists the conversations of this project that have all the words, best first: date of the latest task, your first message, up to 3 matching lines. If none has them all, those with some. `"in quotes"` means exactly these words together. |
+| `:search read <n>` | Opens result n on the Ctrl+O screen, at the best match, with the tools' outputs folded. `q` goes back. Changes nothing. |
+| `:search continue <n>` | Goes on with that conversation, as `--resume` does. The one you were in is kept, and `:search` finds it. |
+
+- It searches your messages, the agent's replies and questions, and the commands and paths its tools got, but not the tools' output.
+  Upper and lower case are the same, and part of a word counts too. Your own words, whole words and words in the same line rank higher.
+- It lists 10, and leaves out the conversation you're in and tasks that never ended (a crash).
+- It reads only twinloop's own logs, never `~/.claude`, and needs no model. The agent has no tool for it and isn't told what you found.
+- Continuing needs the engine to still have the conversation. Claude Code deletes old ones after a while (30 days by default). Then the next task
+  fails: `:new` starts a fresh one, and you can still read the old one here.
+- It works between tasks, not while one runs.
+
 ## Models
 
 The startup line shows the engine and model, for example

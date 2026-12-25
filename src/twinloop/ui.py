@@ -32,6 +32,7 @@ from twinloop.policy_paths import shown
 from twinloop.questions import ANSWERING, read as read_reply
 from twinloop.render import Renderer, clean, cut, has_control, safe_event, summarize_input, with_pictures
 from twinloop.runs import IDLE, Runs, how_it_ended
+from twinloop.search import Found
 from twinloop.session import run_task
 from twinloop.skills import NEW, for_the_agent
 from twinloop.transcript import Turn
@@ -146,6 +147,7 @@ class Repl:
         self._interrupt = asyncio.Event()
         self._models: list[ModelInfo] | None = None
         self.turns: list[Turn] = []  # the current conversation (since :new)
+        self._found: list[Found] = []  # what `:search` listed last
         self.last_usage: Usage | None = None
         from twinloop.compaction import ContextConfig
 
@@ -828,6 +830,8 @@ class Repl:
         elif cmd == f"{PREFIX}new":
             await self.new_conversation()
             self.r.line("new conversation: previous context cleared", "bold")
+        elif cmd == f"{PREFIX}search":
+            await self.cmd_search(arg.strip())
         elif cmd == f"{PREFIX}image":
             await self.cmd_image(arg.strip())
         elif cmd == f"{PREFIX}drop":
@@ -912,6 +916,105 @@ class Repl:
         if self.gate is not None:
             self.gate.results_dir = None
         self.log.write("reset", {})
+
+    # -- earlier conversations (`:search`) -----------------------------------------------
+
+    async def cmd_search(self, arg: str) -> None:
+        """Only here: the agent has no way to search, and gets nothing of what is found."""
+        from twinloop import search
+
+        if self.gate is None:
+            self.r.warn("no permission gate attached")
+            return
+        if picked := re.fullmatch(r"(read|continue)\s+([0-9]{1,4})", arg):
+            n = int(picked[2])
+            if not 1 <= n <= len(self._found):
+                self.r.warn(f"there is no result {n} · {PREFIX}search <words> first" if not self._found else f"there are only results 1 to {len(self._found)}")
+            elif picked[1] == "read":
+                await self._read_found(self._found[n - 1])
+            else:
+                await self._continue_found(self._found[n - 1])
+            return
+        words = search.words(arg)
+        if not words:
+            self.r.warn(f'usage: {PREFIX}search <words> ("in quotes": exactly these, together) · read <n> · continue <n>')
+            return
+        found = await self.busy("searching earlier conversations", asyncio.to_thread(
+            search.search, self.log.path.parent, self.gate.project_root, words, self.engine.conversation_id))
+        if found is None:
+            self.r.warn("search stopped")
+            return
+        self._found = found[:search.MOST]
+        what = shown(" ".join(f'"{w}"' if " " in w else w for w in words))
+        if not found:
+            self.r.dim(f"no earlier conversation of this project has {what}")
+            return
+        n = len(found)
+        self.r.line(f"{n} earlier conversation{'s' * (n != 1)} with {what}{', best first' * (n != 1)}:" if found[0].matched == len(words)
+                    else f"no earlier conversation has all of {what}; {n} with some of it, best first:", "bold")
+        for i, f in enumerate(self._found, 1):
+            other = f" · engine {f.engine}" if f.engine != self.engine.name else ""
+            self.r.line(f"  {i:>2}  {f.date} · {f.tasks} task{'s' * (f.tasks != 1)}{shown(other)}", "bold cyan")
+            self.r.words("      first ", f.first)
+            for who, text in f.lines:
+                if text != f.first:
+                    self.r.words(f"      {who:<5} ", text)
+        if n > len(self._found):
+            self.r.dim(f"  {n - len(self._found)} more: add a word to find less")
+        self.r.dim(f"  {PREFIX}search read <n> opens one · {PREFIX}search continue <n> goes on with it")
+
+    async def _read_found(self, f: Found) -> None:
+        from twinloop import search
+        from twinloop.transcript import load_turns
+        from twinloop.viewer import Screen
+
+        view = getattr(self.input, "view", None)
+
+        def load() -> Any:
+            turns = load_turns(self.log.path.parent, f.conversation_id)
+            return turns, search.to_read(f, turns) if view is not None and turns else None
+
+        got = await self.busy("opening the conversation", asyncio.to_thread(load))
+        if got is None:
+            return
+        turns, opened = got
+        if not turns:
+            self.r.warn("it isn't in the logs any more")
+        elif opened is None:
+            self.r.transcript(turns, f.conversation_id, reading=True)
+        else:
+            run, at = opened
+            runs = Runs()  # a screen of its own, without the tabs of this session
+            runs.main = run
+            screen = Screen(run.folds, runs)
+            screen.tab.start_at(at)
+            view(screen)
+
+    async def _continue_found(self, f: Found) -> None:
+        from twinloop.todo import load as load_todo
+        from twinloop.transcript import load_turns
+
+        if f.conversation_id == self.engine.conversation_id:
+            self.r.dim("you're in that conversation already")
+            return
+        if f.engine != self.engine.name:
+            self.r.warn(f"that conversation was with another engine: twinloop --engine {shown(f.engine)} --resume {shown(f.conversation_id)}")
+            return
+        logs = self.log.path.parent
+        got = await self.busy("opening the conversation", asyncio.to_thread(
+            lambda: (load_turns(logs, f.conversation_id), load_todo(logs, f.conversation_id))))
+        if got is None:
+            return
+        turns, steps = got
+        if not turns:
+            self.r.warn("it isn't in the logs any more")
+            return
+        left = bool(self.turns)
+        await self.new_conversation()
+        await self.adopt(f.conversation_id, turns, steps)
+        self.flush_transcript()
+        if left:
+            self.r.dim(f"the conversation you were in is kept: {PREFIX}search finds it")
 
     def _rules(self):
         from twinloop.rules import Rules

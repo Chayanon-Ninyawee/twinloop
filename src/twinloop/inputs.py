@@ -69,6 +69,7 @@ PREFIX = ":"
 COMMANDS = {
     f"{PREFIX}model": "show or switch model",
     f"{PREFIX}new": "start a fresh conversation",
+    f"{PREFIX}search": "find earlier conversations of this project: <words> · then read <n> or continue <n>",
     f"{PREFIX}image": "add a picture to your next message: <file> · paste (from the clipboard) · remove [n|all] · nothing shows them",
     f"{PREFIX}drop": "files you dragged in: nothing shows them · <file or folder> · remove [n|all] · stop (waiting for an upload)",
     f"{PREFIX}compact": "save to memory, then compact the context",
@@ -662,6 +663,10 @@ class PromptInput:
             return
         self._keep_draft()
         app.exit(result=_VIEW)
+
+    def view(self, screen: Screen) -> None:
+        """Show this one in place of the next box, until you go back."""
+        self._viewer = screen
 
     async def _view(self) -> bool:
         """The viewer, until you go back (True: with Ctrl+C). If it's
