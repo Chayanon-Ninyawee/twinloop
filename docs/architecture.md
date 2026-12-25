@@ -96,6 +96,17 @@ Moved out of `CLAUDE.md`, which has to stay short enough to reach the agent whol
   the search. The first record says which project a log is about, so others aren't read, and tool output is skipped before it's parsed.
   `to_read()` makes a `Run` of a conversation, which the Repl shows in a `viewer.Screen` of its own (`PromptInput.view()`), without this
   session's tabs. `Repl.adopt()` continues one, for `:search continue` and for `-c`/`--resume`. Links in the log folder are never followed.
+- **Rewinding** (`rewind.py`, `:rewind`): `points()` are the user's messages in `ui.turns`. Each `task` record has a `turn` id, and a
+  `turn_work` record says which undo records (task ids), commands on the computer (`gate.on_computer`) and notes belong to it.
+  - Conversation: `Repl.new_conversation()`, then a `rewind` log record with the turns that are kept. `rebuilt()` makes a text of them, and
+    `run_one` puts it in front of the next task, again if that ends in an error. Its headings carry a random mark, so that old text
+    can't pass for one. `load_turns()` follows the record, so `-c` and `:search` show the kept turns too; `unsent()` is for quitting before that task.
+  - Files: `take_back()` undoes the tasks' records, newest first, inside one new undo record marked `rewind`, which `:undo` and `:diff` pass
+    over. It holds copies of the undone records; `bring_again()` undoes it and puts them back. `plan()` says beforehand what both would do.
+  - "Changed since": undo records hold a stamp (inode, times, size) of each file before (`was`) and after the run (`after`). A file goes
+    back only while its stamp is the newest run's `after`, and past a run only if its `was` is the older run's `after`.
+    What twinloop puts back gets a new stamp, so `undo._same()` renames the old one in all records.
+  - `rewind_undone` marks a rewind that was taken back. `refused()` is asked before the questions and again after the yes.
 - **Models**: every engine has `model` (None means engine default),
   `set_model()` (applies from the next task) and `list_models()`.
   `list_models()` returns a list of `ModelInfo` and must spend no usage. The
@@ -150,6 +161,7 @@ Tests that `CLAUDE.md` names itself aren't repeated here.
 | Folded output, the Ctrl+O viewer | `test_folds.py`, `test_busy_terminal.py` |
 | Your messages, the viewer's header, the selection | `test_look.py` (colors and attributes of the drawn cells) |
 | Earlier conversations (`:search`) | `test_search.py` |
+| Going back to a message (`:rewind`) | `test_rewind.py` |
 | Other runs (tabs) | `test_runs.py` |
 | Typing while a task runs | `test_busy_input.py`, `test_busy_terminal.py` |
 | `@` in the input box | `test_mentions.py` |

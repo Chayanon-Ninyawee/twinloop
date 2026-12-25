@@ -460,7 +460,42 @@ Files you changed since are left alone. Not covered:
 - commands you approved to run on your computer (use git for those);
 - memory notes, which have `:memory undo`.
 
+A file you changed between two tasks goes back only to your version, not to the one before it.
 A change that can't be backed up (a huge file) isn't made.
+
+### Going back to an earlier message (`:rewind`)
+
+`:rewind` lists your messages of this conversation. You pick one, then what goes back to just before it: the conversation,
+the files, or both. twinloop shows what will change and asks; nothing happens before your `y`.
+
+```
+:rewind
+your messages in this conversation:
+    1 │ add a login page
+        changed 3 files
+    2 │ now make it dark
+        changed 1 file
+  back to before which message? its number · Enter none
+```
+
+| Command | What it does |
+|---|---|
+| `:rewind` | The latest 15 messages, to pick from. `:rewind all` lists all of them. |
+| `:rewind <n> [conversation\|files\|both]` | The same without the questions. It still shows what will change and asks. |
+| `:rewind undo` | Takes the last rewind back, files, commits and conversation. It asks too. Again: the rewind before it. |
+
+- **Conversation**: it goes on from just before that message, and your message is in the input box again, to change and send.
+  The agent gets a new conversation, and with your next message a record of the earlier tasks, made from twinloop's own logs
+  (never from `~/.claude`). In a very long one the oldest tool output is left out first. The old conversation stays in the log.
+- **Files**: every task from that message on is undone, commits included, the way `:undo` does it. What you changed since stays, and is
+  listed. A branch with newer commits of yours stays too. This works for as long as `:undo` keeps the old versions (7 days, or this session).
+- **What can't be taken back is named**: commands that ran on your computer, with pushes and sent mail first. twinloop sees that by the
+  command, so a push or mail inside a script of yours shows only as the script. Memory notes have `:memory undo`.
+- A message you sent while a task ran can be picked too. The files then go back to before that whole task.
+- It's refused while a task, a goal or the queue runs. The files are also refused while a stopped goal's work waits in the box.
+- After `:rewind undo`, messages you sent since the rewind aren't in the conversation, but `:search` finds them.
+- Tasks from before twinloop had `:rewind` have no note of their files, so those don't go back; it says so.
+- Only you can start it. The agent has no tool for it.
 
 ### Answering approvals
 
@@ -647,7 +682,7 @@ fire off a half-written task.
 |---|---|
 | **INSERT** (where you start) | Type normally. Enter = new line. **Ctrl+S sends.** Esc = normal mode. |
 | **NORMAL** | vim motions and edits (`h j k l w b 0 $ dd x u p` ...). `i`/`a`/`o` back to typing. Enter just moves down. `:` opens the command line. |
-| **Command line** | Shown on its own line under the box. `:w` sends, `:q` quits, `:model`, `:new`, `:diff`, `:undo`, `:access`, `:help`. Tab completes, Esc cancels. |
+| **Command line** | Shown on its own line under the box. `:w` sends, `:q` quits, `:model`, `:new`, `:diff`, `:undo`, `:rewind`, `:access`, `:help`. Tab completes, Esc cancels. |
 
 The status line shows the current mode. Running a command keeps your
 unsent text, so `:model sonnet` in the middle of writing a task is fine.

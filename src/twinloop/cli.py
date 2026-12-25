@@ -11,7 +11,7 @@ import stat
 import sys
 from pathlib import Path
 
-from twinloop import projectdoors, sandbox, sites
+from twinloop import projectdoors, rewind, sandbox, sites
 from twinloop.auth import AuthError, preflight
 from twinloop.config import ConfigError, config_path, load_config
 from twinloop.engines import ENGINES, make_engine
@@ -322,10 +322,13 @@ async def amain(args: argparse.Namespace) -> int:
     for sig in (signal.SIGHUP, signal.SIGTERM):
         if signal.getsignal(sig) != signal.SIG_IGN:  # nohup
             loop.add_signal_handler(sig, repl.on_hangup, sig)
-    cid = None
+    cid = rewound = None
     if args.resume or args.cont:
+        rewound = None if args.resume else rewind.unsent(log.path.parent, project, engine.name)
         cid = args.resume or find_last_conversation(log.path.parent, project, engine.name)
-        if cid is None:
+        if rewound is not None:
+            await rewind.go_on(repl, rewound)
+        elif cid is None:
             repl.r.warn("nothing to continue in this project yet; starting a new conversation")
         else:
             turns = load_turns(log.path.parent, cid)
@@ -338,7 +341,7 @@ async def amain(args: argparse.Namespace) -> int:
             task = " ".join(args.task)
             if sys.stdin.isatty():
                 remember(task)
-            if cid:
+            if cid or rewound:
                 repl.r.user_message(task)
             done = await repl.run_one(task)
             while (more := repl.take_queued()) is not None:  # typed while it ran

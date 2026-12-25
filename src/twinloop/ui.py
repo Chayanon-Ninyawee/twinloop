@@ -17,7 +17,7 @@ from collections.abc import Callable, Coroutine
 from pathlib import Path
 from typing import Any, TextIO
 
-from twinloop import goalqueue, pictures
+from twinloop import goalqueue, pictures, rewind
 from twinloop.drop import Drop
 from twinloop.dropping import Dropping
 from twinloop.engines.base import Engine, ModelInfo, describe_model
@@ -153,6 +153,10 @@ class Repl:
 
         self.context = ContextConfig()   # [context]: when to compact (set by the CLI)
         self._pins_next: str | None = None  # your messages, sent in front of the next task after a compaction
+        self.before_next: tuple[list[Turn], str] | None = None  # after `:rewind`: the tasks the engine must hear of first (rewind.rebuilt)
+        self.tell_next = ""  # one thing the agent should know with the next task
+        self.sent_pictures: dict[str, list[Picture]] = {}  # of this conversation, by task or message id, for `:rewind`
+        self._steps_noted: set[int] = {gate.task_ns} if gate is not None else set()  # undo ids that belong to a task (_note_work)
         self._folders_told: list[Any] = []  # opened folders the agent knows of in this conversation
         self._commands_told: list[str] = []  # the same for commands you allowed
         self._images_told: tuple[list[Any], bool] = [], False  # the same for VM images, and KVM
@@ -278,7 +282,7 @@ class Repl:
             send = f"{text}\n\n{note}"
             self._as_typed[msg_id] = text, self.drops.lines(), list(self.drops.kept)
         if with_it := self._take_attached():
-            self._pictures[msg_id] = with_it
+            self._pictures[msg_id] = self.sent_pictures[msg_id] = with_it
             self._log_pictures(msg_id, with_it)
         self._show_queue()
         if self._kind == "task":  # not into twinloop's own checkpoint or compaction
@@ -398,6 +402,8 @@ class Repl:
             self.show_mcp()
         elif cmd == f"{PREFIX}goal" and self.goal is not None and parsed[1].split()[:1] == ["also"]:
             self._add_to_goal(parsed[1].removeprefix("also").strip())
+        elif cmd == f"{PREFIX}rewind":
+            self.r.warn(f"{cmd}: not now, {rewind.refused(self) or 'twinloop is busy'}")
         elif cmd == f"{PREFIX}queue" and (parsed[1].split() or ["show"])[0] in ("show", "add", "move", "remove"):
             await goalqueue.command(self, parsed[1])
         else:
@@ -882,6 +888,8 @@ class Repl:
             self.diff()
         elif cmd == f"{PREFIX}undo":
             self.undo()
+        elif cmd == f"{PREFIX}rewind":
+            await rewind.command(self, arg.strip())
         elif cmd in (f"{PREFIX}memory", f"{PREFIX}remember", f"{PREFIX}forget"):
             await self.memory_command(cmd[len(PREFIX):], arg.strip())
         elif cmd == f"{PREFIX}help":
@@ -905,6 +913,7 @@ class Repl:
         self.turns = []
         self.last_usage = None
         self._pins_next = None
+        self.before_next, self.tell_next, self.sent_pictures = None, "", {}
         if self._todo is not None:
             self._todo.clear()
         self._skills_told, self._mcp_told = [], []
@@ -1161,6 +1170,9 @@ class Repl:
         if not self.turns:
             self.r.dim("nothing to compact yet")
             return
+        if self.before_next is not None:
+            self.r.dim("nothing to compact: after the rewind the conversation starts anew with your next message")
+            return
         await self._wait_lint()
         used = self.last_usage.context_tokens if self.last_usage else None
         size = f"{used // 1000}k tokens" if used else "context"
@@ -1413,6 +1425,8 @@ class Repl:
         """Bring the work out (kept: what was set aside under that name).
         False if some of it stayed behind."""
         self.last_out = None
+        if not kept:  # what was set aside is the work of another conversation
+            self._note_work()
         if not self._in_box:
             return True
         try:
@@ -1739,6 +1753,8 @@ class Repl:
         from twinloop.review import worth_checking
 
         self.gate.task_ns = time.time_ns()  # its own step for :undo
+        if not kept:
+            self._note_work()
         try:
             res, _, _ = await (self.gate.empty_box(kept=kept) if kept else self.gate.empty_box())
             shop = self.gate.kept_shop(kept) if kept else self.gate.shop
@@ -1765,6 +1781,23 @@ class Repl:
             await self.empty_box(yes, kept)
             self.show_changes()
         return bool(res.held)
+
+    def _note_work(self, notes: list[str] | None = None) -> None:
+        """What `:rewind` needs to know of the latest task, in the log too:
+        which undo records are its, what it ran on your computer itself, and
+        which memory notes it changed."""
+        if self.gate is None or not self.turns:
+            return
+        step = self.gate.task_ns
+        work: dict[str, Any] = {"steps": [] if step in self._steps_noted else [step], "outside": self.gate.on_computer, "notes": notes or []}
+        self.gate.on_computer = []
+        self._steps_noted.add(step)
+        turn = self.turns[-1]
+        if self.goal is not None and not turn.goal:
+            work["goal"] = True
+        if any(work.values()):
+            turn.add_work(work)
+            self.log.write("turn_work", {"turn": turn.id, **work})
 
     def show_changes(self) -> None:
         """One line after a task: which files it changed."""
@@ -2528,10 +2561,17 @@ class Repl:
             turn = self.turns[-1]
         elif kind == "task":
             self.turns.append(turn)
+            if with_it:
+                self.sent_pictures[turn.id] = with_it
         if kind in ("task", "goal_round") and self._todo is not None and (note := self._todo.note()):
             send = f"{note}\n\n---\n\n{send or task}"
         if kind in ("task", "goal_round") and self._pins_next:
             send, self._pins_next = f"{self._pins_next}\n\n---\n\n{send or task}", None
+        told, before = self.tell_next, self.before_next
+        if kind in ("task", "goal_round") and told:
+            send, self.tell_next = f"{told}\n\n---\n\n{send or task}", ""
+        if kind != "compact" and before is not None:
+            send = f"{rewind.rebuilt(*before)}\n\n---\n\n{send or task}"
         if kind == "task" and self.goal is None and self._in_box and self._saved_goal().goal:
             self.r.dim("the work of the goal that stopped is still in the box, and comes out after this task")
         if self._lint is not None and not self._lint.done():
@@ -2563,7 +2603,7 @@ class Repl:
         self.r.start_activity(hosted=self._hosts_box)
         self._start_typing()
         try:
-            async for ev in run_task(self.engine, task, self.log, send=send, kind=kind, pictures=with_it):
+            async for ev in run_task(self.engine, task, self.log, send=send, kind=kind, pictures=with_it, turn=turn.id if kind == "task" else ""):
                 if ev.kind not in LIVE_ONLY and not isinstance(ev, Usage):
                     turn.events.append(ev)
                 if isinstance(ev, ToolRequest):
@@ -2581,8 +2621,11 @@ class Repl:
             await self._stop_typing()
             self.running = False
             self._interrupt.clear()
+            if last is not None and last.reason != "error" and self.engine.conversation_id and self.before_next is before:
+                self.before_next = None  # it has them; after an error it may not
             if self.gate is not None:
                 self.gate.end_run()
+                self._note_work()
                 if self._work_stays(kind):  # only memory notes leave
                     try:
                         await self.gate.notes_leave()
@@ -2625,6 +2668,7 @@ class Repl:
         self._sync_memory_rules()
         if changes:
             self.log.write("memory", {"changes": [f"{s}:{m}{r}" for s, m, r in changes]})
+            self._note_work([f"{s}:{r}" for s, _, r in changes])
         self._show_memory_changes(changes)
 
     async def loop(self) -> None:

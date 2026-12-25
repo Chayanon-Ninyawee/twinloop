@@ -251,6 +251,7 @@ class PermissionGate:
         self.todo: Any = None  # todo.TodoList, the same
         self.skills: Any = None  # skills.Skills, the same
         self.mcp: Any = None  # mcpservers.Servers, the same
+        self.on_computer: list[str] = []  # commands that ran on your computer itself; the UI takes them, for `:rewind`
         self.doors: dict[str, int] = {}  # what the task reached outside the box, and how often
         self.start_run()
         if box:
@@ -1092,6 +1093,8 @@ class PermissionGate:
             if first and self.box is not None:
                 self._ready.append((tool, dict(tool_input), result))
                 self._count_door(tool, tool_input, result)
+            if first and tool == "Bash" and not result.sandbox:
+                self.on_computer.append(str(tool_input.get("command", "")))
             if first and self.box is None and tool in EDIT_TOOLS and tool_id not in self._edits:
                 # You or a rule allowed it: undoable when possible, but it
                 # doesn't depend on that (outside the project it never is).

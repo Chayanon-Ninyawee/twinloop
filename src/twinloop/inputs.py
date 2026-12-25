@@ -96,6 +96,7 @@ COMMANDS = {
     f"{PREFIX}skill": "start a skill: <name> [what to do] · new (look at what the agent proposes) · nothing lists them",
     f"{PREFIX}diff": "what the last task changed",
     f"{PREFIX}undo": "undo what the last task changed (again: one further back)",
+    f"{PREFIX}rewind": "back to before one of your messages: the conversation, the files or both · all · <n> [conversation|files|both] · undo",
     f"{PREFIX}memory": "memory: show · review · undo · edit [page] · trust",
     f"{PREFIX}remember": "remember <text> (-u: about you, all projects)",
     f"{PREFIX}forget": "forget <text>: find matching notes, d deletes",

@@ -11,14 +11,15 @@ from twinloop.pictures import Picture
 
 
 async def run_task(engine: Engine, task: str, log: EventLog, *, send: str | None = None,
-                   kind: str = "task", pictures: Sequence[Picture] = ()) -> AsyncIterator[Event]:
+                   kind: str = "task", pictures: Sequence[Picture] = (), turn: str = "") -> AsyncIterator[Event]:
     """Run one task. `send` is what the engine gets when it differs from what
     you typed (session pins in front); the log keeps your task. kind
     "compact" runs engine.compact(task) instead; "checkpoint" is twinloop's
     own memory task. Both are logged under their kind, so transcripts skip
-    them. pictures: go with the task; the log only says what they are."""
+    them. pictures: go with the task; the log only says what they are.
+    turn: the task's id in the log (transcript.Turn)."""
     log.write("task" if kind == "task" else kind,
-              {"engine": engine.name, "requested_model": engine.model, "task": task,
+              {"engine": engine.name, "requested_model": engine.model, "task": task, **({"turn": turn} if turn else {}),
                **({"pictures": [p.about() for p in pictures]} if pictures else {})})
     events: AsyncIterator[Event] | None = None
     try:

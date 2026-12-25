@@ -347,6 +347,11 @@ def undo_commits(root: Path, record: dict) -> tuple[list[str], list[str]]:
         target = moved.get(back, [ours.get(back)])[0]  # an index that is already there (a crash) loses nothing
         if all(git(root, "diff-index", "--cached", "--name-only", c, "--") for c in ("HEAD", target) if c):
             return [], ["commits (you have staged changes)"]
+    for name, (old, new) in moved.items():
+        if new is None and old and name not in ours:  # `:rewind` had removed this branch
+            git(root, "update-ref", "-m", "twinloop: undo", name, old, "0" * len(old))
+            ours[name] = old
+            done.append(f"branch {name.removeprefix('refs/heads/')}")
     if back != now:
         if back in ours and back not in busy:
             git(root, "symbolic-ref", "-m", "twinloop: undo", "HEAD", back)
@@ -378,3 +383,63 @@ def undo_commits(root: Path, record: dict) -> tuple[list[str], list[str]]:
     if done and back in branches(repo.common):
         git(root, "read-tree", "HEAD")
     return done, left
+
+
+def plan_undo(root: Path, records: list[dict]) -> tuple[list[str], list[str]]:
+    """What undo_commits() would do with these, one after the other, as text
+    to show: (what goes back, what stays and why). Changes nothing."""
+    repo = find(root)
+    if not isinstance(repo, Repo):
+        return [], ["commits (the repository isn't there any more)"]
+    start, was_on, busy = branches(repo.common), head(repo.own), in_use(repo)
+    ours, now = dict(start), was_on
+    left: list[str] = []
+    staged = None  # looked up once: what undo_commits() leaves behind has nothing staged
+    for record in records:
+        moved = {n: v for n, v in record.get("moved", {}).items() if NAME.fullmatch(n)}
+        before, after = record.get("head") or (None, None)
+        back = now if now != after or not before else before
+        if staged is None and (now in moved or back != now) and ours.get(now) == moved.get(now, [None, ours.get(now)])[1]:
+            target = moved.get(back, [ours.get(back)])[0]
+            staged = all(git(root, "diff-index", "--cached", "--name-only", c, "--") for c in ("HEAD", target) if c)
+            if staged:
+                left.append("commits (you have staged changes)")
+                break
+        for name, (old, new) in moved.items():
+            if new is None and old and name not in ours:
+                ours[name] = old
+        if back != now:
+            if back in ours and back not in busy:
+                now = back
+            else:
+                left.append(f"the branch you were on ({back} is gone, or in use in another worktree)")
+        for name, (old, new) in moved.items():
+            short = name.removeprefix("refs/heads/")
+            if name not in ours or ours[name] == old:
+                continue
+            if ours[name] != new:
+                left.append(f"commits on {short} (it has newer ones)")
+            elif name in busy:
+                left.append(f"branch {short} (in use in another worktree or a rebase)")
+            elif old:
+                ours[name] = old
+            elif name == now:
+                left.append(f"branch {short} (you're on it)")
+            else:
+                del ours[name]
+    said = [f"on {now.removeprefix('refs/heads/')} again"] if now and now != was_on else []
+    for name in sorted({*start, *ours}):
+        short, old, new = name.removeprefix("refs/heads/"), start.get(name), ours.get(name)
+        if old == new:
+            continue
+        if new is None:
+            said.append(f"branch {short} goes away")
+        elif old is None:
+            said.append(f"branch {short} comes back")
+        else:
+            for how, span in (("without", f"{new}..{old}"), ("again with", f"{old}..{new}")):
+                titles = git(root, "log", "--format=%s", "--max-count=1000", span, "--").decode("utf-8", "replace").splitlines()
+                if titles:
+                    more = f" (+{len(titles) - 3} more)" if len(titles) > 3 else ""
+                    said.append(f"{short} {how} {len(titles)} commit{'s' * (len(titles) != 1)}: {' · '.join(t[:60] for t in titles[:3])}{more}")
+    return said, list(dict.fromkeys(left))

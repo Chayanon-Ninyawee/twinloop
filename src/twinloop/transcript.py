@@ -11,13 +11,17 @@ Log records used:
   event     {"kind", ...}                        every event of that task
   decision  {"id", "allowed", ...}               gate decisions
   turn_end  {"engine", "conversation_id"}        a task ended in that conversation
+  turn_work {"turn", "steps", "outside", "notes"}  what a task did, for `:rewind`; can come more than once
+  rewind    {"id", "keep", "extra", ...}         the conversation that starts next goes on from earlier tasks (rewind.py)
+  reset, resume                                  another conversation from here on
 """
 
 from __future__ import annotations
 
 import json
+import uuid
 from collections.abc import Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -33,7 +37,31 @@ class Turn:
     events: list[Event] = field(default_factory=list)
     approvals: dict[str, bool] = field(default_factory=dict)  # approval id -> approved?
     pictures: dict[str, list[str]] = field(default_factory=dict)  # labels by message id; "": those of the task
+    id: str = field(default_factory=lambda: uuid.uuid4().hex[:16])
     todo: list[dict[str, str]] = field(default_factory=list)  # the task list when it began
+    steps: list[int] = field(default_factory=list)    # ids of its undo records (gate.task_ns)
+    outside: list[str] = field(default_factory=list)  # commands that ran on your computer itself
+    notes: list[str] = field(default_factory=list)    # memory notes it changed
+    goal: bool = False
+    cut: int | None = None  # `:rewind` to a message sent while it ran: only what came before its message number `cut`
+
+    def add_work(self, work: dict[str, Any]) -> None:
+        for mine, new in ((self.steps, work.get("steps")), (self.outside, work.get("outside")), (self.notes, work.get("notes"))):
+            mine += [x for x in new or [] if x not in mine]
+        self.goal = self.goal or bool(work.get("goal"))
+
+    def until(self, cut: int | None) -> Turn:
+        """A copy that can change on its own, with only what came before the
+        message number `cut` you sent while it ran (from 0; None: all)."""
+        events, seen = [], 0
+        for ev in self.events:
+            if isinstance(ev, MessageRead):
+                if cut is not None and seen >= cut:
+                    break
+                seen += 1
+            events.append(ev)
+        return replace(self, events=events, approvals=dict(self.approvals), pictures=dict(self.pictures), todo=list(self.todo),
+                       steps=list(self.steps), outside=list(self.outside), notes=list(self.notes), cut=self.cut if cut is None else cut)
 
     @property
     def done(self) -> Done | None:
@@ -84,7 +112,8 @@ def ended_tasks(path: Path, skip: tuple[str, ...] = ()) -> Iterator[tuple[dict[s
 
 
 def _walk(path: Path, skip: tuple[str, ...] = ()) -> Iterator[tuple[dict[str, Any], Turn | None]]:
-    """(its turn_end record, the task) for each finished task in a log file."""
+    """ended_tasks(), and between them the records about conversations and work, with None."""
+    count = 0
     steps: list[dict[str, str]] = []  # the task list
     current: Turn | None = None
     last: Turn | None = None  # the latest finished one
@@ -93,18 +122,24 @@ def _walk(path: Path, skip: tuple[str, ...] = ()) -> Iterator[tuple[dict[str, An
     for rec in _records(path, skip):
         typ = rec.get("type")
         if typ == "task":
-            current, decisions = Turn(str(rec.get("task", "")), todo=steps), {}
+            count += 1
+            # Older logs have no ids: then its place in the log is one.
+            current, decisions = Turn(str(rec.get("task", "")), id=str(rec.get("turn") or f"{path.stem}:{count}"), todo=steps), {}
             if labels := pictures.labels(rec.get("pictures")):
                 current.pictures[""] = labels
         elif typ == "pictures":
             sent[str(rec.get("id"))] = pictures.labels(rec.get("pictures"))
-        elif typ in ("reset", "resume"):  # another conversation from here on
-            steps = []
+        elif typ in ("rewind", "turn_work", "reset", "resume"):
+            if typ in ("reset", "resume"):
+                steps = []
+            yield rec, None
         elif typ == "todo":
             steps = _todo_items(rec.get("items"))
         elif typ == "goal_round":  # the same task goes on (goal.py)
             if last is not None:
                 current, decisions = last, dict(last.approvals)
+        elif current is None and typ == "turn_end":
+            yield rec, None  # a step of twinloop's own, such as a compaction
         elif current is None:
             if last is not None and typ == "event" and isinstance(ev := event_from_dict(rec), MessageRead):
                 last.events.append(ev)  # you said it between two rounds of a goal
@@ -132,12 +167,65 @@ def _todo_items(items: Any) -> list[dict[str, str]]:
 
 
 def load_turns(log_dir: Path, conversation_id: str) -> list[Turn]:
-    """All finished tasks of a conversation, across every log file, in order."""
+    """All finished tasks of a conversation, across every log file, in order.
+    After a `:rewind` that includes the ones it went on from."""
     turns: list[Turn] = []
+    work: list[dict[str, Any]] = []
+    base: dict[str, Any] | None = None
     for path in _log_files(log_dir):
+        before: dict[str, Any] | None = None  # what the next new conversation goes on from
         for rec, turn in _walk(path):
+            if rec["type"] == "turn_end" and rec.get("conversation_id"):
+                if rec["conversation_id"] == conversation_id:
+                    base = base or (before if not turns else None)
+                before = None
             if turn is None:
+                match rec["type"]:
+                    case "turn_work":
+                        work.append(rec)
+                    case "rewind" if "keep" in rec:
+                        before = rec
+                    case "reset" | "resume":
+                        before = None
                 continue
             if rec.get("conversation_id") == conversation_id and not (turns and turns[-1] is turn):
                 turns.append(turn)
+    _add_work(turns, work)
+    return [*(kept_turns(log_dir, base) if base else []), *turns]
+
+
+def _add_work(turns: list[Turn], work: list[dict[str, Any]]) -> None:
+    by_id = {t.id: t for t in turns}
+    for rec in work:
+        if (turn := by_id.get(str(rec.get("turn")))) is not None:
+            turn.add_work(rec)
+
+
+def kept_turns(log_dir: Path, rec: dict[str, Any]) -> list[Turn]:
+    """The tasks a rewound conversation goes on from. extra: the work of the
+    ones that left it counts with the last, so that a rewind to further back
+    finds their files."""
+    turns = turns_by_id(log_dir, rec.get("keep"))
+    if turns and isinstance(extra := rec.get("extra"), dict):
+        turns[-1].add_work({**extra, "goal": False})
     return turns
+
+
+def turns_by_id(log_dir: Path, wanted: Any) -> list[Turn]:
+    """wanted: [[id, cut], ...] as a rewind record has them. Without those
+    whose log is gone."""
+    try:
+        cuts = {str(i): cut if isinstance(cut, int) else None for i, cut in wanted or []}
+    except (TypeError, ValueError):
+        return []
+    found: dict[str, Turn] = {}
+    work: list[dict[str, Any]] = []
+    for path in _log_files(log_dir) if cuts else []:
+        for rec, turn in _walk(path):
+            if turn is None:
+                if rec["type"] == "turn_work":
+                    work.append(rec)
+            elif turn.id in cuts:
+                found[turn.id] = turn
+    _add_work(list(found.values()), work)
+    return [found[i].until(cut) for i, cut in cuts.items() if i in found]

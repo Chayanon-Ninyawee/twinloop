@@ -12,7 +12,12 @@ Commits the box brought out are a run too: undoing it moves your branches
 back, and only if they are still where the box put them.
 
 Undo never overwrites a path that changed after the run (yours win), never
-writes through a symlink, and reports what it couldn't restore.
+writes through a symlink, and reports what it couldn't restore. To tell, each
+entry has the stamp of the path from before the run (`was`) and after it
+(`after`): what you changed between two runs shows as well.
+
+`:rewind` (rewind.py) takes back several tasks at once. It keeps what was
+there as a run too, marked `rewind`: only `:rewind undo` uses those.
 """
 
 from __future__ import annotations
@@ -169,7 +174,7 @@ class Backup:
             return True
         self.seen.add(rel)
         path = self.project / rel
-        entry: dict = {"path": rel}
+        entry: dict = {"path": rel, "was": _stamp(path)}
         try:
             st = os.lstat(path)
         except FileNotFoundError:
@@ -211,6 +216,8 @@ class Backup:
         self.dir.mkdir(parents=True, exist_ok=True, mode=0o700)
         if self.by is not None:
             _remember_folder(self.by, self.project, self.state)
+        for e in self.entries:
+            e["after"] = _stamp(self.project / e["path"])
         self.meta.update(finished=time.time_ns(), entries=self.entries)
         _write_manifest(self.dir, self.meta)
 
@@ -321,7 +328,8 @@ def runs(project: Path, state: Path | None = None) -> list[dict]:
     return _runs_in(project_dir(project, state))
 
 
-def _runs_in(pdir: Path) -> list[dict]:
+def _runs_in(pdir: Path, rewinds: bool = False) -> list[dict]:
+    """rewinds: those of `:rewind` instead of the agent's."""
     out: list[dict] = []
     if not pdir.is_dir():
         return out
@@ -330,6 +338,8 @@ def _runs_in(pdir: Path) -> list[dict]:
         try:
             meta = json.loads(m.read_text())
         except (OSError, ValueError):
+            continue
+        if bool(meta.get("rewind")) != rewinds:
             continue
         meta["dir"] = str(d)
         out.append(meta)
@@ -365,13 +375,13 @@ def _remember_folder(project: Path, folder: Path, state: Path | None) -> None:
         os.replace(tmp, file)
 
 
-def _runs_everywhere(project: Path, state: Path | None = None) -> list[dict]:
+def _runs_everywhere(project: Path, state: Path | None = None, rewinds: bool = False) -> list[dict]:
     """runs(), with what this project's agent changed in other folders."""
     root = str(project.resolve())
-    out = runs(project, state)
+    out = _runs_in(project_dir(project, state), rewinds)
     for folder in _other_folders(project, state):
         # By the name it had: it can be a link by now, and that must be said.
-        out += [m for m in _runs_in(_dir_for(folder, state)) if m.get("by") == root and m.get("project") == folder]
+        out += [m for m in _runs_in(_dir_for(folder, state), rewinds) if m.get("by") == root and m.get("project") == folder]
     out.sort(key=lambda m: (m.get("finished", 0), m["dir"]), reverse=True)
     return out
 
@@ -537,6 +547,12 @@ def _diff(found: list[dict], project: Path, only: set[str] | None = None,
             name = _name(project, meta, e["path"])
             if (only is None or name in only) and meta.get("finished", 0) > seen.get(name, -1):
                 first.setdefault(name, (e, Path(meta["dir"]) / "files", Path(meta["project"])))
+    return diffs(first)
+
+
+def diffs(first: dict[str, tuple[dict, Path, Path]], back: bool = False) -> list[tuple[str, list[str]]]:
+    """name -> (entry, its kept files, the folder it's in): from that version
+    to now. back: from now to that version."""
     out: list[tuple[str, list[str]]] = []
     for name, (e, files, root) in sorted(first.items()):
         before, rel = e.get("before"), e["path"]
@@ -568,9 +584,12 @@ def _diff(found: list[dict], project: Path, only: set[str] | None = None,
         except ValueError:
             out.append((name, ["(binary file changed)"]))
             continue
-        lines = list(difflib.unified_diff(a, b, "/dev/null" if before == "absent" else f"a/{shown(name)}",
+        was_there = before != "absent"
+        if back:
+            a, b, was_there, there = b, a, there, was_there
+        lines = list(difflib.unified_diff(a, b, f"a/{shown(name)}" if was_there else "/dev/null",
                                           f"b/{shown(name)}" if there else "/dev/null", lineterm=""))
-        out.append((name, lines or ["(new empty file)" if before == "absent"
+        out.append((name, lines or ["(new empty file)" if not was_there
                                    else "(deleted)" if not there else "(only line endings changed)"]))
     return out
 
@@ -586,7 +605,48 @@ def _side(path: Path, target: str | None) -> bytes | None:
         return None
 
 
-def _undo_run(meta: dict, project: Path, state: Path | None = None) -> UndoResult:
+def _changed(e: dict, stamp: list[int] | None, finished: int, mark: list[int] | None) -> bool:
+    """Did this path change after the run? mark: how an older `:undo` left it."""
+    if stamp is None:
+        return False
+    if "after" in e:
+        return stamp != e["after"]
+    return (stamp[1] > finished or stamp[2] > finished) and mark != stamp  # a record of an older twinloop
+
+
+def _marks(pdir: Path) -> dict[str, list[int]]:
+    try:
+        marks = json.loads((pdir / "restored.json").read_text())
+        return marks if isinstance(marks, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _same(pdir: Path, now: dict[str, tuple[list[int], list[int]]]) -> None:
+    """path -> (stamp it had, stamp of the same content put back). Records that
+    know the old stamp get the new one, or they'd take the file for yours."""
+    if not now:
+        return
+    for file in [*pdir.glob("*/manifest.json"), *pdir.glob("*/runs/*/manifest.json")]:
+        try:
+            meta, hit = json.loads(file.read_text()), False
+            for e in meta.get("entries", []):
+                old, new = now.get(e["path"], (None, None))
+                for key in ("was", "after"):
+                    if old is not None and e.get(key) == old:
+                        e[key], hit = new, True
+            if hit:
+                _write_manifest(file.parent, meta)
+        except (OSError, ValueError):
+            continue
+
+
+def _undo_run(meta: dict, project: Path, state: Path | None = None, strict: bool = False) -> UndoResult:
+    """strict: a file you deleted since stays deleted too."""
+    try:  # as it is now: undoing the run after it can have changed it (_same)
+        meta = {**json.loads((Path(meta["dir"]) / "manifest.json").read_text()), "dir": meta["dir"]}
+    except (OSError, ValueError):
+        return UndoResult(nothing=True)
     root = Path(meta["project"]).resolve()
     if root != project.resolve():
         return UndoResult(nothing=True)
@@ -594,12 +654,10 @@ def _undo_run(meta: dict, project: Path, state: Path | None = None) -> UndoResul
     finished = meta.get("finished", 0)
     # Paths an earlier :undo restored look "changed since" by their times;
     # they aren't, as long as they're still exactly what undo wrote.
-    marks_file = project_dir(project, state) / "restored.json"
-    try:
-        marks = json.loads(marks_file.read_text())
-    except (OSError, ValueError):
-        marks = {}
+    pdir = project_dir(project, state)
+    marks_file, marks = pdir / "restored.json", _marks(pdir)
     new_marks: dict[str, list[int]] = {}
+    same: dict[str, tuple[list[int], list[int]]] = {}
     if record := meta.get("git"):  # commits that came out of the box
         from twinloop.box_git import GitError, undo_commits
 
@@ -612,9 +670,6 @@ def _undo_run(meta: dict, project: Path, state: Path | None = None) -> UndoResul
             done, left = [], [f"commits ({exc})"]
         res.restored += [f"{sub}: {x}" if sub else x for x in done]
         res.skipped += [f"{sub}: {x}" if sub else x for x in left]
-
-    def stamp(st: os.stat_result) -> list[int]:
-        return [st.st_ino, st.st_mtime_ns, st.st_ctime_ns, st.st_size]
 
     files = Path(meta["dir"]) / "files"
     # Folders the run replaced by a file or symlink: put the folder back
@@ -630,7 +685,7 @@ def _undo_run(meta: dict, project: Path, state: Path | None = None) -> UndoResul
             continue
         if stat.S_ISDIR(cur.st_mode):
             continue
-        if (cur.st_mtime_ns <= finished and cur.st_ctime_ns <= finished) and _real_dir_chain_ok(root, str(Path(rel).parent)):
+        if not _changed(e, _stamp(path), finished, None) and _real_dir_chain_ok(root, str(Path(rel).parent)):
             try:
                 os.unlink(path)
                 os.mkdir(path, (e.get("mode", 0o755) & 0o777) | 0o700)
@@ -652,9 +707,11 @@ def _undo_run(meta: dict, project: Path, state: Path | None = None) -> UndoResul
         except OSError as exc:
             res.skipped.append(f"{rel} ({exc.strerror})")
             continue
-        if cur is not None and not stat.S_ISDIR(cur.st_mode) and (
-                cur.st_mtime_ns > finished or cur.st_ctime_ns > finished) and marks.get(rel) != stamp(cur):
+        if cur is not None and not stat.S_ISDIR(cur.st_mode) and _changed(e, _stamp(path), finished, marks.get(rel)):
             res.skipped.append(f"{rel} (changed since)")
+            continue
+        if strict and cur is None and e.get("after") and e.get("before") in ("file", "symlink"):
+            res.skipped.append(f"{rel} (deleted since)")
             continue
         try:
             before = e.get("before")
@@ -711,10 +768,10 @@ def _undo_run(meta: dict, project: Path, state: Path | None = None) -> UndoResul
                 res.skipped.append(f"{rel} (can't restore this kind of file)")
                 continue
             res.restored.append(rel)
-            try:
-                new_marks[rel] = stamp(os.lstat(path))
-            except FileNotFoundError:
-                pass
+            if (now := _stamp(path)) is not None:
+                new_marks[rel] = now
+                if e.get("was") and before in ("file", "symlink"):
+                    same[rel] = e["was"], now
         except OSError as exc:
             res.skipped.append(f"{rel} ({exc.strerror})")
     # Fully undone: drop it, so the next :undo goes one further back. If
@@ -733,6 +790,7 @@ def _undo_run(meta: dict, project: Path, state: Path | None = None) -> UndoResul
             _write_manifest(Path(meta["dir"]), left)
         except OSError:
             pass
+    _same(pdir, same)
     try:
         marks_file.write_text(json.dumps({**marks, **new_marks}))
     except OSError:

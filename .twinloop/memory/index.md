@@ -11,4 +11,5 @@
 - [[mcp]]: MCP servers in the box, `:mcp` (built): not tried with a published server or the real model, decisions the user hasn't confirmed, a gotcha with schemas
 - [[search]]: the `:search` command (built): not tried with the real CLI, decisions the user hasn't confirmed
 - [[mentions]]: `@` files in the input box (built): an open hole with `--no-box`, decisions the user hasn't confirmed
+- [[rewind]]: the `:rewind` command (built): not tried with a real model, decisions the user hasn't confirmed, a gotcha with undo stamps
 - [[drop]]: files dragged into the input box, `:drop`, uploads over SSH (built): not tried with a real file manager or `scp`, decisions the user hasn't confirmed
