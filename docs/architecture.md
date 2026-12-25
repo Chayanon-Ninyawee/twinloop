@@ -192,6 +192,7 @@ Tests that `CLAUDE.md` names itself aren't repeated here.
 | Reading with git | `test_git_reading.py` |
 | The home folder with `--no-box` | `test_no_box_home.py` |
 | Web and trusted sites | `test_sites.py` |
+| Installs | `test_installs.py`, with a fake registry (`-m live`: the real ones) |
 | Installs: fresh packages for a check | `test_fresh_packages.py` |
 | Undo | `test_edit_undo.py`, `test_box.py`, `test_old_attacks.py` |
 | Memory, and its exception in the rules | `test_memory.py` |
