@@ -3,6 +3,13 @@
 Moved out of `CLAUDE.md`, which has to stay short enough to reach the agent whole
 (`instructions.MAX_CHARS`). Read the part you're about to change. The rules in `CLAUDE.md` count here too.
 
+## Parts
+
+- **UI**: `ui.Repl` holds the loop and commands. `inputs.py` has `PromptInput` (prompt_toolkit, for terminals) and
+  `PlainInput` (pipes and tests). The viewer (Ctrl+O) runs inside `PromptInput.read()` in place of the box.
+- **Other runs** (`runs.py`) report their events to a `Run`, a tab in the viewer.
+- **Shared, outside engines**: the step limit is a checkpoint, and a yes gives as many steps again.
+
 ## The input box
 
 `PromptInput` changes prompt_toolkit's default layout:
@@ -44,6 +51,11 @@ Moved out of `CLAUDE.md`, which has to stay short enough to reach the agent whol
 
 ## Engines
 
+- **The swap point** is `engines/base.py::Engine`: `run(task) -> AsyncIterator[Event]`, `cancel()`, `reset()` and `close()`.
+  Tasks continue one conversation until `reset()`, which the `:new` command calls. The SDK engine's client is owned by one
+  background task (`_session_main`), as the SDK docs recommend, and runs send requests to it through a queue. Model
+  switches call `client.set_model()`, so the context is kept.
+- `claude_sdk.py` is real, `fake.py` is scripted and used in tests. `_stream.py` turns a worker that emits events into the stream.
 - **Continuing** (`-c` / `--resume`): engines expose `conversation_id` and
   `resume(id)`. `session.run_task` logs `turn_end` with the conversation id.
   `transcript.py` rebuilds earlier turns from twinloop's OWN logs and never
@@ -74,6 +86,45 @@ Moved out of `CLAUDE.md`, which has to stay short enough to reach the agent whol
   (by message id) and asks `get_context_usage()` once per model for the
   window size (token counting is not billed). The UI answers `approval_needed` with
   `ev.approve()` or `ev.deny()`.
+
+## Memory
+
+- Plain .md files in `<project>/.twinloop/memory` (or outside, from `[memory]` in the user config only) and the user scope.
+- `Store` snapshots memory around each task (`:memory undo`, log.md) and tracks a digest: that's how a change from outside
+  twinloop is noticed.
+- The system prompt is BOX_GUIDANCE (AGENT_GUIDANCE without a box) and `gate.prompt_sections`, such as the memory indexes.
+- Staleness: source fingerprints, ageing, and notes that read like instructions.
+- `memory_lint.py` runs cleanup only when `reasons()` finds work, with a throwaway engine.
+- Compaction: `compaction.py` and `Engine.compact()`; the Repl adds the memory checkpoint and the pins.
+
+## Which tests cover what
+
+Tests that `CLAUDE.md` names itself aren't repeated here.
+
+| Part | Tests |
+|---|---|
+| Folded output, the Ctrl+O viewer | `test_folds.py`, `test_busy_terminal.py` |
+| Other runs (tabs) | `test_runs.py` |
+| Typing while a task runs | `test_busy_input.py`, `test_busy_terminal.py` |
+| Reading with git | `test_git_reading.py` |
+| The home folder with `--no-box` | `test_no_box_home.py` |
+| Web and trusted sites | `test_sites.py` |
+| Installs: fresh packages for a check | `test_fresh_packages.py` |
+| Undo | `test_edit_undo.py`, `test_box.py`, `test_old_attacks.py` |
+| Memory, and its exception in the rules | `test_memory.py` |
+| Checking code before a yes | `test_review.py` |
+| Protected names that are links | `test_break_in.py` |
+| `:access` | `test_abilities.py` |
+| `:allow` | `test_command_door.py` |
+| `git push` | `test_push_door.py` |
+| `:open` | `test_folderdoor.py` |
+| `:open ... write` | `test_folder_write.py` |
+| Repositories inside the project | `test_box_repos.py` |
+| Goals and the reviewer | `test_goal.py`, `test_goal_limits.py`, `test_reviewer.py` |
+| Goal drafts | `test_goal_draft.py` |
+| Goal queue | `test_goal_queue.py` |
+| Sub-agents | `test_subagents.py` |
+| Plain text in commands (`shelldata.mask()`) | `test_shelldata.py` |
 
 ## Adding an engine
 

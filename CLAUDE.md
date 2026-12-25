@@ -10,73 +10,56 @@ cli.py ──> ui.Repl ──> session.run_task ──> Engine.run(task) -> asyn
   └─ auth.preflight, log.EventLog, projectdoors (asks for doors), engines.make_engine
 ```
 
-- **UI**: `ui.Repl` holds the loop and commands. `render.Renderer` does all
-  output with rich, and never treats engine text as markup. `inputs.py` has
-  `PromptInput` (prompt_toolkit, for terminals) and `PlainInput` (pipes and
-  tests). Ctrl+C inside a prompt comes back as `INTERRUPT`, not as SIGINT.
-  The box is vim-style, and Enter never sends.
+How each part works is in `docs/architecture.md`, and the box in `docs/box-design.md`: read the part you're about to change.
+The tests for each rule are listed in `docs/architecture.md`, "Which tests cover what". A new rule or door gets tests.
+Keep a new rule here under 300 characters: what must hold, and nothing else. How it works goes into `docs/`.
+What must hold:
 
-- **Folded output** (`folds.py`, `viewer.py`: Ctrl+O, `:show`): only for reading. The viewer runs inside `PromptInput.read()`
-  in place of the box, counts as composing, and no key in it answers anything. A model's words in twinloop's own reports go
-  through `render.quote()` (a bar before every screen line). Tests: `test_folds.py`, `test_busy_terminal.py`.
-
-- **Other runs** (`runs.py`): the reviewer, sub-agents, a draft and memory cleanup report their events to a `Run`, a tab in the viewer.
-  Only for watching: nothing decides by it. Start one with `with ui.runs.start(name)`. Tests: `test_runs.py`.
-
-- **While a task runs** the task box stays open. All output goes through `render._Screen`: never write to stdout another
-  way during a run. Exactly one prompt owns the keyboard (`_take_keyboard()`), and while the user is `composing()` only
-  Tab hands it over, so typed text can't approve anything. Never weaken that. Every prompt passes `handle_sigint=False`,
-  or prompt_toolkit removes our Ctrl+C handler. Tests: `test_busy_input.py`, `test_busy_terminal.py`.
-
-- **Swap point = the engine**, not the model. `engines/base.py::Engine` has `run(task) -> AsyncIterator[Event]`,
-  `cancel()`, `reset()` and `close()`. A run ends with exactly one `Done`, which may come after an `Error`. Tasks
-  continue one conversation until `reset()`, which the `:new` command calls. The SDK engine keeps ONE `ClaudeSDKClient`
-  per conversation, owned by a single background task (`_session_main`). Runs send requests
-  to it through a queue. Model switches call `client.set_model()`, so the context is kept.
-- **Continuing** (`-c` / `--resume`): `transcript.py` rebuilds earlier turns from twinloop's OWN logs and never reads
-  engine storage such as `~/.claude`.
-- **Models**: `:model` and `--model` go through the engine's `set_model()` and `list_models()`. Listing must spend no
-  usage.
-- **Events** (`events.py`): what an engine tells the UI. `events.LIVE_ONLY` ones are shown and never logged.
-- **Engines**: `claude_sdk.py` is real and is the ONLY module that imports `claude_agent_sdk`. `fake.py` is scripted and
-  used in tests. `engines/_stream.py` turns a worker that emits events into the stream. `make_engine()` is the only
-  place that knows engine names.
-- **Memory** (`memory.py`): plain .md files in `<project>/.twinloop/memory` (or outside, from `[memory]` in the user
-  config only) and the user scope. `Store` snapshots memory around each task (`:memory undo`, log.md) and tracks a
-  digest, so repo memory changed outside twinloop is left out of the prompt until trusted. The system prompt comes from
-  `gate.system_prompt()` (BOX_GUIDANCE, or AGENT_GUIDANCE without a box, + `gate.prompt_sections`, such as the memory
-  indexes); every engine must use it. Staleness (source fingerprints, ageing, instruction-like notes) is computed by
-  twinloop without a model. `memory_lint.py` runs cleanup only when `reasons()` finds work, with a throwaway engine
-  whose gate (`lint_rules`) can only read and write trusted memory and never asks. Untrusted memory never reaches any
-  model. Compaction: `compaction.py` + `Engine.compact()`; the Repl adds the memory checkpoint and the pins.
+- **UI**: `render.Renderer` does all output with rich, and never treats engine text as markup. Ctrl+C inside a prompt comes
+  back as `INTERRUPT`, not as SIGINT. Enter never sends.
+- **Folded output** (`folds.py`, `viewer.py`: Ctrl+O, `:show`): only for reading. The viewer counts as composing, and no key
+  in it answers anything. A model's words in twinloop's own reports go through `render.quote()` (a bar before every screen
+  line).
+- **Other runs** (`runs.py`: reviewer, sub-agents, draft, memory cleanup) are tabs, only for watching: nothing decides by
+  them. Start one with `with ui.runs.start(name)`.
+- **While a task runs** all output goes through `render._Screen`: never write to stdout another way during a run. Exactly
+  one prompt owns the keyboard (`_take_keyboard()`), and while the user is `composing()` only Tab hands it over, so typed
+  text can't approve anything. Never weaken that. Every prompt passes `handle_sigint=False`, or prompt_toolkit removes our
+  Ctrl+C handler.
+- **Swap point = the engine**, not the model. A run ends with exactly one `Done`, which may come after an `Error`. The SDK
+  engine keeps ONE `ClaudeSDKClient` per conversation, owned by a single background task (`_session_main`).
+- **Continuing** (`transcript.py`) uses twinloop's OWN logs and never reads engine storage such as `~/.claude`.
+- **Models**: listing them must spend no usage. **Events**: `events.LIVE_ONLY` ones are shown and never logged.
+- **Engines**: `claude_sdk.py` is the ONLY module that imports `claude_agent_sdk`. `make_engine()` is the only place that
+  knows engine names.
+- **Memory** (`memory.py`): repo memory changed outside twinloop is left out of the prompt until trusted, and untrusted
+  memory never reaches any model. Every engine must use `gate.system_prompt()`. Staleness is computed without a model.
+  Cleanup (`memory_lint.py`) has a gate (`lint_rules`) that can only read and write trusted memory and never asks.
 - **Shared, outside engines**: `policy.py` is a pure function returning allow, ask or deny. `gate.py` runs policy, then
-  approval, then the final verdict, plus the step limit (a checkpoint: it asks "keep going?", and anything but yes sets
-  `limit_hit`). It fails closed. `log.py` is the JSONL log, written by `session.run_task` and the gate.
-- **Details**: `docs/architecture.md` has the input box, events, continuing and models in full, and the steps for adding
-  an engine. Read it before changing those.
+  approval, then the final verdict, plus the step limit (it asks "keep going?", and anything but yes sets `limit_hit`). It
+  fails closed. `log.py` is the JSONL log, written by `session.run_task` and the gate.
 
 ## Rules
 
 1. The UI must never branch on which engine is running.
-2. Every tool call goes through `PermissionGate.check()` before it runs.
-   Errors, timeouts, missing answers and Ctrl+C all mean deny.
+2. Every tool call goes through `PermissionGate.check()` before it runs. Errors, timeouts, missing answers and Ctrl+C all
+   mean deny.
 3. Policy (`policy.decide(tool, input, root, rules)`, pure):
-   - Two modes. In the box (the default) `boxed.decide_boxed()` judges: nothing inside asks, and `policy.decide()` is
-     used only for the web. With `--no-box` `policy.decide()` judges everything: reads and read-only commands in the
-     project are allowed (`bashsafe.py`, conservative: anything it can't reason about asks), every edit and every other
-     command asks, and allow rules don't count for those. Unknown tools ask. twinloop never switches modes by itself
+   - Two modes. In the box (the default) `boxed.decide_boxed()` judges: nothing inside asks, and `policy.decide()` is used
+     only for the web. With `--no-box` `policy.decide()` judges everything: reads and read-only commands in the project are
+     allowed (`bashsafe.py`, conservative: anything it can't reason about asks), every edit and every other command asks,
+     and allow rules don't count for those. Unknown tools ask. twinloop never switches modes by itself
      (`gate._why_no_box()`).
    - `Decision.sandbox` / `GateResult.sandbox` mean "runs in the box". Such an answer never runs without one:
      `gate.runnable_input()` raises, and no approval turns it into a run on the computer.
-   - Reading with git can run programs (fsmonitor, filters, hooks, partial clones): `githooks.reading_runs_code()`. In
-     doubt it asks. Tests: `test_git_reading.py`.
+   - Reading with git can run programs (fsmonitor, filters, hooks, partial clones): `githooks.reading_runs_code()`. In doubt
+     it asks.
    - The home folder as a `--no-box` project: everything under its dot files and folders is private, whatever its name
-     (`secretfiles.in_private_place()`). Tests: `test_no_box_home.py`.
+     (`secretfiles.in_private_place()`).
    - Web (`web = "docs"`, the default): exact hosts in `rules.DOC_SITES` over https don't ask. Never add a site where
      strangers can post pages. The model's own judgement of a page never replaces an approval. Sites the user trusts for
-     good (`sites.py`, `Rules.sites`: the user's own list, and for one project what they said yes to at start): exact
-     hosts, none in `STRANGERS_POST` (re-checked on every load and use), and addresses that `may_carry_data()` still
-     ask. Tests: `test_sites.py`.
+     good (`sites.py`, `Rules.sites`: the user's own list, and for one project what they said yes to at start): exact hosts,
+     none in `STRANGERS_POST` (re-checked on every load and use), and addresses that `may_carry_data()` still ask.
    - Secret files (`secretfiles.py`, by name; `secrets = "hide"`, the default) never go into the box. With `--no-box`,
      reading one asks, a command that could show one asks (`could_show()`), and a Grep that could is denied with a hint.
      Files tracked by git aren't hidden (`git diff` would print them). Tests: `test_secretfiles.py`,
@@ -84,140 +67,132 @@ cli.py ──> ui.Repl ──> session.run_task ──> Engine.run(task) -> asyn
    - Installs (`installs.py`): `plan()` accepts exact command forms only. The download step sees the package lists and
      nothing else of the project, and gets out only through `installs.Proxy` (exact registry hosts, port 443). Only that
      step may write the package cache: commands in the box get a throwaway layer over it, or they could hand it data to
-     carry out. Never mount the project, `/tmp` or the box's `.venv` there. The gate downloads only for
-     `installs.REASON`, never for an `s` answer. Tests: `test_installs.py`, with a fake registry (`-m live`: the real
-     ones). A check gets packages fresh from the lock file (`installs.fresh`, `Workshop._fresh`), never the box's own
-     copy instead when that fails. Tests: `test_fresh_packages.py`.
+     carry out. Never mount the project, `/tmp` or the box's `.venv` there. The gate downloads only for `installs.REASON`,
+     never for an `s` answer. Tests: `test_installs.py`, with a fake registry (`-m live`: the real ones). A check gets
+     packages fresh from the lock file (`installs.fresh`, `Workshop._fresh`), never the box's own copy instead when that
+     fails.
    - `gate.results_dir`: set by the engine from the CLI's own hook fields (never from tool or model text); plain files
      directly in it are readable.
    - Tests for these three: `test_fewer_prompts.py`.
    - Undo: every change to the project is backed up first, by `undo.Backup` when work comes out of the box and
-     `undo.EditBackup` for an edit with `--no-box`. Every record carries the task id (`gate.task_ns`), so
-     `:undo`/`:diff` cover a whole task; only changes the user approved one by one count as `reviewed` (no planted-code
-     warning). Tests: `test_edit_undo.py`, `test_box.py`, `test_old_attacks.py`.
-   - `rules.py` holds user and project rules (`[permissions]`). Precedence: credentials deny > deny rules > protected
-     files (always ask, with no session allow) > ask rules > built-in allows > allow rules > ask. Memory carve-out:
-     edits whose paths are all inside `rules.memory` skip the protected check (`.twinloop` is protected) and, after ask
-     rules, are allowed or denied by `memory.write_problem` (.md only, no symlinks, size caps, no secrets). Tests:
-     `test_memory.py`.
-   - A project `.twinloop.toml` (`projectfile.py` parses, `projectdoors.py` asks, at start only) opens nothing by
-     itself: anyone who can change the repo writes it. Only what `projectfile.STRICTER` proves stricter, and deny/ask
-     rules, count at once; every other rule and each door is a `Want` with its own yes. Answers are kept outside the
-     repo, for the exact words (`Want.key`; never the `why`). A yes goes through `folderdoor.open_`, `tooldoor.add`,
-     `commanddoor.allow` and `sites.set_here`, never around them; what is gone from the file closes. An ask rule must
-     never soften a deny (`policy.decide`). Tests: `test_projectfile.py`; add a case for every new setting or door.
-   - `.twinloop.local.toml` (`localfile.py`) is the same for one user, and no more trusted: it only asks. Never use one
-     that git tracks or that is a link; it's hidden from the box like a secret. `.git/info/exclude` is written only in a
+     `undo.EditBackup` for an edit with `--no-box`. Every record carries the task id (`gate.task_ns`), so `:undo`/`:diff`
+     cover a whole task; only changes the user approved one by one count as `reviewed` (no planted-code warning).
+   - `rules.py` holds user and project rules (`[permissions]`). Precedence: credentials deny > deny rules > protected files
+     (always ask, with no session allow) > ask rules > built-in allows > allow rules > ask. Memory carve-out: edits whose
+     paths are all inside `rules.memory` skip the protected check (`.twinloop` is protected) and, after ask rules, are
+     allowed or denied by `memory.write_problem` (.md only, no symlinks, size caps, no secrets).
+   - A project `.twinloop.toml` (`projectfile.py` parses, `projectdoors.py` asks, at start only) opens nothing by itself:
+     anyone who can change the repo writes it. Only what `projectfile.STRICTER` proves stricter, and deny/ask rules, count
+     at once; every other rule and each door is a `Want` with its own yes. Answers are kept outside the repo, for the exact
+     words (`Want.key`; never the `why`). A yes goes through `folderdoor.open_`, `tooldoor.add`, `commanddoor.allow` and
+     `sites.set_here`, never around them; what is gone from the file closes. An ask rule must never soften a deny
+     (`policy.decide`). Tests: `test_projectfile.py`; add a case for every new setting or door.
+   - `.twinloop.local.toml` (`localfile.py`) is the same for one user, and no more trusted: it only asks. Never use one that
+     git tracks or that is a link; it's hidden from the box like a secret. `.git/info/exclude` is written only in a
      repository `box_git.find()` accepts, and never through a link. `access.who_asked()` reads the door stores, not the
      files.
-   - "Allow for session" keys come from `Decision.remember` and live in the gate, never on disk. Allowing one also
-     answers waiting requests with the same key (`gate._allow_for_session`), never high-risk ones. One for a command
-     that runs on the computer lapses when code it could run changes after the approval was shown (`gate._lapsed`).
-   - Red (high) must stay rare: planted code is red only for files that decide what runs (`risk._decides_what_runs`),
-     else medium, and always listed. After `PROMPTS_BEFORE_NUDGE` prompts in a task the next one is sent back once; the
-     count never allows or permanently blocks anything.
-   - Checking code before a yes: `review.worth_checking()` picks the changed lines that could do harm. It's a reading
-     aid by pattern: never let it allow anything or lower a risk, never use a model or the agent's words, and always say
-     it can miss things. `undo.load_seen()` leaves out changes the user was shown before an earlier yes, across
-     restarts. `v` gives more time (`gate.MAX_READING`; the engine's own limit must be longer). A yes is void if code
-     the command could run changed after it was shown (`gate._changed_meanwhile`). Tests: `test_review.py`.
+   - "Allow for session" keys come from `Decision.remember` and live in the gate, never on disk. Allowing one also answers
+     waiting requests with the same key (`gate._allow_for_session`), never high-risk ones. One for a command that runs on
+     the computer lapses when code it could run changes after the approval was shown (`gate._lapsed`).
+   - Red (high) must stay rare: planted code is red only for files that decide what runs (`risk._decides_what_runs`), else
+     medium, and always listed. After `PROMPTS_BEFORE_NUDGE` prompts in a task the next one is sent back once; the count
+     never allows or permanently blocks anything.
+   - Checking code before a yes: `review.worth_checking()` picks the changed lines that could do harm. It's a reading aid by
+     pattern: never let it allow anything or lower a risk, never use a model or the agent's words, and always say it can
+     miss things. `undo.load_seen()` leaves out changes the user was shown before an earlier yes, across restarts. `v` gives
+     more time (`gate.MAX_READING`; the engine's own limit must be longer). A yes is void if code the command could run
+     changed after it was shown (`gate._changed_meanwhile`).
    - Approval boxes must never cut text without saying so: the console's `soft_wrap=True` crops panels, tables and code
      blocks, so print those with `soft_wrap=False`, and shorten lines with `render.cut()`.
-   - In use outside the project (`homelinks.py`: linked from the home folder, loaded by `.envrc`, hiding a program on
-     PATH, twinloop's own config): held in the box like the hooks folder and what the user's `deny`/`ask` rules for
-     `Edit(...)` cover, and named in the question with `--no-box`.
+   - In use outside the project (`homelinks.py`: linked from the home folder, loaded by `.envrc`, hiding a program on PATH,
+     twinloop's own config): held in the box like the hooks folder and what the user's `deny`/`ask` rules for `Edit(...)`
+     cover, and named in the question with `--no-box`.
    - Protected names that are links (`homelinks.protected_ends()`: also links inside protected folders, and links behind
-     links): the files they lead to are protected too. Tests: `test_break_in.py`.
+     links): the files they lead to are protected too.
    - `copyback.CopyBack` knows what may not come out by itself: `PROTECTED` names at any depth (keep `sandbox.PROTECTED`
      equal to `policy.PROTECTED_PARTS`), `KEPT_OUT_DIRS`, files that run by themselves, links that lead out. More than
      `MAX_DELETES` files deleted or emptied wait too.
-   - `cli.amain` takes the project's folders out of PATH for twinloop itself; `sandbox.SANDBOX_PATH` keeps the original
-     for commands in the box.
-   - `abilities.py` (`:access`): every line has example actions, sorted by `gate.preview()`. Never write by hand what
-     asks and what doesn't; add an example when a new kind of action gets a rule. `preview()` must match `gate.check()`
-     and never decide anything. Tests: `test_abilities.py`.
-   - The box (the default; `--no-box` turns it off; `gate.box`, `gate.shop`; design in `docs/box-design.md`):
-     `workshop.py` puts it together. `wall.py` is the list of what exists inside, `openbox.py` the open sandbox,
-     `box_helper.py` the tools in it, `tooldoor.py` programs from outside `/usr`, `notes.py` the memory copy, `box.py`
-     the copy of the project, `boxed.py` the decisions, `box_git.py` brings commits out, `access.py` the screen. Inside,
-     nothing asks; everything that leaves is a door. Never loosen:
+   - `cli.amain` takes the project's folders out of PATH for twinloop itself; `sandbox.SANDBOX_PATH` keeps the original for
+     commands in the box.
+   - `abilities.py` (`:access`): every line has example actions, sorted by `gate.preview()`. Never write by hand what asks
+     and what doesn't; add an example when a new kind of action gets a rule. `preview()` must match `gate.check()` and never
+     decide anything.
+   - The box (the default; `--no-box` turns it off; `gate.box`, `gate.shop`; design in `docs/box-design.md`): `workshop.py`
+     puts it together. `wall.py` is the list of what exists inside, `openbox.py` the open sandbox, `box_helper.py` the tools
+     in it, `tooldoor.py` programs from outside `/usr`, `notes.py` the memory copy, `box.py` the copy of the project,
+     `boxed.py` the decisions, `box_git.py` brings commits out, `access.py` the screen. Inside, nothing asks; everything
+     that leaves is a door. Never loosen:
      - Everything in the box comes from `Workshop.plan()`, and `:access` draws that list. Never add a mount another way.
-     - Engines run box tools only through `gate.use()`, which runs only a call `check()` allowed, once. The CLI's own
-       file and shell tools are off, and `_tool_name()` keeps them from passing for ours.
-     - Files the box can write to are read or changed from outside only while it's shut (`Workshop.shut`). The
-       exceptions (`installs.plan`) never follow links or wait for pipes. `wall.make_points()` runs before each opening,
-       because bwrap follows links to mount points.
+     - Engines run box tools only through `gate.use()`, which runs only a call `check()` allowed, once. The CLI's own file
+       and shell tools are off, and `_tool_name()` keeps them from passing for ours.
+     - Files the box can write to are read or changed from outside only while it's shut (`Workshop.shut`). The exceptions
+       (`installs.plan`) never follow links or wait for pipes. `wall.make_points()` runs before each opening, because bwrap
+       follows links to mount points.
      - What the helper answers is text for the model. Nothing outside decides by it: commands in the box can fake it.
      - Nothing outside may run git in `tree/`, or in the box's `git/`.
      - Secret files and files under `deny Read(...)` never go in.
      - Doors are opened and closed only by ui.py, with what the user typed, and by projectdoors.py, after their yes at
        start. `test_run.py::test_the_agent_has_no_way_to_call_it` lists who may call what.
      - `:allow` (`commanddoor.py`): the agent may choose nothing about such a command but when it runs. Exact text, no
-       shell, from the home folder, no word or program the agent can change, the program pinned by its contents, and all
-       of it checked again right before it runs (`gate.use`). Deny and ask rules come first. Tests:
-       `test_command_door.py`.
-     - `git push` (`pushdoor.py`): asks every time, never for the session. What is pushed is the commit the user was
-       shown, by twinloop, without hooks; where it goes is checked again after the yes (`still`). Any form or setting
-       that could send more or start a program makes `plan()` return None: an ordinary command. Tests:
-       `test_push_door.py`.
+       shell, from the home folder, no word or program the agent can change, the program pinned by its contents, and all of
+       it checked again right before it runs (`gate.use`). Deny and ask rules come first.
+     - `git push` (`pushdoor.py`): asks every time, never for the session. What is pushed is the commit the user was shown,
+       by twinloop, without hooks; where it goes is checked again after the yes (`still`). Any form or setting that could
+       send more or start a program makes `plan()` return None: an ordinary command.
      - A folder opened with `:open` (`folderdoor.py`) goes in as a read-only copy made by `Box`, never as a mount of the
-       real folder: a file or socket that appears there later must not show up inside. Tests: `test_folderdoor.py`.
+       real folder: a file or socket that appears there later must not show up inside.
      - `:open ... write`: the copy is writable, kept apart from one to read, and comes out only through
-       `Workshop.bring_out()` with the folder's own `Box` and all the project's rules, plus what the project itself
-       loads from there (`homelinks.used_by`). Its names are full paths (`Workshop.whose`), the project's are relative.
-       Undo records lie with the folder and carry `by`; `undo._runs_everywhere` joins them to the task. Its installed
-       packages are throwaway layers, like the project's. Tests: `test_folder_write.py`.
-     - `bring_out()` holds what runs by itself, with the exact content for the yes; your version wins a conflict; your
-       git reads only the box's object files. Commits only move forward. It runs none of your hooks (`box_git.QUIET`):
-       they may call a script the agent just changed.
-     - Repositories (`box_git.find`, `Box.repos`): a `.git` file is followed only when the other side points back, else
-       a planted one brings in another repository. Your git never looks further up than the repository meant
-       (`GIT_CEILING_DIRECTORIES`). Tests: `test_box_repos.py`.
+       `Workshop.bring_out()` with the folder's own `Box` and all the project's rules, plus what the project itself loads
+       from there (`homelinks.used_by`). Its names are full paths (`Workshop.whose`), the project's are relative. Undo
+       records lie with the folder and carry `by`; `undo._runs_everywhere` joins them to the task. Its installed packages
+       are throwaway layers, like the project's.
+     - `bring_out()` holds what runs by itself, with the exact content for the yes; your version wins a conflict; your git
+       reads only the box's object files. Commits only move forward. It runs none of your hooks (`box_git.QUIET`): they may
+       call a script the agent just changed.
+     - Repositories (`box_git.find`, `Box.repos`): a `.git` file is followed only when the other side points back, else a
+       planted one brings in another repository. Your git never looks further up than the repository meant
+       (`GIT_CEILING_DIRECTORIES`).
      - No sandbox: no command and no box, never a fallback to the project.
-     - Goals (`goal.py`, `:goal`): only exit code 0 of the check, from a fresh box (`Workshop.run_check`), passes; never
-       the agent's words or the output. After that the reviewer (`reviewer.py`) can only hold work back: never let it
-       make up for a failed check, and no clear answer is never a yes. It gets no words or notes of the agent, and
-       `gate.for_review` only lets it read, in a read-only box. Only the user freezes files (`:freeze`); `Box.put_back`
-       restores them before the check. Until then only notes leave (`gate.notes_leave`), and commands for outside are
-       listed, not asked. A check the agent proposed gets no more than its own commands (`gate.why_not_check`), and
-       never replaces yours. All rounds share one task id (`gate.goal`). The report always names changed tests. Tests:
-       `test_goal.py`, `test_goal_limits.py`, `test_reviewer.py`.
+     - Goals (`goal.py`, `:goal`): only exit code 0 of the check, from a fresh box (`Workshop.run_check`), passes; never the
+       agent's words or the output. After that the reviewer (`reviewer.py`) can only hold work back: never let it make up
+       for a failed check, and no clear answer is never a yes. It gets no words or notes of the agent, and `gate.for_review`
+       only lets it read, in a read-only box. Only the user freezes files (`:freeze`); `Box.put_back` restores them before
+       the check. Until then only notes leave (`gate.notes_leave`), and commands for outside are listed, not asked. A check
+       the agent proposed gets no more than its own commands (`gate.why_not_check`), and never replaces yours. All rounds
+       share one task id (`gate.goal`). The report always names changed tests.
      - Goal drafts (`draft.py`, `:goal draft`): the engine only reads (`gate.for_draft`), its check is tried only with
-       `gate.try_check` (the agent's rights, all changes thrown away). Show all of a draft; save or start nothing before
-       the user's yes, and never replace their `:check` or `:freeze` without another. Tests: `test_goal_draft.py`.
-     - Goal queue (`goalqueue.py`, `aside.py`): only `:queue start` starts it. Unfinished or held work is set aside
-       whole; never pick files, and never delete it without the user. Tests: `test_goal_queue.py`.
+       `gate.try_check` (the agent's rights, all changes thrown away). Show all of a draft; save or start nothing before the
+       user's yes, and never replace their `:check` or `:freeze` without another.
+     - Goal queue (`goalqueue.py`, `aside.py`): only `:queue start` starts it. Unfinished or held work is set aside whole;
+       never pick files, and never delete it without the user.
      - Sub-agents (`subagents.py`): only the boxed main agent's gate offers them (`gate.specs()`), for every engine; the
-       SDK's own stay off. `gate.for_subagent` only reads, asks nobody and gives them only their task. Their box opens
-       only while the main one is shut and `gate.on_box` is held. None outlives its task (`gate.end_subagents`). Limits
-       only from the user config; a call over them is refused whole, never queued. Their tokens count for the goal. Tests:
-       `test_subagents.py`.
+       SDK's own stay off. `gate.for_subagent` only reads, asks nobody and gives them only their task. Their box opens only
+       while the main one is shut and `gate.on_box` is held. None outlives its task (`gate.end_subagents`). Limits only from
+       the user config; a call over them is refused whole, never queued. Their tokens count for the goal.
      Tests: `test_box.py`, `test_box_git.py`, `test_box_gate.py`, `test_box_break_in.py`, `test_openbox.py`,
      `test_workshop.py`, `test_access.py`; add a case for every new door.
    - File names, notes and the agent's own words are printed with `policy_paths.shown()`, on one line: `clean()` keeps
      newlines, and a newline could draw a fake line next to a question.
    - `:approvals` (`approvals.py`) only reads twinloop's own logs.
-   - `gate.user_command()` (`:run`) skips the approval: only ui.py may call it, with what the user typed, and it only
-     ever runs in the box. `gate.set_away()` (`:away`) only turns "ask" into "deny".
-   - A timeout denies, and the reason tells the agent to carry on without the action. Never make a timeout or error
-     allow.
+   - `gate.user_command()` (`:run`) skips the approval: only ui.py may call it, with what the user typed, and it only ever
+     runs in the box. `gate.set_away()` (`:away`) only turns "ask" into "deny".
+   - A timeout denies, and the reason tells the agent to carry on without the action. Never make a timeout or error allow.
    - Approval fatigue: the gate attaches `risk.assess()` (twinloop's own analysis, never the agent's description) to
      `ApprovalNeeded`; high risk is never remembered for the session, and an analysis error counts as high. Answers are
-     single keys, with no delays or typed words (they only teach the user to wait and approve). A Bash command that
-     would ask and is `risk.too_long()` (several lines, > 4 chained, or nested: `risk.nested_commands()`) is denied with
-     `gate.SPLIT_MESSAGE` without asking (`long_commands = "split"`, the default). `s` answers with
-     `Answer(sandbox=True)`, and the gate returns a box result. Tests: `test_risk.py`; add a case for every new risk
-     pattern. `shelldata.mask()` hides words that are certainly plain text (sed scripts, grep patterns, awk programs)
-     from the path checks. It must prove a word harmless; anything unclear stays visible. Tests: `test_shelldata.py`.
-     Access grants (`risk.ACCESS_PATHS` / `ACCESS_COMMANDS`: SSH keys and config, sudoers, accounts, firewall, tunnels,
-     remote desktop) are always high + host, named first; never weaken that.
-   - Planted code: the gate passes `undo.changed_since()` to `risk.assess(recent=...)` so approvals warn about it, and
-     adds `ApprovalNeeded.changes` (summaries) and `_diff` (for `v`, never logged). `githooks.commit_runs_code()`
-     decides if a commit counts; any doubt means it does. Shell parsing for nesting lives in `shellscan.py`
-     (quote-aware); add a case to `test_risk.py` for every new wrapper or nesting form.
-   - Tests: `test_bashsafe.py` (adversarial), `test_rules.py`, `test_rules_cli.py`, `test_policy.py`,
-     `test_old_attacks.py` (what reviews of the earlier sandbox found, against the box). Add a case for every new
-     read-only command or rule form.
+     single keys, with no delays or typed words (they only teach the user to wait and approve). A Bash command that would
+     ask and is `risk.too_long()` (several lines, > 4 chained, or nested: `risk.nested_commands()`) is denied with
+     `gate.SPLIT_MESSAGE` without asking (`long_commands = "split"`, the default). `s` answers with `Answer(sandbox=True)`,
+     and the gate returns a box result. Tests: `test_risk.py`; add a case for every new risk pattern. `shelldata.mask()`
+     hides words that are certainly plain text (sed scripts, grep patterns, awk programs) from the path checks. It must
+     prove a word harmless; anything unclear stays visible. Access grants (`risk.ACCESS_PATHS` / `ACCESS_COMMANDS`: SSH keys
+     and config, sudoers, accounts, firewall, tunnels, remote desktop) are always high + host, named first; never weaken
+     that.
+   - Planted code: the gate passes `undo.changed_since()` to `risk.assess(recent=...)` so approvals warn about it, and adds
+     `ApprovalNeeded.changes` (summaries) and `_diff` (for `v`, never logged). `githooks.commit_runs_code()` decides if a
+     commit counts; any doubt means it does. Shell parsing for nesting lives in `shellscan.py` (quote-aware); add a case to
+     `test_risk.py` for every new wrapper or nesting form.
+   - Tests: `test_bashsafe.py` (adversarial), `test_rules.py`, `test_rules_cli.py`, `test_policy.py`, `test_old_attacks.py`
+     (what reviews of the earlier sandbox found, against the box). Add a case for every new read-only command or rule form.
 4. SDK hardening lives in `claude_sdk.harden()` and is applied LAST:
    - A PreToolUse hook with `matcher=None` and `on_failure="block"`.
    - `setting_sources=[]`, `allowed_tools=[]`, `permission_mode="default"`.
