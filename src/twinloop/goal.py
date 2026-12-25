@@ -130,13 +130,14 @@ RULES = ("Work until the goal is reached, in as many steps as you need. Don't we
          "make it pass: the user sees which tests changed. Only if you can't go on, end your reply with one line, STOP: needs you, "
          "<your question> (something only the user can decide or provide), or STOP: impossible, <why> (the goal can't be reached).")
 WITH_CHECK = "When you stop, twinloop runs this check itself, in a fresh box over your files: {check}\nExit code 0 means the goal is " \
-             "reached. Packages you installed are installed again for it, from the lock file. Otherwise you get the output and go on."
+             "reached. Packages you installed are installed again for it, from the lock file. Otherwise you get the output and go on. " \
+             "It runs in any case, so if it takes long, don't run all of it yourself first: run the tests for what you changed."
 CONCLUDE = ("End your reply with a line CONCLUSION: and below it a short conclusion for the user, who reads that and maybe nothing else: what "
             "works now and how to try it, what you decided for them, and what is missing or worth a look. About the whole goal, not only the "
             "latest round. Plain words, at most 10 short lines. A STOP or CHECK line comes after it.")
 PROPOSE = ("When you stop, twinloop runs a check itself, in a fresh box over your files, and exit code 0 means the goal is reached. The "
            "user gave no check, so end your last reply with one line, CHECK: <command>. One shell command on one line, that fails as long as "
-           "the goal isn't reached (usually the tests that cover it).")
+           "the goal isn't reached (usually the tests that cover it), and runs no test twice.")
 ASK_AGAIN = "twinloop: your reply had no usable check{why}. Reply with only one line, CHECK: <command>"
 MAX_TOLD = 12_000  # characters of a check's output
 

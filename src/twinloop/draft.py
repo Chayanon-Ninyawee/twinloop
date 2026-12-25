@@ -94,7 +94,7 @@ def parse(text: str) -> Draft:
 FORM = """Reply with exactly one ```json block, and nothing after it:
 {"goal": "one sentence", "requirements": ["..."], "check": "one shell command", "freeze": ["path"], "questions": ["..."]}
 - requirements: a short list. Each is one thing that can be seen to be done or not, in the user's sense, with nothing they didn't ask for.
-- check: one command on one line that exits with 0 only once the goal is reached. It should fail now, for the right reason: for example, name the new test file the agent has to write, and then run the project's other tests too. It runs in a sandbox without network.
+- check: one command on one line that exits with 0 only once the goal is reached. It should fail now, for the right reason: for example, name the new test file the agent has to write, and run the project's other tests too, but no test twice: `pytest tests/test_new.py tests` does both, `pytest tests/test_new.py && pytest` runs the new ones twice. It runs in a sandbox without network.
 - freeze: files or folders that exist and decide what the check proves, but that this goal has no reason to change (shared test setup, test settings, existing tests). Never a folder the agent has to add files to.
 - questions: only where the user's answer changes the result and the files don't answer it. Usually none, at most 5."""
 

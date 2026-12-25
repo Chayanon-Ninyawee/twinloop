@@ -326,10 +326,12 @@ in between waits for you.
 
 ```
 :queue add add a --json option, documented in the README
-check: uv run pytest -q tests/test_json.py && uv run pytest -q
+check: uv run pytest -q tests/test_json.py tests
 freeze: tests/conftest.py pyproject.toml
 ```
 
+- **A check that takes long is what makes a queue slow**, because each round of each goal runs it. Name the new test file and the test folder in one
+  command, as above: it fails while the file is missing, and runs no test twice, as `pytest tests/test_json.py && pytest` would.
 - **Its own check and frozen files.** The last lines `check:` and `freeze:` are for this goal only (`freeze: none` freezes nothing).
   Without them it gets a copy of the project's `:check` and `:freeze` as they are now, and shows them. Changing those later
   doesn't change it, and it doesn't change those. Without any check, it isn't queued. `:queue add` alone takes the text in the input box.
