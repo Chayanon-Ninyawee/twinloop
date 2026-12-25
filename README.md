@@ -167,6 +167,7 @@ Everything else is a door out of the box, each with its own risk:
 | Other web pages, web search | yes | the same, from anyone, and the address or search can carry your code out |
 | A tool you add (`:tools add`) | only you can | the agent can read everything in it, and Claude's service sees what it reads |
 | A folder you open (`:open`) | only you can | the same, and what it read can leave through every other door |
+| A file or folder you drag in | yes, every time | the same, for this conversation: it gets a copy without files that look like secrets |
 | The same to change (`:open ... write`) | only you can | also: whatever else uses that folder then runs the agent's code |
 | An image for virtual machines (`:vm add`) | only you can | the agent can read everything in it, and Claude's service sees what it reads. The file itself never changes |
 | KVM, for faster virtual machines (`:vm kvm on`) | only you can | every program in the box can talk to a part of your computer's kernel; a bug in it could let one out of the box |
@@ -678,6 +679,47 @@ the sent message names its pictures. Write something to go with them: a picture 
   link, twinloop says where it leads.
 - An engine that can't take pictures says so, and nothing is attached.
 
+### Dragging files in (`:drop`)
+
+Drag files or folders from your file manager into the input box. Your terminal pastes their paths, and twinloop takes a paste for a drop only
+if all of it is paths that exist. Any other text stays text, also with a path in it.
+
+- **From the project:** the path goes into your message, as with `@`. Nothing is asked or read.
+- **From elsewhere:** you see the name, the size and the number of files, and are asked if the agent may read a copy. twinloop reads
+  nothing before your yes, only names and sizes. The copy is read-only in the box, at `/run/twinloop/dropped`, and is deleted with
+  `:new` or when twinloop ends. The original never changes.
+- **Left out, and named:** files that may hold passwords (`.env`, `*.pem` ...), what your rules don't let the agent read, links, git data and
+  installed packages in a folder. If you drop a link itself, twinloop says where it leads and doesn't follow it.
+- **Not possible:** your home folder, `~/.config`, `~/.ssh` and the like, a folder that contains the project, and more than 20,000 files or 2 GB.
+- **A picture** goes along as a picture, as with `:image`. If it's too large for that, it's attached as a file.
+- **Answering:** press Tab, then the key (`y`, `n`). Without Tab no key counts, so what you type or paste can't answer. `t` keeps the path as plain text.
+- With `--no-box` there is no copy: the path goes into your message, and reading the file asks you.
+
+A line above the box shows what goes with your next message.
+
+| Command | What it does |
+|---|---|
+| `:drop` | Lists what the agent can read, or shows the upload that is waited for. |
+| `:drop <file or folder>` | The same as dragging it in, if your terminal can't do that. |
+| `:drop remove [n\|all]` | Takes a copy out of the box again. What the agent already read stays in the conversation. |
+| `:drop stop` | Stops waiting for an upload, and deletes its folder. |
+
+Goals in the queue can't use dropped files, because each starts a new conversation.
+
+**Over SSH** a file you drop is normally on your own computer, and twinloop on the server can't reach it. twinloop says so and asks. If the path
+exists on the server too, it asks which one you mean. For your own files:
+
+1. It names the server and asks if you want to upload them there. After a no, nothing happens.
+2. After a yes, it shows an `scp` command. Run it on your own computer, in a new terminal. Its target is a new, empty folder that only you can use.
+   The command has the address your SSH connection uses. If you reach the server by another name or through another computer, change that part.
+3. twinloop sees when the files are there, lists them, and asks if the agent may read a copy. `w` waits for more.
+4. The folder is deleted when the agent has its copy, when you say no, with `:new`, and when twinloop ends, also if your SSH connection
+   drops or you close the terminal. If twinloop is killed hard (`kill -9`, a power cut), its next start deletes it. In `tmux` or `screen` twinloop
+   goes on without you, and so the folder stays until you come back.
+
+`scp` follows links: what a link in your folder points to is uploaded as a normal file, and twinloop can't tell. So look at the list before you say yes.
+Files that may hold passwords are uploaded too, but the agent doesn't get them. Paths of a Windows computer (`C:\...`) aren't recognized.
+
 ### While a task runs
 
 Above the box you see the last lines of the model's thinking in small grey
@@ -699,7 +741,7 @@ The box stays open, so you can type to the agent without stopping it:
 - If the task finishes first, your queued messages become the next task. If
   you cancel it or it fails, they go back into the box instead.
 - `:help`, `:access`, `:model` (from the next task), `:diff`, `:away`,
-  `:approvals`, `:image` and `:todo` work meanwhile.
+  `:approvals`, `:image`, `:drop` and `:todo` work meanwhile, and so does dragging files in.
   `:q!` cancels the task and quits. Other commands wait until it's done.
 
 The same action several times in a row is one line with a count, such as

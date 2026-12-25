@@ -10,6 +10,7 @@ import asyncio
 import dataclasses
 import os
 import re
+import signal
 import sys
 import uuid
 from collections.abc import Callable, Coroutine
@@ -17,6 +18,8 @@ from pathlib import Path
 from typing import Any, TextIO
 
 from twinloop import goalqueue, pictures
+from twinloop.drop import Drop
+from twinloop.dropping import Dropping
 from twinloop.engines.base import Engine, ModelInfo, describe_model
 from twinloop.events import (LIVE_ONLY, ApprovalNeeded, Done, Error, Event, MessageRead, MessageUnread, QuestionAsked, Reply, Text,
                              TextDelta, ThinkingDelta, ToolRequest, ToolResult, Usage)
@@ -158,6 +161,8 @@ class Repl:
         self._queue: list[tuple[str, str]] = []   # (id, text) sent while running, not read by the agent yet
         self.attached: list[Picture] = []         # `:image`: they go with your next message
         self._pictures: dict[str, list[Picture]] = {}  # those of messages sent while running, by id
+        self.drops = Dropping(self)               # files you drag into the box (dropping.py)
+        self._as_typed: dict[str, tuple[str, str, list[Any]]] = {}  # messages sent while running with such files: (text, lines about them, all files then)
         self._carried: list[Picture] = []         # those of what run_one() gets next
         self._kind = "task"                       # what run_one() is running
         self._last_done: Done | None = None
@@ -186,7 +191,9 @@ class Repl:
         self._input = value
         if self._hosts_box:  # Ctrl+O works in its box, with or without a task
             value.folds, value.runs, value.before_view = self.r.folds, self.runs, self.r.flush
-            value.show_message = lambda text: self.r.user_message(text, self._labels(self.attached))
+            value.show_message = lambda text: self.r.user_message(text + self.drops.lines(), self._labels(self.attached))
+            value.on_drop = lambda paths: self.drops.at_once(paths)
+            value.notes_above = lambda: self.drops.above()
             value.attached = lambda: self._labels(self.attached)
             if self.gate is not None:  # what `@` offers
                 value.files = Files(self.gate.project_root, lambda: getattr(self.gate.rules, "secrets", "hide") == "show")
@@ -254,6 +261,8 @@ class Repl:
             ends = 0
             if isinstance(got, Cmd):
                 await self._busy_command(got.text.strip())
+            elif isinstance(got, Drop):
+                await self.drops.handle(got)
             elif got.strip():
                 self.send_while_running(got.strip())
 
@@ -262,15 +271,19 @@ class Repl:
         ends before that, take_queued() makes it the next task."""
         msg_id = str(uuid.uuid4())
         self._queue.append((msg_id, text))
+        send = text
+        if note := self.drops.news():  # it can't wait for the next task
+            send = f"{text}\n\n{note}"
+            self._as_typed[msg_id] = text, self.drops.lines(), list(self.drops.kept)
         if with_it := self._take_attached():
             self._pictures[msg_id] = with_it
             self._log_pictures(msg_id, with_it)
         self._show_queue()
         if self._kind == "task":  # not into twinloop's own checkpoint or compaction
-            self.engine.add_message(msg_id, text, *([with_it] if with_it else []))
+            self.engine.add_message(msg_id, send, *([with_it] if with_it else []))
 
     def _show_queue(self) -> None:
-        self.r.queued = [with_pictures(text, self._labels(self._pictures.get(i, []))) for i, text in self._queue]
+        self.r.queued = [with_pictures(text + self._as_typed.get(i, ("", ""))[1], self._labels(self._pictures.get(i, []))) for i, text in self._queue]
 
     def empty_queue(self) -> tuple[str, list[Picture]]:
         """The messages the agent never read, as one, and their pictures."""
@@ -292,6 +305,7 @@ class Repl:
 
     def _take_attached(self) -> list[Picture]:
         them, self.attached = self.attached, []
+        self.drops.sent()
         return them
 
     def attach_again(self, them: list[Picture]) -> None:
@@ -374,7 +388,7 @@ class Repl:
                 asyncio.get_running_loop().create_task(self.engine.cancel())
         elif cmd == f"{PREFIX}exit":
             self.r.warn(f"a task is running: Ctrl+C cancels it, {PREFIX}q! cancels it and quits")
-        elif cmd in [f"{PREFIX}{c}" for c in ("help", "access", "model", "diff", "away", "approvals", "show", "image", "todo")]:
+        elif cmd in [f"{PREFIX}{c}" for c in ("help", "access", "model", "diff", "away", "approvals", "show", "image", "drop", "todo")]:
             await self.command(line)
         elif cmd == f"{PREFIX}skill" and not parsed[1].strip():
             self.show_skills()
@@ -438,6 +452,7 @@ class Repl:
             return
         if self._sigints >= 2:
             self.r.line("^C again: hard exit", "bold red")
+            self.drops.clear_now()
             self.log.write("exit", {"reason": "double ctrl+c"})
             self.log.close()
             os._exit(130)
@@ -445,6 +460,18 @@ class Repl:
         self._interrupt.set()
         if self.running and self._kind != "busy":  # else the engine has nothing to cancel
             asyncio.get_running_loop().create_task(self.engine.cancel())
+
+    def on_hangup(self, signum: int) -> None:
+        """The terminal or the SSH connection is gone (SIGHUP), or something
+        ends twinloop (SIGTERM). It ends as it would without us, but what you
+        dropped or uploaded doesn't stay. Prints nothing: nobody may be there."""
+        try:
+            self.drops.clear_now()
+            self.log.write("exit", {"reason": signal.Signals(signum).name})
+            self.log.close()
+        finally:
+            signal.signal(signum, signal.SIG_DFL)
+            os.kill(os.getpid(), signum)
 
     # -- events ----------------------------------------------------------------------
 
@@ -471,9 +498,14 @@ class Repl:
             case MessageRead():
                 self._queue = [q for q in self._queue if q[0] != ev.id]
                 self._show_queue()
-                self.r.user_message(ev.text, self._labels(self._pictures.get(ev.id, [])))
+                text, files, told = self._as_typed.get(ev.id, (ev.text, "", None))
+                if told is not None:
+                    self.drops.told = told
+                self.r.user_message(text + files, self._labels(self._pictures.get(ev.id, [])))
             case MessageUnread():  # take_queued() decides what happens to it
-                self._queue.insert(0, (ev.id, ev.text))
+                if ev.id in self._as_typed:  # the agent didn't hear of the files after all
+                    self.drops.told = []
+                self._queue.insert(0, (ev.id, self._as_typed.get(ev.id, (ev.text,))[0]))
                 self._show_queue()
             case ToolRequest():
                 self.r.tool_request(ev)
@@ -798,6 +830,8 @@ class Repl:
             self.r.line("new conversation: previous context cleared", "bold")
         elif cmd == f"{PREFIX}image":
             await self.cmd_image(arg.strip())
+        elif cmd == f"{PREFIX}drop":
+            await self.drops.command(arg.strip())
         elif cmd == f"{PREFIX}compact":
             await self.compact(manual=True)
         elif cmd == f"{PREFIX}handoff":
@@ -858,8 +892,12 @@ class Repl:
             self.r.warn(f"unknown command {cmd}; try {PREFIX}help")
         return True
 
-    async def new_conversation(self) -> None:
+    async def new_conversation(self, keep_drops: bool = False) -> None:
         await self.engine.reset()
+        if not keep_drops:
+            await self.drops.clear()
+        self.drops.told = []
+        self._as_typed = {}
         self.turns = []
         self.last_usage = None
         self._pins_next = None
@@ -1037,7 +1075,7 @@ class Repl:
             self.r.warn("compaction didn't finish; the conversation is unchanged")
             return
         self._folders_told, self._commands_told, self._images_told = [], [], ([], False)  # the summary may have left them out
-        self._skills_told, self._mcp_told = [], []
+        self._skills_told, self._mcp_told, self.drops.told = [], [], []
         self._pins_next = pins([text for t in self.turns
                                 for text in (t.task, *(e.text for e in t.events if isinstance(e, MessageRead)))])
         if self._todo is not None:
@@ -2327,6 +2365,9 @@ class Repl:
 
             self._mcp_told = servers
             news.append(mcpservers.for_the_agent(servers))
+        if note := self.drops.news():
+            self.drops.told = list(self.drops.kept)
+            news.append(note)
         return "\n".join(news)
 
     def _show_no_box(self) -> None:
@@ -2531,6 +2572,9 @@ class Repl:
                 if not await self.command(line.text.strip()):
                     break
                 continue
+            if isinstance(line, Drop):
+                await self.drops.handle(line)
+                continue
             task = line.strip()
             if not task:
                 continue
@@ -2544,6 +2588,7 @@ class Repl:
             self._carried = self._take_attached()
             await self._run_and_tidy(task)
         await self._stop_lint()
+        await self.drops.clear()
         self.r.dim("bye")
 
     async def _run_and_tidy(self, task: str, send: str | None = None) -> None:

@@ -18,6 +18,7 @@ from pathlib import Path
 
 SYSTEM, TOOLS, PROJECT, MEMORY, PACKAGES, OWN = "system", "tools", "project", "memory", "packages", "twinloop"
 FOLDERS = "folders"  # copies of other folders you opened (folderdoor.py)
+DROPPED = "dropped"  # copies of what you dragged into the input box (drop.py)
 IMAGES, DEVICES = "images", "devices"  # for virtual machines (vmdoor.py)
 
 

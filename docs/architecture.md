@@ -33,6 +33,22 @@ Moved out of `CLAUDE.md`, which has to stay short enough to reach the agent whol
   a paste never opens it. The path replaces the `@`: the CLI attaches the file of an `@path` itself, past the gate.
   `CLAUDE_CODE_DISABLE_FILE_MENTIONS` turns that off, but only with the box (`test_options_hardened_against_loosening_extras`
   fixes the environment without one).
+- Pictures: the UI asks `engine.takes_pictures` before it reads one, for `:image` and for dropped ones.
+- **Dropped files** (`drop.py`: parsing, looking, copying; `dropping.py`: the questions and `:drop`). The paste handler calls
+  `drop.parse()`, which wants the whole paste to be existing paths (over SSH also likely ones that aren't here). `on_drop` gives the mention for files in the
+  project; otherwise the box closes with a `Drop`, 0.15 s later because some terminals send files one by one. Whoever reads the box
+  (`Repl.loop()`, `_type_along()`) gives it to `Dropping.handle()`. `look()` opens only folders; `bring_in()` and `read_picture()` read, and only
+  `Dropping._take()` calls them, after the yes. They walk by file descriptor with `O_NOFOLLOW` and check that the top is the same inode as when you were asked.
+- Questions about a drop use `read(kind="drop")`: eager bindings swallow every key and paste, and an answer counts only after Tab. If the box has to close
+  for an approval or because the task ended, `again()` puts the `Drop` back, and the next box asks again. After Tab, `composing()` is true,
+  so an approval can't take over between Tab and the answer.
+- Copies are in `own/dropped-<pid>-<session>`, which `Workshop.plan()` always mounts read-only at `drop.INSIDE`. So a file can come or go while the box is
+  open, without ending the agent's programs. Empty that folder, never delete it: an open box would keep the old one.
+- Over SSH, `Upload` makes a private folder (its path needs no quotes, because an older `scp` has a shell on the server read it). `_arrived()`
+  polls it, and `PromptInput.bring()` interrupts the box only when you aren't typing. When the
+  connection drops or something ends twinloop (SIGHUP, SIGTERM), `Repl.on_hangup()` deletes the folder and the copies first. Only SIGKILL or a power cut
+  leaves them, until the next start (`remove_old_uploads()`): the pid is in the name.
+
 ## Telling things apart
 
 - `look.py` has the only backgrounds: your messages, queued ones, and what is selected. Each sets text and background, so it
@@ -133,6 +149,7 @@ Tests that `CLAUDE.md` names itself aren't repeated here.
 | Typing while a task runs | `test_busy_input.py`, `test_busy_terminal.py` |
 | `@` in the input box | `test_mentions.py` |
 | Pictures in messages (`:image`) | `test_images.py` |
+| Files dragged into the input box, `:drop`, uploads over SSH | `test_drop.py` (`scp` itself isn't run) |
 | Reading with git | `test_git_reading.py` |
 | The home folder with `--no-box` | `test_no_box_home.py` |
 | Web and trusted sites | `test_sites.py` |

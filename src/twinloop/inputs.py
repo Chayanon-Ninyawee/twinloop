@@ -6,8 +6,8 @@
   `@` offers the project's files (mentions.py).
 - PlainInput: anything else (pipes, files, tests). Ctrl+C arrives as SIGINT.
 
-read() returns the text, a Cmd (a command from the command line), None on
-EOF, or INTERRUPT when the user pressed Ctrl+C inside the prompt (raw mode: no
+read() returns the text, a Cmd (a command from the command line), a Drop (you
+dragged files in, and have to be asked about them), None on EOF, or INTERRUPT when the user pressed Ctrl+C inside the prompt (raw mode: no
 SIGINT is sent). PlainInput only returns text; commands there are lines that
 start with ":".
 """
@@ -28,7 +28,8 @@ from prompt_toolkit.completion import Completer, Completion
 from prompt_toolkit.document import Document
 from prompt_toolkit.lexers import Lexer
 
-from twinloop import look
+from twinloop import drop, look
+from twinloop.drop import Drop
 from twinloop.folds import Folds
 from twinloop.mentions import FileCompleter, Files
 from twinloop.runs import Runs
@@ -36,7 +37,8 @@ from twinloop.viewer import Screen, tab_names
 
 # "busy": the task box while a task runs (only inputs with busy_box = True).
 # "question": your answer to a question of the agent's (questions.py).
-Kind = Literal["task", "busy", "approval", "reason", "question"]
+# "drop": one key of drop_keys, after Tab (dropping.py).
+Kind = Literal["task", "busy", "approval", "reason", "question", "drop"]
 
 # Approval answers: single keys in a terminal (no Enter needed).
 APPROVAL_KEYS = {"y": "once", "a": "session", "t": "site", "s": "sandbox", "n": "deny", "e": "explain", "v": "view"}
@@ -68,6 +70,7 @@ COMMANDS = {
     f"{PREFIX}model": "show or switch model",
     f"{PREFIX}new": "start a fresh conversation",
     f"{PREFIX}image": "add a picture to your next message: <file> · paste (from the clipboard) · remove [n|all] · nothing shows them",
+    f"{PREFIX}drop": "files you dragged in: nothing shows them · <file or folder> · remove [n|all] · stop (waiting for an upload)",
     f"{PREFIX}compact": "save to memory, then compact the context",
     f"{PREFIX}handoff": "write the work in progress to memory (for Claude Code or a later session)",
     f"{PREFIX}access": "what the agent can reach, what asks you, what never happens",
@@ -191,6 +194,7 @@ def remember(line: str, history_file: Path | None = None) -> None:
 class PlainInput:
     commands_in_text = True  # no separate command line: ":model x" lines are commands
     busy_box = False         # lines are read one at a time: nothing is read while a task runs
+    drop_keys: tuple[str, ...] = ()
 
     def __init__(self, readline: Callable[[], Awaitable[str | None]], out: TextIO | None = None):
         self._readline = readline
@@ -201,6 +205,11 @@ class PlainInput:
         self.out.flush()
         line = await self._readline()
         return None if line is None else line.rstrip("\n")
+
+
+def _spaced(before: str, text: str, after: str) -> str:
+    """A path in the middle of your text stays a word of its own."""
+    return (" " if before and not before[-1].isspace() and before[-1] not in "([{<\"'`" else "") + text + ("" if after[:1].isspace() else " ")
 
 
 def _round_frame_corners() -> None:
@@ -271,6 +280,8 @@ CHOOSING = "Tab or ↓ choose · Enter keep it"  # the list of files is open
 MENU_ROWS = 8
 WATCH = "  Ctrl+O to watch"
 TYPING_PAUSE = 2.0   # an approval doesn't take the keyboard this soon after a key in the task box
+DROP_WAIT = 0.15     # some terminals send several dropped files one by one
+UNLOCKED = 10.0      # Tab at a question about a drop counts for so long
 STRAY_KEYS = 0.3     # keys this soon after it did were meant for the box: ignored, too short to notice
 SEND_COMMANDS = (f"{PREFIX}w", f"{PREFIX}send", f"{PREFIX}wq", f"{PREFIX}x")
 
@@ -340,6 +351,12 @@ class PromptInput:
         self.folds: Folds | None = None  # what Ctrl+O shows
         self.show_message: Callable[[str], None] | None = None  # prints what you sent
         self.attached: Callable[[], list[str]] = list  # labels of the pictures that go with the next message
+        self.on_drop: Callable[[list[str]], str | None] | None = None  # files were dropped: the text for them, or None (you have to be asked)
+        self.notes_above: Callable[[], list[tuple[str, str]]] = list  # more such lines: (text, hint)
+        self.drop_keys: tuple[str, ...] = ()  # the answers to the question about a drop
+        self._drop: Drop | None = None    # not handed over yet
+        self._drop_timer: asyncio.TimerHandle | None = None
+        self._unlocked_until = 0.0  # Tab was pressed at such a question
         self.before_view: Callable[[], None] = lambda: None
         self.runs = Runs()         # its other tabs; while one works, a line under the box says so
         self._viewer: Screen | None = None  # until you go back from it, also while it has to close for a moment
@@ -381,6 +398,13 @@ class PromptInput:
         def _(event):  # as prompt_toolkit does it, but an "@" in it isn't one you typed
             self._at_files.done()
             text = event.data.replace("\r\n", "\n").replace("\r", "\n")
+            if self.on_drop is not None and (paths := drop.parse(text, drop.server() is not None)):
+                said = self.on_drop(paths) if self._drop is None else None
+                if said is None:
+                    self._collect(Drop(tuple(paths), text))
+                    return
+                doc = event.current_buffer.document
+                text = _spaced(doc.text_before_cursor, said, doc.text_after_cursor)
             event.current_buffer.insert_text(text)
 
         @kb.add("backspace", filter=in_task & vi_insert_mode & Condition(
@@ -475,6 +499,38 @@ class PromptInput:
 
         self.questions = PromptSession(history=InMemoryHistory(), key_bindings=qkb, **common)
 
+        dkb = KeyBindings()
+
+        @dkb.add(Keys.Any, eager=True)
+        def _(event):
+            key, now = event.data, time.monotonic()
+            if key in self.drop_keys and now < self._unlocked_until:
+                event.app.exit(result=key)
+            self._unlocked_until = 0.0  # whatever else you type: Tab again
+
+        for key in (Keys.BracketedPaste, "enter", "escape"):
+            @dkb.add(key, eager=True)
+            def _(event):
+                self._unlocked_until = 0.0
+
+        @dkb.add("tab", eager=True)
+        def _(event):
+            if (now := time.monotonic()) >= self._stray_until:
+                self._unlocked_until = now + UNLOCKED
+
+        @dkb.add("c-c", eager=True)
+        @dkb.add("c-d", eager=True)
+        def _(event):
+            event.app.exit(result="")
+
+        @dkb.add(Keys.CPRResponse, eager=True)
+        def _(event):  # Keys.Any would take the terminal's answer too
+            row, _, _ = event.data[2:-1].partition(";")
+            event.app.renderer.report_absolute_cursor_row(int(row))
+
+        self.drops = PromptSession(history=InMemoryHistory(), key_bindings=dkb, **common)
+        self.drops.app.key_processor.before_key_press += self._key_pressed
+
         # Under the task box: the command line while it's open, else the status.
         container = self.tasks.layout.container
         container.children.insert(1, ConditionalContainer(self._cmd_window,
@@ -486,10 +542,12 @@ class PromptInput:
         self._completions_below_box(self.tasks)
         container.children.insert(0, ConditionalContainer(
             Window(FormattedTextControl(self._attached_text), height=1), filter=~is_done & Condition(lambda: bool(self.attached()))))
+        container.children.insert(0, ConditionalContainer(
+            Window(FormattedTextControl(self._notes_text), dont_extend_height=True), filter=~is_done & Condition(lambda: bool(self.notes_above()))))
         container.children.insert(0, ConditionalContainer(  # last: the others count from the box
             Window(FormattedTextControl(self._live_text), dont_extend_height=True),
             filter=~is_done & Condition(lambda: self._busy)))
-        for session in (self.tasks, self.approvals, self.reasons, self.questions):
+        for session in (self.tasks, self.approvals, self.reasons, self.questions, self.drops):
             self._fit_to_content(session)
 
     @property
@@ -540,11 +598,62 @@ class PromptInput:
 
     def _send(self, app) -> None:
         buf = self.tasks.default_buffer
+        if self._drop is not None:  # you're asked about it first
+            self._hand_over()
+            return
         if not buf.text.strip():
-            self._message = "write something to go with the picture" if self.attached() else "nothing to send"
+            self._message = "write something to go with the picture" if self.attached() else "write something to go with it" if self.notes_above() else "nothing to send"
             return
         self._at_files.done()
         buf.validate_and_handle()  # saves history, ends the prompt with the text
+
+    # -- files you drag in (drop.py) ------------------------------------------------
+
+    def _collect(self, new: Drop) -> None:
+        old = self._drop or Drop()
+        self._drop = Drop((*old.paths, *(p for p in new.paths if p not in old.paths)), old.text + new.text)
+        if self._drop_timer is not None:
+            self._drop_timer.cancel()
+        self._drop_timer = asyncio.get_running_loop().call_later(DROP_WAIT, self._hand_over)
+
+    def _hand_over(self) -> None:
+        """The box closes, your text is kept, and you're asked about the drop.
+        If it isn't open now, the next one hands it over."""
+        if self._drop_timer is not None:
+            self._drop_timer.cancel()
+            self._drop_timer = None
+        if self._drop is not None and self._exit(self._drop):
+            self._drop = None
+
+    def _exit(self, result: Drop) -> bool:
+        app = self.tasks.app
+        if not app.is_running or app.future is None or app.future.done():
+            return False
+        self._keep_draft()
+        app.exit(result=result)
+        return True
+
+    def bring(self, what: Drop) -> bool:
+        """Hand this over now, unless you're typing: then False."""
+        if self._cmd_active or self.waiting or self._drop is not None or time.monotonic() - self._last_key < TYPING_PAUSE:
+            return False
+        return self._exit(what)
+
+    def again(self, what: Drop) -> None:
+        """Its question had to go: the next box hands it over again."""
+        if self._drop is None:
+            self._drop = what
+
+    def insert(self, text: str, spaced: bool = True) -> None:
+        """Into the unsent text, where the cursor is."""
+        d = self._draft
+        if spaced:
+            text = _spaced(d.text_before_cursor, text, d.text_after_cursor)
+        self._draft = Document(d.text_before_cursor + text + d.text_after_cursor, d.cursor_position + len(text))
+
+    def _drop_prompt(self, prompt: str):
+        ready = time.monotonic() < self._unlocked_until
+        return [("bold ansiyellow", " " + (prompt.replace("Tab, then ", "now: ") if ready else prompt))]
 
     # -- Ctrl+O -------------------------------------------------------------------
 
@@ -583,7 +692,7 @@ class PromptInput:
     def composing(self) -> bool:
         """Is the user in the middle of typing? Then a single key could be
         part of a word, not an answer."""
-        return bool(self._view_open or self.tasks.default_buffer.text.strip() or self._cmd_active
+        return bool(self._view_open or time.monotonic() < self._unlocked_until or self.tasks.default_buffer.text.strip() or self._cmd_active
                     or time.monotonic() - self._last_key < TYPING_PAUSE)
 
     def put_back(self, text: str) -> None:
@@ -602,8 +711,8 @@ class PromptInput:
         if self._view_open:
             self._late.append(put)
             return True
-        app = self.tasks.app
-        if not app.is_running:
+        app = next((s.app for s in (self.tasks, self.drops) if s.app.is_running), None)
+        if app is None:
             return False
         app.renderer.erase()
         put()
@@ -620,7 +729,7 @@ class PromptInput:
         if (state := self.tasks.default_buffer.complete_state) is not None:
             box += min(MENU_ROWS, len(state.completions))
         parts: list[tuple[str, str]] = []
-        for i, row in enumerate(self.live(size.columns, max(4, size.rows - box - 8 - bool(self.runs.active) - bool(self.attached())))):
+        for i, row in enumerate(self.live(size.columns, max(4, size.rows - box - 8 - bool(self.runs.active) - bool(self.attached()) - len(self.notes_above())))):
             parts += [("", "\n")] if i else []
             parts += [(f"class:live.{kind}" if kind else "", text) for kind, text in row]
         return FormattedText(parts)
@@ -639,6 +748,20 @@ class PromptInput:
                 text = text[:-1]
             text += "…"
         return [("class:attached", text), ("class:status.hint", hint)]
+
+    def _notes_text(self):
+        from prompt_toolkit.utils import get_cwidth
+
+        room, out = self.tasks.app.output.get_size().columns - 1, []
+        for text, hint in self.notes_above():
+            text, hint = " " + text, "  " + hint
+            if get_cwidth(text + hint) > room:
+                while text and get_cwidth(text + "…" + hint) > room:
+                    text = text[:-1]
+                text += "…"
+            out += [("", "\n")] if out else []
+            out += [("class:attached", text), ("class:status.hint", hint)]
+        return out
 
     def _keep_draft(self) -> None:
         """The box closes without sending: keep everything as it was."""
@@ -772,19 +895,26 @@ class PromptInput:
         parts = [("class:command", cmd), ("class:echo.text", text[len(cmd):])] if cmd else [("class:echo.text", text)]
         print_formatted_text(FormattedText(parts), style=_style())
 
-    async def read(self, prompt: str, kind: Kind) -> str | Cmd | None | object:
+    async def read(self, prompt: str, kind: Kind) -> str | Cmd | Drop | None | object:
         from prompt_toolkit.formatted_text import FormattedText
 
         # handle_sigint=False everywhere: prompt_toolkit would otherwise
         # remove twinloop's own Ctrl+C handler (cli.py) when a prompt ends.
         try:
-            if kind in ("approval", "question"):
+            if kind in ("approval", "question", "drop"):
                 from prompt_toolkit.input.typeahead import clear_typeahead
 
                 now = time.monotonic()
                 if now - self._last_key < 60:  # the box was in use: drop keys meant for it
                     clear_typeahead(self.approvals.app.input)
                     self._stray_until = now + STRAY_KEYS
+            if kind == "drop":
+                self._unlocked_until = 0.0
+                try:
+                    return await self.drops.prompt_async(lambda: self._drop_prompt(prompt), style=_style(approval=True), show_frame=True,
+                                              handle_sigint=False, refresh_interval=0.5)
+                finally:
+                    self._unlocked_until = 0.0
             if kind == "question":
                 return await self.questions.prompt_async(
                     FormattedText([("bold ansimagenta", " " + prompt)]),
@@ -813,6 +943,9 @@ class PromptInput:
                 return answer
             if self._viewer is not None and await self._view() and kind == "busy":
                 return INTERRUPT  # without a task, Ctrl+C only leaves the viewer
+            if self._drop is not None and self._drop_timer is None:
+                got, self._drop = self._drop, None
+                return got
             draft, mode, cmd = self._draft, self._draft_mode, self._draft_cmd
             self._draft, self._draft_mode, self._draft_cmd = Document(), None, ""
             self._cmd_active = False
@@ -840,6 +973,8 @@ class PromptInput:
                 self.before_view()
                 self._viewer = Screen(self.folds, self.runs)
                 return await self.read(prompt, kind)
+            if isinstance(result, Drop):
+                return result
             if kind == "busy" and not isinstance(result, Cmd):
                 return result  # shown as queued, then printed once the agent reads it
             if isinstance(result, Cmd):

@@ -319,6 +319,9 @@ async def amain(args: argparse.Namespace) -> int:
     repl.review_engine, repl.draft_engine = make_review_engine, make_draft_engine
     loop = asyncio.get_running_loop()
     loop.add_signal_handler(signal.SIGINT, repl.on_sigint)
+    for sig in (signal.SIGHUP, signal.SIGTERM):
+        if signal.getsignal(sig) != signal.SIG_IGN:  # nohup
+            loop.add_signal_handler(sig, repl.on_hangup, sig)
     cid = None
     if args.resume or args.cont:
         cid = args.resume or find_last_conversation(log.path.parent, project, engine.name)
@@ -345,14 +348,18 @@ async def amain(args: argparse.Namespace) -> int:
         return 0
     finally:
         loop.remove_signal_handler(signal.SIGINT)
-        await engine.cancel()
-        await gate.end_subagents()
-        await engine.close()
-        gate.browser = gate.screen = gate.vm = gate.questions = gate.todo = gate.skills = gate.mcp = None  # they end with the box
-        if gate.shop is not None:
-            await gate.shop.close()
-        log.write("exit", {"reason": "normal"})
-        log.close()
+        try:
+            await engine.cancel()
+            await gate.end_subagents()
+            await engine.close()
+            await repl.drops.clear()
+            gate.browser = gate.screen = gate.vm = gate.questions = gate.todo = gate.skills = gate.mcp = None  # they end with the box
+            if gate.shop is not None:
+                await gate.shop.close()
+            log.write("exit", {"reason": "normal"})
+            log.close()
+        finally:
+            repl.drops.clear_now()  # also if something above failed, such as a terminal that is gone
 
 
 def main(argv: list[str] | None = None) -> None:

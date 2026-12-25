@@ -28,7 +28,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
-from twinloop import box_browser, box_helper, box_mcp, box_screen, box_vm, installs, sandbox, tooldoor, vmdoor, wall
+from twinloop import box_browser, box_helper, box_mcp, box_screen, box_vm, drop, installs, sandbox, tooldoor, vmdoor, wall
 from twinloop.box import Box, Brought, Entry
 from twinloop.commanddoor import Ready
 from twinloop.notes import Notes
@@ -111,6 +111,7 @@ class Workshop:
         self.testing: dict[str, Mount | None] | None = None  # see for_tester(): what is mounted there instead
         self._own = copy.dir / "own"
         self.tested = self._own / "tested"
+        self.dropped = drop.place_for(self._own, session)  # dropping.py fills it, also while the box is open
         self.skills: Path | None = None  # the skills the agent can load, as files (show_skills)
         self._left_running: int | None = None  # which opening of the box has a program started with &
 
@@ -225,6 +226,8 @@ class Workshop:
                 mounts.append(Mount("read", str(self.tested), TESTED, OWN, "what the tester of a goal saw"))
             if self.skills is not None:
                 mounts.append(Mount("read", str(self.skills), SKILLS, OWN, "the skills it can load"))
+        self.dropped.mkdir(parents=True, exist_ok=True, mode=0o700)
+        mounts.append(Mount("read", str(self.dropped), drop.INSIDE, wall.DROPPED, "copies of what you drag into the input box"))
         mounts += self._opened(mounts)
         return mounts, self._env(mounts, env)
 

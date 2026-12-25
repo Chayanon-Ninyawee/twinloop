@@ -224,6 +224,8 @@ async def _add(ui: Any, text: str) -> None:
     r.line(f"  queued as {len(items)}: {_short(goal)}", "green")
     if ui.attached:
         r.dim("  goals in the queue can't keep pictures: yours stay attached, for your next message")
+    if ui.drops.kept:
+        r.dim("  goals in the queue can't keep files you dropped: each starts a new conversation. Copy what they need into the project")
     r.line(f"    check: {shown(check)}" + ("" if own_check else "  (a copy of the project's :check)"))
     r.line(f"    frozen: {ui._some(item.freeze, 20) or 'nothing'}" + ("" if own_freeze else "  (a copy of the project's :freeze)"))
     if ui.queue_run is None:

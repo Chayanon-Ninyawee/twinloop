@@ -47,6 +47,7 @@ that same list.
 | `/usr`, a few files from `/etc` | read only |
 | Tool folders: well-known ones, and what you add (`:tools add`) | read only, shown |
 | Folders you open (`:open`) | a copy, to read or also to change |
+| Files you drag into the input box | a copy to read, until `:new` |
 | Images for virtual machines (`:vm add`) | read only, shown |
 | `/dev/kvm` | only after `:vm kvm on` |
 | `/tmp`, its own localhost | private |
@@ -66,6 +67,7 @@ One box stays open while twinloop runs. It has limits for memory, number of proc
 | Trusted sites | automatic, exact hosts | pages can try to trick the agent |
 | Other sites, web search | ask | the address or search text can carry data out |
 | Another folder | only you open it: `:open PATH`, read-only unless you add `write` | its contents reach Claude |
+| A dropped file or folder | asks you, every time, before anything is read; a copy without secrets or links, until `:new` | its contents reach Claude |
 | An image for VMs | only you add it: `:vm add NAME FILE`, read only | its contents reach Claude |
 | `/dev/kvm` | only you open it: `:vm kvm on`, per project | every program in the box can reach a part of the kernel |
 | One exact command | only you allow it: `:allow COMMAND`, until its program changes | runs whenever the agent likes; its output reaches Claude |
@@ -358,6 +360,8 @@ for no-box mode, and `risk.py` / `review.py` for commands on your computer.
   attacks what reads it; the agent bringing its own image or limits, or opening KVM.
 - **MCP servers:** a tool that takes the name of ours; descriptions that give orders or change later; a schema that opens an address or never ends when the SDK
   checks it outside; an answer that is huge, wrong or never comes; a server that crashes, reads nothing or stays after the box; a remote one, or a password in the command.
+- **Dropped files:** pasted text that looks like a drop; typing or a paste that answers the question; a link, or a file swapped after the question; names that draw
+  lines or break out of the `scp` command; a copy or upload folder that stays.
 - **Doors:** data in web addresses, package names from elsewhere, a door opened by the agent.
 
 ## Measured (2026-12-24, `experiments/box_tools/`)

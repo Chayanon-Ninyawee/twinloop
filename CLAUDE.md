@@ -29,6 +29,8 @@ What must hold:
 - **Swap point = the engine**, not the model. A run ends with exactly one `Done`, which may come after an `Error`. The SDK
   engine keeps ONE `ClaudeSDKClient` per conversation, owned by a single background task (`_session_main`).
 - **Continuing** (`transcript.py`) uses twinloop's OWN logs and never reads engine storage such as `~/.claude`.
+- **Pictures, dropped files** (`pictures.py`, `drop.py`): read only for the user's `:image`, or a yes in
+  `Dropping._take()`. Typing or a paste never answers that. Logs never hold a picture.
 - **Models**: listing them must spend no usage. **Events**: `events.LIVE_ONLY` ones are shown and never logged.
 - **Engines**: `claude_sdk.py` is the ONLY module that imports `claude_agent_sdk`. `make_engine()` is the only place that
   knows engine names.

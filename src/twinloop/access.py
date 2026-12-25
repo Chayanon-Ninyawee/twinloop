@@ -16,6 +16,7 @@ from twinloop.abilities import doors, grouped
 from twinloop.browser import missing, pictures
 from twinloop.goal import Saved
 from twinloop.policy import Verdict
+from twinloop.policy_paths import shown
 from twinloop.screen import missing_text
 from twinloop.vm import missing_text as no_vm_text
 from twinloop.wall import Mount
@@ -104,6 +105,10 @@ def sections(gate: Any, mounts: list[Mount], preview: Callable) -> list[Section]
             lines.append(f"changes  {short(m.dst, home)} · {m.note}")
     opened = [m for m in there if m.group == wall.FOLDERS and not m.dst.endswith("/.git")]
     lines += [f"reads    {short(m.dst, home)} · {m.note} (:close takes it out)" for m in opened if m.how == "read"]
+    for m in there:
+        if m.group == wall.DROPPED:
+            names = [shown(n) for n in sorted(os.listdir(m.src))] if os.path.isdir(m.src) else []
+            lines.append(f"reads    {m.dst} · {m.note}, after your yes: {f'{_some(names)} (:drop remove takes them out)' if names else 'nothing now'}")
     system = sorted(m.dst for m in there if m.group == wall.SYSTEM and m.how != "link")
     lines.append(f"reads    {_some([p for p in system if not p.startswith('/etc/')])} · the system's programs")
     lines.append(f"reads    /etc: {_some([p.removeprefix('/etc/') for p in system if p.startswith('/etc/')], 30)}")
