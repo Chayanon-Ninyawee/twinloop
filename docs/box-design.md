@@ -93,7 +93,8 @@ screen with `:access` (replaces `:perms`), and the doors used in the final repor
    same files. The agent's word doesn't count.
 4. Failed: the result goes back to the agent. Passed: a reviewer (`reviewer.py`)
    that sees only the goal and the project can still say no, and its reasons go
-   to the agent. Otherwise the work comes out.
+   to the agent. Then, if you turned it on, a tester (`tester.py`) uses the app,
+   and its problems go to the agent. Otherwise the work comes out.
 5. One report: the agent's conclusion (its `CONCLUSION:` part, shown only here and marked as its words), what changed, the check's result, doors used, what waits, and
    **whether tests or the check itself were changed**. One `:undo`, commits included.
 
@@ -103,8 +104,8 @@ changed them make the check fail. The reviewer has its own box, where everything
 read-only, `/tmp` is empty and there are no memory notes (`Workshop.for_reviewer`).
 
 It stops when the goal is reached, when you stop it, at a limit you set, when the
-agent needs you or twice says it's impossible, after 3 noes from the reviewer, or
-after 3 rounds without progress (fewer failures or a new failure counts as
+agent needs you or twice says it's impossible, after 3 noes from the reviewer or
+the tester, or after 3 rounds without progress (fewer failures or a new failure counts as
 progress). Then the work stays in the box: continue, bring out, or drop.
 "Always continue" skips the no-progress stop. The limits still hold.
 Errors of the service are tried again after a wait (`Done.temporary`).
@@ -117,6 +118,22 @@ Nothing is saved before the user's yes.
 
 A passing check proves only what it checks: the agent writes code *and* can write
 tests, so the report must make changed tests easy to see.
+
+### The tester
+
+`tester.py`, only with `tester = true` in the user config. Like the reviewer it can only say no, and it comes after it.
+
+- **What it's told**: the goal. Not the check, its output, the changes, or problems found earlier.
+- **Its box** (`Workshop.for_tester`) has the same files, and packages installed fresh from the lock file like the check's. Everything the agent's
+  box can write to is a throwaway layer here. `.git` and the memory notes aren't mounted. Its `/tmp` is a new folder on the disk, because a VM's
+  layer could fill the memory; it's deleted afterwards. The agent's box is shut and `gate.on_box` held for all that time.
+- **Its gate** (`gate.for_test`) allows Read, Grep, Glob and Bash, and Browser, Screen and VM of its own if the main agent has them. Whatever would run
+  outside the box is denied, `:allow` commands too. Installs don't download. Your deny rules hold, and what would ask is denied.
+- **Its report** is read by `tester.report()`. "Does not work" needs a complete problem, "works" must name none, and both need a list of what was
+  tried and at least one command or action that worked. A screenshot is a number that `gate.use` gave when twinloop saved the picture, so the box
+  can't pass off another file. "None" counts only if it never saw the app in a browser, on a screen or in a VM.
+- **Incomplete**: one more turn in the same box. After that it's like the reviewer: a second try, waits when the service fails, then the goal stops.
+- **The pictures** of the problems are copied next to the box and mounted read only at `/run/twinloop/tester` for the main agent until the goal ends.
 
 ### The goal queue
 
@@ -298,7 +315,7 @@ They may have grown since.
 ## Not solved yet
 
 - The code a check runs is the agent's, also with frozen tests: it can end the test
-  run early with exit code 0. Only the reviewer, or you, can notice that.
+  run early with exit code 0. Only the reviewer, the tester, or you, can notice that.
 - A goal's check gets fresh packages only from a lock file. Without one it uses
   the box's own, which the agent can change; the report says so.
 - Notebooks are read as plain JSON.

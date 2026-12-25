@@ -301,6 +301,13 @@ async def amain(args: argparse.Namespace) -> int:
         dgate.prompt_sections.append(lambda: instructions.prompt_section(project))
         return make_engine(engine_name, dgate, project, cli_path=cli_path, max_turns=draft.STEPS, model=engine.model)
 
+    def make_tester_engine(tgate):
+        from twinloop import tester
+
+        # Some turns more than its steps: those that answer.
+        return make_engine(engine_name, tgate, project, cli_path=cli_path, max_turns=tester.STEPS + 5, model=goals.tester_model or engine.model)
+
+    repl.tester_engine = make_tester_engine
     repl.review_engine, repl.draft_engine = make_review_engine, make_draft_engine
     loop = asyncio.get_running_loop()
     loop.add_signal_handler(signal.SIGINT, repl.on_sigint)

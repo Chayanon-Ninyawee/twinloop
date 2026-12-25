@@ -3,4 +3,5 @@
 - [[subagents]]: the `Subagents` tool (built): open items, why the main box shuts, a test gotcha
 - [[screen]]: the `Screen` tool (built): what is untested, SwayFX without a GPU, why not `wtype`
 - [[vm]]: the `VM` tool and `:vm` (built): what is untested, the test system in `tests/tiny_vm`, QEMU gotchas
+- [[tester]]: the tester of a goal (built): not tried with a real model, decisions the user hasn't confirmed
 - [[browser]]: the `Browser` tool (built): what is untested, DevTools gotchas, a test-order trap with `cli.amain`

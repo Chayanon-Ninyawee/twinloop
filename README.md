@@ -213,6 +213,19 @@ output and the project's files, but not the agent's conversation or memory notes
 or approvals. If it says the goal isn't met, its reasons go to the agent. It can't make up for a failed check.
 After 3 noes, or if it twice gives no clear answer, the goal stops with the work in the box.
 
+**The tester** is off by default (`tester = true` below). Once the check passes and the reviewer agrees, one more model run starts the finished
+app and uses it like a person would. It gets the goal and the project, but not the check, the agent's conversation, its memory notes or
+the git history (commit messages are the agent's words too). It can read files, run commands, and use the browser, the screen and VMs if you have them.
+It works in a fresh box, and everything it changes there is thrown away. It can't edit your files, reach the web or ask you anything, also not
+for commands you allowed with `:allow`.
+
+- It reports problems with the steps to repeat them, what it expected, what happened, and a screenshot. They go to the agent as the next round, and
+  the agent can look at the screenshots. For an app that it only used on the command line, the exact output takes the screenshot's place.
+- twinloop checks that a report is complete and that its screenshots exist. An incomplete one is sent back once. If there's still no clear
+  answer, a new tester tries, and then the goal stops: no answer is never a yes. It also stops after the tester found problems 3 times.
+- The report at the end shows what it tried, with links to the screenshots (kept in `~/.local/state/twinloop/screenshots`, the latest 200).
+- It takes time and tokens: up to 150 steps and 30 minutes each time. It's a model, so it can miss things, or report something you don't mind.
+
 **A draft first:** `:goal draft <idea>` is for when you have an idea but not yet a goal with a good check.
 A separate model run reads the project (only reads: no commands, edits, web or approvals) and proposes the goal as a short list
 of requirements, a check, files to freeze, and questions where your answer would change the result. twinloop then tries the check once, in a
@@ -270,10 +283,12 @@ max_rounds = 50             # stop after this many rounds; 0 = no limit
 max_minutes = 0             # stop after this long, waiting included; 0 = no limit
 review = true               # false: no reviewer, the check alone decides
 review_model = ""           # empty: the agent's model
+tester = false              # true: after that, a tester uses the finished app
+tester_model = ""           # empty: the agent's model
 queue = "stop"              # when a goal of the queue fails or needs you; "skip": go on with the next one
 ```
 
-The tokens of the reviewer and of sub-agents count too. The token and time limits are checked between steps and each time the engine reports its use, so a
+The tokens of the reviewer, the tester and sub-agents count too. The token and time limits are checked between steps and each time the engine reports its use, so a
 goal can go a little over them. `:goal continue` starts all limits again.
 
 #### The goal queue (`:queue`)
@@ -632,7 +647,7 @@ The top of that screen always says where you are, also while you scroll:
 
 An agent is `running`, `done`, `stopped` or `failed` (with the reason). The selected line has a bar as wide as the screen and a `>` at the left.
 
-**Sub-agents, a goal's reviewer and draft, and memory cleanup have tabs there.** They run beside the main conversation, and while one works, a line under
+**Sub-agents, a goal's reviewer, tester and draft, and memory cleanup have tabs there.** They run beside the main conversation, and while one works, a line under
 the box shows its steps and time. Ctrl+O then opens its tab, which follows what it reads, thinks and says; `←` and `→` switch tabs.
 It's only for watching: what you type still goes to the main agent. twinloop keeps the latest 10 runs, and never drops one that still works.
 

@@ -20,7 +20,7 @@ What must hold:
 - **Folded output** (`folds.py`, `viewer.py`: Ctrl+O, `:show`): only for reading. The viewer counts as composing, and no key
   in it answers anything. A model's words in twinloop's own reports go through `render.quote()` (a bar before every screen
   line).
-- **Other runs** (`runs.py`: reviewer, sub-agents, draft, memory cleanup) are tabs, only for watching: nothing decides by
+- **Other runs** (`runs.py`: reviewer, tester, sub-agents, draft, memory cleanup) are tabs, only for watching: nothing decides by
   them. Start one with `with ui.runs.start(name)`.
 - **While a task runs** all output goes through `render._Screen`: never write to stdout another way during a run. Exactly
   one prompt owns the keyboard (`_take_keyboard()`), and while the user is `composing()` only Tab hands it over, so typed
@@ -158,6 +158,9 @@ What must hold:
        the check. Until then only notes leave (`gate.notes_leave`), and commands for outside are listed, not asked. A check
        the agent proposed gets no more than its own commands (`gate.why_not_check`), and never replaces yours. All rounds
        share one task id (`gate.goal`). The report always names changed tests.
+     - Tester (`tester.py`): off by default, only after check and reviewer, and only holds work back; no clear answer is never a yes.
+       It hears only the goal: no notes, git or check. Its box throws all changes away (`Workshop.for_tester`); `gate.for_test`
+       allows nothing outside it.
      - Goal drafts (`draft.py`, `:goal draft`): the engine only reads (`gate.for_draft`), its check is tried only with
        `gate.try_check` (the agent's rights, all changes thrown away). Show all of a draft; save or start nothing before the
        user's yes, and never replace their `:check` or `:freeze` without another.

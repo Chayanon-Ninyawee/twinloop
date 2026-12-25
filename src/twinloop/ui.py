@@ -130,7 +130,7 @@ class Repl:
         self._out = out
         self.log = log
         self.r = Renderer(out)
-        self.runs = Runs()  # the reviewer, a draft, memory cleanup, sub-agents: to watch with Ctrl+O
+        self.runs = Runs()  # a goal's reviewer, tester and draft, memory cleanup, sub-agents: to watch with Ctrl+O
         self.input = input
         self.running = False
         self.exit_requested = False
@@ -156,6 +156,7 @@ class Repl:
         self.last_out: tuple[Any, list[str]] | None = None  # what the latest empty_box() did, None if it couldn't
         self.goal_config = GoalConfig()  # [goal] (set by the CLI)
         self.review_engine = None  # () -> Engine for a goal's reviewer (set by the CLI); None: no review
+        self.tester_engine = None  # (gate) -> Engine for a goal's tester, the same; used only with [goal] tester = true
         if (subagents := getattr(gate, "subagents", None)) is not None:
             subagents.runs, subagents.on_tokens = self.runs, self._subagent_tokens
         self.draft_engine = None  # () -> Engine for `:goal draft` (set by the CLI)
@@ -1283,7 +1284,7 @@ class Repl:
         if saved.freeze:
             self.r.line(f"  frozen: {self._some(saved.freeze)} · {PREFIX}freeze off")
         cfg = self.goal_config
-        self.r.dim(f"  {PREFIX}goal <what you want> works until the check passes{' and a reviewer agrees' if cfg.review else ''}, and stops "
+        self.r.dim(f"  {PREFIX}goal <what you want> works until the check passes{' and a reviewer agrees' if cfg.review else ''}{', then a tester uses the app' if cfg.tester else ''}, and stops "
                    + ("only when you stop it" if cfg.always_continue else f"after {cfg.rounds} rounds without progress")
                    + "".join(f" or {n:,} {what}" for n, what in ((cfg.max_rounds, "rounds"), (cfg.max_minutes, "minutes"),
                                                                   (cfg.max_tokens, "new tokens")) if n) + f" · {PREFIX}goal always on|off")

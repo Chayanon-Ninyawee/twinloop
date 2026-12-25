@@ -1,4 +1,4 @@
-"""Runs besides the main one: the reviewer, a goal's draft, memory cleanup, sub-agents.
+"""Runs besides the main one: a goal's reviewer, tester and draft, memory cleanup, sub-agents.
 
     engine -> events -> whoever started the run   (decides what they mean)
                     \\-> Run.event()               (what you see in its tab)

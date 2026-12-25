@@ -135,6 +135,7 @@ Tests that `CLAUDE.md` names itself aren't repeated here.
 | `:open ... write` | `test_folder_write.py` |
 | Repositories inside the project | `test_box_repos.py` |
 | Goals and the reviewer | `test_goal.py`, `test_goal_limits.py`, `test_reviewer.py` |
+| The tester | `test_tester.py` (also with the real Chromium and a real QEMU; fails without them) |
 | Goal drafts | `test_goal_draft.py`, `test_draft_warning.py` |
 | Goal queue | `test_goal_queue.py` |
 | Sub-agents | `test_subagents.py` |

@@ -120,19 +120,20 @@ VERDICT {mark}: NOT MET"""
 
 
 async def turn(eng: Any, text: str, log: Any, kind: str, on_usage: Callable[[Usage], bool],
-               watch: Callable[[Event], None] = lambda ev: None) -> tuple[str, Done | None, str]:
-    """One run of an engine that only reads: (what it said last, how it
+               watch: Callable[[Event], None] = lambda ev: None, seconds: float | None = None) -> tuple[str, Done | None, str]:
+    """One run of an engine that asks nobody: (what it said last, how it
     ended, why that is no answer). on_usage: True stops it. watch: gets
     every event, for the screen only."""
     from twinloop.session import run_task
 
+    seconds = SECONDS if seconds is None else seconds
     said, done = "", None
     try:
-        async with asyncio.timeout(SECONDS):
+        async with asyncio.timeout(seconds):
             async for ev in run_task(eng, text, log, kind=kind):
                 watch(ev)
                 if isinstance(ev, ApprovalNeeded):
-                    ev.deny("nobody is asked here: only reading files is possible")
+                    ev.deny("nobody is asked here")
                 elif isinstance(ev, Text):
                     said = ev.text
                 elif isinstance(ev, Usage) and on_usage(ev):
@@ -140,7 +141,7 @@ async def turn(eng: Any, text: str, log: Any, kind: str, on_usage: Callable[[Usa
                 elif isinstance(ev, Done):
                     done = ev
     except TimeoutError:
-        return said, None, f"it took longer than {SECONDS / 60:g} minutes"
+        return said, None, f"it took longer than {seconds / 60:g} minutes"
     if done is None or done.reason != "completed":
         return said, done, f"it stopped ({done.reason}{': ' + done.detail if done.detail else ''})" if done else "it stopped"
     return said, done, ""

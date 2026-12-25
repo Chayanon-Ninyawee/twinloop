@@ -30,6 +30,6 @@ async def run_task(engine: Engine, task: str, log: EventLog, *, send: str | None
         if (aclose := getattr(events, "aclose", None)) is not None:
             await aclose()
         # Lets a later `twinloop -c` find and replay this conversation.
-        # (Memory cleanup, a goal's reviewer, its draft and sub-agents have throwaway conversations.)
-        if kind not in ("memory_lint", "goal_review", "goal_draft", "subagent"):
+        # (Memory cleanup, a goal's reviewer and tester, its draft and sub-agents have throwaway conversations.)
+        if kind not in ("memory_lint", "goal_review", "goal_test", "goal_draft", "subagent"):
             log.write("turn_end", {"engine": engine.name, "conversation_id": engine.conversation_id})

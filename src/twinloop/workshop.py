@@ -19,6 +19,7 @@ import contextlib
 import json
 import os
 import re
+import shutil
 import signal
 import tempfile
 import time
@@ -38,6 +39,7 @@ HELPER = "/run/twinloop/helper.py"
 DRIVER = "/run/twinloop/box_browser.py"  # the helper looks for these next to itself
 SCREEN = "/run/twinloop/box_screen.py"
 VM = "/run/twinloop/box_vm.py"
+TESTED = "/run/twinloop/tester"  # pictures of a goal's tester, for the agent to look at
 
 
 def _schema(required: str, **props: Any) -> dict[str, Any]:
@@ -104,7 +106,9 @@ class Workshop:
         self.mounts: list[Mount] = []  # as of the last time it opened
         self.open = OpenBox(self._argv, copy.dir, limits)
         self.reading = False  # see for_reviewer()
+        self.testing: dict[str, Mount | None] | None = None  # see for_tester(): what is mounted there instead
         self._own = copy.dir / "own"
+        self.tested = self._own / "tested"
         self._left_running: int | None = None  # which opening of the box has a program started with &
 
     def for_reviewer(self) -> Workshop:
@@ -115,6 +119,43 @@ class Workshop:
         shop = Workshop(self.copy, self.session, self.open.limits)
         shop.folders, shop.writable, shop.reading = list(self.folders), list(self.writable), True
         return shop
+
+    @contextlib.asynccontextmanager
+    async def for_tester(self, seconds: float) -> AsyncIterator[Workshop]:
+        """A box of its own for the tester of a goal: the same files and
+        packages as the check's box, and nothing of the agent's words: no notes,
+        no git. Everything it changes is thrown away; its /tmp is on the disk
+        until then, because a VM can fill it. Only while the agent's is shut,
+        for all of the time."""
+        place = installs.tools_dir(self.copy.state, self.copy.project) / "test"
+        shop = Workshop(self.copy, self.session, self.open.limits)
+        shop.home, shop.folders, shop.writable = self.home, list(self.folders), list(self.writable)
+        try:
+            await asyncio.to_thread(sandbox.remove_tree, place)  # left by a crash
+            swap, _, failed = await self._fresh(place / "packages", seconds)
+            if failed is not None:
+                raise ValueError(f"{failed.why}: {failed.output.strip()[-500:]}")
+            (place / "tmp").mkdir(parents=True, mode=0o700)
+            shop.testing = {**swap, "/tmp": Mount("write", str(place / "tmp"), "/tmp", OWN)}
+            await asyncio.to_thread(shop.plan)  # its first call can be a VM, which needs to know the images
+            yield shop
+        finally:
+            try:
+                await shop.close()
+            finally:
+                await asyncio.to_thread(sandbox.remove_tree, place)
+
+    def show_tested(self, pictures: dict[str, Path]) -> list[str]:
+        """The agent sees these from now on, in TESTED, and no others: which
+        are there. Only while shut, or with none."""
+        sandbox.remove_tree(self.tested)
+        done = []
+        for name, path in pictures.items():
+            self.tested.mkdir(parents=True, exist_ok=True, mode=0o700)
+            with contextlib.suppress(OSError):  # deleted meanwhile, as one of too many
+                shutil.copyfile(path, self.tested / name)
+                done.append(name)
+        return done
 
     # -- what is in it ---------------------------------------------------------------
 
@@ -144,7 +185,7 @@ class Workshop:
                   Mount("empty", "", str(self.home), OWN, "an empty home folder"),
                   *tools,
                   Mount("write", str(self.copy.tree), str(project), PROJECT, "the copy of your project")]
-        for rel, there in self.copy.gits().items():
+        for rel, there in self.copy.gits().items() if self.testing is None else ():
             mounts.append(Mount("write", str(there), str(project / rel / ".git"), PROJECT, self.copy.about_git(rel)))
         mounts += [Mount("write", src, dst, PACKAGES, "packages installed for the box") for src, dst in own]
         mine = {dst for _, dst in own}
@@ -162,6 +203,8 @@ class Workshop:
             more, self.images, left_out = vmdoor.mounts(self.home, project, [b.project for b in self.folders if b.by])
             mounts += more
             self.remarks = [*self.remarks, *left_out]
+            if self.testing is None and self.tested.is_dir():
+                mounts.append(Mount("read", str(self.tested), TESTED, OWN, "what the tester of a goal saw"))
         mounts += self._opened(mounts)
         return mounts, self._env(mounts, env)
 
@@ -177,7 +220,8 @@ class Workshop:
                 continue
             how, note = ("write", "a copy; you opened it to change too") if box.by else ("read", "a copy; you opened it")
             out.append(Mount(how, str(box.tree), str(at), FOLDERS, note))
-            out += [Mount(how, str(there), str(at / rel / ".git"), FOLDERS, "its git") for rel, there in box.gits().items()]
+            out += [Mount(how, str(there), str(at / rel / ".git"), FOLDERS, "its git") for rel, there in box.gits().items()
+                    if self.testing is None]
             if box.by:  # to run its tests, as in the project
                 out += [Mount("layer", src, dst, PACKAGES, "your installed packages") for src, dst in box.tool_folders()]
         return out
@@ -270,7 +314,7 @@ class Workshop:
     def _argv(self) -> list[str]:
         if why := sandbox.unusable_reason(self.copy.project):
             raise ValueError(why)
-        return [*self._command(clean=self.reading), "--", wall.own_python()[0], "-I", "-S", HELPER]
+        return [*self._command(self.reading, self.testing is None, self.testing), "--", wall.own_python()[0], "-I", "-S", HELPER]
 
     # -- using it --------------------------------------------------------------------
 
@@ -464,8 +508,6 @@ class Workshop:
     def _download_argv(self, fetch: dict[str, Any], work: Path) -> list[str]:
         """This sandbox has a way to the registry, so it holds the package
         lists and nothing else of the project: no source, no /tmp, no notes."""
-        import shutil
-
         from twinloop import install_relay
 
         lists, out = work / "lists", work / "out"
