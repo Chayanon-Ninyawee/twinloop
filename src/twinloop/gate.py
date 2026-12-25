@@ -25,6 +25,7 @@ VM = "VM"  # vm.TOOL
 QUESTION = "Question"  # questions.TOOL
 TODO = "Todo"  # todo.TOOL
 SKILL = "Skill"  # skills.TOOL
+MCP = "mcp_"  # mcpservers.FIRST: how the names of all their tools begin
 Emit = Callable[[Event], Awaitable[None]]
 Policy = Callable[[str, dict[str, Any], Path], Decision]
 
@@ -249,6 +250,7 @@ class PermissionGate:
         self.questions: Any = None  # questions.Questions, the same
         self.todo: Any = None  # todo.TodoList, the same
         self.skills: Any = None  # skills.Skills, the same
+        self.mcp: Any = None  # mcpservers.Servers, the same
         self.doors: dict[str, int] = {}  # what the task reached outside the box, and how often
         self.start_run()
         if box:
@@ -299,6 +301,11 @@ class PermissionGate:
             return []
         async with self.on_box, self.shop.shut():
             return await asyncio.to_thread(self._fill)
+
+    async def close_box(self) -> None:
+        """End every program in it. The next call opens it again."""
+        async with self.on_box, self.shop.shut():
+            pass
 
     def _fill(self) -> list[str]:
         from twinloop import aside
@@ -571,6 +578,8 @@ class PermissionGate:
             return await self.todo.run(tool_input)
         if tool == SKILL:
             return await self.skills.run(tool_input)
+        if tool.startswith(MCP):
+            return await self.mcp.run(tool, tool_input)
         if tool in (BROWSER, SCREEN, VM):
             ans = await {BROWSER: self.browser, SCREEN: self.screen, VM: self.vm}[tool].run(tool_input)
             return self._count_picture(tool_input, ans) if self.testing else ans
@@ -731,6 +740,7 @@ class PermissionGate:
                 *([self.browser.spec()] if self.browser is not None and self.browser.program() else []),
                 *([self.screen.spec()] if self.screen is not None and not self.screen.missing() else []),
                 *([self.vm.spec()] if self.vm is not None and not self.vm.missing() else []),
+                *(self.mcp.specs() if self.mcp is not None else []),
                 *([self.skills.spec()] if self.skills is not None else []),
                 *([self.todo.spec()] if self.todo is not None else []),
                 *([self.questions.spec()] if self.questions is not None else []),
@@ -794,6 +804,20 @@ class PermissionGate:
                 return Decision(Verdict.ASK, f"rule {r} always asks", sandbox=True)
         return Decision(Verdict.ALLOW, "a skill is only text and files in the box, and a new one is only proposed", sandbox=True)
 
+    def _judge_mcp(self, tool: str, tool_input: dict[str, Any], rules: Any) -> Decision:
+        """A rule can name one tool (mcp_x_y), a server (mcp_x) or all of them (mcp)."""
+        if self.mcp is None or self.box is None:
+            return Decision(Verdict.DENY, "there are no MCP servers here")
+        for r in getattr(rules, "deny", ()):
+            if r.applies_to(tool):
+                return Decision(Verdict.DENY, f"denied by rule {r}")
+        if why := self.mcp.refuse(tool, tool_input):
+            return Decision(Verdict.DENY, why)
+        for r in getattr(rules, "ask", ()):
+            if r.applies_to(tool):
+                return Decision(Verdict.ASK, f"rule {r} always asks", sandbox=True)
+        return Decision(Verdict.ALLOW, "the MCP server runs in the box, and has what a command there has", sandbox=True)
+
     def _judge_own(self, tool: str, owner: Any, tool_input: dict[str, Any], rules: Any, why_fine: str) -> Decision:
         """Browser, Screen and VM: owner is what runs them (or None)."""
         if owner is None or self.box is None:
@@ -856,6 +880,8 @@ class PermissionGate:
             return self._judge_todo(tool_input, rules)
         if tool == SKILL:
             return self._judge_skill(tool_input, rules)
+        if tool.startswith(MCP) and self.box is not None:
+            return self._judge_mcp(tool, tool_input, rules)
         if tool == BROWSER:
             return self._judge_own(BROWSER, self.browser, tool_input, rules, "the browser runs in the box and reaches only servers there")
         if tool == SCREEN:

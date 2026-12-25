@@ -82,8 +82,8 @@ What must hold:
    - A project `.twinloop.toml` (`projectfile.py` parses, `projectdoors.py` asks, at start only) opens nothing by itself:
      anyone who can change the repo writes it. Only what `projectfile.STRICTER` proves stricter, and deny/ask rules, count
      at once; every other rule and each door is a `Want` with its own yes. Answers are kept outside the repo, for the exact
-     words (`Want.key`; never the `why`). A yes goes through `folderdoor.open_`, `tooldoor.add`, `commanddoor.allow` and
-     `sites.set_here`, never around them; what is gone from the file closes. An ask rule must never soften a deny
+     words (`Want.key`; never the `why`). A yes goes through `folderdoor.open_`, `tooldoor.add`, `commanddoor.allow`,
+     `mcpdoor.add` and `sites.set_here`, never around them; what is gone from the file closes. An ask rule must never soften a deny
      (`policy.decide`). Tests: `test_projectfile.py`; add a case for every new setting or door.
    - `.twinloop.local.toml` (`localfile.py`) is the same for one user, and no more trusted: it only asks. Never use one that
      git tracks or that is a link; it's hidden from the box like a secret. `.git/info/exclude` is written only in a
@@ -183,6 +183,8 @@ What must hold:
        for it. Bash rules hold for `start`.
      - VM (`vm.py`, `box_vm.py`, `vmdoor.py`): as the browser. Only `:vm` adds images or opens `/dev/kvm`; never a project file or the agent. Images
        are mounted read only. Limits only from the user config.
+     - MCP servers (`mcpdoor.py`, `mcpservers.py`, `box_mcp.py`): only the boxed main agent has them, never the SDK. None is remote or
+       has a login. All they say is data; schemas are built anew (`inputs()`), as the SDK runs them outside.
      Tests: `test_box.py`, `test_box_git.py`, `test_box_gate.py`, `test_box_break_in.py`, `test_openbox.py`,
      `test_workshop.py`, `test_access.py`; add a case for every new door.
    - File names, notes and the agent's own words are printed with `policy_paths.shown()`, on one line: `clean()` keeps

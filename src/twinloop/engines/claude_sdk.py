@@ -247,6 +247,7 @@ class ClaudeSDKEngine:
         self._shown_read: set[str] = set()  # reported as read, not confirmed by the CLI yet
         self._tools_running: set[str] = set()
         self._reports_uuids = False  # this CLI says which messages a turn covers
+        self._offered: list[Any] = []  # the MCP tools the open client was given
         self._ending = False  # the client is closing; the next task opens a new one
 
     # -- options -----------------------------------------------------------
@@ -374,6 +375,10 @@ class ClaudeSDKEngine:
             return run
 
         return create_sdk_mcp_server(SERVER, tools=[make(*s) for s in self.gate.specs()])
+
+    def _mcp_tools(self) -> list[Any]:
+        """Tools that can change between two tasks (mcpservers.py)."""
+        return self.gate.mcp.specs() if self.gate.mcp is not None else []
 
     # -- Engine protocol ---------------------------------------------------
 
@@ -524,6 +529,7 @@ class ClaudeSDKEngine:
         """Own the client for the whole conversation; serve one task at a time."""
         assert self._requests is not None
         try:
+            self._offered = self._mcp_tools()
             async with self._client_factory(options=self.build_options()) as client:
                 self._client = client
                 self._applied_model = self.model
@@ -603,6 +609,8 @@ class ClaudeSDKEngine:
         try:
             if self._ending:  # wait for the old client to close: they share the conversation
                 await self._stop_session()
+            if self._session is not None and self._offered != self._mcp_tools():  # the CLI asks for the list of tools only once
+                await self._stop_session()  # the conversation goes on in a new one
             if self._session is None or self._session.done():
                 if self._session is not None and not self._session.cancelled():
                     self._session.exception()  # old session died; start a new one

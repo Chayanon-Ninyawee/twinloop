@@ -28,7 +28,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
-from twinloop import box_browser, box_helper, box_screen, box_vm, installs, sandbox, tooldoor, vmdoor, wall
+from twinloop import box_browser, box_helper, box_mcp, box_screen, box_vm, installs, sandbox, tooldoor, vmdoor, wall
 from twinloop.box import Box, Brought, Entry
 from twinloop.commanddoor import Ready
 from twinloop.notes import Notes
@@ -36,9 +36,10 @@ from twinloop.openbox import Answer, Limits, OpenBox, over_limit
 from twinloop.wall import FOLDERS, MEMORY, OWN, PACKAGES, PROJECT, Mount
 
 HELPER = "/run/twinloop/helper.py"
-DRIVER = "/run/twinloop/box_browser.py"  # the helper looks for these next to itself
+DRIVER = "/run/twinloop/box_browser.py"  # the helper looks for these four next to itself
 SCREEN = "/run/twinloop/box_screen.py"
 VM = "/run/twinloop/box_vm.py"
+MCP = "/run/twinloop/box_mcp.py"
 SKILLS = "/run/twinloop/skills"  # skills.INSIDE
 TESTED = "/run/twinloop/tester"  # pictures of a goal's tester, for the agent to look at
 
@@ -216,6 +217,7 @@ class Workshop:
             mounts.append(Mount("read", str(Path(box_browser.__file__).resolve()), DRIVER, OWN, "what drives the browser"))
             mounts.append(Mount("read", str(Path(box_screen.__file__).resolve()), SCREEN, OWN, "what drives the screen"))
             mounts.append(Mount("read", str(Path(box_vm.__file__).resolve()), VM, OWN, "what drives virtual machines"))
+            mounts.append(Mount("read", str(Path(box_mcp.__file__).resolve()), MCP, OWN, "what talks to MCP servers"))
             more, self.images, left_out = vmdoor.mounts(self.home, project, [b.project for b in self.folders if b.by])
             mounts += more
             self.remarks = [*self.remarks, *left_out]

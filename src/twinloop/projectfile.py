@@ -10,6 +10,7 @@
     tools    = ["ffmpeg"]
     commands = ["systemctl --user restart myapp"]
     sites    = ["docs.example.org"]
+    mcp      = [{ name = "db", command = "uv run db-server" }]
 
 Anyone who can change the repository can write this file, so nothing in it
 opens a door:
@@ -17,8 +18,8 @@ opens a door:
 - everything else is a Want: a question for you, one at a time. Your answer is
   kept outside every project and is for exactly those words. A changed one is
   a new question, and one that is gone from the file is closed again;
-- a yes goes through the same functions as `:open`, `:tools add`, `:allow` and
-  `:sites add`, so what those refuse can't be asked for;
+- a yes goes through the same functions as `:open`, `:tools add`, `:allow`,
+  `:sites add` and `:mcp add`, so what those refuse can't be asked for;
 - folders and programs are names. Where they are on this computer is yours to
   say, and never in the file;
 - the reason it gives is the project's own words, and shown as such.
@@ -52,8 +53,8 @@ MAX_BYTES = 256 << 10
 STRICTER = {"web": ("allow", "docs", "ask", "deny"), "secrets": ("show", "hide"), "installs": ("sandbox", "ask"),
             "long_commands": ("ask", "split")}
 SETTINGS = (*STRICTER, "approval_timeout", "notify")
-DOORS = {"folders": ("folder", "name"), "tools": ("tool", "name"), "commands": ("command", "command"), "sites": ("site", "host")}
-DOOR_KINDS = ("folder", "tool", "command", "site", "check")
+DOORS = {"folders": ("folder", "name"), "tools": ("tool", "name"), "commands": ("command", "command"), "sites": ("site", "host"), "mcp": ("mcp", "name")}
+DOOR_KINDS = ("folder", "tool", "command", "mcp", "site", "check")
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,63}")
 
 LEAVES = "what the agent reads goes to Claude's service, and can leave through every other door"
@@ -71,8 +72,8 @@ class Want:
     """One thing the project asks you for."""
 
     kind: str       # "setting", "allow", or one of DOOR_KINDS
-    what: str       # the setting's name, the rule, folder name, program, command, site
-    how: str = ""   # the setting's value; "read" or "write" for a folder
+    what: str       # the setting's name, the rule, folder name, program, command, site, MCP server
+    how: str = ""   # the setting's value; "read" or "write" for a folder; the command of an MCP server
     why: str = ""   # the file's own words, never part of what your answer is for
     file: str = PROJECT_FILE  # which one asks; not part of it either
 
@@ -92,6 +93,7 @@ class Want:
                 "folder": f"{'read and change' if self.how == 'write' else 'read'} your folder \"{self.what}\"",
                 "tool": f"use your program {self.what} in the box",
                 "command": f"run exactly this on your computer without asking: {self.what}",
+                "mcp": f"start this MCP server in the box, named {self.what}: {self.how}",
                 "site": f"open pages on {self.what} without asking, in this project",
                 "check": f"use this check for goals: {self.what}"}[self.kind]
 
@@ -108,6 +110,9 @@ class Want:
                 return "the agent can read it and run it in the box, not on your computer"
             case "command":
                 return "it runs with full access to your computer, whenever and as often as the agent likes, also while you're away"
+            case "mcp":
+                return ("it can do what the agent's commands in the box can (no network), and its tools speak to the agent in the server's own words, "
+                        "which can try to trick it")
             case "site":
                 return "a page can try to trick the agent: say yes only if the site's owner writes its pages"
             case _:
@@ -163,12 +168,14 @@ def _doors(data: Any, file: str = PROJECT_FILE) -> tuple[Want, ...]:
             if by_path and file != LOCAL_FILE:
                 raise RulesError(f"[doors] {name}: only a name can be shared, because where it is differs for everyone. A path goes into {LOCAL_FILE}")
             key = "path" if by_path else field
-            item = {key: item} if isinstance(item, str) else item
-            if not isinstance(item, dict) or set(item) - {key, "why", *(("access",) if kind == "folder" else ())}:
+            item = {key: item} if isinstance(item, str) and kind != "mcp" else item
+            if kind == "mcp" and not (isinstance(item, dict) and {"name", "command"} <= set(item) <= {"name", "command", "why"}):
+                raise RulesError(f"[doors] {name}: expected {{ name = ..., command = ..., why = ... }}")
+            if not isinstance(item, dict) or set(item) - {key, "why", *{"folder": ("access",), "mcp": ("command",)}.get(kind, ())}:
                 raise RulesError(f"[doors] {name}: expected a text, or {{ {key} = ..., why = ... }}")
             what = _text(item.get(key), f"{name}: {key}")
             why = _text(item["why"], f"{name}: why") if "why" in item else ""
-            how = item.get("access", "read") if kind == "folder" else ""
+            how = item.get("access", "read") if kind == "folder" else _text(item["command"], f"{name}: command") if kind == "mcp" else ""
             if kind == "folder" and how not in ("read", "write"):
                 raise RulesError('[doors] folders: access must be "read" or "write"')
             if by_path:

@@ -151,6 +151,7 @@ class Repl:
         self._commands_told: list[str] = []  # the same for commands you allowed
         self._images_told: tuple[list[Any], bool] = [], False  # the same for VM images, and KVM
         self._skills_told: list[tuple[str, str]] = []  # the same for skills
+        self._mcp_told: list[tuple[str, int]] = []  # the same for MCP servers
         self._skills_shown: set[tuple[str, str]] = set()  # what _skill_notes() said already
         self._typing: asyncio.Task | None = None  # the box that stays open while a task runs
         self._queue: list[tuple[str, str]] = []   # (id, text) sent while running, not read by the agent yet
@@ -374,6 +375,8 @@ class Repl:
             await self.command(line)
         elif cmd == f"{PREFIX}skill" and not parsed[1].strip():
             self.show_skills()
+        elif cmd == f"{PREFIX}mcp" and not parsed[1].strip():
+            self.show_mcp()
         elif cmd == f"{PREFIX}goal" and self.goal is not None and parsed[1].split()[:1] == ["also"]:
             self._add_to_goal(parsed[1].removeprefix("also").strip())
         elif cmd == f"{PREFIX}queue" and (parsed[1].split() or ["show"])[0] in ("show", "add", "move", "remove"):
@@ -808,6 +811,8 @@ class Repl:
             await self.cmd_allow(arg.strip())
         elif cmd == f"{PREFIX}vm":
             await self.cmd_vm(arg.strip())
+        elif cmd == f"{PREFIX}mcp":
+            await self.cmd_mcp(arg.strip())
         elif cmd == f"{PREFIX}sites":
             self.cmd_sites(arg.split())
         elif cmd == f"{PREFIX}approvals":
@@ -857,7 +862,7 @@ class Repl:
         self._pins_next = None
         if self._todo is not None:
             self._todo.clear()
-        self._skills_told = []
+        self._skills_told, self._mcp_told = [], []
         if self._skills is not None:
             self._skills.loaded = []
         self.runs.main.again("")
@@ -1029,7 +1034,7 @@ class Repl:
             self.r.warn("compaction didn't finish; the conversation is unchanged")
             return
         self._folders_told, self._commands_told, self._images_told = [], [], ([], False)  # the summary may have left them out
-        self._skills_told = []
+        self._skills_told, self._mcp_told = [], []
         self._pins_next = pins([text for t in self.turns
                                 for text in (t.task, *(e.text for e in t.events if isinstance(e, MessageRead)))])
         if self._todo is not None:
@@ -2189,6 +2194,97 @@ class Repl:
         except (OSError, ValueError) as exc:
             self.r.warn(f"not done: {shown(str(exc))}")
 
+    # -- MCP servers (mcpdoor.py, mcpservers.py): only here and in projectdoors.py they are added
+
+    @property
+    def _mcp(self) -> Any:
+        return getattr(self.gate, "mcp", None)
+
+    async def start_mcp(self, again: bool = False) -> None:
+        """Start them and say what is new. Not under a running task."""
+        if self._mcp is None or not self._mcp.wanted() and not self._mcp.found:
+            return
+        if not self._mcp.wanted():
+            self._mcp.found = {}
+            return
+        news = await self.busy("starts the MCP servers", self._mcp.look(again))
+        if news is None:
+            self.r.warn("stopped: the agent has no MCP servers in this task")
+            return
+        self.log.write("mcp", {"tools": {s.name: s.why or [t.name for t in s.tools] for s in self._mcp.found.values()}, "news": [t for _, t in news]})
+        for style, text in news:
+            self.r.line(shown(clean(text)) if "\n" not in text else "\n  ".join(shown(x) for x in clean(text).split("\n")), style)
+
+    def show_mcp(self) -> None:
+        """`:mcp`: the servers, their tools, and why something isn't there."""
+        if self._mcp is None:
+            self.r.warn("there are no MCP servers here: they need the box (you started with --no-box)")
+            return
+        entries = self._mcp.wanted()
+        for e in entries:
+            s = self._mcp.found.get(e.name)
+            self.r.line(f"  {e.name}  {shown(e.command)}", "bold")
+            if rule := self._mcp.denied(e.name):
+                self.r.warn(f"    not used: your rule denies it: {shown(rule)}")
+            elif s is None:
+                self.r.dim("    not started yet: it starts with the next task")
+            elif s.why:
+                self.r.warn("    not used: " + "\n      ".join(shown(x) for x in clean(s.why).split("\n")))
+            else:
+                for t in s.tools:
+                    self.r.words(f"    {t.name} ", cut(" ".join(t.about.split()), 200), "cyan")
+                if not s.tools:
+                    self.r.dim("    it has no tools")
+                for text in s.left_out:
+                    self.r.warn(f"    left out: {shown(text)}")
+        if not entries:
+            self.r.dim(f"  no MCP servers yet · {PREFIX}mcp add <name> <command>")
+        self.r.dim("  they run in the box: no network, no logins, and they end with it. Remote servers and servers that need a login aren't supported")
+
+    async def cmd_mcp(self, arg: str) -> None:
+        from twinloop import mcpdoor
+        from twinloop.mcpservers import HINT
+
+        if self._mcp is None:
+            self.show_mcp()
+            return
+        project = self.gate.project_root
+        first, _, rest = arg.partition(" ")
+        name, _, command = rest.strip().partition(" ")
+        try:
+            if first == "add" and command.strip():
+                entry = mcpdoor.add(name, command, project)
+                self.log.write("mcp", {"add": entry.name, "command": entry.command})
+                self.r.line(f"  the MCP server {entry.name} runs in the box from now on, in this project: {shown(entry.command)}", "green")
+                self.r.dim("  it can do what a command in the box can, and has no network. Its tools' descriptions are its own words, which the agent reads")
+                await self._try_mcp()
+                if (s := self._mcp.found.get(entry.name)) is not None and s.why and not self._mcp.denied(entry.name):
+                    self.r.dim(f"  {HINT}. It's tried again with each task · {PREFIX}mcp remove {entry.name}")
+            elif first == "remove" and name and not command:
+                if mcpdoor.remove(name, project):
+                    self._mcp.found.pop(name, None)
+                    self.log.write("mcp", {"remove": name})
+                    self.r.line(f"  the MCP server {name} is off the list", "green")
+                    await self.gate.close_box()  # where it may still run
+                else:
+                    self.r.warn(f"there is no MCP server {shown(name)}")
+            elif arg:
+                self.r.warn(f"usage: {PREFIX}mcp [add <name> <command> | remove <name>]")
+            else:
+                if any(s.why for s in self._mcp.found.values()) or {e.name for e in self._mcp.wanted()} != set(self._mcp.found):
+                    await self._try_mcp()
+                self.show_mcp()
+        except (OSError, ValueError) as exc:
+            self.r.warn(f"not done: {shown(str(exc))}")
+
+    async def _try_mcp(self) -> None:
+        """Between two tasks: see what they offer, and stop them again."""
+        await self.fill_box()
+        try:
+            await self.start_mcp(again=True)
+        finally:
+            await self.gate.close_box()
+
     async def _may_lose(self, folder: Any) -> bool:
         """Before a folder closes: work in its copy that didn't come out goes with it."""
         left = await self.gate.left_in(folder)
@@ -2223,6 +2319,11 @@ class Repl:
         if self._skills is not None and (skills := self._skills.listed()) != self._skills_told:
             self._skills_told = skills
             news.append(for_the_agent(skills, self._skills.loaded))
+        if self._mcp is not None and (servers := self._mcp.state()) != self._mcp_told:
+            from twinloop import mcpservers
+
+            self._mcp_told = servers
+            news.append(mcpservers.for_the_agent(servers))
         return "\n".join(news)
 
     def _show_no_box(self) -> None:
@@ -2303,6 +2404,8 @@ class Repl:
         await self.fill_box()
         if kind in ("task", "goal_round"):
             self._skill_notes()
+            await self.start_mcp()
+            self.running, self._kind = True, "task" if kind == "goal_round" else kind  # busy() ended both
         main = self.runs.main
         main.again({"checkpoint": "saves what matters to memory", "compact": "makes the conversation shorter"}.get(kind, turn.task))
         if kind in ("task", "goal_round") and (note := self._door_news()):
@@ -2396,6 +2499,8 @@ class Repl:
 
                 if vmdoor.kvm(project):
                     self.r.line(f"programs in the box can use KVM, a part of your computer's kernel · {PREFIX}vm kvm off", "yellow")
+                if self._mcp is not None and (servers := self._mcp.wanted()):
+                    self.r.dim(f"MCP servers in the box: {self._some([e.name for e in servers])} · {PREFIX}mcp")
                 if allowed := commanddoor.listed(project):
                     self.r.line(f"runs on your computer without asking: {self._some(allowed)} · {PREFIX}allow remove <command>", "yellow")
             else:

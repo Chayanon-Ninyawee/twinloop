@@ -74,6 +74,7 @@ COMMANDS = {
     f"{PREFIX}close": "take a folder you opened out of the box: <folder>",
     f"{PREFIX}allow": "let the agent run exactly <command> on your computer without asking · remove <command> · nothing shows the list",
     f"{PREFIX}vm": "images for the agent's virtual machines: show · add <name> <file> · remove <name> · kvm on|off (faster, less safe)",
+    f"{PREFIX}mcp": "MCP servers that run in the box: show · add <name> <command> · remove <name>",
     f"{PREFIX}sites":"web sites you trust: show · add <host> · remove <host>",
     f"{PREFIX}approvals": "what asked for your approval before, and your answers (all: more)",
     f"{PREFIX}waiting": "changes that wait for your yes before they reach the project",

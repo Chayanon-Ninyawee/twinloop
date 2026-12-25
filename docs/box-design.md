@@ -20,12 +20,13 @@ YOUR COMPUTER
   has no file or shell tools of its own
 =================|================ the wall (bubblewrap) ===
 THE BOX          |
-  helper: Read, Write, Edit, Glob, Grep, Bash
+  helper: Read, Write, Edit, Glob, Grep, Bash, Browser, Screen, VM; the client of MCP servers
   copy of the project with its own git, copy of the memory notes
 ```
 
 - The CLI's own file and shell tools are switched off (`tools=`). Ours reach the
-  helper through **one** in-process SDK server, the only MCP server there is.
+  helper through **one** in-process SDK server, the only one the CLI and the SDK know of. MCP servers
+  you add (`:mcp`) run in the box, and their tools are offered through that same one.
 - twinloop never reads the login file, and the box never contains it.
 - `WebFetch` and `WebSearch` stay the CLI's own. They are doors and go through the gate.
 - The CLI's working folder is your real project, so old conversations continue. It
@@ -68,6 +69,7 @@ One box stays open while twinloop runs. It has limits for memory, number of proc
 | An image for VMs | only you add it: `:vm add NAME FILE`, read only | its contents reach Claude |
 | `/dev/kvm` | only you open it: `:vm kvm on`, per project | every program in the box can reach a part of the kernel |
 | One exact command | only you allow it: `:allow COMMAND`, until its program changes | runs whenever the agent likes; its output reaches Claude |
+| An MCP server in the box | only you add it: `:mcp add NAME COMMAND`, per project | its tools speak to the agent in the server's words |
 | `git push` | ask, every time, showing exactly what goes where | the commits are out for good |
 | Your computer | ask | full access |
 
@@ -298,6 +300,31 @@ are worth is as for the browser.
   local program take over the host. That's why it's a door of its own, never opened by an image or a project file.
 - **Limits of time**: at most 120 s for a wait (30 s if not said), about 130 s for a snapshot, 170 s for a call; 10 snapshots, 12,000 characters of the console at once.
 
+## MCP servers
+
+`mcpdoor.py` (your list), `mcpservers.py` (outside), `box_mcp.py` (in the box, the client). Tools are called `mcp_<server>_<tool>`.
+
+- **Who is the client.** twinloop. The CLI and the SDK get no new server and no new setting, so `harden()` is as before: the tools come through `gate.specs()`
+  like the Browser, and each call through `gate.check()` and `gate.use()`.
+- **What runs.** The command you gave, with bash, in the project folder in the box. It speaks JSON-RPC over stdin and stdout, one message per line. The versions
+  from 2024-11-05 to 2025-11-25 begin with `initialize`; a server that refuses that is asked with `server/discover` (2026-07-28). The client offers nothing: no files,
+  no model, no questions to you. What a server asks for gets an error.
+- **What it reaches** is decided by the wall, as for any command in the box. `mcpdoor.why_not()` refuses addresses elsewhere and what looks like a login only to say
+  early that it can't work; a script can still try, and has no network.
+- **When.** Before each task `Repl.start_mcp()` has `Servers.look()` start all of them and list their tools. A box that was shut in between ends them; the
+  next call starts the server again, and the answer says so. One that was too slow to start isn't tried before each task, only by `:mcp`.
+- **Names.** A server's name has no `_`, so a tool's name says whose it is, and none of ours begins with `mcp_`. Two tools that would get the same name are both left out.
+  Rules: `mcp_x_y`, `mcp_x` (all of the server's) and `mcp` (all servers), as `Rule.applies_to()` has it.
+- **Schemas.** The SDK checks each call against the tool's schema with `jsonschema`, on your computer. A `$ref` in it could open an address there, a `pattern` could run for ever, and
+  references can multiply. So `mcpservers.inputs()` builds a new one from a few keywords, with local references written out and a limit on size. What it drops makes it only looser: the server
+  checks its inputs itself.
+- **Changes.** `mcp.json` keeps, for each tool, the description you were last told of and a digest of it with the inputs. `Servers._news()` compares, shows was and now, and then keeps
+  the new one. The tool stays usable: what it can do is decided by the box, not by its words.
+- **An open conversation.** The CLI asks for the tools once. If they changed between two tasks, `ClaudeSDKEngine._work()` closes the client and resumes the conversation in a new one.
+- **Limits**: 10 servers, 50 tools each, 2,000 characters of a description, 10,000 of its inputs, 60,000 for all tools; 200,000 characters of a call, 60,000 of an answer, one picture of 3.5 MB; 30 s
+  to start and 30 s to list, 120 s for a call, 8 calls at once per server. A call that takes too long is cancelled, and a server that then doesn't react is ended. All of it is
+  checked again outside the box, with a time limit of its own.
+
 ## No-box mode
 
 `twinloop --no-box`, for changing the system or your dotfiles. Real files,
@@ -329,6 +356,8 @@ for no-box mode, and `risk.py` / `review.py` for commands on your computer.
 - **Screen:** a program that reaches your display, clipboard, D-Bus or GPU; a faked picture; output or titles that draw lines of ours; a program that stays; a command that avoids a rule for Bash.
 - **VM:** a VM that writes to your image, reaches the network or your computer, or stays after the box; an image that names other files; a stick or console that
   attacks what reads it; the agent bringing its own image or limits, or opening KVM.
+- **MCP servers:** a tool that takes the name of ours; descriptions that give orders or change later; a schema that opens an address or never ends when the SDK
+  checks it outside; an answer that is huge, wrong or never comes; a server that crashes, reads nothing or stays after the box; a remote one, or a password in the command.
 - **Doors:** data in web addresses, package names from elsewhere, a door opened by the agent.
 
 ## Measured (2026-12-24, `experiments/box_tools/`)

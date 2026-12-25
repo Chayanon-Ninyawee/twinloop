@@ -15,7 +15,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
-from twinloop import commanddoor, folderdoor, localfile, projectfile, sites, tooldoor
+from twinloop import commanddoor, folderdoor, localfile, mcpdoor, projectfile, sites, tooldoor
 from twinloop.goal import Saved
 from twinloop.policy_paths import shown
 from twinloop.projectfile import DOOR_KINDS, FILES, Answer, Want
@@ -170,6 +170,8 @@ class Doors:
             closed = tooldoor.take_back(a.opened, self.project)
         elif w.kind == "command":
             closed = commanddoor.forget(a.opened, self.project)
+        elif w.kind == "mcp":
+            closed = mcpdoor.remove(w.what, self.project, a.opened)
         elif w.kind == "site":
             if closed := a.opened in sites.here(self.project):
                 sites.set_here(a.opened, self.project, False)
@@ -246,6 +248,17 @@ class Doors:
             done, program = await asyncio.to_thread(commanddoor.allow, command, self.home, self.project, writable)
             self._opened(w, done)
             say(f"    program: {program.real} · it asks again if that file changes")
+
+    async def _mcp(self, w: Want, asker: Asker) -> None:
+        there = next((e.command for e in mcpdoor.listed(self.project) if e.name == w.what), None)
+        if there == w.how:
+            return
+        if there is not None:
+            raise ValueError(f"you have another MCP server with this name: {there}")
+        if why := mcpdoor.why_not(w.what, w.how):
+            raise ValueError(why)
+        if await asker.ask(w):
+            self._opened(w, mcpdoor.add(w.what, w.how, self.project).command)
 
     async def _site(self, w: Want, asker: Asker) -> None:
         if w.what in DOC_SITES or w.what in sites.for_project(self.project) or self.gate.rules is None or self.gate.rules.web != "docs":

@@ -11,7 +11,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from twinloop import commanddoor, folderdoor, projectfile, sandbox, sites, tooldoor, vmdoor, wall
+from twinloop import commanddoor, folderdoor, mcpdoor, projectfile, sandbox, sites, tooldoor, vmdoor, wall
 from twinloop.abilities import doors, grouped
 from twinloop.browser import missing, pictures
 from twinloop.goal import Saved
@@ -62,6 +62,9 @@ def who_asked(gate: Any) -> list[Section]:
                 add("tool", t.path, f"use {short(t.path, home)} in the box", "you added it")
         for c in commanddoor.listed(project):
             add("command", c, f"run on your computer: {c}", "you allowed it")
+        for e in mcpdoor.listed(project):
+            add("mcp", e.command, f"start the MCP server {e.name} in the box: {e.command}", "you added it", how=e.command)
+            now.add(e.name)
         for i in vmdoor.listed(home, project, [b.project for b in gate.shop.writable]):
             lines.append(f"start VMs from {i.name} ({short(i.path, home)}) · you added it")
         if vmdoor.kvm(project):
@@ -124,6 +127,12 @@ def sections(gate: Any, mounts: list[Mount], preview: Callable) -> list[Section]
         names = [s.name for s in gate.skills.usable()]
         lines.append(f"loads    skills ({_some(names, 10) if names else 'there are none now'}) · their scripts run only in the box; it can propose a new "
                      "one, which is saved only after you saw it and said yes (:skill)")
+    if gate.mcp is not None:
+        for e in gate.mcp.wanted():
+            s = gate.mcp.found.get(e.name)
+            now = (f"your rule denies it: {rule}" if (rule := gate.mcp.denied(e.name)) else "not started yet" if s is None else
+                   "it can't be used now (:mcp says why)" if s.why else f"tools: {_some([t.name for t in s.tools]) or 'none'}")
+            lines.append(f"starts   the MCP server {e.name}: {e.command} · it has what a command in the box has, no network, and ends with the box · {now}")
     program = gate.browser.program() if gate.browser is not None else None
     if program:
         how = preview("Browser", {"action": "read"})[0].verdict

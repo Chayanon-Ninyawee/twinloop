@@ -170,6 +170,7 @@ Everything else is a door out of the box, each with its own risk:
 | The same to change (`:open ... write`) | only you can | also: whatever else uses that folder then runs the agent's code |
 | An image for virtual machines (`:vm add`) | only you can | the agent can read everything in it, and Claude's service sees what it reads. The file itself never changes |
 | KVM, for faster virtual machines (`:vm kvm on`) | only you can | every program in the box can talk to a part of your computer's kernel; a bug in it could let one out of the box |
+| An MCP server in the box (`:mcp add`) | only you can | its tools describe themselves in the server's own words, which can try to trick the agent. It can do what a command in the box can |
 | One exact command (`:allow`) | only you can | the agent and Claude's service see what it prints, and it runs whenever the agent likes |
 | A plain `git push` | yes, every time | whoever can read that repository gets the commits, for good, and its host may run CI files in them |
 | Any other `TWINLOOP_OUTSIDE=1 <command>` | yes (`a` allows the same command for the session, until code it could run changes) | full access to your computer and logins. The work comes out first, so you're shown what the command would run |
@@ -393,7 +394,7 @@ The agent works on your real files, with your real programs, logins and network.
   obey, a program you run by name, or twinloop's own.
 - Git can be set up to run programs even for `git status`. If this repository is, reading with git asks too.
 - `:diff` and `:undo` cover edits made with the file tools. **What a command changes can't be undone.**
-- Goals, `:queue`, `:run`, `:waiting`, `:tools`, `:open`, `:allow`, the task list (`:todo`) and skills (`:skill`) need the box.
+- Goals, `:queue`, `:run`, `:waiting`, `:tools`, `:open`, `:allow`, the task list (`:todo`), skills (`:skill`) and MCP servers (`:mcp`) need the box.
 
 ### Web pages
 
@@ -555,6 +556,7 @@ deny  = ["Bash(git push*)", "Read(private/**)"]
   In the box, a `deny` rule for `Read` keeps the file out of it, and a `deny` or `ask` rule for `Edit` makes the change
   wait in `:waiting`. With `--no-box`, `deny = ["Read(notes/*)"]` covers only the Read tool: it doesn't stop `cat` or a search of the folder above it.
 - `WebFetch(domain)` covers that domain and its subdomains.
+- `mcp_x_y` is the tool `y` of the MCP server `x`, `mcp_x` all tools of that server (with `deny` it isn't even started), and `mcp` all servers. A pattern in brackets isn't looked at: the rule is for every call.
 - When rules disagree, `deny` beats `ask`, and `ask` beats `allow`.
 - `allow` rules are about reading and the web. In the box nothing else asks, and with `--no-box` every change and command does.
 - Project lists are added to yours, and a project's stricter value (`web`, ...) replaces yours.
@@ -576,6 +578,7 @@ folders  = [{ name = "library", access = "read", why = "shared types" }]   # or 
 tools    = ["ffmpeg"]
 commands = ["systemctl --user restart myapp"]
 sites    = ["docs.example.org"]
+mcp      = [{ name = "db", command = "uv run db-server", why = "to look at the tables" }]
 ```
 
 Anyone who can change the repository can write this file, so **nothing in it opens a door by itself**:
@@ -585,7 +588,7 @@ Anyone who can change the repository can write this file, so **nothing in it ope
   ask again, Enter not now, `q` not now for all the rest. Without a terminal nothing is asked, and nothing opens.
 - Your answer is for exactly those words. If a `git pull` changes one, only that one asks. If one is gone from the file, what your
   yes opened is closed again, except a folder where the agent's work hasn't come out yet.
-- A yes does the same as `:open`, `:tools add`, `:allow` and `:sites add`, so what those refuse can't be asked for. A site counts in this project only.
+- A yes does the same as `:open`, `:tools add`, `:allow`, `:sites add` and `:mcp add`, so what those refuse can't be asked for. A site counts in this project only.
 - Folders and programs are names, because their place differs for everyone. twinloop asks you where the folder is and looks for the program on your `PATH`.
 - What you opened or closed yourself stays that way, and your own `:check` counts before the project's. After an `n`, you can still open the door yourself.
 - If the agent changes the file, the change waits in `:waiting`.
@@ -601,7 +604,7 @@ folders = [{ path = "~/notes/myapp", access = "read" }]
 
 - It only asks too, because a zip or a script can bring such a file. A path shows where it really leads before your yes.
 - It's read second: a stricter rule counts at once, and one that loosens the project's needs your yes. Where both files ask for the same
-  folder, program, command or site, or both name a check, yours counts. A no to the project's file isn't a no to yours.
+  folder, program, command, site or MCP server, or both name a check, yours counts. A no to the project's file isn't a no to yours.
 - When the file is there, twinloop adds it to `.git/info/exclude`, git's ignore list for your clone only, and tells you if that doesn't work.
   If git tracks the file anyway, twinloop ignores it and says so.
 - It stays out of the box, like `.env` (and like that, `secrets = "show"` lets it in). If the agent writes one, that waits in `:waiting`.
@@ -894,6 +897,31 @@ crash it. Keep your kernel up to date, and leave KVM closed in projects whose pa
 its tester and `:run` do, because they run in the same kind of box as the agent.
 
 Only for the main agent and a goal's tester, and only in the box, like the browser.
+
+### MCP servers in the box (`:mcp`)
+
+An [MCP](https://modelcontextprotocol.io) server is a program that offers tools, for example to look into a database file. twinloop can start one in the box and offer its
+tools to the agent:
+
+```
+:mcp add db uv run db-server --file data.sqlite    add one, for this project. It's tried at once
+:mcp                                               show them, their tools, and why one can't be used
+:mcp remove db                                     take it off the list
+```
+
+- **It must be there already.** The box has no network, so `npx` or `uvx` can't download it at that moment. Install it as a package of the project, or put its program in with `:tools add`.
+- **Not supported: remote servers** (an `https://` address, `mcp-remote`) **and servers that need a login.** A server has no network, no passwords and no keys, and `:mcp add`
+  refuses a command that has an address elsewhere or looks like it holds a key.
+- **It can do what a command in the box can, and no more.** It sees the copy of your project, and its changes there come out with the agent's work. It ends with the box: after each task,
+  and when sub-agents start. The next use starts it again.
+- Its tools are called `mcp_<server>_<tool>`, such as `mcp_db_query`. They don't ask, like everything in the box. `ask = ["mcp_db"]` or `deny = ["mcp_db_query"]` changes that.
+- **What a server says is only data**, but the agent reads it, so a bad server can try to trick it. twinloop starts the servers before each task, and
+  **if a tool's description changed since you last saw it, you see the old and the new one.**
+- If a server crashes or takes too long, the agent gets an error and goes on. A call may take 2 minutes.
+- At most 10 servers with 50 tools each. Every tool costs a little of each message, so remove what you don't use.
+- A project can ask for one in `.twinloop.toml`: you're asked at start, with the exact command.
+
+Only the main agent has them, and only in the box: not reviewers, testers, sub-agents, or `--no-box`.
 
 ## Memory
 

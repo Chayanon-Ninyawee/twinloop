@@ -27,6 +27,7 @@ Rule syntax: `Tool` (the whole tool) or `Tool(pattern)`:
                     * stays in one folder, ** spans folders. Edit also covers
                     Write, MultiEdit and NotebookEdit
   WebFetch(domain)  that host or any subdomain
+  mcp_x_y           one tool of the MCP server x; mcp_x: all of them; mcp: all servers
 Precedence: deny > ask > allow. Allow rules are about reading and the web:
 in the box nothing else asks, and with --no-box every change and command
 does. What a project file makes stricter counts at once; each looser rule
@@ -110,6 +111,8 @@ class Rule:
     def applies_to(self, tool: str) -> bool:
         if self.tool == "Edit":
             return tool in EDIT_FAMILY
+        if tool.startswith("mcp_") and re.fullmatch(r"mcp(?:_[^_]+)?", self.tool):  # all MCP servers, or one: their names have no "_"
+            return tool.startswith(f"{self.tool}_")
         return self.tool == tool
 
     # -- matching helpers (callers pick the right one for the tool) -----------
