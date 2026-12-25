@@ -39,6 +39,7 @@ HELPER = "/run/twinloop/helper.py"
 DRIVER = "/run/twinloop/box_browser.py"  # the helper looks for these next to itself
 SCREEN = "/run/twinloop/box_screen.py"
 VM = "/run/twinloop/box_vm.py"
+SKILLS = "/run/twinloop/skills"  # skills.INSIDE
 TESTED = "/run/twinloop/tester"  # pictures of a goal's tester, for the agent to look at
 
 
@@ -109,6 +110,7 @@ class Workshop:
         self.testing: dict[str, Mount | None] | None = None  # see for_tester(): what is mounted there instead
         self._own = copy.dir / "own"
         self.tested = self._own / "tested"
+        self.skills: Path | None = None  # the skills the agent can load, as files (show_skills)
         self._left_running: int | None = None  # which opening of the box has a program started with &
 
     def for_reviewer(self) -> Workshop:
@@ -156,6 +158,20 @@ class Workshop:
                 shutil.copyfile(path, self.tested / name)
                 done.append(name)
         return done
+
+    def show_skills(self, them: dict[str, dict[str, tuple[bytes, bool]]]) -> None:
+        """The agent has these skills from now on, in skills.INSIDE, and no
+        others: {name: {path: (content, can be run)}}. Only while shut."""
+        place = self._own / "skills"
+        sandbox.remove_tree(place)
+        self.skills = place if them else None
+        for name, files in them.items():
+            for rel, (data, runs) in files.items():
+                path = place / name / rel
+                path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+                path.write_bytes(data)
+                path.chmod(0o700 if runs else 0o600)
+        self.mounts = self.plan()[0]
 
     # -- what is in it ---------------------------------------------------------------
 
@@ -205,6 +221,8 @@ class Workshop:
             self.remarks = [*self.remarks, *left_out]
             if self.testing is None and self.tested.is_dir():
                 mounts.append(Mount("read", str(self.tested), TESTED, OWN, "what the tester of a goal saw"))
+            if self.skills is not None:
+                mounts.append(Mount("read", str(self.skills), SKILLS, OWN, "the skills it can load"))
         mounts += self._opened(mounts)
         return mounts, self._env(mounts, env)
 

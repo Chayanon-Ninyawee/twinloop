@@ -24,6 +24,7 @@ SCREEN = "Screen"  # screen.TOOL
 VM = "VM"  # vm.TOOL
 QUESTION = "Question"  # questions.TOOL
 TODO = "Todo"  # todo.TOOL
+SKILL = "Skill"  # skills.TOOL
 Emit = Callable[[Event], Awaitable[None]]
 Policy = Callable[[str, dict[str, Any], Path], Decision]
 
@@ -247,6 +248,7 @@ class PermissionGate:
         self.vm: Any = None  # vm.VM, the same
         self.questions: Any = None  # questions.Questions, the same
         self.todo: Any = None  # todo.TodoList, the same
+        self.skills: Any = None  # skills.Skills, the same
         self.doors: dict[str, int] = {}  # what the task reached outside the box, and how often
         self.start_run()
         if box:
@@ -308,7 +310,10 @@ class PermissionGate:
         self.box = self.shop.copy = self._make_box()
         self.shop.memory = [Path(m) for m in getattr(self.rules, "memory", ())]
         self.shop.folders, self.shop.folder_notes = self._open_folders()
-        return self.shop.refresh()
+        both = self.shop.refresh()
+        if self.skills is not None:
+            self.skills.refresh()  # after it: which folders come out decides whose skills need your trust
+        return both
 
     def _notes_leave(self, shop: Any = None) -> None:
         done, refused = (shop or self.shop).notes.bring_out(getattr(self.rules, "memory_auto", True))
@@ -564,6 +569,8 @@ class PermissionGate:
             return await self.questions.run(tool_input, emit)
         if tool == TODO:
             return await self.todo.run(tool_input)
+        if tool == SKILL:
+            return await self.skills.run(tool_input)
         if tool in (BROWSER, SCREEN, VM):
             ans = await {BROWSER: self.browser, SCREEN: self.screen, VM: self.vm}[tool].run(tool_input)
             return self._count_picture(tool_input, ans) if self.testing else ans
@@ -724,6 +731,7 @@ class PermissionGate:
                 *([self.browser.spec()] if self.browser is not None and self.browser.program() else []),
                 *([self.screen.spec()] if self.screen is not None and not self.screen.missing() else []),
                 *([self.vm.spec()] if self.vm is not None and not self.vm.missing() else []),
+                *([self.skills.spec()] if self.skills is not None else []),
                 *([self.todo.spec()] if self.todo is not None else []),
                 *([self.questions.spec()] if self.questions is not None else []),
                 *([self.subagents.spec()] if self.subagents is not None else [])]
@@ -771,6 +779,21 @@ class PermissionGate:
                 return Decision(Verdict.ASK, f"rule {r} always asks", sandbox=True)
         return Decision(Verdict.ALLOW, "a list for you to see, which changes nothing else", sandbox=True)
 
+    def _judge_skill(self, tool_input: dict[str, Any], rules: Any) -> Decision:
+        from twinloop.skills import problem
+
+        if self.skills is None or self.box is None:
+            return Decision(Verdict.DENY, "there are no skills here")
+        for r in getattr(rules, "deny", ()):
+            if r.applies_to(SKILL):
+                return Decision(Verdict.DENY, f"denied by rule {r}")
+        if why := problem(tool_input):
+            return Decision(Verdict.DENY, why)
+        for r in getattr(rules, "ask", ()):
+            if r.applies_to(SKILL):
+                return Decision(Verdict.ASK, f"rule {r} always asks", sandbox=True)
+        return Decision(Verdict.ALLOW, "a skill is only text and files in the box, and a new one is only proposed", sandbox=True)
+
     def _judge_own(self, tool: str, owner: Any, tool_input: dict[str, Any], rules: Any, why_fine: str) -> Decision:
         """Browser, Screen and VM: owner is what runs them (or None)."""
         if owner is None or self.box is None:
@@ -817,6 +840,9 @@ class PermissionGate:
             return Decision(Verdict.DENY, f"memory: {why}")
         if self.testing and d.verdict is not Verdict.DENY and not d.sandbox:  # also what you allowed the agent with :allow
             return Decision(Verdict.DENY, "nothing outside the box can be reached here")
+        if tool == "Bash" and self.skills is not None and d.verdict is not Verdict.DENY and not d.sandbox and (
+                why := self.skills.why_not_outside(str(tool_input.get("command", "")))):  # also what you allowed with :allow
+            return Decision(Verdict.DENY, why)
         return d
 
     def _judge_tool(self, tool: str, tool_input: dict[str, Any], rules: Any) -> Decision:
@@ -828,6 +854,8 @@ class PermissionGate:
             return self._judge_question(tool_input, rules)
         if tool == TODO:
             return self._judge_todo(tool_input, rules)
+        if tool == SKILL:
+            return self._judge_skill(tool_input, rules)
         if tool == BROWSER:
             return self._judge_own(BROWSER, self.browser, tool_input, rules, "the browser runs in the box and reaches only servers there")
         if tool == SCREEN:

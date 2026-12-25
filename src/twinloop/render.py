@@ -62,6 +62,11 @@ def summarize_input(tool: str, inp: dict[str, Any], limit: int = 300) -> str:
         inp = {"command": inp["question"]}
     if tool == "Todo" and (said := todo.brief(inp)) is not None:
         inp = {"command": said}
+    if tool == "Skill":
+        from twinloop.skills import brief  # it needs clean() from here
+
+        if (said := brief(inp)) is not None:
+            inp = {"command": said}
     for key in ("command", "file_path", "notebook_path", "url", "query", "pattern", "path"):
         if key in inp:
             s = str(inp[key])

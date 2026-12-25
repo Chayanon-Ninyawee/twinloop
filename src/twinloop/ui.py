@@ -29,6 +29,7 @@ from twinloop.questions import ANSWERING, read as read_reply
 from twinloop.render import Renderer, clean, cut, has_control, safe_event, summarize_input, with_pictures
 from twinloop.runs import IDLE, Runs, how_it_ended
 from twinloop.session import run_task
+from twinloop.skills import NEW, for_the_agent
 from twinloop.transcript import Turn
 
 
@@ -149,6 +150,8 @@ class Repl:
         self._folders_told: list[Any] = []  # opened folders the agent knows of in this conversation
         self._commands_told: list[str] = []  # the same for commands you allowed
         self._images_told: tuple[list[Any], bool] = [], False  # the same for VM images, and KVM
+        self._skills_told: list[tuple[str, str]] = []  # the same for skills
+        self._skills_shown: set[tuple[str, str]] = set()  # what _skill_notes() said already
         self._typing: asyncio.Task | None = None  # the box that stays open while a task runs
         self._queue: list[tuple[str, str]] = []   # (id, text) sent while running, not read by the agent yet
         self.attached: list[Picture] = []         # `:image`: they go with your next message
@@ -369,6 +372,8 @@ class Repl:
             self.r.warn(f"a task is running: Ctrl+C cancels it, {PREFIX}q! cancels it and quits")
         elif cmd in [f"{PREFIX}{c}" for c in ("help", "access", "model", "diff", "away", "approvals", "show", "image", "todo")]:
             await self.command(line)
+        elif cmd == f"{PREFIX}skill" and not parsed[1].strip():
+            self.show_skills()
         elif cmd == f"{PREFIX}goal" and self.goal is not None and parsed[1].split()[:1] == ["also"]:
             self._add_to_goal(parsed[1].removeprefix("also").strip())
         elif cmd == f"{PREFIX}queue" and (parsed[1].split() or ["show"])[0] in ("show", "add", "move", "remove"):
@@ -825,6 +830,8 @@ class Repl:
             self.cmd_show(arg.strip())
         elif cmd == f"{PREFIX}todo":
             self.show_todo()
+        elif cmd == f"{PREFIX}skill":
+            await self.cmd_skill(arg.strip())
         elif cmd == f"{PREFIX}diff":
             self.diff()
         elif cmd == f"{PREFIX}undo":
@@ -850,6 +857,9 @@ class Repl:
         self._pins_next = None
         if self._todo is not None:
             self._todo.clear()
+        self._skills_told = []
+        if self._skills is not None:
+            self._skills.loaded = []
         self.runs.main.again("")
         self.runs.main.over(IDLE)
         self._folders_told, self._commands_told, self._images_told = [], [], ([], False)
@@ -884,7 +894,8 @@ class Repl:
         project = self.gate.project_root if self.gate is not None else None
         pending = [f for f in instructions.find(project) if not f.trusted and f.data is not None] if project else []
         mem = [s for s in self.memory.scopes if s.name in self.memory.untrusted] if self.memory else []
-        if not pending and not mem:
+        skills = self._skills.look() and self._skills.untrusted() if self._skills is not None else []
+        if not pending and not mem and not skills:
             self.r.dim("nothing to trust: instructions and memory are all trusted")
             return
         for f in pending:
@@ -911,6 +922,9 @@ class Repl:
                     continue
                 self._sync_memory_rules()
                 self.r.line(f"  trusted; used from {PREFIX}new on", "green")
+
+        for skill in skills:
+            await self._trust_skill(skill)
 
     # -- memory cleanup --------------------------------------------------------------
 
@@ -1015,6 +1029,7 @@ class Repl:
             self.r.warn("compaction didn't finish; the conversation is unchanged")
             return
         self._folders_told, self._commands_told, self._images_told = [], [], ([], False)  # the summary may have left them out
+        self._skills_told = []
         self._pins_next = pins([text for t in self.turns
                                 for text in (t.task, *(e.text for e in t.events if isinstance(e, MessageRead)))])
         if self._todo is not None:
@@ -1541,6 +1556,7 @@ class Repl:
             self._show_missed(missed)
             if not self._is_away:
                 self.gate.missed = []
+        self._skill_notes(after=True)
 
     async def tell(self, text: str) -> None:
         """Bell and desktop notification, if you turned them on."""
@@ -1668,6 +1684,151 @@ class Repl:
         """For a goal's report. It says nothing about whether the goal is reached."""
         if self._todo is not None and (rows := self._todo.rows(open_only=True)):
             self.r.todo(f"  still open on the agent's task list ({len(rows)} of {len(self._todo.items)}), which doesn't decide about the goal:", rows)
+
+    # -- skills (skills.py): only here you trust, start and save them
+
+    @property
+    def _skills(self) -> Any:
+        return getattr(self.gate, "skills", None)
+
+    def _skill_notes(self, after: bool = False) -> None:
+        """What you may want to know, each thing once: skills that are left
+        out, and after a task also those the agent proposes."""
+        if self._skills is None:
+            return
+        if after:
+            self._skills.look()
+        new = [s for s in self._skills.untrusted() if (str(s.folder), s.digest) not in self._skills_shown]
+        self._skills_shown |= {(str(s.folder), s.digest) for s in new}
+        for changed in (False, True):
+            if them := [s.name for s in new if s.seen_before is changed]:
+                self.r.warn(f"skill{'s' * (len(them) != 1)} not used, {'changed since you trusted' if changed else 'you haven’t trusted'} "
+                            f"{'them' if len(them) != 1 else 'it'}: {self._some(them)} · {PREFIX}trust")
+        for p in self._skills.proposed() if after else ():
+            key = (p.head.name, str(hash(p.files)))
+            if key not in self._skills_shown:
+                self._skills_shown.add(key)
+                self.r.line(f"the agent proposes a skill: {p.head.name} · {PREFIX}skill {NEW} shows it, and saves it only with your yes", "yellow")
+
+    def show_skills(self) -> None:
+        """`:skill`: all there are, and why some aren't used."""
+        from twinloop.skills import IN_PROJECT, user_folders
+
+        if self._skills is None:
+            self.r.warn("there are no skills here: they need the box (you started with --no-box)")
+            return
+        # While a task runs, what it has: nothing is read again under it.
+        found = self._skills.found if self.running else self._skills.look()
+        usable = self._skills.usable()
+        for s in usable:
+            self.r.words(f"  {s.name} · {'yours' if s.yours else 'this project’s'} ", s.head.description, "bold")
+            if s.head.allowed_tools:
+                self.r.dim("    it asks for tools without approval (allowed-tools): twinloop ignores that")
+            if s.left_out:
+                self.r.dim(f"    left out, because of their names or your rules: {self._some(s.left_out)}")
+        for s in found:
+            if s in usable:
+                continue
+            why = (s.why or (f"{s.hidden_by} has the same name and comes first" if s.hidden_by else
+                             f"{'changed since you trusted it' if s.seen_before else 'you haven’t trusted it'} · {PREFIX}trust"))
+            self.r.warn(f"  {shown(s.name)} isn't used: {shown(why)}")
+        if not found:
+            self.r.dim("no skills yet. A skill is a folder with a SKILL.md:")
+            self.r.dim(f"  for all projects in {' or '.join(map(str, user_folders()))}, for this one in {' or '.join(IN_PROJECT)}")
+        else:
+            self.r.dim(f"  {PREFIX}skill <name> [what to do] starts one · the agent also loads them itself")
+        if waiting := self._skills.proposed():
+            self.r.line(f"  proposed by the agent: {', '.join(p.head.name for p in waiting)} · {PREFIX}skill {NEW} shows them", "yellow")
+
+    async def cmd_skill(self, arg: str) -> None:
+        if not arg or self._skills is None:
+            self.show_skills()
+            return
+        name, _, text = arg.partition(" ")
+        if name == NEW and not text.strip():
+            await self._look_at_proposals()
+            return
+        self._skills.look()
+        if self._skills.get(name) is None and (s := next((s for s in self._skills.untrusted() if s.name == name), None)):
+            await self._trust_skill(s)
+            self._skills.look()
+        if self._skills.get(name) is None:
+            bad = next((s for s in self._skills.found if s.name == name and s.why), None)
+            self.r.warn(f"{shown(name)} can't be used: {shown(bad.why)}" if bad else f"no skill {shown(name)} to start · {PREFIX}skill lists them")
+            return
+        # The agent loads it itself: a skill's text never passes for your words.
+        self._carried = self._take_attached()
+        send = f"The user starts the skill {name}: load it with the Skill tool first, then follow it."
+        await self._run_and_tidy(f"{PREFIX}skill {arg}", send + (f"\n\n{text.strip()}" if text.strip() else ""))
+
+    async def _show_pages(self, rows: list[tuple[str, str, str]], stop: str) -> bool:
+        """Print (lead, text, style) rows, a screen at a time. True: all of
+        them were shown, and each part but the last had your Enter."""
+        height, used = max(8, self.r.console.height - 4), 0
+        for n, (lead, text, style) in enumerate(rows):
+            tall = len(self.r.word_rows(lead, text))
+            if used and used + tall > height:
+                ans = await self.read_line(f"  {len(rows) - n} more lines: Enter shows the next · n {stop} ", "approval")
+                if ans is None or ans.strip():
+                    return False
+                used = 0
+            used += tall
+            self.r.words(lead, text, style)
+        return True
+
+    async def _trust_skill(self, skill: Any) -> None:
+        """Show what changed, and trust exactly the files that were read."""
+        self.r.line(f"skill {shown(skill.name)} in {shown(str(skill.folder.parent))}: "
+                    + ("what changed since you trusted it" if skill.seen_before else "all of it"), "bold")
+        self.r.dim("  its text goes to the agent, and its scripts can run in the box")
+        if skill.left_out:
+            self.r.dim(f"  never used, because of their names or your rules: {self._some(skill.left_out)}")
+        rows = [("  ", line, "") for line in skill.diff()]
+        if not await self._show_pages(rows, "stops"):
+            self.r.dim(f"  not trusted. You can read it in {shown(str(skill.folder))}, then {PREFIX}trust")
+            return
+        ans = await self.read_line(f"  y trust {skill.name} · n not now ", "approval")
+        if (ans or "").strip().lower() == "y":
+            skill.trust()
+            self.log.write("skill_trusted", {"folder": str(skill.folder), "digest": skill.digest})
+            self.r.line("  trusted; used from the next task on", "green")
+
+    async def _look_at_proposals(self) -> None:
+        """`:skill new`: all of a proposal, then your answer. What is saved is
+        what was shown."""
+        from twinloop.skills import place_for, save
+
+        waiting = self._skills.proposed()
+        if not waiting:
+            self.r.dim("the agent proposed no skill")
+        project = self.gate.project_root
+        for new in waiting:
+            name = new.head.name
+            self.r.line(f"the agent proposes the skill {name}: {len(new.files)} file{'s' * (len(new.files) != 1)}, all of it is here", "bold")
+            for where in (None, project):
+                if os.path.lexists(place := place_for(name, where)):
+                    self.r.warn(f"  there is one already in {shown(str(place))}: saved there, this takes its place")
+            rows: list[tuple[str, str, str]] = []
+            for path, text in new.files:
+                rows.append(("  ", f"── {path}{' (a program)' if new.runs(text) else ''}", "bold"))
+                rows += [("  ", line, "") for line in text.removesuffix("\n").split("\n")]
+            whole = await self._show_pages(rows, "stops, and nothing is saved")
+            ask = "y save it for all your projects · p and Enter: only in this project · " if whole else ""
+            ans = (await self.read_line(f"  {ask}n throw it away · Enter decide later ", "approval") or "").strip().lower()
+            if whole and ans in ("y", "p"):
+                try:
+                    place, old = save(new, project if ans == "p" else None)
+                except (OSError, ValueError) as exc:
+                    self.r.warn(f"  not saved: {shown(str(exc))}")
+                    continue
+                self._skills.answered(name)
+                self.log.write("skill_saved", {"folder": str(place), "files": [p for p, _ in new.files]})
+                self.r.line(f"  saved in {shown(str(place))}", "green")
+                if old is not None:
+                    self.r.dim(f"  the one before is in {shown(str(old))}")
+            elif ans == "n":
+                self._skills.answered(name)
+                self.r.line("  thrown away")
 
     def cmd_show(self, arg: str) -> None:
         """A folded output in full: the latest, or the nth latest."""
@@ -2059,6 +2220,9 @@ class Repl:
         if (images, fast) != self._images_told:
             self._images_told = images, fast
             news.append(vmdoor.for_the_agent(images, fast))
+        if self._skills is not None and (skills := self._skills.listed()) != self._skills_told:
+            self._skills_told = skills
+            news.append(for_the_agent(skills, self._skills.loaded))
         return "\n".join(news)
 
     def _show_no_box(self) -> None:
@@ -2137,6 +2301,8 @@ class Repl:
         self._kind = "task" if kind == "goal_round" else kind
         self._last_done = None
         await self.fill_box()
+        if kind in ("task", "goal_round"):
+            self._skill_notes()
         main = self.runs.main
         main.again({"checkpoint": "saves what matters to memory", "compact": "makes the conversation shorter"}.get(kind, turn.task))
         if kind in ("task", "goal_round") and (note := self._door_news()):
@@ -2190,6 +2356,8 @@ class Repl:
                         self.r.warn(f"the agent asked {n} question{'s' * (n != 1)} while you're away and decided itself · "
                                     f"{PREFIX}away off lists {'them' if n != 1 else 'it'}")
             self._memory_after(task, agent_paths)
+            if kind == "task" and self.goal is None:
+                self._skill_notes(after=True)
         return last
 
     def _memory_after(self, task: str, agent_paths: set[str]) -> None:
@@ -2239,6 +2407,7 @@ class Repl:
             self._show_goal(saved)
         if self._in_box:
             goalqueue.at_start(self)
+            self._skill_notes(after=True)
         while not self.exit_requested:
             for note in self._notes:
                 self.r.dim(note)
@@ -2269,9 +2438,9 @@ class Repl:
         await self._stop_lint()
         self.r.dim("bye")
 
-    async def _run_and_tidy(self, task: str) -> None:
+    async def _run_and_tidy(self, task: str, send: str | None = None) -> None:
         """One task, then compaction and memory cleanup if they're due."""
-        await self.compact_if_due(await self.run_one(task))
+        await self.compact_if_due(await self.run_one(task, send=send))
         self._maybe_lint()
 
     async def compact_if_due(self, done: Done | None) -> None:

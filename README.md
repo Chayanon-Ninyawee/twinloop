@@ -393,7 +393,7 @@ The agent works on your real files, with your real programs, logins and network.
   obey, a program you run by name, or twinloop's own.
 - Git can be set up to run programs even for `git status`. If this repository is, reading with git asks too.
 - `:diff` and `:undo` cover edits made with the file tools. **What a command changes can't be undone.**
-- Goals, `:queue`, `:run`, `:waiting`, `:tools`, `:open`, `:allow` and the task list (`:todo`) need the box.
+- Goals, `:queue`, `:run`, `:waiting`, `:tools`, `:open`, `:allow`, the task list (`:todo`) and skills (`:skill`) need the box.
 
 ### Web pages
 
@@ -736,6 +736,43 @@ the agent's task list: 2 of 7 done
 - It stays when the conversation is compacted and when you continue it later (`-c`, `--resume`). `:new` starts with an empty one.
 - The agent decides when a list is worth it. Ask for one if you want it ("keep a task list"). `deny = ["Todo"]` under `[permissions]` turns it off.
 - It needs the box: with `--no-box` there is none.
+
+### Skills (`:skill`)
+
+A skill is a folder with instructions for one kind of task, and scripts if it needs them, in the format of [agentskills.io](https://agentskills.io/specification):
+
+```
+release-notes/
+  SKILL.md            ---
+                      name: release-notes
+                      description: Writes release notes from the git log. Use it when a version is released.
+                      ---
+                      1. Run scripts/commits.sh ...
+  scripts/commits.sh
+```
+
+| Where | For |
+|---|---|
+| `~/.local/share/twinloop/skills/`, `~/.agents/skills/` | you, in all projects |
+| `.twinloop/skills/`, `.agents/skills/` in a project | everyone who works on it |
+
+The agent sees only the names and descriptions, and loads the whole text when a task fits.
+
+| Command | Does |
+|---|---|
+| `:skill` | lists them, and says why one isn't used |
+| `:skill <name> [what to do]` | starts one |
+| `:skill new` | shows what the agent proposes, and saves it if you say yes |
+| `:trust` | shows new and changed skills of the project, to trust them |
+
+- **A project's skills count only after you trusted them**, with exactly these files. If one changes (a `git pull`, the agent), it's left out until you trust it again.
+  Yours count at once, unless they are in a folder where the agent's work comes out: then they need your trust too.
+- **A skill has no rights.** Its scripts run only in the box. It can't change rules, open doors or approve anything, whatever it says, and twinloop ignores `allowed-tools`.
+  It can still give the agent bad advice, so read a project's skill before you trust it.
+- **The agent can propose one** after a task. twinloop tells you in one line. `:skill new` shows all of it, then `y` saves it for all your projects and `p` for this one.
+  Until then nothing is saved. If it replaces one, the old version is kept in `~/.local/state/twinloop/replaced-skills/`.
+- Links in a skill, or a name that isn't its folder's, make it unusable. Files that may hold passwords or keys are left out.
+- `deny = ["Skill"]` under `[permissions]` turns them off for the agent. They need the box.
 
 ### Sub-agents
 

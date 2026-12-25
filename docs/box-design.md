@@ -208,6 +208,28 @@ tests, so the report must make changed tests easy to see.
   `turn_end`). `restore()` logs it again, so the next continue finds it too. `:new` empties it (`reset` in the log).
 - **Its text is a model's.** One line for each item, through `shown()` on every way to the screen, also in the line of the tool call (`todo.brief()`).
 
+## Skills
+
+`skills.py`, one tool: `Skill(action: load | propose)`. The format is that of agentskills.io; what breaks its rules isn't used, and `:skill` says why.
+
+- **Where from.** The user's: `~/.local/share/twinloop/skills`, `~/.agents/skills`. A project's: `.twinloop/skills`, `.agents/skills`. A project's skill comes before the
+  user's with the same name, once it's trusted.
+- **Trust.** A project's skill counts while the digest of all its files (names, contents, whether they can be run) is the one in `trusted.json`. A copy of what was
+  trusted is kept for the diff. One of the user's needs trust too as soon as it lies where the agent's work comes out (the project, a folder opened with `write`), and from
+  then on in every project (`Found.asks`): else the agent could change it here and be believed there.
+- **The same bytes.** `find()` reads each file once, never through a link. These bytes are compared, given to the agent and put into the box. Files with secret names or
+  under a `deny Read(...)` rule are left out, and `:trust` names them.
+- **In the box.** Before each task `gate._fill()` calls `Skills.refresh()`, and `Workshop.show_skills()` writes the usable ones to a folder that `plan()` mounts read only at
+  `/run/twinloop/skills`. The reviewer, tester and sub-agents have neither the tool nor the folder.
+- **What the agent hears.** `Repl._door_news()` puts names and descriptions in front of a task when the list changed, in a new conversation and after a compaction. The text
+  comes only from `load`. `:skill <name>` tells the agent to load it: the skill's text never passes for the user's words.
+- **No rights.** Nothing reads a skill's text to decide something. `allowed-tools` is only shown as ignored. A command for the computer (`TWINLOOP_OUTSIDE=1`, also one from
+  `:allow`) that names a skill's files is denied (`why_not_outside`). That goes by the command's text, so a copy or a trick gets past it, and then it's an ordinary command
+  that asks.
+- **Proposals.** `propose` only keeps the files outside the box (`proposed-skills.json`), and refuses characters that can't be seen, very long lines, runs of empty lines
+  and what looks like a key. After the task one line says so: no question, because a key typed for something else could answer it. `:skill new` shows all of it, a
+  screen at a time; only after the last part is there a `y`. `save()` writes exactly what was shown, and moves the old version aside (`replaced-skills`).
+
 ## The browser
 
 `browser.py` (outside), `box_browser.py` (in the box), one tool: `Browser(action, ...)`.

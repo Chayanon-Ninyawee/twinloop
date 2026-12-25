@@ -120,6 +120,10 @@ def sections(gate: Any, mounts: list[Mount], preview: Callable) -> list[Section]
         lines.append("asks     you questions with a few choices · an answer is only text for the agent and approves nothing")
     if gate.todo is not None and preview("Todo", {"items": []})[0].verdict is Verdict.ALLOW:
         lines.append("keeps    a task list for longer work, which you see (:todo) · nothing is decided by it")
+    if gate.skills is not None and preview("Skill", {"action": "load", "name": "x"})[0].verdict is Verdict.ALLOW:
+        names = [s.name for s in gate.skills.usable()]
+        lines.append(f"loads    skills ({_some(names, 10) if names else 'there are none now'}) · their scripts run only in the box; it can propose a new "
+                     "one, which is saved only after you saw it and said yes (:skill)")
     program = gate.browser.program() if gate.browser is not None else None
     if program:
         how = preview("Browser", {"action": "read"})[0].verdict

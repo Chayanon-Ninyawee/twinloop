@@ -18,7 +18,7 @@ from twinloop.config import config_path
 from twinloop.policy_paths import route
 
 # Folders of your home to look for links in, and how deep.
-PLACES = {".config": 4, ".ssh": 2, ".claude": 3, ".gnupg": 1, ".vim": 3, ".emacs.d": 2, ".zsh": 2, ".bashrc.d": 1,
+PLACES = {".config": 4, ".agents": 2, ".ssh": 2, ".claude": 3, ".gnupg": 1, ".vim": 3, ".emacs.d": 2, ".zsh": 2, ".bashrc.d": 1,
           ".local/share/applications": 1, ".local/share/systemd": 3}
 MAX_ENTRIES = 20_000  # shallow folders first, so a huge browser profile only costs the deep ones
 FRESH_SECONDS = 20.0
