@@ -714,7 +714,7 @@ fire off a half-written task.
 |---|---|
 | **INSERT** (where you start) | Type normally. Enter = new line. **Ctrl+S sends.** Esc = normal mode. |
 | **NORMAL** | vim motions and edits (`h j k l w b 0 $ dd x u p` ...). `i`/`a`/`o` back to typing. Enter just moves down. `:` opens the command line. |
-| **Command line** | Shown on its own line under the box. `:w` sends, `:q` quits, `:model`, `:new`, `:diff`, `:undo`, `:rewind`, `:access`, `:help`. Tab completes, Esc cancels. |
+| **Command line** | Shown on its own line under the box. `:w` sends, `:q` quits, `:model`, `:new`, `:diff`, `:review`, `:undo`, `:rewind`, `:access`, `:help`. Tab completes, Esc cancels. |
 
 The status line shows the current mode. Running a command keeps your
 unsent text, so `:model sonnet` in the middle of writing a task is fine.
@@ -964,6 +964,44 @@ By default that's enough for about 140 KB of files each, so big reviews need sma
 If the agent asks for more than `at_once`, none of them starts, and it's told to combine the work into fewer. Each also ends after 20 minutes, and an
 answer longer than 8,000 characters is cut and says so. The token limit is checked each time the engine reports its use, so
 one can go a little over it. A wrong value stops twinloop at the start, with the reason.
+
+### Looking for bugs in your changes (`:review`)
+
+`:review` has sub-agents look for bugs in what you haven't committed. A second sub-agent then tries to disprove each finding, and you see only
+those that survive.
+
+```
+:review
+uncommitted changes: 14 files in 3 parts, one sub-agent each
+  then one more for each finding, to disprove it · nothing is changed · Ctrl+O watches them · Ctrl+C stops
+
+1 finding that another sub-agent couldn't disprove:
+   1  src/login.py:42 · sure: high
+      │ With an empty password the check is skipped, so anyone gets in.
+  not shown: 2 disproved
+  not reviewed, or not all of it:
+    uv.lock: made by a tool
+  models looked for these: they miss bugs and can be wrong, so code without a finding can still have some · 214,300 new tokens
+  :review fix <n ...> or :review fix all gives them to the agent
+```
+
+| Command | What it does |
+|---|---|
+| `:review` | Everything that isn't committed: staged or not, and new files that git doesn't ignore. |
+| `:review <commit or branch>` | Everything since then, with what isn't committed. For a branch: since yours left it, so not what others did there. |
+| `:review fix <n ...>`, `:review fix all` | Gives those findings to the agent as a task. It checks each one before it changes anything. |
+
+- **Parts and rounds.** The changes are split so that each part takes about a third of what a sub-agent can read; the rest is for the code around
+  them. The limits under `[subagents]` hold (see above): with more parts than `at_once`, it works in rounds.
+- **The second sub-agent** gets the finding and the files, not the first one's reasons or how sure it was. "Sure" is what the less sure of the two says.
+  Findings that were disproved, or couldn't be checked, are only counted. Ctrl+O still has the tabs of the latest sub-agents.
+- **What wasn't reviewed is named, with the reason**: a part whose sub-agent failed, was stopped or reached a limit, and files that nobody can or should
+  read there: not text, over 512 KB, lock files, submodules, installed packages, twinloop's notes, and names that may hold passwords or keys.
+- **It changes nothing**, and never says that the code is free of bugs. Ctrl+C stops it and shows what it has so far.
+- **Reading the changes runs nothing from the repository.** twinloop compares the files itself, because `git diff` can start programs that a repository's
+  settings name. So a file that a git filter changes (such as `nbstripout`) is compared as it is on your disk.
+- It uses tokens: one sub-agent per part and one per finding, each up to `max_tokens`. The last line says how many.
+- Only you can start it. It needs the box and runs between tasks, not while the work of a stopped goal waits in the box.
 
 ### Testing web apps in a browser
 

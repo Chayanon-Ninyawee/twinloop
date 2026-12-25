@@ -107,6 +107,15 @@ Moved out of `CLAUDE.md`, which has to stay short enough to reach the agent whol
     back only while its stamp is the newest run's `after`, and past a run only if its `was` is the older run's `after`.
     What twinloop puts back gets a new stamp, so `undo._same()` renames the old one in all records.
   - `rewind_undone` marks a rewind that was taken back. `refused()` is asked before the questions and again after the yes.
+- **Reviewing** (`:review`): `changes.read()` gets the changes, `split()` makes parts, `codereview.look()` runs the rounds with `Subagents.ask()`,
+  the way in for twinloop's own work (same gate, box and limits as the agent's sub-agents, but a longer task).
+  - git only lists names and prints stored objects (`ls-tree`, `ls-files`, `cat-file`), with `box_git.QUIET` and every protocol forbidden: a missing object of a
+    partial clone would start the remote's program. Your files are read without following links, and the diffs are made with `difflib`.
+  - A part has at most `room_for()` bytes, counted at two bytes per token. `_pieces()` cuts a long file inside a hunk, with the right line numbers.
+  - Answers count only with a mark made up for that sub-agent: `FINDING <mark> {json}` and `REVIEWED <mark>: <how many>`, then `VERDICT <mark>: ...`. No clear end:
+    that part is named as not reviewed, or that finding is counted as not checked.
+  - A round in which every sub-agent failed ends it. `Review` is filled in as it goes, so stopping shows what is there.
+  - `:review fix` sends the findings as another model's claims; the task you see names only their places.
 - **Models**: every engine has `model` (None means engine default),
   `set_model()` (applies from the next task) and `list_models()`.
   `list_models()` returns a list of `ModelInfo` and must spend no usage. The
@@ -174,6 +183,7 @@ Tests that `CLAUDE.md` names itself aren't repeated here.
 | Your messages, the viewer's header, the selection | `test_look.py` (colors and attributes of the drawn cells) |
 | Earlier conversations (`:search`) | `test_search.py` |
 | Going back to a message (`:rewind`) | `test_rewind.py` |
+| Bugs in your changes (`:review`) | `test_review_command.py` |
 | Other runs (tabs) | `test_runs.py` |
 | Typing while a task runs | `test_busy_input.py`, `test_busy_terminal.py` |
 | `@` in the input box | `test_mentions.py` |

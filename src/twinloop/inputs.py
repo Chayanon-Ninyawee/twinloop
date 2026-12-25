@@ -96,6 +96,7 @@ COMMANDS = {
     f"{PREFIX}todo": "the agent's task list for longer work: what is done, what it works on, what is left",
     f"{PREFIX}skill": "start a skill: <name> [what to do] · new (look at what the agent proposes) · nothing lists them",
     f"{PREFIX}diff": "what the last task changed",
+    f"{PREFIX}review": "look for bugs in your uncommitted changes · <commit or branch>: in everything since then · fix <n ...|all>",
     f"{PREFIX}undo": "undo what the last task changed (again: one further back)",
     f"{PREFIX}rewind": "back to before one of your messages: the conversation, the files or both · all · <n> [conversation|files|both] · undo",
     f"{PREFIX}memory": "memory: show · review · undo · edit [page] · trust",

@@ -246,6 +246,11 @@ class Box:
     def _unreadable(self, rel: str) -> bool:
         return any(r.matches_path(self.project / rel, self.project) for r in self.unread)
 
+    def hides(self, names: list[str]) -> set[str]:
+        """Which of these a model must not see, by the same rules as work()."""
+        secret = self._not_for_the_agent()
+        return {n for n in names if n in secret or secretfiles.is_secret_name(Path(n).name) or self._unreadable(n)}
+
     def tool_folders(self) -> list[tuple[str, str]]:
         """Your installed packages, as (from, to) for a throwaway layer."""
         found = []

@@ -187,6 +187,7 @@ See "Mails" in `architecture.md`.
   call, so one can't pass for another's.
 - **Tokens** go to the goal's limit as they are used, not into the size of the main conversation.
   Their log records have a type of their own, so continuing and `:approvals` leave them out.
+- **`:review`** (`codereview.py`) uses them too, through `Subagents.ask()`: only you start that, and what they answer goes to your screen, not to the agent.
 - The CLI may move a long tool call to the background; `CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS=0` turns that off.
 
 ## Questions

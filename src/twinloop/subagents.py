@@ -15,6 +15,7 @@
 - Each call runs in a task of its own. The engine may cancel the tool call in
   any way it likes: what was started is still closed in order.
 - What they answer is text for the main agent. Nothing decides by it.
+- `:review` (codereview.py) starts them too, with ask(): for you, not the agent.
 """
 
 from __future__ import annotations
@@ -103,6 +104,10 @@ def problem(tool_input: Any) -> str | None:
     return None
 
 
+class Stopped(Exception):
+    """They were ended from outside: cancel()."""
+
+
 class Subagents:
     """Belongs to the main agent's gate. make: an engine for a gate."""
 
@@ -110,6 +115,7 @@ class Subagents:
         self.gate, self.make, self.cfg = gate, make, cfg
         self.runs = Runs()  # the Repl puts its own here, for the tabs
         self.on_tokens: Callable[[int], None] = lambda n: None  # new tokens, as they are used
+        self.spent = 0  # new tokens of all of them so far
         self._live: set[object] = set()  # a place for each that runs, over all calls
         self._jobs: set[asyncio.Task] = set()
         self._ending: set[asyncio.Task] = set()  # cancelled once: a second time would break off the cleanup
@@ -162,8 +168,24 @@ class Subagents:
             return Answer(why, True)
         tasks = list(tool_input["tasks"])
         places = [object() for _ in tasks]
+        try:
+            return await self._start(places, self._job(tasks, places))
+        except Stopped:
+            return Answer("The sub-agents were stopped", True)
+
+    async def ask(self, tasks: list[tuple[str, str]]) -> list[tuple[str, str, str]]:
+        """For twinloop's own work (codereview.py), never for a tool call: (a
+        few words for its tab, the task) for each, and what _one() gives for
+        each. The same limits hold, but its task may be longer than the agent's."""
+        if not self._open or len(self._live) + len(tasks) > self.cfg.at_once:
+            raise ValueError("no free place for sub-agents")
+        places = [object() for _ in tasks]
+        return await self._start(places, self._all([t for _, t in tasks], places, [about for about, _ in tasks]))
+
+    async def _start(self, places: list[object], work: Any) -> Any:
+        """Run it in a task of its own, with these places taken until it's over."""
         self._live.update(places)
-        job = asyncio.create_task(self._job(tasks, places))
+        job = asyncio.create_task(work)
         self._jobs.add(job)
 
         def over(_: Any) -> None:
@@ -176,7 +198,7 @@ class Subagents:
             return await asyncio.shield(job)
         except asyncio.CancelledError:
             if job.cancelled() and not asyncio.current_task().cancelling():
-                return Answer("The sub-agents were stopped", True)
+                raise Stopped from None
             self._end(job)  # the call was given up: they end too
             raise
 
@@ -233,35 +255,38 @@ class Subagents:
 
     # -- running them ----------------------------------------------------------------------
 
-    async def _job(self, tasks: list[str], places: list[object]) -> Answer:
+    async def _all(self, tasks: list[str], places: list[object], abouts: list[str]) -> list[tuple[str, str, str]]:
         shop = await self._enter()
         try:
             async with asyncio.TaskGroup() as group:  # waits for all of them, also when it's cancelled
-                kids = [group.create_task(self._one(task, shop, place)) for task, place in zip(tasks, places)]
+                kids = [group.create_task(self._one(*one)) for one in zip(tasks, [shop] * len(tasks), places, abouts)]
         finally:
             try:
                 await self._leave()
             except Exception as exc:  # the locks are free again, and the answers still count
                 if self.gate.log is not None:
                     self.gate.log.write("subagent_box_error", {"error": repr(exc)[:500]})
+        return [kid.result() for kid in kids]
+
+    async def _job(self, tasks: list[str], places: list[object]) -> Answer:
+        got = await self._all(tasks, places, tasks)
         # A mark they can't know, so an answer can't pass for the next one's.
         mark, parts, failed = secrets.token_hex(4), [], 0
-        for i, kid in enumerate(kids, 1):
-            said, why, early = kid.result()
+        for i, (said, why, early) in enumerate(got, 1):
             failed += bool(why)
-            head = f"Sub-agent {i} of {len(kids)}"
+            head = f"Sub-agent {i} of {len(got)}"
             if why:
                 head += f" did not finish: {why}." + (" What it said last:" if said else " It said nothing.")
             else:
                 head += f" answers (it had to stop reading, having used {early}, so parts may be missing):" if early else " answers:"
             parts.append(f"{head}\n<answer-{mark}>\n{said}\n</answer-{mark}>" if said else head)
-        return Answer("\n\n".join(parts), failed == len(kids))
+        return Answer("\n\n".join(parts), failed == len(got))
 
-    async def _one(self, task: str, shop: Any, place: object) -> tuple[str, str, str]:
+    async def _one(self, task: str, shop: Any, place: object, about: str) -> tuple[str, str, str]:
         """(what it said last, why that's no answer, which limit made it
         answer early). Never raises, unless it's cancelled."""
         try:
-            with self.runs.start("sub-agent", task) as run:
+            with self.runs.start("sub-agent", about) as run:
                 run.folds.add("its task", task, note="", expand=True)
                 early = ""
                 try:
@@ -292,6 +317,7 @@ class Subagents:
                     elif isinstance(ev, Usage):
                         if (new := ev.new - used) > 0:
                             used += new
+                            self.spent += new
                             self.on_tokens(new)
                         if used >= self.cfg.max_tokens:
                             why, run.how = f"it reached its limit of {self.cfg.max_tokens:,} new tokens", "token limit"

@@ -17,7 +17,7 @@ from collections.abc import Callable, Coroutine
 from pathlib import Path
 from typing import Any, TextIO
 
-from twinloop import goalqueue, pictures, rewind
+from twinloop import codereview, goalqueue, pictures, rewind
 from twinloop.drop import Drop
 from twinloop.dropping import Dropping
 from twinloop.engines.base import Engine, ModelInfo, describe_model
@@ -150,6 +150,7 @@ class Repl:
         self._interrupt = asyncio.Event()
         self._models: list[ModelInfo] | None = None
         self.turns: list[Turn] = []  # the current conversation (since :new)
+        self.review: Any = None  # codereview.Review, the latest `:review`
         self._found: list[Found] = []  # what `:search` listed last
         self.last_usage: Usage | None = None
         from twinloop.compaction import ContextConfig
@@ -898,6 +899,8 @@ class Repl:
             await self.cmd_skill(arg.strip())
         elif cmd == f"{PREFIX}diff":
             self.diff()
+        elif cmd == f"{PREFIX}review":
+            await codereview.command(self, arg.strip())
         elif cmd == f"{PREFIX}undo":
             self.undo()
         elif cmd == f"{PREFIX}rewind":
