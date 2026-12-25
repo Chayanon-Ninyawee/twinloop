@@ -16,15 +16,16 @@ from collections.abc import Callable, Coroutine
 from pathlib import Path
 from typing import Any, TextIO
 
-from twinloop import goalqueue
+from twinloop import goalqueue, pictures
 from twinloop.engines.base import Engine, ModelInfo, describe_model
 from twinloop.events import (LIVE_ONLY, ApprovalNeeded, Done, Error, Event, MessageRead, MessageUnread, Text, TextDelta,
                              ThinkingDelta, ToolRequest, ToolResult, Usage)
 from twinloop.goal import GoalConfig, GoalLoop, Saved
 from twinloop.inputs import ALIASES, COMMANDS, INTERRUPT, PREFIX, Cmd, Kind, LineInput, parse_approval, parse_command
 from twinloop.log import EventLog
+from twinloop.pictures import Picture
 from twinloop.policy_paths import shown
-from twinloop.render import Renderer, clean, cut, has_control, safe_event, summarize_input
+from twinloop.render import Renderer, clean, cut, has_control, safe_event, summarize_input, with_pictures
 from twinloop.runs import IDLE, Runs, how_it_ended
 from twinloop.session import run_task
 from twinloop.transcript import Turn
@@ -149,6 +150,9 @@ class Repl:
         self._images_told: tuple[list[Any], bool] = [], False  # the same for VM images, and KVM
         self._typing: asyncio.Task | None = None  # the box that stays open while a task runs
         self._queue: list[tuple[str, str]] = []   # (id, text) sent while running, not read by the agent yet
+        self.attached: list[Picture] = []         # `:image`: they go with your next message
+        self._pictures: dict[str, list[Picture]] = {}  # those of messages sent while running, by id
+        self._carried: list[Picture] = []         # those of what run_one() gets next
         self._kind = "task"                       # what run_one() is running
         self._last_done: Done | None = None
         self.goal: Any = None  # goal.GoalLoop while one is worked on
@@ -172,7 +176,8 @@ class Repl:
         self._input = value
         if self._hosts_box:  # Ctrl+O works in its box, with or without a task
             value.folds, value.runs, value.before_view = self.r.folds, self.runs, self.r.flush
-            value.show_message = lambda text: self.r.user_message(text)
+            value.show_message = lambda text: self.r.user_message(text, self._labels(self.attached))
+            value.attached = lambda: self._labels(self.attached)
             self.r.screen.above = value.print_above
             self.r.unfold = "Ctrl+O"
 
@@ -241,28 +246,105 @@ class Repl:
         ends before that, take_queued() makes it the next task."""
         msg_id = str(uuid.uuid4())
         self._queue.append((msg_id, text))
+        if with_it := self._take_attached():
+            self._pictures[msg_id] = with_it
+            self._log_pictures(msg_id, with_it)
         self._show_queue()
         if self._kind == "task":  # not into twinloop's own checkpoint or compaction
-            self.engine.add_message(msg_id, text)
+            self.engine.add_message(msg_id, text, *([with_it] if with_it else []))
 
     def _show_queue(self) -> None:
-        self.r.queued = [text for _, text in self._queue]
+        self.r.queued = [with_pictures(text, self._labels(self._pictures.get(i, []))) for i, text in self._queue]
+
+    def empty_queue(self) -> tuple[str, list[Picture]]:
+        """The messages the agent never read, as one, and their pictures."""
+        text = "\n\n".join(t for _, t in self._queue)
+        with_it = [p for i, _ in self._queue for p in self._pictures.pop(i, [])]
+        self._queue.clear()
+        self._show_queue()
+        return text, with_it
+
+    # -- pictures (`:image`) -----------------------------------------------------------
+
+    @staticmethod
+    def _labels(them: list[Picture]) -> list[str]:
+        return [p.label for p in them]
+
+    def _log_pictures(self, msg_id: str, them: list[Picture]) -> None:
+        """So a transcript can name them. Before the message is logged."""
+        self.log.write("pictures", {"id": msg_id, "pictures": [p.about() for p in them]})
+
+    def _take_attached(self) -> list[Picture]:
+        them, self.attached = self.attached, []
+        return them
+
+    def attach_again(self, them: list[Picture]) -> None:
+        """Pictures of a message that wasn't sent after all."""
+        if them:
+            self.attached = [*them, *self.attached]
+            self.r.dim(f"attached again, for your next message: {', '.join(shown(p.name) for p in them)}")
+
+    async def cmd_image(self, arg: str) -> None:
+        """`:image`. The only place that has a picture read, and only because you typed it."""
+        word, _, rest = arg.partition(" ")
+        if word == "remove" and (not rest.strip() or rest.strip() == "all" or rest.strip().isdecimal()):
+            self._remove_picture(rest.strip())
+            return
+        if not arg:
+            for n, label in enumerate(self._labels(self.attached), 1):
+                self.r.line(f"  {n}  {label}")
+            self.r.dim(f"  {PREFIX}image <file> · {PREFIX}image paste · {PREFIX}image remove [n|all]" if self.attached else
+                       f"no picture is attached. {PREFIX}image <file> adds one to your next message, {PREFIX}image paste takes it from the clipboard")
+            return
+        if not getattr(self.engine, "takes_pictures", False):
+            self.r.warn(f"the engine {self.engine.name} can't take pictures")
+            return
+        link = ""
+        try:
+            if arg == "paste":
+                new = await pictures.from_clipboard()
+            else:
+                new, link = pictures.from_file(arg, self.gate.project_root if self.gate is not None else Path.cwd())
+            pictures.fits(self.attached, new)
+        except pictures.PictureError as exc:
+            self.r.warn(f"not attached: {exc}")
+            return
+        self.attached.append(new)
+        self.r.line(f"  attached to your next message: {new.label}", "green")
+        if link:
+            self.r.warn(f"  that is a link to {shown(link)} · {PREFIX}image remove {len(self.attached)} takes it off")
+
+    def _remove_picture(self, which: str) -> None:
+        n = len(self.attached)
+        if not n:
+            self.r.dim("no picture is attached")
+        elif which == "all":
+            self.attached = []
+            self.r.line("  removed all pictures", "green")
+        elif not which and n > 1:
+            self.r.warn(f"which one? {PREFIX}image remove <1 to {n}>, or all")
+        elif not 1 <= int(which or 1) <= n:
+            self.r.warn(f"there {'is' if n == 1 else 'are'} only {n}")
+        else:
+            self.r.line(f"  removed {shown(self.attached.pop(int(which or 1) - 1).name)}", "green")
 
     def take_queued(self) -> str | None:
         """Messages the agent never read, as the next task. After a cancel or
         an error they go back into the box instead: you may want to change them."""
+        unused, self._carried = self._carried, []  # e.g. a goal that ended before its next round
+        self.attach_again(unused)
         if not self._queue:
             return None
-        text = "\n\n".join(t for _, t in self._queue)
-        self._queue.clear()
-        self._show_queue()
+        text, with_it = self.empty_queue()
         if self._last_done is not None and self._last_done.reason == "completed":
             self.r.line()
-            self.r.user_message(text)
+            self.r.user_message(text, self._labels(with_it))
+            self._carried = with_it
             return text
         if hasattr(self.input, "put_back"):
             self.input.put_back(text)
             self.r.dim("your queued message wasn't sent; it's back in the box")
+        self.attach_again(with_it)
         return None
 
     async def _busy_command(self, line: str) -> None:
@@ -276,7 +358,7 @@ class Repl:
                 asyncio.get_running_loop().create_task(self.engine.cancel())
         elif cmd == f"{PREFIX}exit":
             self.r.warn(f"a task is running: Ctrl+C cancels it, {PREFIX}q! cancels it and quits")
-        elif cmd in [f"{PREFIX}{c}" for c in ("help", "access", "model", "diff", "away", "approvals", "show")]:
+        elif cmd in [f"{PREFIX}{c}" for c in ("help", "access", "model", "diff", "away", "approvals", "show", "image")]:
             await self.command(line)
         elif cmd == f"{PREFIX}goal" and self.goal is not None and parsed[1].split()[:1] == ["also"]:
             self._add_to_goal(parsed[1].removeprefix("also").strip())
@@ -365,7 +447,7 @@ class Repl:
             case MessageRead():
                 self._queue = [q for q in self._queue if q[0] != ev.id]
                 self._show_queue()
-                self.r.user_message(ev.text)
+                self.r.user_message(ev.text, self._labels(self._pictures.get(ev.id, [])))
             case MessageUnread():  # take_queued() decides what happens to it
                 self._queue.insert(0, (ev.id, ev.text))
                 self._show_queue()
@@ -623,6 +705,8 @@ class Repl:
         elif cmd == f"{PREFIX}new":
             await self.new_conversation()
             self.r.line("new conversation: previous context cleared", "bold")
+        elif cmd == f"{PREFIX}image":
+            await self.cmd_image(arg.strip())
         elif cmd == f"{PREFIX}compact":
             await self.compact(manual=True)
         elif cmd == f"{PREFIX}handoff":
@@ -1192,6 +1276,9 @@ class Repl:
             self.r.dim(f"check: {shown(loop.check)}")
         if loop.frozen:
             self.r.dim(f"frozen: {self._some(loop.frozen)}")
+        if with_it := self._take_attached():
+            self._carried += with_it  # its first round gets them; take_queued() has them back if there is none
+            self.r.dim(f"with your pictures: {', '.join(self._labels(with_it))}")
         if not await loop.run(again):
             self._last_done = None  # unread messages go back to the box: a new task would bring the work out
         self._maybe_lint()
@@ -1210,6 +1297,8 @@ class Repl:
         if self.draft_engine is None:
             self.r.warn("drafts aren't available here")
             return
+        if self.attached:
+            self.r.dim("the draft is made without your pictures: the agent gets them when the goal starts")
         await self.fill_box()
         if self._saved_goal().goal:
             self.r.dim("the work of the goal that stopped is still in the box, so the draft sees it. Starting a new goal goes on from there.")
@@ -1345,13 +1434,15 @@ class Repl:
 
     def take_for_round(self) -> str:
         """Messages the agent hasn't read, for a goal's next round."""
-        text = "\n\n".join(t for _, t in self._queue)
-        self._queue.clear()
-        self._show_queue()
+        text, with_it = self.empty_queue()
+        self._carried += with_it
         if text:
-            self.r.user_message(text)
+            self.r.user_message(text, self._labels(with_it))
             if self.turns:  # yours: kept across a compaction and in the log like any other
-                self.turns[-1].events.append(read := MessageRead("", text))
+                msg_id = str(uuid.uuid4()) if with_it else ""
+                if with_it:
+                    self._log_pictures(msg_id, with_it)
+                self.turns[-1].events.append(read := MessageRead(msg_id, text))
                 self.log.event(read)
         return text
 
@@ -1898,6 +1989,11 @@ class Repl:
         self._interrupt.clear()
         last: Done | None = None
         turn = Turn(task)
+        with_it: list[Picture] = []
+        if kind in ("task", "goal_round"):
+            with_it, self._carried = self._carried, []
+            waiting = {i for i, _ in self._queue}
+            self._pictures = {i: p for i, p in self._pictures.items() if i in waiting}  # the rest was read
         if kind == "goal_round" and self.turns:
             turn = self.turns[-1]
         elif kind == "task":
@@ -1931,7 +2027,7 @@ class Repl:
         self.r.start_activity(hosted=self._hosts_box)
         self._start_typing()
         try:
-            async for ev in run_task(self.engine, task, self.log, send=send, kind=kind):
+            async for ev in run_task(self.engine, task, self.log, send=send, kind=kind, pictures=with_it):
                 if ev.kind not in LIVE_ONLY and not isinstance(ev, Usage):
                     turn.events.append(ev)
                 if isinstance(ev, ToolRequest):
@@ -2043,6 +2139,7 @@ class Repl:
                 if not await self.command(task):
                     break
                 continue
+            self._carried = self._take_attached()
             await self._run_and_tidy(task)
         await self._stop_lint()
         self.r.dim("bye")

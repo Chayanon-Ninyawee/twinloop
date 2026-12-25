@@ -77,6 +77,11 @@ Moved out of `CLAUDE.md`, which has to stay short enough to reach the agent whol
   defaults live in `config.py`, in `[engines.<name>] model = ...`.
   Each `task` log record has `requested_model`. Each `done` event has `model`,
   the concrete model that ran.
+- **Pictures** (`pictures.py`): `:image` attaches a checked `Picture` (bytes in memory) in the Repl. `run()` and `add_message()` get
+  `pictures` only when there are some. `takes_pictures` says if the engine can: the UI asks that, never the engine's name. The Repl
+  keeps those of queued messages by message id, so events carry only text. `_carried` holds those of what `run_one()` sends next;
+  `take_queued()` attaches them again if nothing was sent. Logs hold `Picture.about()`, in the `task` record or in a `pictures`
+  record before the `message_read`. A conversation's pictures are kept by the engine (`resume`).
 - **Events** (`events.py`): `text`, `tool_request`, `tool_result`,
   `approval_needed`, `usage`, `done`, `error`, plus `text_delta` (reply text
   as it is generated, display only: not logged, not in transcripts; the full
@@ -119,6 +124,7 @@ Tests that `CLAUDE.md` names itself aren't repeated here.
 | Your messages, the viewer's header, the selection | `test_look.py` (colors and attributes of the drawn cells) |
 | Other runs (tabs) | `test_runs.py` |
 | Typing while a task runs | `test_busy_input.py`, `test_busy_terminal.py` |
+| Pictures in messages (`:image`) | `test_images.py` |
 | Reading with git | `test_git_reading.py` |
 | The home folder with `--no-box` | `test_no_box_home.py` |
 | Web and trusted sites | `test_sites.py` |
@@ -165,6 +171,7 @@ Tests that `CLAUDE.md` names itself aren't repeated here.
      Implement `model`, `set_model()` and `list_models()`. Listing must not
      spend usage. Keep the conversation history across `run()` calls, and
      clear it in `reset()`. Release resources in `close()`.
+     Set `takes_pictures`. If True, `run()` and `add_message()` get `pictures` to show the model, and the conversation keeps them.
   4. Register the engine in `make_engine()` and `ENGINES`. Users set its
      model with `[engines.<name>] model = ...`.
   5. Add a factory with a scripted backend to

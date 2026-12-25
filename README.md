@@ -45,7 +45,8 @@ uv run twinloop -C ~/code/myproject --resume ID   # continue a specific one
 
 twinloop first prints the earlier conversation: what you typed, the replies,
 and the tool calls, with denied ones marked. It shows the last 20 tasks. The
-agent keeps its full context. The transcript comes from twinloop's own logs,
+agent keeps its full context, with the pictures you gave it; the printed
+conversation names them. The transcript comes from twinloop's own logs,
 so deleting the logs means `-c` has nothing to show.
 
 ## Models
@@ -603,6 +604,28 @@ Approvals are single keys (see above) and aren't saved to history. When
 stdin is a pipe or a file, twinloop reads plain lines instead, and there a
 line starting with `:` is a command.
 
+### Pictures (`:image`)
+
+| Command | What it does |
+|---|---|
+| `:image <file>` | Adds a picture to your next message. The path can be relative to the project, start with `~/`, or be what your terminal pastes when you drag a file in. |
+| `:image paste` | Takes the picture from the clipboard, with `wl-paste` (package `wl-clipboard`) on Wayland or `xclip` on X11. |
+| `:image` | Lists what is attached. |
+| `:image remove [n\|all]` | Takes one off again, or all. |
+
+A line above the input box shows what goes with your next message (`▣ with your message: shot.png (PNG, 1280×800, 210 KB)`), and
+the sent message names its pictures. Write something to go with them: a picture isn't sent alone.
+
+- PNG, JPEG, GIF (the model sees only the first frame) and WebP. twinloop goes by what is in the file, not by its name.
+- At most 3.5 MB and 8000 pixels a side for each, and 10 pictures or 14 MB in one message. What is too large, damaged or something
+  else isn't attached, and twinloop says why.
+- It works while a task runs too: a queued message keeps its pictures. If it isn't sent after all, they are attached again.
+- `:goal <goal>` takes what is attached along to the goal's first round. The draft, the reviewer and the tester don't see it,
+  and goals in the queue can't keep pictures.
+- twinloop reads the file or the clipboard only when you type the command. The agent can't make it do that. If the file is a
+  link, twinloop says where it leads.
+- An engine that can't take pictures says so, and nothing is attached.
+
 ### While a task runs
 
 Above the box you see the last lines of the model's thinking in small grey
@@ -623,8 +646,8 @@ The box stays open, so you can type to the agent without stopping it:
   conversation as a normal message of yours, above the reply to it.
 - If the task finishes first, your queued messages become the next task. If
   you cancel it or it fails, they go back into the box instead.
-- `:help`, `:access`, `:model` (from the next task), `:diff`, `:away` and
-  `:approvals` work meanwhile.
+- `:help`, `:access`, `:model` (from the next task), `:diff`, `:away`,
+  `:approvals` and `:image` work meanwhile.
   `:q!` cancels the task and quits. Other commands wait until it's done.
 
 The same action several times in a row is one line with a count, such as
@@ -975,7 +998,7 @@ check, trust): its own permission settings apply there.
 Every event and permission decision is written as JSONL to
 `~/.local/state/twinloop/logs/<session>.jsonl`. You can override this with
 `$TWINLOOP_LOG_DIR` or `$XDG_STATE_HOME`. The log is never written inside the
-project.
+project. Of a picture it holds the name, kind and size, never the picture.
 
 ## Tests
 

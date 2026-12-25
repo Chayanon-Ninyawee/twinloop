@@ -5,7 +5,8 @@ never read an engine's private storage (e.g. Claude Code's ~/.claude files).
 
 Log records used:
   start     {"project", "engine", ...}           first line of each log file
-  task      {"engine", "task", ...}              a task begins
+  task      {"engine", "task", "pictures", ...}  a task begins ("pictures": what they are, only if it has some)
+  pictures  {"id", "pictures"}                   those of the message with that id, before its message_read event
   goal_round {"engine", "task", ...}             the task goes on (a goal's next round)
   event     {"kind", ...}                        every event of that task
   decision  {"id", "allowed", ...}               gate decisions
@@ -20,6 +21,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from twinloop import pictures
 from twinloop.events import ApprovalNeeded, Done, Event, MessageRead, event_from_dict
 
 
@@ -30,6 +32,7 @@ class Turn:
     task: str
     events: list[Event] = field(default_factory=list)
     approvals: dict[str, bool] = field(default_factory=dict)  # approval id -> approved?
+    pictures: dict[str, list[str]] = field(default_factory=dict)  # labels by message id; "": those of the task
 
     @property
     def done(self) -> Done | None:
@@ -67,36 +70,50 @@ def find_last_conversation(log_dir: Path, project: Path, engine: str) -> str | N
     return None
 
 
+def _walk(path: Path) -> Iterator[tuple[dict[str, Any], Turn | None]]:
+    """(its turn_end record, the task) for each finished task in a log file."""
+    current: Turn | None = None
+    last: Turn | None = None  # the latest finished one
+    decisions: dict[str, bool] = {}
+    sent: dict[str, list[str]] = {}  # labels of the pictures of messages, read or not
+    for rec in _records(path):
+        typ = rec.get("type")
+        if typ == "task":
+            current, decisions = Turn(str(rec.get("task", ""))), {}
+            if labels := pictures.labels(rec.get("pictures")):
+                current.pictures[""] = labels
+        elif typ == "pictures":
+            sent[str(rec.get("id"))] = pictures.labels(rec.get("pictures"))
+        elif typ == "goal_round":  # the same task goes on (goal.py)
+            if last is not None:
+                current, decisions = last, dict(last.approvals)
+        elif current is None:
+            if last is not None and typ == "event" and isinstance(ev := event_from_dict(rec), MessageRead):
+                last.events.append(ev)  # you said it between two rounds of a goal
+                if ev.id in sent:
+                    last.pictures[ev.id] = sent[ev.id]
+        elif typ == "event":
+            ev = event_from_dict(rec)
+            if ev is not None:
+                current.events.append(ev)
+                if isinstance(ev, MessageRead) and ev.id in sent:
+                    current.pictures[ev.id] = sent[ev.id]
+        elif typ == "decision" and rec.get("id"):
+            decisions[str(rec["id"])] = bool(rec.get("allowed"))
+        elif typ == "turn_end":
+            asked = {e.id for e in current.events if isinstance(e, ApprovalNeeded)}
+            current.approvals = {k: v for k, v in decisions.items() if k in asked}
+            last, current = current, None
+            yield rec, last
+
+
 def load_turns(log_dir: Path, conversation_id: str) -> list[Turn]:
     """All finished tasks of a conversation, across every log file, in order."""
     turns: list[Turn] = []
     for path in _log_files(log_dir):
-        current: Turn | None = None
-        last: Turn | None = None  # the latest finished one in this file
-        decisions: dict[str, bool] = {}
-        for rec in _records(path):
-            typ = rec.get("type")
-            if typ == "task":
-                current, decisions = Turn(str(rec.get("task", ""))), {}
-            elif typ == "goal_round":  # the same task goes on (goal.py)
-                if last is not None:
-                    current, decisions = last, dict(last.approvals)
-            elif current is None:
-                if last is not None and typ == "event" and isinstance(ev := event_from_dict(rec), MessageRead):
-                    last.events.append(ev)  # you said it between two rounds of a goal
+        for rec, turn in _walk(path):
+            if turn is None:
                 continue
-            elif typ == "event":
-                ev = event_from_dict(rec)
-                if ev is not None:
-                    current.events.append(ev)
-            elif typ == "decision" and rec.get("id"):
-                decisions[str(rec["id"])] = bool(rec.get("allowed"))
-            elif typ == "turn_end":
-                if rec.get("conversation_id") == conversation_id:
-                    asked = {e.id for e in current.events if isinstance(e, ApprovalNeeded)}
-                    current.approvals = {k: v for k, v in decisions.items() if k in asked}
-                    if current is not last:
-                        turns.append(current)
-                    last = current
-                current = None
+            if rec.get("conversation_id") == conversation_id and not (turns and turns[-1] is turn):
+                turns.append(turn)
     return turns

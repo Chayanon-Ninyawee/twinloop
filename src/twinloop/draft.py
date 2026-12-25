@@ -224,11 +224,10 @@ class Drafting:
     def _typed(self) -> str:
         """Messages you sent while it worked are about the draft."""
         ui = self.ui
-        text = "\n\n".join(t for _, t in ui._queue)
-        ui._queue.clear()
-        ui._show_queue()
+        text, with_it = ui.empty_queue()
         if text:
             ui.r.user_message(text)
+        ui.attach_again(with_it)  # for the goal: the draft is made without them
         return text
 
     # -- the engine

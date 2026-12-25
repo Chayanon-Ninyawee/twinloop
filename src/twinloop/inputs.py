@@ -64,6 +64,7 @@ PREFIX = ":"
 COMMANDS = {
     f"{PREFIX}model": "show or switch model",
     f"{PREFIX}new": "start a fresh conversation",
+    f"{PREFIX}image": "add a picture to your next message: <file> · paste (from the clipboard) · remove [n|all] · nothing shows them",
     f"{PREFIX}compact": "save to memory, then compact the context",
     f"{PREFIX}handoff": "write the work in progress to memory (for Claude Code or a later session)",
     f"{PREFIX}access": "what the agent can reach, what asks you, what never happens",
@@ -209,6 +210,7 @@ STYLE = {
     "frame.border": "#5f5f5f",
     "prompt": "bold ansicyan",
     "placeholder": "#6c6c6c italic",
+    "attached": "ansicyan",
     # status line under the box: plain grey text, no reverse-video bar
     "status": "#8a8a8a",
     # completion list under the box
@@ -322,6 +324,7 @@ class PromptInput:
         self.answer_now = False     # Tab was pressed
         self.folds: Folds | None = None  # what Ctrl+O shows
         self.show_message: Callable[[str], None] | None = None  # prints what you sent
+        self.attached: Callable[[], list[str]] = list  # labels of the pictures that go with the next message
         self.before_view: Callable[[], None] = lambda: None
         self.runs = Runs()         # its other tabs; while one works, a line under the box says so
         self._viewer: Screen | None = None  # until you go back from it, also while it has to close for a moment
@@ -425,6 +428,8 @@ class PromptInput:
             filter=~is_done & Condition(lambda: bool(self.runs.active))))
         self._add_status_line(self.tasks)
         self._completions_below_box(self.tasks)
+        container.children.insert(0, ConditionalContainer(
+            Window(FormattedTextControl(self._attached_text), height=1), filter=~is_done & Condition(lambda: bool(self.attached()))))
         container.children.insert(0, ConditionalContainer(  # last: the others count from the box
             Window(FormattedTextControl(self._live_text), dont_extend_height=True),
             filter=~is_done & Condition(lambda: self._busy)))
@@ -471,7 +476,7 @@ class PromptInput:
     def _send(self, app) -> None:
         buf = self.tasks.default_buffer
         if not buf.text.strip():
-            self._message = "nothing to send"
+            self._message = "write something to go with the picture" if self.attached() else "nothing to send"
             return
         buf.validate_and_handle()  # saves history, ends the prompt with the text
 
@@ -547,10 +552,25 @@ class PromptInput:
         size = self.tasks.app.output.get_size()
         box = min(self.tasks.default_buffer.document.line_count, size.rows // 3)
         parts: list[tuple[str, str]] = []
-        for i, row in enumerate(self.live(size.columns, max(4, size.rows - box - 8 - bool(self.runs.active)))):
+        for i, row in enumerate(self.live(size.columns, max(4, size.rows - box - 8 - bool(self.runs.active) - bool(self.attached())))):
             parts += [("", "\n")] if i else []
             parts += [(f"class:live.{kind}" if kind else "", text) for kind, text in row]
         return FormattedText(parts)
+
+    def _attached_text(self):
+        """The line above the box: what goes with your next message."""
+        from prompt_toolkit.utils import get_cwidth
+
+        labels, room = self.attached(), self.tasks.app.output.get_size().columns - 1
+        text = " ▣ with your message: " + " · ".join(f"{n} {label}" if len(labels) > 1 else label for n, label in enumerate(labels, 1))
+        hint = f"  {PREFIX}image remove"
+        if get_cwidth(text + hint) > room and len(labels) > 1:
+            text = f" ▣ {len(labels)} pictures with your message: " + ", ".join(label.rsplit(" (", 1)[0] for label in labels)
+        if get_cwidth(text + hint) > room:
+            while text and get_cwidth(text + "…" + hint) > room:
+                text = text[:-1]
+            text += "…"
+        return [("class:attached", text), ("class:status.hint", hint)]
 
     def _keep_draft(self) -> None:
         """The box closes without sending: keep everything as it was."""

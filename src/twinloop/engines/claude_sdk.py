@@ -20,11 +20,12 @@ Permission hardening (see CLAUDE.md):
 from __future__ import annotations
 
 import asyncio
+import base64
 import contextlib
 import dataclasses
 import re
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -54,6 +55,8 @@ from twinloop.engines.base import ModelInfo
 from twinloop.events import (Done, Error, Event, MessageRead, MessageUnread, Text, TextDelta, ThinkingDelta, ToolRequest, ToolResult,
                              Usage)
 from twinloop.gate import MAX_READING, Emit, PermissionGate
+from twinloop.pictures import Picture
+from twinloop.policy_paths import shown
 
 # The built-in tools twinloop exposes. Everything else is unavailable.
 TOOLS = ["Read", "Glob", "Grep", "Write", "Edit", "NotebookEdit", "Bash", "WebFetch", "WebSearch"]
@@ -167,9 +170,22 @@ def is_temporary(msg: ResultMessage, last_error: str | None) -> bool:
 MAX_LISTED_UUIDS = 64 # a result names at most this many of the messages it covers (SDK docs)
 
 
-async def _as_message(text: str, msg_id: str) -> AsyncIterator[dict[str, Any]]:
+def _content(text: str, pictures: Sequence[Picture]) -> str | list[dict[str, Any]]:
+    """Pictures come before the text and with their names, as the vision docs
+    advise. (Checked 2026-12-25: a block needs `source`, or it becomes text.)"""
+    if not pictures:
+        return text
+    blocks: list[dict[str, Any]] = []
+    for n, p in enumerate(pictures, 1):
+        blocks += [{"type": "text", "text": f"Picture {n}: {shown(p.name)}"},
+                   {"type": "image", "source": {"type": "base64", "media_type": p.media_type,
+                                                "data": base64.b64encode(p.data).decode("ascii")}}]
+    return [*blocks, {"type": "text", "text": text}]
+
+
+async def _as_message(text: str, msg_id: str, pictures: Sequence[Picture] = ()) -> AsyncIterator[dict[str, Any]]:
     """One user message with our own uuid, so results can say they cover it."""
-    yield {"type": "user", "message": {"role": "user", "content": text}, "parent_tool_use_id": None, "uuid": msg_id}
+    yield {"type": "user", "message": {"role": "user", "content": _content(text, pictures)}, "parent_tool_use_id": None, "uuid": msg_id}
 
 
 class ClaudeSDKEngine:
@@ -181,6 +197,7 @@ class ClaudeSDKEngine:
     mid-task, because we couldn't tell when the task is over."""
 
     name = "claude-agent-sdk"
+    takes_pictures = True
     order_wait = 1.0  # max seconds the hook waits for its ToolUseBlock to stream
     follow_up_wait = 15.0  # max seconds for the extra turn of a message that missed the last one to begin
 
@@ -226,6 +243,7 @@ class ClaudeSDKEngine:
         # Messages sent while a task runs: held -> sent (to the CLI) -> read.
         self._held: list[tuple[str, str]] = []
         self._sent: dict[str, str] = {}
+        self._pictures: dict[str, Sequence[Picture]] = {}  # of the held ones
         self._shown_read: set[str] = set()  # reported as read, not confirmed by the CLI yet
         self._tools_running: set[str] = set()
         self._reports_uuids = False  # this CLI says which messages a turn covers
@@ -387,7 +405,7 @@ class ClaudeSDKEngine:
     def _streamed_flag(self, tid: str) -> asyncio.Event:
         return self._streamed.setdefault(tid, asyncio.Event())
 
-    def run(self, task: str) -> AsyncIterator[Event]:
+    def run(self, task: str, pictures: Sequence[Picture] = ()) -> AsyncIterator[Event]:
         self.gate.start_run()
         self.active_model = None
         self._last_error = None
@@ -397,11 +415,14 @@ class ClaudeSDKEngine:
         self._streamed = {}
         self._held = []
         self._sent = {}
+        self._pictures = {}
         self._shown_read = set()
         self._tools_running = set()
-        return stream(lambda emit: self._work(task, emit))
+        return stream(lambda emit: self._work(task, emit, pictures))
 
-    def add_message(self, msg_id: str, text: str) -> None:
+    def add_message(self, msg_id: str, text: str, pictures: Sequence[Picture] = ()) -> None:
+        if pictures:
+            self._pictures[msg_id] = pictures
         self._held.append((msg_id, text))
         if self._tools_running:  # its results are still to come, so the model reads this with them
             asyncio.get_running_loop().create_task(self._send_held())
@@ -416,7 +437,7 @@ class ClaudeSDKEngine:
             msg_id, text = self._held.pop(0)
             self._sent[msg_id] = text
             try:
-                await client.query(_as_message(text, msg_id))
+                await client.query(_as_message(text, msg_id, self._pictures.pop(msg_id, ())))
             except Exception:  # the task itself will report a dead CLI
                 self._sent.pop(msg_id, None)
                 return
@@ -510,9 +531,9 @@ class ClaudeSDKEngine:
                     req = await self._requests.get()
                     if req is None:
                         return
-                    task, fut = req
+                    task, pictures, fut = req
                     try:
-                        await self._one(client, task)
+                        await self._one(client, task, pictures)
                     except BaseException as exc:
                         if not fut.done():
                             fut.set_exception(exc)
@@ -524,7 +545,7 @@ class ClaudeSDKEngine:
         finally:
             self._client = None
 
-    async def _one(self, client: Any, task: str) -> None:
+    async def _one(self, client: Any, task: str, pictures: Sequence[Picture] = ()) -> None:
         emit = self._route
         if self.model != self._applied_model:
             await client.set_model(self.model)
@@ -533,7 +554,7 @@ class ClaudeSDKEngine:
             await emit(Done("cancelled"))
             return
         self._msg_usage: dict[Any, dict[str, Any]] = {}
-        await client.query(_as_message(task, str(uuid.uuid4())))
+        await client.query(_as_message(task, str(uuid.uuid4()), pictures))
         done = await self._response(client, emit)
         # A message can miss the turn it was sent in; the CLI then starts
         # another turn for it. That turn still belongs to this task.
@@ -575,7 +596,7 @@ class ClaudeSDKEngine:
 
     # -- worker --------------------------------------------------------------
 
-    async def _work(self, task: str, emit: Emit) -> None:
+    async def _work(self, task: str, emit: Emit, pictures: Sequence[Picture] = ()) -> None:
         self._emit = emit
         loop = asyncio.get_running_loop()
         fut: asyncio.Future[None] = loop.create_future()
@@ -589,7 +610,7 @@ class ClaudeSDKEngine:
                 self._session = asyncio.create_task(self._session_main())
             session = self._session
             assert self._requests is not None
-            await self._requests.put((task, fut))
+            await self._requests.put((task, pictures, fut))
             await asyncio.wait({fut, session}, return_when=asyncio.FIRST_COMPLETED)
             if fut.done():
                 exc = fut.exception()
