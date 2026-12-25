@@ -26,7 +26,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
-from twinloop import box_browser, box_helper, installs, sandbox, tooldoor, wall
+from twinloop import box_browser, box_helper, box_screen, installs, sandbox, tooldoor, wall
 from twinloop.box import Box, Brought, Entry
 from twinloop.commanddoor import Ready
 from twinloop.notes import Notes
@@ -34,7 +34,8 @@ from twinloop.openbox import Answer, Limits, OpenBox, over_limit
 from twinloop.wall import FOLDERS, MEMORY, OWN, PACKAGES, PROJECT, Mount
 
 HELPER = "/run/twinloop/helper.py"
-DRIVER = "/run/twinloop/box_browser.py"  # the helper looks for it next to itself
+DRIVER = "/run/twinloop/box_browser.py"  # the helper looks for these next to itself
+SCREEN = "/run/twinloop/box_screen.py"
 
 
 def _schema(required: str, **props: Any) -> dict[str, Any]:
@@ -153,6 +154,7 @@ class Workshop:
         mounts.append(Mount("read", str(Path(box_helper.__file__).resolve()), HELPER, OWN, "twinloop's helper"))
         if not self.reading:
             mounts.append(Mount("read", str(Path(box_browser.__file__).resolve()), DRIVER, OWN, "what drives the browser"))
+            mounts.append(Mount("read", str(Path(box_screen.__file__).resolve()), SCREEN, OWN, "what drives the screen"))
         mounts += self._opened(mounts)
         return mounts, self._env(mounts, env)
 

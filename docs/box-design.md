@@ -178,6 +178,32 @@ tests, so the report must make changed tests easy to see.
 - **Limits**: 30 s for a wait, 10 s for a command the page must answer, 150 s for a call, 30,000 characters, 3.5 MB per picture, 200 messages.
 - One page, one action at a time: calls at the same moment take turns.
 
+## The screen
+
+`screen.py` (outside), `box_screen.py` (in the box), one tool: `Screen(action, ...)`. Who gets it, how pictures are saved and what answers are worth is as
+for the browser.
+
+- **What runs.** sway without a monitor (`WLR_BACKENDS=headless`), with its own config and home folder, Xwayland under it, and the programs, each in a
+  session of its own. All are processes of the box and end with it. Programs are only taken from fixed places in `/usr`.
+- **What it reaches** is decided by the wall: your runtime folder, `/tmp/.X11-unix`, D-Bus, `/dev/dri` and `/dev/input` aren't in the box, and abstract
+  sockets end at its network namespace. The variables programs get only point them to the right place. `test_screen.py` listens on sockets like those of
+  a session and proves that a probe reaches them from outside and not from the box.
+- **Drawing.** Plain sway draws into memory (`WLR_RENDERER=pixman`). SwayFX has only an OpenGL renderer: Mesa's llvmpipe draws it, but SwayFX wants its
+  buffers as dma-bufs, from `/dev/dri` or `/dev/udmabuf`. The box gets neither. Instead `box_screen.stand_in()` starts SwayFX with a seccomp filter that
+  hands two ioctls to it (make a dma-buf of this memfd, sync), and answers with the memfd itself. `/dev/udmabuf` is an empty file in the box's own `/dev`,
+  deleted once SwayFX has it open. This opens nothing: no device is added and nobody gets a right they hadn't. Mesa draws in 4x4 blocks, so there the
+  sides of the screen are multiples of 4, or SwayFX ends.
+- **Mouse and keys.** `Hands` is a small Wayland client (virtual pointer and keyboard), always with the same two devices. `wtype` isn't used: it makes a
+  new keyboard with a new key map for each text, and X11 programs read its first keys by the old map (Escape instead of a letter). Characters that aren't
+  on an American keyboard are put on F13 to F24 in turn; X11 programs get a moment to learn that.
+- **Coordinates** are pixels of the picture. sway gets them as a share of the picture's size and does the scaling, so there's one place to get it wrong.
+- **Resting.** After an action, and in `wait`, pictures are compared until nothing changes. A change as small as a blinking text cursor doesn't count.
+- **X11 windows** opened before sway manages Xwayland are never shown, so the first program waits for that (`_managed`).
+- **Rules.** The command of `start` is also judged as a Bash command, so `deny Bash(...)` can't be avoided with it. It never runs outside: a command that
+  begins with `TWINLOOP_OUTSIDE=1` is denied. What is typed into a terminal on the screen isn't judged, as with a script that Bash runs.
+- **Limits**: 20 programs, the last 20,000 characters each prints, 30 s for a wait, 150 s for a call, 5,000 typed characters, 3.5 MB per picture. Memory and
+  processes count for the box's own limits.
+
 ## No-box mode
 
 `twinloop --no-box`, for changing the system or your dotfiles. Real files,
@@ -206,6 +232,7 @@ for no-box mode, and `risk.py` / `review.py` for commands on your computer.
 - **Sub-agents:** editing, running or asking anyway; starting more than allowed over several calls; an answer that
   poses as another's; outliving the task; files that change under their box.
 - **Browser:** a page that reaches the internet or your computer; a faked picture; a page that hangs, floods the console or draws lines of ours; a profile or process that stays.
+- **Screen:** a program that reaches your display, clipboard, D-Bus or GPU; a faked picture; output or titles that draw lines of ours; a program that stays; a command that avoids a rule for Bash.
 - **Doors:** data in web addresses, package names from elsewhere, a door opened by the agent.
 
 ## Measured (2026-12-24, `experiments/box_tools/`)

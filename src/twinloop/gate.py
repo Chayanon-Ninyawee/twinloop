@@ -19,6 +19,7 @@ from twinloop.undo import EditBackup
 
 SUBAGENTS = "Subagents"  # subagents.TOOL
 BROWSER = "Browser"  # browser.TOOL
+SCREEN = "Screen"  # screen.TOOL
 Emit = Callable[[Event], Awaitable[None]]
 Policy = Callable[[str, dict[str, Any], Path], Decision]
 
@@ -223,6 +224,7 @@ class PermissionGate:
         self.guidance = ""  # what such an engine is told instead of BOX_GUIDANCE
         self.subagents: Any = None  # subagents.Subagents, for the main agent in the box only (set by the CLI)
         self.browser: Any = None  # browser.Browser, the same
+        self.screen: Any = None  # screen.Screen, the same
         self.doors: dict[str, int] = {}  # what the task reached outside the box, and how often
         self.start_run()
         if box:
@@ -534,8 +536,8 @@ class PermissionGate:
         res = found[2]
         if tool == SUBAGENTS:
             return await self.subagents.run(tool_input)
-        if tool == BROWSER:
-            return await self.browser.run(tool_input)
+        if tool in (BROWSER, SCREEN):
+            return await {BROWSER: self.browser, SCREEN: self.screen}[tool].run(tool_input)
         if res.door:
             # Looked at again: it may have changed since it was judged.
             ready = commanddoor.look(commanddoor.plain(str(tool_input["command"])), self.shop.home, self.project_root,
@@ -644,6 +646,7 @@ class PermissionGate:
 
         return [*(s for s in SPECS if self.offers(s[0])),
                 *([self.browser.spec()] if self.browser is not None and self.browser.program() else []),
+                *([self.screen.spec()] if self.screen is not None and not self.screen.missing() else []),
                 *([self.subagents.spec()] if self.subagents is not None else [])]
 
     def _judge_subagents(self, tool_input: dict[str, Any], rules: Any) -> Decision:
@@ -662,7 +665,7 @@ class PermissionGate:
         return Decision(Verdict.ALLOW, "sub-agents only read, in the box", sandbox=True)
 
     def _judge_own(self, tool: str, owner: Any, tool_input: dict[str, Any], rules: Any, why_fine: str) -> Decision:
-        """The browser: owner is what runs it (or None)."""
+        """Browser and Screen: owner is what runs them (or None)."""
         if owner is None or self.box is None:
             return Decision(Verdict.DENY, f"there is no {tool.lower()} here")
         for r in getattr(rules, "deny", ()):
@@ -674,6 +677,21 @@ class PermissionGate:
             if r.applies_to(tool):
                 return Decision(Verdict.ASK, f"rule {r} always asks", sandbox=True)
         return Decision(Verdict.ALLOW, why_fine, sandbox=True)
+
+    def _judge_screen(self, tool_input: dict[str, Any], rules: Any) -> Decision:
+        d = self._judge_own(SCREEN, self.screen, tool_input, rules, "the screen and the programs on it are in the box")
+        if d.verdict is Verdict.DENY or tool_input["action"] != "start":
+            return d
+        # Its command is run by bash, so the rules for Bash hold too. It never runs outside the box.
+        from twinloop.boxed import decide_boxed
+        from twinloop.policy import OUTSIDE_PREFIX
+        from twinloop.rules import Rules
+
+        command = str(tool_input["command"]).strip()
+        if command.startswith(OUTSIDE_PREFIX):
+            return Decision(Verdict.DENY, "programs on the screen run only in the box")
+        as_bash = decide_boxed("Bash", {"command": command}, self.shop, rules or Rules())
+        return as_bash if as_bash.verdict is Verdict.DENY or as_bash.verdict is Verdict.ASK and as_bash.sandbox else d
 
     def _only_notes(self, tool: str, tool_input: dict[str, Any]) -> Decision | None:
         from twinloop.memory import memory_root_of
@@ -699,6 +717,8 @@ class PermissionGate:
             return self._judge_subagents(tool_input, rules)
         if tool == BROWSER:
             return self._judge_own(BROWSER, self.browser, tool_input, rules, "the browser runs in the box and reaches only servers there")
+        if tool == SCREEN:
+            return self._judge_screen(tool_input, rules)
         if self.notes_only and (no := self._only_notes(tool, tool_input)):
             return no
         if self.shop is not None:
@@ -920,6 +940,10 @@ class PermissionGate:
             from twinloop.browser import missing
 
             parts.append(f"There is no Browser tool now: {missing()}. If the task needs one, tell the user this command; you can't run it.")
+        if self.screen is not None and (lacks := self.screen.missing()):
+            from twinloop.screen import missing_text
+
+            parts.append(f"There is no Screen tool now: {missing_text(lacks)}. If the task needs one, tell the user this command; you can't run it.")
         for section in self.prompt_sections:
             try:
                 text = section()

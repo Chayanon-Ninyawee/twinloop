@@ -696,6 +696,27 @@ sign-up form and find out why Send does nothing").
 
 It works with every engine, but only for the main agent and a [goal's tester](#goals-goal), and only in the box: not with `--no-box`.
 
+### Using programs with windows
+
+The agent can start any Linux program with a window, Wayland or X11, on a screen of its own, and use it: look at it, move the mouse, click, drag, scroll,
+type, press keys, and wait until the picture stops changing. Ask for it in your own words ("start the editor, open the settings and check that the
+Save button works").
+
+- **It needs `sway`, `grim` and `Xwayland` on your computer**: on Fedora `sudo dnf install sway grim xorg-x11-server-Xwayland`. SwayFX works too. If one
+  is missing, `:access` and the agent name it, with the command for your system. After installing, type `:new` or start twinloop again.
+- **The screen is in the box** and has no monitor: you don't see windows appear. Your own display, clipboard, keyboard, D-Bus and GPU aren't in the box,
+  so nothing there can reach them. Everything is drawn by the processor: fine for normal programs, slow for 3D.
+- Only programs in the box can be started: those in `/usr`, in your tool folders (`:tools`), and what the agent built in the project.
+- **Screenshots** go to the agent as pictures, and to you: Ctrl+O shows where each one is saved (the same folder as the browser's).
+- The screen has 1280x800 pixels at first, and the agent can change that (320x240 to 3840x2160). Bigger ones are scaled down in the pictures; it clicks
+  by what it sees in them. With SwayFX both sides are rounded up to a multiple of 4.
+- Some programs miss D-Bus, sound, the network or a login keyring, which the box doesn't have. For D-Bus the agent can use `dbus-run-session`.
+- It doesn't ask, like everything in the box. `deny = ["Screen"]` turns it off, and `ask = ["Screen"]` asks before each step. Your rules for `Bash(...)`
+  also hold for the command that starts a program, but not for what the agent then types into it (a terminal, for example).
+- The screen and all programs on it end when the box restarts, for example after an install, when sub-agents start, or when the task ends.
+
+Only for the main agent and a goal's tester, and only in the box, like the browser.
+
 ## Memory
 
 The agent keeps notes across sessions as plain markdown, and updates them

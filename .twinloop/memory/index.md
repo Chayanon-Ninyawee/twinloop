@@ -1,4 +1,5 @@
 - [[build-and-test]]: test suites and how to run them in parallel, installed copy vs repo, SDK facts (hooks, mid-task messages, thinking, Ctrl+C)
 - [[current-work]]: the box and the project doors (`.twinloop.toml`, `.twinloop.local.toml`): built and in use; the user's decisions on the box and approvals; gotchas; what still needs the user
 - [[subagents]]: the `Subagents` tool (built): open items, why the main box shuts, a test gotcha
+- [[screen]]: the `Screen` tool (built): what is untested, SwayFX without a GPU, why not `wtype`
 - [[browser]]: the `Browser` tool (built): what is untested, DevTools gotchas, a test-order trap with `cli.amain`

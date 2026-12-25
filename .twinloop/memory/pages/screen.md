@@ -1,0 +1,13 @@
+# The Screen tool
+
+- Built 2026-12-25 (`screen.py` outside, `box_screen.py` in the box); design in `docs/box-design.md`, "The screen". Not tried with the real Claude yet (no live test), and it needs the user's reinstall. <!-- src: src/twinloop/screen.py, src/twinloop/box_screen.py, docs/box-design.md · seen: 2026-12-25 -->
+- `/usr/bin/sway` on the user's computer is SwayFX 0.6 (package `swayfx`), not sway. It has no pixman renderer. The branch for plain sway (`WLR_RENDERER=pixman`) is written but was never run. <!-- src: tool, src/twinloop/box_screen.py · seen: 2026-12-25 -->
+- SwayFX needs `WLR_RENDERER_FORCE_SOFTWARE=1` plus `/dev/udmabuf`; `box_screen.stand_in()` answers for the latter inside the box. Both sides of the screen must be multiples of 4 there (found by trying sizes). <!-- src: tool, src/twinloop/box_screen.py · seen: 2026-12-25 -->
+- The goal's check asks for `wtype`, but the tool doesn't use it: X11 programs read its first key as Escape, whatever the delay. <!-- src: tool, user · seen: 2026-12-25 -->
+- An X11 window is in sway's tree before anything is drawn in it, so `start` waits until it has more than one color. <!-- src: tool, src/twinloop/box_screen.py · seen: 2026-12-25 -->
+- `tests/test_screen.py` must fail, not skip, if a program is missing (the user's rule). It takes a bit over 2 minutes: give it a call of its own. <!-- src: user, tests/test_screen.py · seen: 2026-12-25 -->
+- The work was left uncommitted on 2026-12-25, in a tree that already had other uncommitted changes. <!-- src: tool · seen: 2026-12-25 -->
+- The goal's check command passed in the agent's box on 2026-12-25 (75 screen tests; whole suite 2744 passed, 1 skipped, about 7.5 minutes in one run). The screen tests also passed twice under heavy load. <!-- src: tool · seen: 2026-12-25 -->
+- Decided by the agent, not confirmed by the user: big windows open as tabs, `Bash(...)` rules also hold for the command of `start`, programs get no D-Bus (`dbus-run-session` if one needs it), pictures are at most 1280x800, `wtype` isn't among the needed programs. <!-- src: src/twinloop/box_screen.py, src/twinloop/gate.py, src/twinloop/screen.py · seen: 2026-12-25 -->
+- `Browser` and `Screen` share code: `gate._judge_own`, `browser.keep` (saves pictures), `browser.system_names`, `box_helper.drive`. `cli.amain` sets both to None when it closes. <!-- src: src/twinloop/gate.py, src/twinloop/browser.py, src/twinloop/box_helper.py, src/twinloop/cli.py · seen: 2026-12-25 -->
+- Never run `box_screen.Screen` outside a box: with SwayFX it creates and deletes `/dev/udmabuf`. <!-- src: src/twinloop/box_screen.py · seen: 2026-12-25 -->

@@ -16,6 +16,7 @@ from twinloop.abilities import doors, grouped
 from twinloop.browser import missing, pictures
 from twinloop.goal import Saved
 from twinloop.policy import Verdict
+from twinloop.screen import missing_text
 from twinloop.wall import Mount
 
 Section = tuple[str, list[str]]
@@ -117,6 +118,12 @@ def sections(gate: Any, mounts: list[Mount], preview: Callable) -> list[Section]
         if does:
             lines.append(f"{does}a browser of its own ({program}), to test web apps · it reaches only servers in the box, has none of your logins, "
                          f"and ends with the box; screenshots are kept for you in {short(str(pictures()), home)}")
+    no_screen = gate.screen.missing() if gate.screen is not None else []
+    if gate.screen is not None and not no_screen:
+        does = {Verdict.ALLOW: "starts   ", Verdict.ASK: "asks for "}.get(preview("Screen", {"action": "windows"})[0].verdict)
+        if does:
+            lines.append(f"{does}a screen of its own (headless sway), for programs with windows · your display, clipboard, keyboard, D-Bus and GPU "
+                         f"aren't there, and it ends with the box; screenshots are kept for you in {short(str(pictures()), home)}")
     out: list[Section] = [("In the box, without asking (it has no network)", lines)]
 
     found, _ = grouped(gate.rules, project, preview, doors(gate.rules, project))
@@ -140,6 +147,8 @@ def sections(gate: Any, mounts: list[Mount], preview: Callable) -> list[Section]
     left += [f"not added: {r}" for r in [*shop.remarks, *shop.folder_notes, *shop.copy.git_left_out]]
     if gate.browser is not None and not program:
         left.append(missing())
+    if no_screen:
+        left.append(missing_text(no_screen))
     if left:
         out.append(("Not in the box (:tools add PATH puts a program in, :open PATH a folder to read, :open PATH write to change)", left))
     always = ["Claude's service sees whatever the agent reads. The box can't change that."]
