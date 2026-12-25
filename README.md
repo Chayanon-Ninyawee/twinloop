@@ -219,7 +219,10 @@ fresh box whose changes are thrown away, and shows how it ends now. A check that
 - `y` starts it, `e` opens it in your `$EDITOR`, `a` answers the questions or asks for changes, `n` or Enter throws it away.
   If a change brings another check, that one is tried too.
 - Nothing is saved or started before `y`. Then the check and the frozen files become the project's `:check` and `:freeze`, for later goals too.
-- If you have your own `:check` or `:freeze`, it asks separately, and Enter keeps yours.
+- If you already have another `:check`, that one is tried too (Ctrl+C skips it). After `y` you see the old and the new check one below
+  the other, with how each ends now. The old one may not test this goal, and if it passes before any work, you're told so.
+  Enter keeps the old one. `r`, then Enter, uses the new one, for later goals too. A second `y` never replaces yours.
+- If you have your own `:freeze`, it asks about that separately, and Enter keeps yours.
 - What you type while it works goes into the next version of the draft. Its tokens don't count toward the goal's limit.
 - The files it reads can mislead it, so read the requirements and the check before you say yes: the goal is built on them.
 

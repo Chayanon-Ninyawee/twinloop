@@ -8,7 +8,8 @@
   reads, and nothing else. The project's files can still fool it, so all of
   the draft is shown, and only your yes makes anything of it.
 - The check runs in a fresh box whose changes are thrown away
-  (gate.try_check), with no more rights than the agent's own commands.
+  (gate.try_check), with no more rights than the agent's own commands. If you
+  have another check already, that one is tried too, to compare them.
 - Until your yes nothing is saved. Replacing a check or frozen files you set
   yourself needs a yes of its own.
 """
@@ -166,6 +167,7 @@ class Drafting:
         self.eng: Any = None
         self.draft: Draft | None = None
         self.tried: dict[str, Any] = {}  # check -> how it ended, or why it can't be used
+        self._skipped: set[str] = set()  # your own checks whose trial you stopped
         self._fresh = False              # the engine just wrote it: you may have been typing
         self.missing: list[str] = []     # what it wanted to freeze and isn't there
         self._spent = self._now = 0      # tokens, as in goal.GoalLoop
@@ -283,25 +285,34 @@ class Drafting:
 
     async def _try(self) -> bool:
         """Run a check that wasn't tried yet, once, and let you finish what
-        you type before the draft asks something. False: you stopped it."""
-        ui, check = self.ui, self.draft.check
+        you type before the draft asks something. If you have another check,
+        it runs here too: _accept then compares them without a wait, in which
+        a second y could go astray. False: you stopped it."""
+        ui, check, yours = self.ui, self.draft.check, self.ui._saved_goal().check
+        todo = [] if check in self.tried else [check]
+        if yours and yours != check and yours not in self.tried and yours not in self._skipped:
+            todo.append(yours)
 
         async def look() -> bool:
-            if check in self.tried:
+            if not todo:
                 await asyncio.sleep(0.1)  # until the box is open again with your text
-                return True
-            try:
-                self.tried[check] = await ui.gate.try_check(check, ui.goal_config.check_minutes * 60)
-            except (OSError, ValueError) as exc:
-                self.tried[check] = str(exc) or "it couldn't run"
+            for c in todo:
+                ui.r.line(f"trying the draft’s check: {shown(c)}" if c == check else f"trying your own check, to compare: {shown(c)}", "bold")
+                try:
+                    self.tried[c] = await ui.gate.try_check(c, ui.goal_config.check_minutes * 60)
+                except (OSError, ValueError) as exc:
+                    self.tried[c] = str(exc) or "it couldn't run"
             return True
 
-        if check not in self.tried:
-            ui.r.line(f"trying the draft’s check: {shown(check)}", "bold")
-        elif not self._fresh:  # you just edited it, or answered nothing
+        if not todo and not self._fresh:  # you just edited it, or answered nothing
             return True
         self._fresh = False
-        return bool(await ui.busy("the check", ui.when_free(look(), "the draft is ready: Tab shows it (your text is kept)")))
+        if await ui.busy("the check", ui.when_free(look(), "the draft is ready: Tab shows it (your text is kept)")):
+            return True
+        if yours in todo and check in self.tried and yours not in self.tried:  # only the comparison was stopped
+            self._skipped.add(yours)
+            return True
+        return False
 
     def _outcome(self) -> str:
         res = self.tried.get(self.draft.check)
@@ -310,6 +321,23 @@ class Drafting:
         return f"{res.why or f'exit code {res.code}'}\n{res.output.strip()[-3000:]}"
 
     # -- you
+
+    def _ends(self, check: str) -> tuple[str, bool]:
+        """How a check ends now, and whether that needs a warning."""
+        res = self.tried.get(check)
+        if res is None:
+            return "not known how it ends now: you stopped it", True
+        if isinstance(res, str):
+            return f"it couldn't be tried: {shown(res)}", True
+        if res.passed:
+            return "it PASSES already, before any work", True
+        if res.code is None:
+            return f"it didn't end by itself: {shown(res.why)}", True
+        if res.output.startswith("bwrap: "):  # only a hint: the command could print that too
+            return f"exit {res.code}, and it looks like the box couldn't be opened, so this says nothing about the check", True
+        if res.code in (126, 127):
+            return f"it fails now (exit {res.code}), and it looks like a command in it can't run here", True
+        return f"it fails now (exit {res.code})", False
 
     def _show(self) -> None:
         from twinloop.goal import COLOUR
@@ -324,16 +352,13 @@ class Drafting:
         if isinstance(res, str):
             r.warn(f"    it can't be used: {shown(res)}")
         else:
+            how, odd = self._ends(d.check)
             if res.passed:
                 r.warn("    it passes already, before any work: so it doesn't show whether the goal is reached")
-            elif res.code is None:
-                r.warn(f"    it didn't end by itself: {shown(res.why)}")
-            elif res.output.startswith("bwrap: "):  # only a hint: the command could print that too
-                r.warn(f"    exit {res.code}, and it looks like the box couldn't be opened, so this says nothing about the check")
-            elif res.code in (126, 127):
-                r.warn(f"    it fails now (exit {res.code}), and it looks like a command in it can't run here")
+            elif odd:
+                r.warn(f"    {how}")
             else:
-                r.line(f"    it fails now (exit {res.code}). For the right reason?")
+                r.line(f"    {how}. For the right reason?")
             r.output(f"check  {d.check}", COLOUR.sub("", res.output))
         r.line(f"  freeze: {', '.join(shown(f) for f in d.freeze)}" if d.freeze else "  freeze: nothing")
         if self.missing:
@@ -343,6 +368,23 @@ class Drafting:
             for i, text in enumerate(d.questions, 1):
                 r.line(f"    {i}. {shown(text)}", "yellow")
 
+    def _compare(self, old: str, new: str) -> None:
+        """Your check and the draft's, one below the other, right above the
+        question which of them counts."""
+        r = self.ui.r
+        r.line()
+        r.line("⚠ you have your own check, and the draft has another one. Only one can decide when this goal is reached.", "bold yellow")
+        for name, check in (("OLD, yours:      ", old), ("NEW, the draft's:", new)):
+            how, odd = self._ends(check)
+            r.line(f"    {name} {shown(check)}", "bold")
+            r.line(f"      {how}", "yellow" if odd else "")
+        r.line()
+        r.warn("  The old check wasn't written for this goal, so it may not test it.")
+        if (res := self.tried.get(old)) is not None and not isinstance(res, str) and res.passed:
+            r.line("  It passes already, before any work: if you keep it, it can't show whether this goal is reached.", "bold yellow")
+        r.line("    Enter          keeps the old check. The new one is dropped.")
+        r.line("    r, then Enter  uses the new check. It replaces yours as the project's :check, for later goals too.")
+
     async def _accept(self) -> Draft | None:
         """Your yes. What you set yourself is only replaced with another one,
         for which y isn't the key: it may have been pressed twice."""
@@ -350,12 +392,15 @@ class Drafting:
         saved = ui._saved_goal()
         check, freeze = saved.check or d.check, saved.freeze or d.freeze
         if saved.check and saved.check != d.check:
-            r.line(f"  you have your own check: {shown(saved.check)}", "yellow")
-            ans = await ui.read_line("  Enter keep yours · r, then Enter: replace it with the draft's  ", "approval")
+            self._compare(saved.check, d.check)
+            ans = await ui.read_line("  Enter keep the OLD check · r, then Enter: use the NEW one  ", "approval")
             if ans is None:
                 return None
             if ans.strip().lower() == "r":
                 check = d.check
+                r.line(f"  the new check decides: {shown(check)}", "green")
+            else:
+                r.line(f"  your old check stays and decides: {shown(check)}", "green")
         if saved.freeze and set(saved.freeze) != set(d.freeze):
             r.line(f"  you froze these yourself: {', '.join(shown(f) for f in saved.freeze)}", "yellow")
             ans = await ui.read_line("  Enter keep yours · a freeze the draft's too · r, then Enter: only the draft's  ", "approval")
