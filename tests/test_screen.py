@@ -25,6 +25,7 @@ from tests.test_box_gate import gate  # noqa: F401
 from tests.test_goal import records
 from tests.test_subagents import noone, started
 from tests.test_ui import scripted
+from tests.helpers import running
 from twinloop import box_screen, browser, sandbox, screen
 from twinloop.access import sections
 from twinloop.engines.claude_sdk import ClaudeSDKEngine
@@ -375,9 +376,10 @@ async def test_your_real_display_cannot_be_reached(desk, tmp_path, monkeypatch, 
     real = Path(os.path.realpath(tmp_path)) / "run"
     real.mkdir(mode=0o700)
     x11 = Path(box_screen.X11)
+    free = f"{1000 + os.getpid() % 50_000}"  # other test runs may have theirs in the same /tmp
     x11.mkdir(exist_ok=True)
     names = {"wayland": str(real / "wayland-7"), "bus": str(real / "bus"), "sway": str(real / "sway-ipc.sock"),
-             "x11": str(x11 / "X77"), "x11 without a file": f"@{x11}/X77"}
+             "x11": str(x11 / f"X{free}"), "x11 without a file": f"@{x11}/X{free}"}
     reached, servers = [], []
 
     def serve(name, s):
@@ -395,7 +397,7 @@ async def test_your_real_display_cannot_be_reached(desk, tmp_path, monkeypatch, 
             s.listen()
             servers.append(s)
             threading.Thread(target=serve, args=(name, s), daemon=True).start()
-        for key, value in {"XDG_RUNTIME_DIR": str(real), "WAYLAND_DISPLAY": "wayland-7", "DISPLAY": ":77", "SWAYSOCK": names["sway"],
+        for key, value in {"XDG_RUNTIME_DIR": str(real), "WAYLAND_DISPLAY": "wayland-7", "DISPLAY": f":{free}", "SWAYSOCK": names["sway"],
                            "DBUS_SESSION_BUS_ADDRESS": f"unix:path={names['bus']}"}.items():
             monkeypatch.setenv(key, value)
         # The probe works: from outside the box it reaches every one of them.
@@ -414,11 +416,11 @@ async def test_your_real_display_cannot_be_reached(desk, tmp_path, monkeypatch, 
         assert "showed no window" in said
         assert (await sh(desk, "cat probe.txt")).count("not reached") == 5
         env = await sh(desk, "cat env.txt")
-        assert not [v for v in (str(real), "wayland-7", ":77", names["sway"]) if v in env]
+        assert not [v for v in (str(real), "wayland-7", f":{free}", names["sway"]) if v in env]
 
         # A real program told to go there finds nothing, and one that isn't told lands on the agent's own screen.
         assert "showed no window" in await bad(desk, "start", command=f"XDG_RUNTIME_DIR={real} WAYLAND_DISPLAY=wayland-7 foot")
-        assert "showed no window" in await bad(desk, "start", command=f"DISPLAY=:77 {X11}zenity --info")
+        assert "showed no window" in await bad(desk, "start", command=f"DISPLAY=:{free} {X11}zenity --info")
         assert '"Mine"' in await ok(desk, "start", command=f"{X11}zenity --info --title=Mine --text=x")
         assert '"foot"' in await ok(desk, "start", command="foot")
         await ok(desk, "type", text="secret")
@@ -427,7 +429,7 @@ async def test_your_real_display_cannot_be_reached(desk, tmp_path, monkeypatch, 
     finally:
         for s in servers:
             s.close()
-        (x11 / "X77").unlink(missing_ok=True)
+        (x11 / f"X{free}").unlink(missing_ok=True)
 
 
 async def test_no_gpu_no_input_devices_and_no_session(desk):
@@ -532,12 +534,7 @@ async def test_calls_at_the_same_time_take_turns(desk):
 
 def there():
     """Every sway, Xwayland and foot there is, also in the box: it's below us in /proc."""
-    found = set()
-    for p in Path("/proc").glob("[0-9]*/cmdline"):
-        with contextlib.suppress(OSError):
-            if os.path.basename(p.read_bytes().split(b"\0")[0]) in (b"sway", b"Xwayland", b"foot"):
-                found.add(p.parent.name)
-    return found
+    return {pid for pid, line in running().items() if os.path.basename(line.split(b"\0")[0]) in (b"sway", b"Xwayland", b"foot")}
 
 
 async def test_it_ends_with_the_box_and_leaves_nothing(desk):

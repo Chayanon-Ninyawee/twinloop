@@ -20,6 +20,7 @@ from tests.test_box_gate import gate  # noqa: F401
 from tests.test_goal import records
 from tests.test_subagents import noone, started
 from tests.test_ui import scripted
+from tests.helpers import running
 from twinloop import box_browser, browser, sandbox, wall
 from twinloop.access import sections
 from twinloop.browser import TOOL, Browser, how_to_install, problem
@@ -314,14 +315,7 @@ async def test_calls_at_the_same_time_take_turns(web):
 
 def browsers():
     """Every Chromium there is, also in the box: it's below us in /proc."""
-    found = []
-    for p in Path("/proc").glob("[0-9]*/cmdline"):
-        try:
-            if b"--remote-debugging-pipe" in p.read_bytes():
-                found.append(p.parent.name)
-        except OSError:
-            continue
-    return set(found)
+    return {pid for pid, line in running().items() if b"--remote-debugging-pipe" in line}
 
 
 async def test_it_ends_with_the_box_and_keeps_nothing(web):

@@ -1316,3 +1316,6 @@ project. Of a picture it holds the name, kind and size, never the picture.
 uv run pytest            # offline: fake engine + fake SDK client
 uv run pytest -m live    # real CLI, uses your login: the box, a goal, messages during a task, settings can't skip the policy
 ```
+
+The offline tests run up to 12 at once (`pytest-xdist`): about 1.5 minutes on 16 cores, and 11.5 with `-n0`, one after another.
+Live tests, and tests picked with `::` or `-k`, always run one after another.

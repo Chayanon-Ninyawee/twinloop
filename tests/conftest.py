@@ -1,8 +1,18 @@
+import os
 from pathlib import Path
 
 import pytest
 
 from twinloop.log import EventLog
+
+
+def pytest_xdist_auto_num_workers(config: pytest.Config) -> int:
+    """How many tests run at once, unless you say it with -n. Most of them
+    wait and don't compute. One at a time (0) for live tests, which use your
+    login, and for tests picked by name, so that print and -s work."""
+    if config.option.markexpr != "not live" or config.option.keyword or any("::" in a for a in config.option.file_or_dir or ()):
+        return 0
+    return min(os.process_cpu_count() or 1, 12)
 
 
 @pytest.fixture

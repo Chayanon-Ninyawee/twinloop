@@ -21,6 +21,7 @@ from tests.test_box_gate import gate, sh  # noqa: F401
 from tests.test_projectfile import start  # noqa: F401
 from tests.test_subagents import started
 from tests.test_ui import scripted
+from tests.helpers import running
 from twinloop import box_mcp, mcpdoor, mcpservers, projectfile, sandbox, workshop
 from twinloop.access import sections
 from twinloop.engines.claude_sdk import ClaudeSDKEngine
@@ -370,7 +371,7 @@ async def test_none_outlives_the_box(small):
     small.does(name="marker-one")
     small.does(name="marker-two")
     await begin(small)
-    alive = lambda: [p for p in Path("/proc").iterdir() if p.name.isdigit() and b"marker-" in _cmdline(p)]  # noqa: E731
+    alive = lambda: [pid for pid, line in running().items() if b"marker-" in line]  # noqa: E731
     assert len(alive()) >= 2
     await small.close_box()
     assert alive() == []
@@ -378,13 +379,6 @@ async def test_none_outlives_the_box(small):
     assert "started again" in ans.text and "started again" not in (await ask(small, "count", server="marker-one")).text
     await small.shop.close()
     assert alive() == []
-
-
-def _cmdline(p):
-    try:
-        return (p / "cmdline").read_bytes()
-    except OSError:
-        return b""
 
 
 # -- a server that misbehaves -----------------------------------------------------------------------------------

@@ -187,6 +187,12 @@ Moved out of `CLAUDE.md`, which has to stay short enough to reach the agent whol
 
 Tests that `CLAUDE.md` names itself aren't repeated here.
 
+The offline suite runs up to 12 tests at once (`pytest-xdist`; `tests/conftest.py` decides how many), so a test must not mind others beside it:
+
+- Programs: count them with `helpers.running()`, which leaves out what other workers started. A look through all of `/proc` sees theirs.
+- Names that all share (a port, a socket in `/tmp`, an X display): let the system choose, or put the process id in.
+- A program that ended can still be listed as a zombie on a busy computer. Look at its state, not only at whether `/proc/<pid>` is there.
+
 | Part | Tests |
 |---|---|
 | Folded output, the Ctrl+O viewer | `test_folds.py`, `test_busy_terminal.py` |

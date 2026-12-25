@@ -26,6 +26,7 @@ from tests.test_goal import records
 from tests.test_screen import Picture
 from tests.test_subagents import noone, started
 from tests.tiny_vm.build import build
+from tests.helpers import running
 from twinloop import box_vm, browser, sandbox, vm, vmdoor, wall
 from twinloop.access import one_line, sections
 from twinloop.gate import PermissionGate
@@ -350,12 +351,7 @@ async def test_none_of_your_devices_are_there(lab):
 
 def machines():
     """Every QEMU there is, also in the box: it's below us in /proc."""
-    found = set()
-    for p in Path("/proc").glob("[0-9]*/cmdline"):
-        with contextlib.suppress(OSError):
-            if b"qemu-system" in p.read_bytes().split(b"\0")[0]:
-                found.add(p.parent.name)
-    return found
+    return {pid for pid, line in running().items() if b"qemu-system" in line.split(b"\0")[0]}
 
 
 async def test_no_vm_outlives_the_box(lab):

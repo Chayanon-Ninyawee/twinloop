@@ -1,6 +1,7 @@
 """Shared by several test files."""
 
 import itertools
+import os
 import subprocess
 from pathlib import Path
 
@@ -23,6 +24,42 @@ def agent_edit(gate, path, text) -> None:
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text(text)
     gate.finished(tid)
+
+
+def _parent(pid: int) -> int:
+    return int(Path(f"/proc/{pid}/stat").read_text().rpartition(")")[2].split()[1])
+
+
+def _of_another_worker(pid: int) -> bool:
+    """Below another pytest worker (pytest-xdist), so not started by this test."""
+    if "PYTEST_XDIST_WORKER" not in os.environ:
+        return False
+    me, all_workers = os.getpid(), os.getppid()
+    while pid > 1 and pid != me:
+        if (up := _parent(pid)) == all_workers:
+            return True
+        pid = up
+    return False
+
+
+def running() -> dict[str, bytes]:
+    """Every program there is, pid -> command line, also in a box: it's below
+    us in /proc. Only what other pytest workers started is left out. A program
+    that lost its parent is in it, whoever started it."""
+    found = {}
+    for p in Path("/proc").glob("[0-9]*"):
+        while True:
+            try:
+                line = (p / "cmdline").read_bytes()
+            except OSError:
+                break  # it ended
+            try:
+                if not _of_another_worker(int(p.name)):
+                    found[p.name] = line
+                break
+            except OSError:
+                continue  # one above it ended just now, so look again
+    return found
 
 
 class Answers:

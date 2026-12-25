@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.helpers import running
 import twinloop.box_helper as box_helper
 from twinloop import sandbox, wall
 from twinloop.openbox import Limits, OpenBox
@@ -203,8 +204,7 @@ async def test_nothing_is_left_after_closing(project):
     b = OpenBox(lambda: argv(project), project)
     await sh(b, "sleep 987654 & (setsid nohup sleep 987654 >/dev/null 2>&1 &) ; true")
     await b.close()
-    lines = [Path(f"/proc/{p}/cmdline").read_bytes() for p in os.listdir("/proc") if p.isdigit() and os.path.exists(f"/proc/{p}/cmdline")]
-    assert not any(b"987654" in x for x in lines)
+    assert not any(b"987654" in x for x in running().values())
 
 
 async def test_speed(box, capsys):
@@ -213,6 +213,14 @@ async def test_speed(box, capsys):
     for _ in range(300):
         await box.call("Read", {"file_path": "a.txt"})
     assert (time.perf_counter() - start) / 300 < 0.02
+
+
+def _runs(pid):
+    """Not one that ended (Z) and is only listed until its parent hears of it: that one can't do anything any more."""
+    try:
+        return Path(f"/proc/{pid}/stat").read_text().rpartition(")")[2].split()[0] not in "ZX"
+    except OSError:
+        return False
 
 
 async def test_shut_means_that_every_program_is_gone(box):
@@ -225,4 +233,4 @@ async def test_shut_means_that_every_program_is_gone(box):
         inside = list(_tree(box._proc.pid))
         assert len(inside) > 4
         async with box.shut():
-            assert [p for p in inside if Path(f"/proc/{p}").exists()] == []
+            assert [p for p in inside if _runs(p)] == []
