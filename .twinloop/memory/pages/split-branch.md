@@ -1,0 +1,6 @@
+# The `split` branch, and testing commits side by side
+
+- On 2026-12-26 the user objected to the one big commit `dca504d` on `main`. Branch `split` (from `26e292b`) has the same end state in 21 commits, one per feature, plus this note. The user switches over themselves (`git switch main`, `git reset --hard split`); `dca504d` wasn't pushed. Check `git log main` for whether that happened, and delete this bullet once it has. <!-- src: user, tool, .git/logs/HEAD · seen: 2026-12-26 -->
+- The offline suite passed at each of the 21 commits, except for clashes between parallel runs (next bullet); `test_browser.py` and `test_screen.py` then passed one at a time at every commit that has them. <!-- src: tool · seen: 2026-12-26 -->
+- Don't run several full suites at once: `test_browser.py` and `test_screen.py` see the other run's processes ("ends with the box" tests fail), and `test_your_real_display_cannot_be_reached` uses a fixed X socket name (`Address already in use`). Other tests were fine with six suites in parallel. <!-- src: tool, tests/test_browser.py, tests/test_screen.py · seen: 2026-12-26 -->
+- To test another commit without a new venv: clone to `/tmp`, check it out, and run the repo's `.venv/bin/python -m pytest` there with `PYTHONPATH=<clone>/src:<clone>`. <!-- src: tool · seen: 2026-12-26 -->

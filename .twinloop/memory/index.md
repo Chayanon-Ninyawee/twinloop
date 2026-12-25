@@ -16,3 +16,4 @@
 - [[notify]]: mails while away, `:notify` (built): not tried with a real mail program, decisions the user hasn't confirmed
 - [[review-command]]: the `:review` command (built): not tried with a real model, decisions the user hasn't confirmed, a git gotcha
 - [[drop]]: files dragged into the input box, `:drop`, uploads over SSH (built): not tried with a real file manager or `scp`, decisions the user hasn't confirmed
+- [[split-branch]]: `split` replaces the one big commit on `main` (the user switches over); why full suites must not run side by side; testing another commit from a clone
