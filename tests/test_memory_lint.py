@@ -149,6 +149,30 @@ async def test_ctrl_c_stops_a_cleanup_that_is_in_the_way_and_the_task_goes_on(pr
     assert len(made) == 2 and "memory cleanup: nothing changed · tidied" in text  # after the next task, to the end
 
 
+async def test_quitting_while_a_task_waits_for_the_cleanup_does_not_run_the_task(project, store, log):
+    """`:q!` in the open box ended the wait like Ctrl+C: the whole task still ran before twinloop quit."""
+    from twinloop.engines.fake import Wait
+
+    page(store, "".join(f"- guess {i} <!-- src: inferred · seen: 2020-01-01 -->\n" for i in range(12)))
+    rules = L.lint_rules(Rules(memory=tuple(str(r) for r in store.roots())))
+    gate = PermissionGate(project, log)
+    out = io.StringIO()
+    main = FakeEngine(gate, [Say("ok")])
+    repl = Repl(main, log, PlainInput(scripted(["one", "two", "three"])), out, gate=gate, memory=store)
+    repl.lint_engine = lambda: FakeEngine(PermissionGate(project, log, rules=rules), [Wait(60), Say("never")])
+    busy = repl.busy
+
+    async def watched(what, work):
+        asyncio.get_running_loop().call_later(0.2, lambda: asyncio.ensure_future(repl._busy_command(":q!")))
+        return await busy(what, work)
+
+    repl.busy = watched
+    await asyncio.wait_for(repl.loop(), 20)
+    assert main.history == ["one"] and repl.exit_requested and len(repl.turns) == 1
+    assert "starts again" not in out.getvalue() and "bye" in out.getvalue()
+    assert repl._lint.done()
+
+
 async def test_no_cleanup_engine_when_not_needed(project, store, log):
     made = []
     gate = PermissionGate(project, log)

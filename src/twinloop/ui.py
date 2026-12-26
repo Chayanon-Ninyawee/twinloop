@@ -1139,11 +1139,12 @@ class Repl:
 
         self._lint = asyncio.ensure_future(go())
 
-    async def _wait_lint(self, timeout: float = 180) -> None:
+    async def _wait_lint(self, timeout: float = 180) -> bool:
         """The cleanup works in the agent's box and on the notes the agent gets, so what needs either waits
-        for it: with the input box open, and Ctrl+C stops the cleanup instead of what you asked for."""
+        for it: with the input box open, and Ctrl+C stops the cleanup instead of what you asked for.
+        False: you quit meanwhile (`:q!`), so what waited must not start."""
         if self._lint is None or self._lint.done():
-            return
+            return True
 
         async def wait() -> str:
             try:
@@ -1159,15 +1160,19 @@ class Repl:
             got = await self.busy(LINT_FIRST, wait())
         finally:
             self.running, self._kind = was  # busy() ended both
-            self._sigints = 0  # a Ctrl+C here was for the cleanup: the next one isn't the second
+        if self.exit_requested:  # the loop ends and stops the cleanup
+            self._interrupt.set()
+            return False
+        self._sigints = 0  # a Ctrl+C here was for the cleanup: the next one isn't the second
         if got == "done":
-            return
+            return True
         await self._stop_lint()
         if got is None:  # you stopped it: what it had tidied is kept, the rest is looked at again later
             self._linted = False
             self._notes.append("memory cleanup stopped · it starts again when there is time")
         else:
             self._notes.append("memory cleanup took too long and was stopped")
+        return True
 
     async def _stop_lint(self) -> None:
         if self._lint is not None and not self._lint.done():
@@ -1209,7 +1214,8 @@ class Repl:
         if self.before_next is not None:
             self.r.dim("nothing to compact: after the rewind the conversation starts anew with your next message")
             return
-        await self._wait_lint()
+        if not await self._wait_lint():
+            return
         used = self.last_usage.context_tokens if self.last_usage else None
         size = f"{used // 1000}k tokens" if used else "context"
         why = "" if manual else f" (past {self.context.threshold(self.last_usage.context_window) // 1000}k)"
@@ -1246,7 +1252,8 @@ class Repl:
         self.r.dim(f"memory: {names}{more} · {PREFIX}memory undo reverts")
 
     async def memory_command(self, cmd: str, arg: str) -> None:
-        await self._wait_lint()
+        if not await self._wait_lint():
+            return
         mem = self.memory
         if mem is None:
             self.r.warn("memory is off")
@@ -2671,6 +2678,9 @@ class Repl:
         self.running = True
         self._sigints = 0
         self._interrupt.clear()
+        if not await self._wait_lint():  # before anything of the task is taken or noted
+            self.running = False
+            return None
         last: Done | None = None
         turn = Turn(task, todo=list(self._todo.items) if self._todo is not None else [])
         with_it: list[Picture] = []
@@ -2695,7 +2705,6 @@ class Repl:
             send = f"{rewind.rebuilt(*before)}\n\n---\n\n{send or task}"
         if kind == "task" and self.goal is None and self._in_box and self._saved_goal().goal:
             self.r.dim("the work of the goal that stopped is still in the box, and comes out after this task")
-        await self._wait_lint()
         for note in self._notes:
             self.r.dim(note)
         self._notes.clear()
