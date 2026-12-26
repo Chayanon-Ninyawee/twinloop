@@ -783,11 +783,12 @@ async def test_no_box_no_queue(project, log):
 
 def test_the_readme_explains_it():
     text = (Path(__file__).parent.parent / "README.md").read_text()
-    part = text.split("## The goal queue", 1)[1].split("\n#### ", 1)[0]
-    for word in ("add", "move", "remove", "start", "aside", "continue", "out", "drop"):
-        assert f":queue {word}" in part, word
-    for word in ('queue = "skip"', ":waiting", "restart", "check:", "freeze:"):
+    part = text.split("## Several goals, one after another", 1)[1].split("\n#### ", 1)[0]
+    for word in ("move", "remove", "aside", "continue", "out", "drop"):
+        assert f":goal {word}" in part, word
+    for word in ('queue = "skip"', ":waiting", "restart", "check:", "freeze:", "waits its turn"):
         assert word in part, word
+    assert ":queue start" not in text and ":queue add" not in text and "always on" not in text, "one way to do it"
 
 
 # -- more attempts to get around it -------------------------------------------------------------------

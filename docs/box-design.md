@@ -115,15 +115,15 @@ It stops when the goal is reached, when you stop it, at a limit you set, when th
 agent needs you or twice says it's impossible, after 3 noes from the reviewer or
 the tester, or after 3 rounds without progress (fewer failures or a new failure counts as
 progress). Then the work stays in the box: continue, bring out, or drop.
-"Always continue" skips the no-progress stop. The limits still hold.
+`always_continue` under `[goal]` skips the no-progress stop. The limits still hold.
 Errors of the service are tried again after a wait (`Done.temporary`).
 
 `:goal draft <idea>` (`draft.py`) writes the goal down first. Its engine has the
 reviewer's kind of gate and box, so it only reads. Its check is tried with
 `gate.try_check`: a fresh box where everything the box could write to is a
 throwaway layer, so neither the project, its git nor a stopped goal's work changes.
-Nothing is saved before the user's yes: `y` starts the goal, `q` puts it in the queue (`goalqueue.put`),
-both with the draft's own check and frozen files.
+Nothing is saved before the user's yes: `y` makes it a goal like one the user typed (`Repl._new_goal`: it starts, or waits its turn),
+with the draft's own check and frozen files.
 
 A goal's check and frozen files are its own (`goalqueue.its_own` reads the last lines `check:` and `freeze:`; `Saved` keeps them
 only while a goal that stopped waits). There is no check of the project: what `:check` and `:freeze` once held is kept as
@@ -148,13 +148,19 @@ tests, so the report must make changed tests easy to see.
 - **Incomplete**: one more turn in the same box. After that it's like the reviewer: a second try, waits when the service fails, then the goal stops.
 - **The pictures** of the problems are copied next to the box and mounted read only at `/run/twinloop/tester` for the main agent until the goal ends.
 
-### The goal queue
+### The list of goals
 
-`goalqueue.py` runs several goals, `aside.py` moves work out of the way.
+One command, `:goal`, and one list (`goalqueue.py`), which mostly holds one goal; `aside.py` moves work out of the way.
+
+- `Repl._new_goal` puts a goal on the list. It starts (`goalqueue.start(here=...)`, in the conversation the user is in) only if nothing
+  runs, no goal waits and none has stopped with its work in the box. Otherwise it waits, and only `:goal continue` works on the list:
+  first the goal in the box, then those that wait, each in a fresh conversation. A new goal never goes on from another's unfinished work.
+- One goal with none waiting is `Run.single`: no summary and no heading, its own report says everything. Work is set aside only
+  when another goal is about to start.
 
 - `queue.json` and `goal.json` lie next to the box, never in it. Each goal has its
   own check and frozen files there, its own task id (so its own `:undo`) and conversation.
-- A queued goal's memory notes are held (`Notes.hold`): they leave with its
+- The memory notes of a goal that waited are held (`Notes.hold`): they leave with its
   work, not between rounds.
 - What must not reach the next goal moves to `aside/<id>/` as a whole: the files, git,
   opened folders, notes, the box's packages and its `/tmp`. Picking single files
@@ -162,10 +168,10 @@ tests, so the report must make changed tests easy to see.
   one that passed but left something behind (held files, conflicts, commits).
 - The moves are renames, written down first (`moving.json`). `gate._fill()` finishes them
   after a crash, before anything else touches the box.
-- `:waiting` and `:queue out` run the usual `bring_out()` on that place
+- `:waiting` and `:goal out <n>` run the usual `bring_out()` on that place
   (`gate.kept_shop`), with all its rules. Nothing ever runs there.
 
-Mails about goals, the queue and approvals (`notify.py`) aren't a door: the agent can't reach them, and nothing it writes gets into one.
+Mails about goals and approvals (`notify.py`) aren't a door: the agent can't reach them, and nothing it writes gets into one.
 See "Mails" in `architecture.md`.
 
 ## Sub-agents

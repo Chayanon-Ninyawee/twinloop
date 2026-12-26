@@ -169,10 +169,11 @@ What must hold:
        It hears only the goal: no notes, git or check. Its box throws all changes away (`Workshop.for_tester`); `gate.for_test`
        allows nothing outside it.
      - Goal drafts (`draft.py`, `:goal draft`): the engine only reads (`gate.for_draft`), its check is tried only with
-       `gate.try_check` (the agent's rights, `gate.why_not_check`, all changes thrown away). Show all of a draft; save, start
-       or queue nothing before the user's yes.
-     - Goal queue (`goalqueue.py`, `aside.py`): only `:queue start` starts it. Unfinished or held work is set aside whole;
-       never pick files, and never delete it without the user.
+       `gate.try_check` (the agent's rights, `gate.why_not_check`, all changes thrown away). Show all of a draft; save or start
+       nothing before the user's yes.
+     - List of goals (`goalqueue.py`, `aside.py`): only a goal the user typed or `:goal continue` starts it. Unfinished or held work
+       is set aside whole; never pick files, and never delete it without the user.
+     - One way to do a thing: no second command or key for what another already does (`:queue` went into `:goal`).
      - Sub-agents (`subagents.py`): only the boxed main agent's gate offers them (`gate.specs()`), for every engine; the
        SDK's own stay off. `gate.for_subagent` only reads, asks nobody and gives them only their task. Their box opens only
        while the main one is shut and `gate.on_box` is held. None outlives its task (`gate.end_subagents`). Limits only from

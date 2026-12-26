@@ -269,7 +269,8 @@ freeze: tests/conftest.py pyproject.toml
 
 Every goal has its own check, as its last line: a command that exits with 0 only once the goal is reached. A goal without one
 doesn't start, and your text goes back into the input box. If you don't know a good check, `:goal draft` (below) proposes one.
-`freeze:` is optional. The agent works until the check passes and a reviewer agrees. **twinloop runs the check itself**, in a fresh
+`freeze:` is optional. **It starts if nothing is running and no other goal is before it; otherwise it waits its turn**
+([several goals](#several-goals-one-after-another), below). The agent works until the check passes and a reviewer agrees. **twinloop runs the check itself**, in a fresh
 box over the same files: an empty `/tmp`, an empty home folder and none of the programs the agent left running.
 Only exit code 0 passes, and the agent saying it's done counts for nothing.
 If it fails, the agent gets the output and goes on.
@@ -297,17 +298,17 @@ A separate model run reads the project (only reads: no commands, edits, web or a
 of requirements, a check, files to freeze, and questions where your answer would change the result. twinloop then tries the check once, in a
 fresh box whose changes are thrown away, and shows how it ends now. A check that passes already proves nothing, and the draft says so.
 
-- `y` starts it, `q` adds it to [the queue](#the-goal-queue-queue) instead, `e` opens it in your `$EDITOR`, `a` answers the questions or
+- `y` makes it a goal, which starts or waits its turn like one you typed. `e` opens it in your `$EDITOR`, `a` answers the questions or
   asks for changes, `n` or Enter throws it away. If a change brings another check, that one is tried too.
-- Nothing is saved or started before `y` or `q`. The check and the frozen files are this goal's own, and nothing of them stays for later goals.
+- Nothing is saved or started before `y`. The check and the frozen files are this goal's own, and nothing of them stays for later goals.
 - What you type while it works goes into the next version of the draft. Its tokens don't count toward the goal's limit.
 - The files it reads can mislead it, so read the requirements and the check before you say yes: the goal is built on them.
 
 - **The check** (`check: <command>`, one line) is yours: the agent can't change it or propose another. It runs in the box, so it asks nothing.
-  On the command line Ctrl+J makes the new line (Enter runs it). `:goal` alone takes the text in the input box, where Enter makes the new lines.
+  On the command line Ctrl+J makes the new line (Enter runs it), and a paste brings its own. `:goal` alone shows the list of goals.
 - **Frozen files** (`freeze: tests/ pyproject.toml`) stay your version while the goal runs: twinloop puts them back before each check, removes
   what was added to a frozen folder (packages installed there too), and tells you and the agent. If the check itself changes them, it counts as failed.
-- `:goal continue` goes on with the same check and frozen files. Lines `check:` and `freeze:` below it replace them (`freeze: none` freezes nothing).
+- `:goal continue` goes on with the same check and frozen files, and then with the goals that wait. Lines `check:` and `freeze:` below it replace them (`freeze: none` freezes nothing).
 - There is no `:check` or `:freeze` any more. If you had set them, twinloop names them once at start, and `:check` shows them again.
 - `:goal also <requirement>` adds something to the goal, also while it runs. The agent gets a round for it and the reviewer
   checks it. Ordinary messages only guide the agent.
@@ -339,7 +340,7 @@ the lock file: it could have added a package you don't want. A project without a
 ```toml
 [goal]                      # ~/.config/twinloop/config.toml
 rounds = 3                  # stop after this many rounds without progress
-always_continue = false     # true: don't stop for that (:goal always on|off for this session)
+always_continue = false     # true: don't stop for that
 max_tokens = 0              # new tokens for a whole goal, cached ones not counted; 0 = no limit
 check_minutes = 30          # a check that takes longer counts as failed
 max_rounds = 50             # stop after this many rounds; 0 = no limit
@@ -351,54 +352,60 @@ review_minutes = 20         # for one review
 max_noes = 3                # the goal stops after this many noes of the reviewer, or of the tester
 tester = false              # true: after that, a tester uses the finished app
 tester_model = ""           # empty: the agent's model
-queue = "stop"              # when a goal of the queue fails or needs you; "skip": go on with the next one
+queue = "stop"              # when a goal fails or needs you and others wait; "skip": go on with the next one
 ```
 
 The tokens of the reviewer, the tester and sub-agents count too. The token and time limits are checked between steps and each time the engine reports its use, so a
 goal can go a little over them. `:goal continue` starts all limits again.
 
-#### The goal queue (`:queue`)
+#### Several goals, one after another
 
-Line up several goals, start them, and go away. They run one after another, each in a conversation of its own, and nothing
-in between waits for you.
+There is one command and one list. `:goal <goal>` adds a goal to it, and the list mostly holds that one goal. To line up several and
+go away, type the first, and the others while it runs:
 
 ```
-:queue add add a --json option, documented in the README
+:goal add a --json option, documented in the README
 check: uv run pytest -q tests/test_json.py tests
 freeze: tests/conftest.py pyproject.toml
 ```
 
-- **A check that takes long is what makes a queue slow**, because each round of each goal runs it. Name the new test file and the test folder in one
+- **When it starts.** If nothing is running and nothing is before it, at once, in the conversation you're in. If a task or a goal runs,
+  other goals wait, or a goal stopped with its work in the box, it waits its turn, and twinloop says so. A goal that starts after another
+  gets a conversation of its own.
+- **A check that takes long is what makes this slow**, because each round of each goal runs it. Name the new test file and the test folder in one
   command, as above: it fails while the file is missing, and runs no test twice, as `pytest tests/test_json.py && pytest` would.
-- **Its own check and frozen files.** The last lines `check:` and `freeze:` are for this goal only (`freeze: none` freezes nothing).
-  Without a check, it isn't queued. `:queue add` alone takes the text in the input box, and `q` on a [draft](#goals-goal) queues that.
-- `:queue` shows the list. `:queue move 3 1` and `:queue remove 2` change it. These and `add` also work while it runs.
-- `:queue start` works on it. Each goal that passes comes out at once, with its report and **its own `:undo`**: undoing the last goal
-  leaves the ones before it. What was still in the box before the first goal comes out first, as its own step.
-- At the end, one summary lists every goal: passed, failed, needs you (and why), or not started.
+- `:goal` shows the list, with numbers. `:goal move 3 1` and `:goal remove 2` change it. These and a new goal also work while one runs.
+- `:goal continue` works on the list: first the goal that stopped with its work in the box, if there is one (with your answer, if you give
+  one), then those that wait. After a restart nothing runs until you type it.
+- Each goal that passes comes out at once, with its report and **its own `:undo`**: undoing the last goal
+  leaves the ones before it. What was still in the box before goals that waited comes out first, as its own step.
+- After more than one goal, a summary lists every goal: passed, failed, needs you (and why), or not started.
 
-**When a goal fails or needs you**, the queue stops. The goal's work stays in the box: `:goal continue [answer]` works on that goal,
-`:queue start` does too and then goes on with the rest, `:goal out` and `:goal drop` are as always, and `:queue aside` sets the work
-aside so that you can start the next goal.
+**When a goal fails or needs you**, the goals after it wait. Its work stays in the box: `:goal continue [answer]` goes on with it and then
+with the rest, `:goal out` brings it to your project anyway, `:goal drop` throws it away, and `:goal aside` sets the work
+aside so that `:goal continue` starts the next goal. A new goal doesn't go on from that work by itself: it waits until you chose one of these.
 
-With `queue = "skip"` it sets the work aside by itself and goes on. The next goal starts from your project as it is, and gets
-nothing of the failed one: no files, commits, memory notes or packages, nothing in `/tmp`, and no program still running. A goal
-that needed the failed one probably fails too. Ctrl+C always stops the queue, and so do two goals in a row that end with an error of the agent or the service.
+With `queue = "skip"` under `[goal]` twinloop sets the work aside by itself and goes on, as long as another goal waits. The next goal starts
+from your project as it is, and gets nothing of the failed one: no files, commits, memory notes or packages, nothing in `/tmp`, and no program
+still running. A goal that needed the failed one probably fails too. Ctrl+C always stops, and so do two goals in a row that end with an
+error of the agent or the service.
 
 **Work that was set aside** is kept outside the box, also after a restart, until you decide. twinloop never deletes it by itself.
-`:queue continue 2 [answer]` puts it back in the box and goes on with its own check, `:queue out 2` brings it to your project
-as it is, and `:queue drop 2` throws it away (it asks).
+With its number in the list: `:goal continue 2 [answer]` puts it back in the box and goes on with its own check, `:goal out 2` brings it to
+your project as it is, and `:goal drop 2` throws it away (it asks). Without a number these three mean the goal whose work is in the box.
 
-**Files that need your yes** (`.envrc`, git hooks ...) don't stop the queue. They stay out of your project and out of the next
-goal, and the summary names them. `:waiting` goes through them later. The same goes for a file you changed too: yours stays, and
+**Files that need your yes** (`.envrc`, git hooks ...) don't stop the next goal. They stay out of your project and out of that goal, and the
+summary names them. `:waiting` goes through them later. The same goes for a file you changed too: yours stays, and
 the summary says where the goal's version is.
 
-**After a restart** the queue is still there, also if twinloop ended in the middle of a goal, but nothing runs until you type
-`:queue start`. The agent can't reach the list: no tool changes it, and nothing it says or writes is read as a command.
+**After a restart** the list is still there, also if twinloop ended in the middle of a goal, but nothing runs until you type
+`:goal continue`. The agent can't reach the list: no tool changes it, and nothing it says or writes is read as a command.
+
+There is no `:queue` and no `:goal always` any more: typing one says where it went.
 
 #### Mails while you're away (`:notify`)
 
-twinloop can email you when a goal passed, failed or needs you, when the queue ends, and when an approval has waited for some minutes.
+twinloop can email you when a goal passed, failed or needs you, when several goals have ended, and when an approval has waited for some minutes.
 It's off until you put this into your own config (a project's file can't turn it on or change it):
 
 ```toml
@@ -416,7 +423,7 @@ Then restart twinloop and type `:notify test`, which sends one now. `:notify` sh
   twinloop never reads, stores or logs one, and throws away unread what the program prints, because that could hold one. It only tells you the exit code.
 - twinloop starts it itself, on your computer and not in the box, without a shell and without your terminal, so it can't ask you for a password.
   It isn't started if it, or a file its options name, is in a folder the agent can change.
-- **What a mail says**: the project's name, the first line of the goal, the result, the time and the new tokens. For the queue, that line and result for each goal.
+- **What a mail says**: the project's name, the first line of the goal, the result, the time and the new tokens. When several goals ended (the event `queue`), that line and result for each goal.
   No code, no file contents and nothing the agent wrote: if it needs you, the mail says so, and the question is in twinloop.
 - **Approvals** are denied after `approval_timeout` (2 minutes by default). To have time to come back, raise both, for example
   `approval_timeout = 1800` under `[permissions]` and `approval_minutes = 5`. twinloop warns you if an approval would be denied before the mail.
@@ -498,7 +505,7 @@ The agent works on your real files, with your real programs, logins and network.
   obey, a program you run by name, or twinloop's own.
 - Git can be set up to run programs even for `git status`. If this repository is, reading with git asks too.
 - `:diff` and `:undo` cover edits made with the file tools. **What a command changes can't be undone.**
-- Goals, `:queue`, `:run`, `:waiting`, the doors in your settings (tools, folders, commands), the task list (`:todo`), skills (`:skill`) and MCP servers (`:mcp`) need the box.
+- Goals, `:run`, `:waiting`, the doors in your settings (tools, folders, commands), the task list (`:todo`), skills (`:skill`) and MCP servers (`:mcp`) need the box.
 
 ### Web pages
 
@@ -571,7 +578,7 @@ your messages in this conversation:
 - **What can't be taken back is named**: commands that ran on your computer, with pushes and sent mail first. twinloop sees that by the
   command, so a push or mail inside a script of yours shows only as the script. Memory notes have `:memory undo`.
 - A message you sent while a task ran can be picked too. The files then go back to before that whole task.
-- It's refused while a task, a goal or the queue runs. The files are also refused while a stopped goal's work waits in the box.
+- It's refused while a task or a goal runs. The files are also refused while a stopped goal's work waits in the box.
 - After `:rewind undo`, messages you sent since the rewind aren't in the conversation, but `:search` finds them.
 - Tasks from before twinloop had `:rewind` have no note of their files, so those don't go back; it says so.
 - Only you can start it. The agent has no tool for it.
@@ -866,7 +873,7 @@ the sent message names its pictures. Write something to go with them: a picture 
   else isn't attached, and twinloop says why.
 - It works while a task runs too: a queued message keeps its pictures. If it isn't sent after all, they are attached again.
 - `:goal <goal>` takes what is attached along to the goal's first round. The draft, the reviewer and the tester don't see it,
-  and goals in the queue can't keep pictures.
+  and goals that wait can't keep pictures.
 - twinloop reads the file or the clipboard only when you type the command. The agent can't make it do that. If the file is a
   link, twinloop says where it leads.
 - An engine that can't take pictures says so, and nothing is attached.
@@ -896,7 +903,7 @@ A line above the box shows what goes with your next message.
 | `:drop remove [n\|all]` | Takes a copy out of the box again. What the agent already read stays in the conversation. |
 | `:drop stop` | Stops waiting for an upload, and deletes its folder. |
 
-Goals in the queue can't use dropped files, because each starts a new conversation.
+Goals that wait can't use dropped files, because each starts a new conversation.
 
 **Over SSH** a file you drop is normally on your own computer, and twinloop on the server can't reach it. twinloop says so and asks. If the path
 exists on the server too, it asks which one you mean. For your own files:
