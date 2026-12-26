@@ -213,6 +213,30 @@ The rest is in `docs/box-design.md`, "Skills".
   also draws the diff for `:trust`). Other skills with the name are named with their folder, and that the diff isn't against them. All of it is in the rows that must be
   read to the end before there is a `y`, and `save()` is unchanged.
 
+## Skills: hints from commands that come again (`skill_hints.py`, `:skill suggest`)
+
+Without a model, and only from twinloop's own logs.
+
+- **Reading.** `found(log_dir, project)` reads the newest log files (`MAX_FILES`, `MAX_BYTES`; `transcript._log_files`, so no links) whose first record is the
+  `start` of this project, as `approvals.py` does. Counted are `tool_request` events named `Bash` after a `task` or `goal_round` record, without those whose
+  `decision` says denied. Any other record that starts a run (it has `requested_model`: reviewer, tester, draft, cleanup, checkpoint) ends the counting until the
+  next task. A goal's rounds are one task. Lines that can't be parsed are skipped.
+- **Comparing.** `shape(command)` masks quoted text, splits at `&&`, `|`, `;` and keeps the program (its base name), plain words (subcommands) and option names;
+  paths, numbers, hashes, values of options and of `NAME=` become `…` or `N`. The same shape twice in a row is one step. Every run of 2 to `MAX_STEPS` steps of
+  a task is noted with the task's id in a set, so repeats in one task count once. A sequence counts from `MIN_TASKS` (3) tasks on, if at least two of its steps
+  do more than look around (`cores()`, `PLAIN`). A part of a longer sequence seen as often is dropped; at most `MAX_FOUND` are kept.
+- **No hint** (`judged()`, which fills `Sequence.why`): a usable skill's text names every step (`covers()`: `cores()` of its lines and of text in backticks, a guess
+  that can only keep a hint back), or `kept()` has your answer for it or for a sequence it is part of. `answered()` writes that list
+  (`state_home()/skill-hints.json`, by project); only `ui.py` calls it, from `_proposal_answered()` after `y` or `n` in `:skill new`, for the sequence the
+  proposal's task was hinted about (`Repl._proposed_for`, in memory) and those the proposal's text covers. A saved one counts only while a usable skill has that name.
+- **The hint.** `run_one` asks `_sequence_hint()` only for a `"task"` without a goal, in the box, with skills, and when `gate.preview(Skill)` isn't a deny; it takes
+  the first sequence without a `why` that wasn't hinted since twinloop started. `_door_news()` puts `for_the_agent()` with the other news. So the reviewer, tester,
+  sub-agents and drafts, which have their own engines, never get it. It is text: nothing in `gate.py`, `policy.py` or `boxed.py` knows of it. The logs are read once
+  for each start of twinloop; any error means no hint, and the task goes on.
+- **`:skill suggest`** (`show_suggestions()`) reads again and prints each sequence, its tasks and its `why`. It starts no task and writes nothing.
+- **Log text is data.** Commands are cut to `MAX_SHOWN` characters and `MAX_STEPS` for a sequence and go through `policy_paths.shown()`, on one line, before the
+  agent or the screen gets them.
+
 ## Memory
 
 - Plain .md files in `<project>/.twinloop/memory` (or outside, from `[memory]` in the user config only) and the user scope.
@@ -277,6 +301,7 @@ The offline suite runs up to 12 tests at once (`pytest-xdist`; `tests/conftest.p
 | Questions of the agent | `test_questions.py` |
 | The agent's task list, `:todo` | `test_todo.py` |
 | Skills, `:skill`: the format, trust, no rights, proposals, the hint after a task, the diff in `:skill new` | `test_skills.py` |
+| Hints from commands that come again, `:skill suggest`: 3 tasks, one project, the comparison, one hint, covered or refused, hostile log text, no rights, only twinloop's logs | `test_skill_hints.py` |
 | The browser | `test_browser.py` (the real Chromium; fails without it) |
 | The screen | `test_screen.py` (a real sway, Xwayland, foot and zenity; fails without them) |
 | Virtual machines, `:vm` | `test_vm.py` (a real QEMU with a tiny system from `tests/tiny_vm`, made with gcc; fails without them) |

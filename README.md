@@ -923,6 +923,7 @@ The agent sees only the names and descriptions, and loads the whole text when a 
 | `:skill` | lists them, and says why one isn't used |
 | `:skill <name> [what to do]` | starts one |
 | `:skill new` | shows what the agent proposes, and saves it if you say yes |
+| `:skill suggest` | shows which commands the agent ran one after another in 3 or more tasks, and why one gets no hint |
 | `:trust` | shows new and changed skills of the project, to trust them |
 
 - **A project's skills count only after you trusted them**, with exactly these files. If one changes (a `git pull`, the agent), it's left out until you trust it again.
@@ -938,6 +939,12 @@ The agent sees only the names and descriptions, and loads the whole text when a 
 - **`:skill new` shows what a new version changes.** If the proposal has the name of a skill there is, you first see the lines added and removed and the files added
   and removed, against the one the agent loads, and then the whole new text. If the name exists both in your folder and in the project, it says where the other one is,
   and that the diff isn't against it. A proposal with a new name is shown as before.
+- **Commands the agent runs again and again can become a skill.** twinloop looks in its own logs of this project, without a model: if the agent ran the same
+  Bash commands one after another in at least 3 tasks, it gets one hint in front of a task, with the commands and the number of tasks, and may propose a skill.
+  Commands count as the same without paths, numbers and quoted text; repeats in one task count once, and other projects never. `:skill suggest` shows you what was
+  found. The hint is only text: it saves and allows nothing, and a skill is still saved only by your yes in `:skill new`. There is none for a sequence a usable
+  skill already names, none again after your `n` to a proposal for it (kept in `~/.local/state/twinloop/skill-hints.json`; Enter is no answer), none in a `:goal`,
+  and each sequence is hinted at most once while twinloop runs. Whether a skill covers a sequence is judged by the commands in its text, so it's a guess.
 - Links in a skill, or a name that isn't its folder's, make it unusable. Files that may hold passwords or keys are left out.
 - `deny = ["Skill"]` under `[permissions]` turns them off for the agent. They need the box.
 
