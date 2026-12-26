@@ -284,6 +284,22 @@ def test_what_is_left_out_anyway_is_not_read_first(repo, monkeypatch):
     assert set(seen(c)) == {"new.py"}
 
 
+def test_where_links_are_files_an_unchanged_link_is_no_change(repo):
+    (repo / "same").symlink_to("../x")
+    (repo / "moved").symlink_to("../y")
+    commit(repo)
+    git(repo, "config", "core.symlinks", "false")  # as git checks them out on Windows: files with the text
+    for name, text in (("same", b"../x"), ("moved", b"../z")):
+        (repo / name).unlink()
+        (repo / name).write_bytes(text)
+    assert not git(repo, "status", "--porcelain", "same").strip(), "git itself sees a change here"
+    c = look(repo)
+    assert not c.left_out and set(seen(c)) == {"moved"}
+    assert seen(c)["moved"] == "--- a/moved\n+++ b/moved (a link; its text is where it leads)\n@@ -1 +1 @@\n-../y\n+../z"
+    git(repo, "config", "core.symlinks", "true")
+    assert set(seen(look(repo))) == {"moved", "same"}  # with links, a file in its place is a change
+
+
 def test_submodules_and_sparse_checkouts(repo, tmp_path):
     other = tmp_path / "other"
     subprocess.run(["git", "clone", "-q", str(repo), str(other)], check=True)

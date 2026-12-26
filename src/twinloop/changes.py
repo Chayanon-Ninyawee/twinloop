@@ -16,6 +16,7 @@ Whatever can't be reviewed is named with the reason, never left out silently.
 
 from __future__ import annotations
 
+import dataclasses
 import difflib
 import hashlib
 import os
@@ -223,6 +224,8 @@ def read(root: Path, since: str, hidden: Callable[[list[str]], set[str]]) -> Cha
     old, index = _tree(root, commit), _index(root)
     loose = [os.fsdecode(n) for n in _git(root, "ls-files", "-z", "--others", "--exclude-standard").split(b"\0")[:-1]]
     exec_counts = _git(root, "config", "--type=bool", "--get", "core.filemode", ok=(0, 1)).strip() != b"false"
+    # Without links (core.symlinks=false: Windows, some filesystems) git writes one as a file that holds where it leads.
+    links_are_files = _git(root, "config", "--type=bool", "--get", "core.symlinks", ok=(0, 1)).strip() == b"false"
     c = Changes(what, names={n for n in [*index, *loose] if not n.endswith("/")})
 
     todo: list[tuple[str, str, _Now | str | None, bool]] = []  # name, object before, now (a str: that object), was a link
@@ -248,6 +251,8 @@ def read(root: Path, since: str, hidden: Callable[[list[str]], set[str]]) -> Cha
                 continue
             if now is None and staged is not None and staged[2]:
                 now = staged[1]
+            if links_are_files and isinstance(now, _Now) and staged is not None and staged[0] == LINK and now.mode != LINK:
+                now = dataclasses.replace(now, mode=LINK)  # to git it still is the link
         if now == sha or now is None and not sha:
             continue
         if isinstance(now, _Now) and now.sha == sha and (now.mode == LINK) == (mode == LINK):
