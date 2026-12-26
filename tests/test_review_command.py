@@ -536,6 +536,17 @@ async def test_a_finding_that_was_not_checked_is_only_counted(gate, dirty, log, 
 
 
 @needs_bwrap
+async def test_the_same_finding_twice_in_one_answer_counts_once(gate, dirty, log):
+    twice = (("src/a.py", 2, "TWICE", "high"),) * 2
+    team = Team(gate, says(*twice, ("src/a.py", 3, "OTHER", "low")))
+    ui, out = make(gate, log)
+    await ui.command(":review")
+    assert flat(out).count("TWICE") == 1 and "2 findings" in flat(out)
+    assert len(team.of("claim")) == 2
+    assert [f["problem"] for f in records(log, "code_review")[0]["findings"]] == ["TWICE", "OTHER"]
+
+
+@needs_bwrap
 async def test_secrets_stay_out(gate, dirty, log):
     (dirty / "prod.pem").write_text("KEY=hunter2\n")
     (dirty / "hidden.txt").write_text("HUSH\n")

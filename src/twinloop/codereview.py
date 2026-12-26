@@ -189,7 +189,7 @@ async def look(ui: Any, r: Review) -> None:
             r.done.add(i)
             found, bad, whole = findings(said, marks[i], r.changes.names, root)
             r.unclear += bad
-            r.raised += [f for f in found if f not in r.raised]
+            r.raised += [f for f in dict.fromkeys(found) if f not in r.raised]  # one answer can say the same twice
             if why:
                 r.failed(part, f"a sub-agent did not finish: {why}")
             elif early:
