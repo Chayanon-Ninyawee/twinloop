@@ -84,13 +84,13 @@ What must hold:
      (always ask, with no session allow) > ask rules > built-in allows > allow rules > ask. Memory carve-out: edits whose
      paths are all inside `rules.memory` skip the protected check (`.twinloop` is protected) and, after ask rules, are
      allowed or denied by `memory.write_problem` (.md only, no symlinks, size caps, no secrets).
-   - A project `.twinloop.toml` (`projectfile.py` parses, `projectdoors.py` asks, at start only) opens nothing by itself:
+   - A project `.twinloop.toml` (`projectfile.py` parses, `projectdoors.py` asks at start) opens nothing by itself:
      anyone who can change the repo writes it. Only what `projectfile.STRICTER` proves stricter, and deny/ask rules, count
      at once; every other rule and each door is a `Want` with its own yes. Answers are kept outside the repo, for the exact
      words (`Want.key`; never the `why`). A yes goes through `folderdoor.open_`, `tooldoor.add`, `commanddoor.allow`,
-     `mcpdoor.add` and `sites.set_here`, never around them; what is gone from the file closes. An ask rule must never soften a deny
+     `mcpdoor.add`, `vmdoor.add` and `sites.set_here`, never around them; what is gone from the file closes. An ask rule must never soften a deny
      (`policy.decide`). Tests: `test_projectfile.py`; add a case for every new setting or door.
-   - `.twinloop.local.toml` (`localfile.py`) is the same for one user, and no more trusted: it only asks. Never use one that
+   - `.twinloop.local.toml` (`localfile.py`) is the same for one user, and no more trusted by being there. Never use one that
      git tracks or that is a link; it's hidden from the box like a secret. `.git/info/exclude` is written only in a
      repository `box_git.find()` accepts, and never through a link. `access.who_asked()` reads the door stores, not the
      files.
@@ -133,17 +133,21 @@ What must hold:
      - What the helper answers is text for the model. Nothing outside decides by it: commands in the box can fake it.
      - Nothing outside may run git in `tree/`, or in the box's `git/`.
      - Secret files and files under `deny Read(...)` never go in.
-     - Doors are opened and closed only by ui.py, with what the user typed, and by projectdoors.py, after their yes at
-       start. `test_run.py::test_the_agent_has_no_way_to_call_it` lists who may call what.
-     - `:allow` (`commanddoor.py`): the agent may choose nothing about such a command but when it runs. Exact text, no
+     - Doors are lines in the two project files, opened and closed only by projectdoors.py: after the user's yes at start
+       (`Doors`, from cli.py), or for a line they wrote with `:config` (`edited`, from ui.py). No command opens one.
+       `test_run.py::test_the_agent_has_no_way_to_call_it` lists who may call what.
+     - `:config` (`configfile.py`): a yes without a question only for a `Want.key` that is new between the editor's start and
+       end. The editor gets a copy, outside the project. A file that doesn't parse is never written, and never through a
+       link. Not while a task runs. `projectdoors.move` only writes what was open. Tests: `test_config.py`.
+     - A command from the settings (`commanddoor.py`): the agent may choose nothing about such a command but when it runs. Exact text, no
        shell, from the home folder, no word or program the agent can change, the program pinned by its contents, and all of
        it checked again right before it runs (`gate.use`). Deny and ask rules come first.
      - `git push` (`pushdoor.py`): asks every time, never for the session. What is pushed is the commit the user was shown,
        by twinloop, without hooks; where it goes is checked again after the yes (`still`). Any form or setting that could
        send more or start a program makes `plan()` return None: an ordinary command.
-     - A folder opened with `:open` (`folderdoor.py`) goes in as a read-only copy made by `Box`, never as a mount of the
+     - A folder from the settings (`folderdoor.py`) goes in as a read-only copy made by `Box`, never as a mount of the
        real folder: a file or socket that appears there later must not show up inside.
-     - `:open ... write`: the copy is writable, kept apart from one to read, and comes out only through
+     - With `access = "write"` the copy is writable, kept apart from one to read, and comes out only through
        `Workshop.bring_out()` with the folder's own `Box` and all the project's rules, plus what the project itself loads
        from there (`homelinks.used_by`). Its names are full paths (`Workshop.whose`), the project's are relative. Undo
        records lie with the folder and carry `by`; `undo._runs_everywhere` joins them to the task. Its installed packages
@@ -185,7 +189,7 @@ What must hold:
        pictures decide nothing outside. `test_browser.py`, `test_screen.py` and `test_vm.py` use real programs: never let them skip.
      - Screen (`screen.py`, `box_screen.py`): as the browser. Never add a device, socket or folder of the user's session to the box
        for it. Bash rules hold for `start`.
-     - VM (`vm.py`, `box_vm.py`, `vmdoor.py`): as the browser. Only `:vm` adds images or opens `/dev/kvm`; never a project file or the agent. Images
+     - VM (`vm.py`, `box_vm.py`, `vmdoor.py`): as the browser. Images and `/dev/kvm` only by lines in the user's own file (`projectfile.ONLY_YOURS`); never the shared file or the agent. Images
        are mounted read only. Limits only from the user config.
      - MCP servers (`mcpdoor.py`, `mcpservers.py`, `box_mcp.py`): only the boxed main agent has them, never the SDK. None is remote or
        has a login. All they say is data; schemas are built anew (`inputs()`), as the SDK runs them outside.

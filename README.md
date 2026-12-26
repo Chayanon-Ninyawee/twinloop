@@ -161,33 +161,45 @@ The box starts empty, and these are put in, nothing else:
   not judge what's in them. Files in there that look like secrets are empty.
 
 `:access` shows all of it, from the same list that builds the box, and what is on
-your `PATH` but not in the box. `:tools add ~/tools/mine` puts another program or
-folder in, for this project (`everywhere` at the end: for all), and `:tools remove`
-takes one out, also one twinloop found. Folders with keys, logins or settings, your
-home folder itself and system state can't be added. Only you can do this, the agent can't.
+your `PATH` but not in the box.
 
-`:open ~/code/library` lets the agent **read another folder**, and `:close` ends it. It gets a copy, made by
+**What else goes in, and what may leave without asking, are lines in your settings.** `:config` opens them in your editor
+(see "Settings in files"), and what you write there counts when you close it:
+
+```toml
+# .twinloop.local.toml: yours alone, for this project
+[doors]
+tools    = ["~/tools/mine"]
+folders  = [{ path = "~/code/library" }, { path = "~/code/other", access = "write" }]
+commands = ["systemctl --user restart myapp"]
+```
+
+`tools` puts **another program or folder of programs** in, read only. `without_tools = ["~/.cargo/bin"]` takes out one
+twinloop found by itself. Folders with keys, logins or settings, your home folder itself and system state can't be added.
+
+`folders` lets the agent **read another folder**. It gets a copy, made by
 the same rules as the project's: no files that look like secrets, nothing your `deny` rules cover, no sockets, and links
 out of the folder lead nowhere. The copy is renewed before each task. It can't be changed, so your folder stays as it is.
 
-`:open ~/code/library write` lets the agent **change it too**. Its files and commits there come out after each task by the
+With `access = "write"` the agent can **change it too**. Its files and commits there come out after each task by the
 same rules as the project's: your version wins, and what runs by itself waits in `:waiting`, also files your project
 loads from there (`.envrc`, git hooks, links such as `.vscode`). `:diff` and `:undo` cover both, with full paths for the other folder,
-also after you closed it. If work there hasn't come out yet, `:close` asks before throwing it away. Folders with programs on your `PATH`, or
-with twinloop's own code, can only be opened to read.
+also after you took the line out. If work there hasn't come out yet when you take the line out, the folder stays open until you answered
+`:waiting`, and twinloop says so. Folders with programs on your `PATH`, or with twinloop's own code, can only be opened to read.
 
-- It stays open for this project until you close it, and twinloop shows it at each start.
+- It stays open for this project while the line is there, and twinloop shows it at each start.
 - Folders up to 200,000 files or 5 GiB. Your home folder, `~/.config`, `~/.ssh` and similar can't be opened.
 - Installed packages in it (`.venv`, `node_modules`) are left out, except with `write`: then the box has them like the project's. If it's a git repository, its history is in the copy.
 
-`:allow systemctl --user restart myapp` lets the agent run **exactly that command on your computer** without asking, for this
+`commands` lets the agent run **exactly that command on your computer** without asking, for this
 project, also during a goal or while you're away. It can only choose when, and how often. Any other wording asks.
 
 - It's one program with fixed words, started without a shell, from your home folder. It can't name the project or a folder
   the agent can change, and `sudo`, shells, `git`, programs that start other programs and high-risk commands can't be allowed.
-- If the program's file changes, also by an update, the command asks again until you `:allow` it once more.
+- If the program's file changes, also by an update, the command asks again, and the next start asks you whether it still counts.
 - twinloop can't see what the program loads or starts. If `myapp` runs from this project's files, restarting it runs the agent's code.
-- `:allow` shows the list, `:allow remove <command>` takes one out, and twinloop shows them at each start.
+
+The agent can't open any of this: when it needs a program or folder, it tells you the line to add.
 
 A box that uses more than three quarters of the memory or 2000 processes, or
 leaves less than 2 GB on the disk, is stopped and opened again. This is checked twice a second, so
@@ -212,14 +224,14 @@ Everything else is a door out of the box, each with its own risk:
 | PyPI and npm packages | no | strangers' code runs, in the box only. Your next `uv sync` or `npm install` runs it for real |
 | Known documentation sites | no | a page could try to trick the agent |
 | Other web pages, web search | yes | the same, from anyone, and the address or search can carry your code out |
-| A tool you add (`:tools add`) | only you can | the agent can read everything in it, and Claude's service sees what it reads |
-| A folder you open (`:open`) | only you can | the same, and what it read can leave through every other door |
+| A tool you add (`tools` in your settings) | only you can | the agent can read everything in it, and Claude's service sees what it reads |
+| A folder you open (`folders`) | only you can | the same, and what it read can leave through every other door |
 | A file or folder you drag in | yes, every time | the same, for this conversation: it gets a copy without files that look like secrets |
-| The same to change (`:open ... write`) | only you can | also: whatever else uses that folder then runs the agent's code |
-| An image for virtual machines (`:vm add`) | only you can | the agent can read everything in it, and Claude's service sees what it reads. The file itself never changes |
-| KVM, for faster virtual machines (`:vm kvm on`) | only you can | every program in the box can talk to a part of your computer's kernel; a bug in it could let one out of the box |
-| An MCP server in the box (`:mcp add`) | only you can | its tools describe themselves in the server's own words, which can try to trick the agent. It can do what a command in the box can |
-| One exact command (`:allow`) | only you can | the agent and Claude's service see what it prints, and it runs whenever the agent likes |
+| The same to change (`access = "write"`) | only you can | also: whatever else uses that folder then runs the agent's code |
+| An image for virtual machines (`images`) | only you can | the agent can read everything in it, and Claude's service sees what it reads. The file itself never changes |
+| KVM, for faster virtual machines (`kvm = true`) | only you can | every program in the box can talk to a part of your computer's kernel; a bug in it could let one out of the box |
+| An MCP server in the box (`mcp`) | only you can | its tools describe themselves in the server's own words, which can try to trick the agent. It can do what a command in the box can |
+| One exact command (`commands`) | only you can | the agent and Claude's service see what it prints, and it runs whenever the agent likes |
 | A plain `git push` | yes, every time | whoever can read that repository gets the commits, for good, and its host may run CI files in them |
 | Any other `TWINLOOP_OUTSIDE=1 <command>` | yes (`a` allows the same command for the session, until code it could run changes) | full access to your computer and logins. The work comes out first, so you're shown what the command would run |
 
@@ -270,7 +282,7 @@ After 3 noes, or if it twice gives no clear answer, the goal stops with the work
 app and uses it like a person would. It gets the goal and the project, but not the check, the agent's conversation, its memory notes or
 the git history (commit messages are the agent's words too). It can read files, run commands, and use the browser, the screen and VMs if you have them.
 It works in a fresh box, and everything it changes there is thrown away. It can't edit your files, reach the web or ask you anything, also not
-for commands you allowed with `:allow`.
+for commands you allowed in your settings.
 
 - It reports problems with the steps to repeat them, what it expected, what happened, and a screenshot. They go to the agent as the next round, and
   the agent can look at the screenshots. For an app that it only used on the command line, the exact output takes the screenshot's place.
@@ -460,7 +472,7 @@ The agent works on your real files, with your real programs, logins and network.
 |---|---|
 | Read or search files in the project | allowed |
 | `ls`, `cat`, `grep`, `git status/diff/log` and other simple reading in the project | allowed |
-| Known documentation sites, or ones you trust (`:sites`) | allowed |
+| Known documentation sites, or ones you trust (`sites` in your settings) | allowed |
 | Its own memory notes | allowed |
 | Read a file that may hold passwords or keys, or run a command that could show one | asks |
 | Read outside the project | asks |
@@ -475,15 +487,16 @@ The agent works on your real files, with your real programs, logins and network.
   obey, a program you run by name, or twinloop's own.
 - Git can be set up to run programs even for `git status`. If this repository is, reading with git asks too.
 - `:diff` and `:undo` cover edits made with the file tools. **What a command changes can't be undone.**
-- Goals, `:queue`, `:run`, `:waiting`, `:tools`, `:open`, `:allow`, the task list (`:todo`), skills (`:skill`) and MCP servers (`:mcp`) need the box.
+- Goals, `:queue`, `:run`, `:waiting`, the doors in your settings (tools, folders, commands), the task list (`:todo`), skills (`:skill`) and MCP servers (`:mcp`) need the box.
 
 ### Web pages
 
 A page can contain text written to trick the agent, and no model catches all of it. A tricked agent could then
 leak your code just by opening an address with the code in it. So only a fixed list of documentation sites
 (`DOC_SITES` in `rules.py`), where strangers can't post, is fetched without asking. Add your own by answering `t`
-when a page asks, or with `:sites add docs.example.org`; `:sites` lists them and `:sites remove` takes one out.
-They count in every project, and the list is kept outside your projects, so a repository can't add to it.
+when a page asks, or with a line in your settings (`:config`): `sites = ["docs.example.org"]` under `[doors]`. `t` writes
+that line into `.twinloop.local.toml` for you, so a trusted site counts in this project, and taking the line out ends it.
+A line that got into a settings file another way asks you first, so a repository can't add one.
 To keep that safe:
 - only that exact host is trusted, over https, never its subdomains;
 - `t` isn't offered for sites where strangers can post or host pages (GitHub, Reddit, PyPI, `*.vercel.app` ...;
@@ -566,7 +579,7 @@ The keys:
 - `a` allows the same thing for the rest of this twinloop session: the same exact command, the same file, or the
   same web host. Identical requests that are already waiting are allowed with it. A command on your computer
   asks again once the agent changes code it could run. Protected files and high-risk actions don't offer this.
-- `t` allows a web page and trusts its site from now on, in every project.
+- `t` allows a web page and trusts its site from now on, in this project: it becomes a line in your settings.
 - `n` (or Enter) denies it.
 - `e` denies it and asks you for a reason, which is sent to the agent, for example "use pytest -x instead".
 - `v` shows the whole action, then asks again.
@@ -650,7 +663,7 @@ If your answer changes what it does and the files don't say, the agent can ask y
 
 ### Rules
 
-You can put rules in your own config, `~/.config/twinloop/config.toml`, and/or in a project's `.twinloop.toml`:
+You can put rules in your own config, `~/.config/twinloop/config.toml`, and/or in a project's files (`:config` opens each, see "Settings in files"):
 
 ```toml
 [permissions]
@@ -678,9 +691,51 @@ deny  = ["Bash(git push*)", "Read(private/**)"]
 - Project lists are added to yours, and a project's stricter value (`web`, ...) replaces yours.
 - `edits`, `shell` and `sandbox` are from before the box and do nothing. twinloop says so at start if you have them.
 
-Rules are read once, at startup. Every action allowed without asking is logged with the reason.
+Rules are read at startup, and again when you close a project file in `:config`. Every action allowed without asking is logged with the reason.
 
-### Sharing a project (`.twinloop.toml`)
+### Settings in files (`:config`)
+
+What is open for a project, and its rules, are lines in three files. There are no commands to open or close a door: you edit the file.
+
+| | File | For |
+|---|---|---|
+| `:config` | `.twinloop.local.toml` in the project | you alone, in this project. twinloop keeps it out of git and out of the box |
+| `:config shared` | `.twinloop.toml` in the project | everyone who works on it: it goes into git |
+| `:config user` | `~/.config/twinloop/config.toml` | all your projects: rules, limits, memory, mails |
+
+`:config` opens the file in your editor (`$VISUAL`, `$EDITOR`, else `vi`). A new file starts with examples, all commented out.
+
+```toml
+# .twinloop.local.toml
+[permissions]
+deny = ["Read(private/**)"]
+
+[doors]
+folders  = [{ path = "~/code/library" }, { path = "~/notes/myapp", access = "write" }]
+tools    = ["rg", "~/tools/mine"]                  # a name on your PATH, or a path
+without_tools = ["~/.cargo/bin"]                   # one twinloop found by itself, taken out
+commands = ["systemctl --user restart myapp"]
+sites    = ["docs.example.org"]
+mcp      = [{ name = "db", command = "uv run db-server" }]
+images   = [{ name = "debian", path = "~/vms/debian-13.qcow2" }]
+kvm      = true                                    # faster virtual machines, less safe: see "Testing in a virtual machine"
+```
+
+- **What you write with `:config` counts when the editor closes**, for the two project files: doors open, doors whose line is gone close, and twinloop
+  says each. It's your yes, because twinloop compares the file before and after your editor.
+- **Every other new line asks once, at the next start**: one you wrote in another editor, one that came with a `git pull` or a zip, one the agent wrote
+  (that also waits in `:waiting` first). A file opens nothing by being there.
+- A file with a mistake isn't saved: twinloop says what is wrong, and `e` opens it again.
+- Not while a task runs. `:config user` applies from the next start of twinloop, and a mistake there is named at once.
+- `path`, `images`, `kvm`, `without_tools` and a tool by path name places on your computer, so they go into your own file. The shared file
+  names a folder (`{ name = "library", access = "read", why = "shared types" }`) and each of you says where it is.
+- A yes to `t` at a web page writes the `sites` line for you, and keeps your comments.
+- `:access` lists what is open, with the file that asked for it. `:mcp` shows the MCP servers and their tools.
+
+Coming from the commands (`:open`, `:tools`, `:allow`, `:sites`, `:vm`, `:mcp add`)? At the first start, what you had opened with them is written
+into `.twinloop.local.toml` once, and twinloop says so. The old commands only say where it is now.
+
+#### Sharing a project (`.twinloop.toml`)
 
 This file goes into git, so everyone who works on the project gets the same rules and is asked for the same doors:
 
@@ -696,29 +751,24 @@ sites    = ["docs.example.org"]
 mcp      = [{ name = "db", command = "uv run db-server", why = "to look at the tables" }]
 ```
 
-Anyone who can change the repository can write this file, so **nothing in it opens a door by itself**:
+Anyone who can change the repository can write this file, so **nothing in it opens a door by itself**, except the lines you wrote with `:config shared`:
 
 - Rules that only make twinloop stricter (`deny`, `ask`, `web = "ask"` ...) count at once, and a line at start says which.
 - Every looser rule and every door is a question of its own at start, with its risk and the project's reason: `y` yes, `n` no and don't
   ask again, Enter not now, `q` not now for all the rest. Without a terminal nothing is asked, and nothing opens.
 - Your answer is for exactly those words. If a `git pull` changes one, only that one asks. If one is gone from the file, what your
   yes opened is closed again, except a folder where the agent's work hasn't come out yet.
-- A yes does the same as `:open`, `:tools add`, `:allow`, `:sites add` and `:mcp add`, so what those refuse can't be asked for. A site counts in this project only.
+- What can't be opened at all (your home folder, a command with a shell, a site where strangers post ...) is refused here too, with the reason. A site counts in this project only.
 - Folders and programs are names, because their place differs for everyone. twinloop asks you where the folder is and looks for the program on your `PATH`.
-- What you opened or closed yourself stays that way. After an `n`, you can still open the door yourself.
+- After an `n`, you can still open the door yourself: write the line with `:config`.
 - If the agent changes the file, the change waits in `:waiting`.
 - `check` under `[doors]` is from before every goal had its own check and does nothing. twinloop says so at start if the file has it.
 
 `:access` lists what is open for this project with who asked for it (you, `.twinloop.toml` or `.twinloop.local.toml`), and what you said no to.
 
-**Only for you: `.twinloop.local.toml`.** The same file, for what the others shouldn't be asked. Here a folder can also be a path:
+**Only for you: `.twinloop.local.toml`.** The same file, for what the others shouldn't be asked, and for places on your computer.
 
-```toml
-[doors]
-folders = [{ path = "~/notes/myapp", access = "read" }]
-```
-
-- It only asks too, because a zip or a script can bring such a file. A path shows where it really leads before your yes.
+- What you didn't write with `:config` asks here too, because a zip or a script can bring such a file. A path shows where it really leads before your yes.
 - It's read second: a stricter rule counts at once, and one that loosens the project's needs your yes. Where both files ask for the same
   folder, program, command, site or MCP server, or both name a check, yours counts. A no to the project's file isn't a no to yours.
 - When the file is there, twinloop adds it to `.git/info/exclude`, git's ignore list for your clone only, and tells you if that doesn't work.
@@ -1069,7 +1119,7 @@ Save button works").
   is missing, `:access` and the agent name it, with the command for your system. After installing, type `:new` or start twinloop again.
 - **The screen is in the box** and has no monitor: you don't see windows appear. Your own display, clipboard, keyboard, D-Bus and GPU aren't in the box,
   so nothing there can reach them. Everything is drawn by the processor: fine for normal programs, slow for 3D.
-- Only programs in the box can be started: those in `/usr`, in your tool folders (`:tools`), and what the agent built in the project.
+- Only programs in the box can be started: those in `/usr`, in your tool folders (`tools` in your settings), and what the agent built in the project.
 - **Screenshots** go to the agent as pictures, and to you: Ctrl+O shows where each one is saved (the same folder as the browser's).
 - The screen has 1280x800 pixels at first, and the agent can change that (320x240 to 3840x2160). Bigger ones are scaled down in the pictures; it clicks
   by what it sees in them. With SwayFX both sides are rounded up to a multiple of 4.
@@ -1085,17 +1135,19 @@ Only for the main agent and a goal's tester, and only in the box, like the brows
 The agent can start a whole other system in the box and use it: read its serial console, look at its screen, type, press keys, click, carry files in and out,
 and go back to a snapshot. You choose which systems. Ask for it in your own words ("install the package in the debian VM and check that the service starts").
 
+```toml
+# .twinloop.local.toml (:config)
+[doors]
+images = [{ name = "debian", path = "~/vms/debian-13.qcow2" }]
+kvm    = true        # faster, less safe: see below
 ```
-:vm add debian ~/vms/debian-13.qcow2    register an image, for this project
-:vm                                     show the images, and whether KVM is open
-:vm remove debian                       take it off the list (the file stays)
-:vm kvm on | off                        faster, less safe: see below
-```
+
+Taking a line out takes the image off the list (the file stays). `:access` shows the images, and whether KVM is open.
 
 - **It needs QEMU on your computer**: on Fedora `sudo dnf install qemu-system-x86-core qemu-img`. If it's missing, `:access` and the agent tell you the
   command for your system. For `uefi`, also `edk2-ovmf` (`ovmf` on Debian).
 - **Images** are files you have: qcow2, raw, or an ISO to install from (it gets an empty disk). Only x86-64. twinloop downloads none. Not possible: a layer
-  over another image, a packed file, other formats (`:vm add` says how to convert), and files in the project or in a folder you opened to change.
+  over another image, a packed file, other formats (twinloop says how to convert), and files in the project or in a folder you opened to change.
 - **Your image is never changed.** It's in the box read only, and every start writes to a new layer that is thrown away when the VM stops. Snapshots
   last until then too. So an installation from an ISO is gone as well: to keep a system, install it yourself and register the result.
 - **The agent can read everything in an image**, also passwords and keys, and Claude's service sees what it reads. Use images without secrets.
@@ -1120,7 +1172,7 @@ The limits for the whole box count too: a VM with more memory than those allow s
 box's limits hold, and the wall is the same.
 
 **KVM** lets a VM run at nearly the full speed of your processor. Without it QEMU imitates a processor: everything works, but a normal system can take
-minutes to start, and twinloop says that it runs slowly. KVM is off until you type `:vm kvm on`, for this project only, and twinloop
+minutes to start, and twinloop says that it runs slowly. KVM is off until `kvm = true` is in your own file for this project (never the shared one), and twinloop
 reminds you at each start while it's on.
 
 The risk: KVM is a part of your computer's kernel, reached through `/dev/kvm`. When it's open, every program in the box can talk to it, not only QEMU. If KVM has a bug,
@@ -1135,14 +1187,16 @@ Only for the main agent and a goal's tester, and only in the box, like the brows
 An [MCP](https://modelcontextprotocol.io) server is a program that offers tools, for example to look into a database file. twinloop can start one in the box and offer its
 tools to the agent:
 
-```
-:mcp add db uv run db-server --file data.sqlite    add one, for this project. It's tried at once
-:mcp                                               show them, their tools, and why one can't be used
-:mcp remove db                                     take it off the list
+```toml
+# .twinloop.local.toml, or .twinloop.toml to share it (:config)
+[doors]
+mcp = [{ name = "db", command = "uv run db-server --file data.sqlite" }]
 ```
 
-- **It must be there already.** The box has no network, so `npx` or `uvx` can't download it at that moment. Install it as a package of the project, or put its program in with `:tools add`.
-- **Not supported: remote servers** (an `https://` address, `mcp-remote`) **and servers that need a login.** A server has no network, no passwords and no keys, and `:mcp add`
+A new one starts with the next task. `:mcp` tries them now and shows their tools, and why one can't be used.
+
+- **It must be there already.** The box has no network, so `npx` or `uvx` can't download it at that moment. Install it as a package of the project, or put its program in with `tools` in your settings.
+- **Not supported: remote servers** (an `https://` address, `mcp-remote`) **and servers that need a login.** A server has no network, no passwords and no keys, and twinloop
   refuses a command that has an address elsewhere or looks like it holds a key.
 - **It can do what a command in the box can, and no more.** It sees the copy of your project, and its changes there come out with the agent's work. It ends with the box: after each task,
   and when sub-agents start. The next use starts it again.
@@ -1151,7 +1205,7 @@ tools to the agent:
   **if a tool's description changed since you last saw it, you see the old and the new one.**
 - If a server crashes or takes too long, the agent gets an error and goes on. A call may take 2 minutes.
 - At most 10 servers with 50 tools each. Every tool costs a little of each message, so remove what you don't use.
-- A project can ask for one in `.twinloop.toml`: you're asked at start, with the exact command.
+- One in the shared file asks everyone else at start, with the exact command.
 
 Only the main agent has them, and only in the box: not reviewers, testers, sub-agents, or `--no-box`.
 

@@ -285,6 +285,26 @@ form in `CLAUDE.md` still binds, and nothing here loosens it.
 - `openbox.BoxConfig` is `[box]` in the user config, parsed by `cli.amain` before the gate is made: `max_deletes` goes to every `Box` the gate makes
   (`gate._make_box`), the others become `openbox.Limits` for the `Workshop`. Nothing reads these from a project file.
 
+## Settings in files (`configfile.py`, `:config`)
+
+- What is open for a project is what its two files ask for and you said yes to: `.twinloop.toml` (shared) and `.twinloop.local.toml` (yours;
+  the only one that may hold `images`, `kvm`, `without_tools`, a folder by path and a tool by path, because those name places on your computer).
+  `projectfile.py` turns them into `Want`s, and `projectdoors.Doors` opens and closes through the door modules. The door stores in
+  twinloop's state stay: they hold what a yes opened (where a named folder is, the pin of a command's program).
+- Two ways to a yes, and no third. At start `projectdoors.Asker` asks for each `Want` without an answer. After `:config`, `projectdoors.edited()`
+  takes a `Want.key` that is in the file now and wasn't before the editor opened as yours (`Yours`): `Repl.cmd_config` reads the keys, hands the
+  editor a copy in a private folder (started in the home folder, so it loads nothing from the project), parses what comes back, writes it with
+  `configfile.write` (never through a link) and only then calls `edited()`. A line that was there before, whoever wrote it, still asks at start.
+- A text that doesn't parse is never written. `:config` waits while a task runs, like every command that changes something.
+- `configfile.add()` (tomlkit, so comments stay) writes one entry: for `t` at a web page (`Repl._site_to_config`, with the answer recorded so
+  the next start doesn't ask) and for `projectdoors.move()`.
+- `projectdoors.move()` runs once per project (`projectfile.moved`, in `config_moved.json`), from `cli.py` before `Doors.run()`: what was opened
+  by command before this design is written into the local file with a yes each, and tools twinloop found that you took out become
+  `without_tools`. It opens and closes nothing. After it, tools added "everywhere" and the old list of sites for all projects no longer count here.
+- A command whose pinned program changed asks again at start (`projectdoors._command_again`); until then it's an ordinary command.
+- `:config user` edits the user config in place; it's parsed to name a mistake, and applies from the next start.
+- The old commands are in `ui.GONE` and only say where the line goes.
+
 ## Memory
 
 - Plain .md files in `<project>/.twinloop/memory` (or outside, from `[memory]` in the user config only) and the user scope.
@@ -335,10 +355,11 @@ The offline suite runs up to 12 tests at once (`pytest-xdist`; `tests/conftest.p
 | Checking code before a yes | `test_review.py` |
 | Protected names that are links | `test_break_in.py` |
 | `:access` | `test_abilities.py` |
-| `:allow` | `test_command_door.py` |
+| Commands on your computer without asking (`commands` in the settings) | `test_command_door.py` |
 | `git push` | `test_push_door.py` |
-| `:open` | `test_folderdoor.py` |
-| `:open ... write` | `test_folder_write.py` |
+| Folders to read (`folders`) | `test_folderdoor.py` |
+| Folders to change (`access = "write"`) | `test_folder_write.py` |
+| `:config`: what you wrote counts and nothing else, a broken file, links, the user config, images and KVM only in your own file, `t` writes the site, the one-time move, the old commands | `test_config.py` (`tests/config_help.py` writes a file as you would) |
 | Repositories inside the project | `test_box_repos.py` |
 | `[box]` in the user config (deleted files that wait, memory, processes, disk), and a file both of you changed: the choice in `:waiting` | `test_box_limits.py` |
 | What waits is said again before the next task and at start (`gate.waits()`, only a look), the count in the status line, one answer for many deleted files, `v` in `:waiting`, waiting commits and a no to a file they hold, a held file that is secret by name once it is yours | `test_waiting_reminder.py` |
@@ -354,7 +375,7 @@ The offline suite runs up to 12 tests at once (`pytest-xdist`; `tests/conftest.p
 | Hints from commands that come again, `:skill suggest`: 3 tasks, one project, the comparison, one hint, covered or refused, hostile log text, no rights, only twinloop's logs | `test_skill_hints.py` |
 | The browser | `test_browser.py` (the real Chromium; fails without it) |
 | The screen | `test_screen.py` (a real sway, Xwayland, foot and zenity; fails without them) |
-| Virtual machines, `:vm` | `test_vm.py` (a real QEMU with a tiny system from `tests/tiny_vm`, made with gcc; fails without them) |
+| Virtual machines, their images and KVM | `test_vm.py` (a real QEMU with a tiny system from `tests/tiny_vm`, made with gcc; fails without them) |
 | MCP servers in the box, `:mcp`, what a project asks for | `test_mcp.py` (a small server made by the test, run with `python3`) |
 | Plain text in commands (`shelldata.mask()`) | `test_shelldata.py` |
 

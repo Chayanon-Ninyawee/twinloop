@@ -45,11 +45,11 @@ that same list.
 | Copy of the project | read, write. Without files that look like secrets |
 | Copy of the memory notes | read, write. Checked on the way out |
 | `/usr`, a few files from `/etc` | read only |
-| Tool folders: well-known ones, and what you add (`:tools add`) | read only, shown |
-| Folders you open (`:open`) | a copy, to read or also to change |
+| Tool folders: well-known ones, and what you add (`tools` in your settings) | read only, shown |
+| Folders you open (`folders` in your settings) | a copy, to read or also to change |
 | Files you drag into the input box | a copy to read, until `:new` |
-| Images for virtual machines (`:vm add`) | read only, shown |
-| `/dev/kvm` | only after `:vm kvm on` |
+| Images for virtual machines (`images` in your own file) | read only, shown |
+| `/dev/kvm` | only with `kvm = true` in your own file |
 | `/tmp`, its own localhost | private |
 
 The sandbox before it did the opposite: it showed the whole computer read-only and hid parts.
@@ -66,22 +66,26 @@ One box stays open while twinloop runs. It has limits for memory, number of proc
 | Packages (PyPI, npm) | automatic, exact hosts | a bad package runs, but only in the box |
 | Trusted sites | automatic, exact hosts | pages can try to trick the agent |
 | Other sites, web search | ask | the address or search text can carry data out |
-| Another folder | only you open it: `:open PATH`, read-only unless you add `write` | its contents reach Claude |
+| Another folder | only you open it: a line under `folders`, read-only unless it says `access = "write"` | its contents reach Claude |
 | A dropped file or folder | asks you, every time, before anything is read; a copy without secrets or links, until `:new` | its contents reach Claude |
-| An image for VMs | only you add it: `:vm add NAME FILE`, read only | its contents reach Claude |
-| `/dev/kvm` | only you open it: `:vm kvm on`, per project | every program in the box can reach a part of the kernel |
-| One exact command | only you allow it: `:allow COMMAND`, until its program changes | runs whenever the agent likes; its output reaches Claude |
-| An MCP server in the box | only you add it: `:mcp add NAME COMMAND`, per project | its tools speak to the agent in the server's words |
+| An image for VMs | only you add it: a line under `images` in your own file, read only | its contents reach Claude |
+| `/dev/kvm` | only you open it: `kvm = true` in your own file, per project | every program in the box can reach a part of the kernel |
+| One exact command | only you allow it: a line under `commands`, until its program changes | runs whenever the agent likes; its output reaches Claude |
+| An MCP server in the box | only you add it: a line under `mcp`, per project | its tools speak to the agent in the server's words |
 | `git push` | ask, every time, showing exactly what goes where | the commits are out for good |
 | Your computer | ask | full access |
 
 The agent can ask for a door, never open one. With a folder open, the access screen says
 that what the agent reads there can leave through every other door.
 
-A project can ask for doors too, in `.twinloop.toml` (shared through git) or
-`.twinloop.local.toml` (only yours, out of git). Neither file opens anything: each door and each
-looser rule needs your yes at start, and your answers are kept outside the project, because a
-saved yes must be impossible to fake. README, "Sharing a project".
+Doors are lines in two files: `.twinloop.toml` (shared through git) and `.twinloop.local.toml`
+(only yours, out of git and out of the box). No file opens anything by being there: each door and
+each looser rule needs your yes, and your answers are kept outside the project, because a saved
+yes must be impossible to fake. There are two ways to that yes: the question at start, and
+writing the line yourself with `:config`, where twinloop hands your editor a copy and takes
+only what is new when it closes as yours. A line the agent, a `git pull` or a zip put there
+was in the file before, so it asks. README, "Settings in files"; `docs/architecture.md`,
+"Settings in files".
 
 ## What you see (`:access`)
 
@@ -137,7 +141,7 @@ tests, so the report must make changed tests easy to see.
   box can write to is a throwaway layer here. `.git` and the memory notes aren't mounted. Its `/tmp` is a new folder on the disk, because a VM's
   layer could fill the memory; it's deleted afterwards. The agent's box is shut and `gate.on_box` held for all that time.
 - **Its gate** (`gate.for_test`) allows Read, Grep, Glob and Bash, and Browser, Screen and VM of its own if the main agent has them. Whatever would run
-  outside the box is denied, `:allow` commands too. Installs don't download. Your deny rules hold, and what would ask is denied.
+  outside the box is denied, commands from your settings too. Installs don't download. Your deny rules hold, and what would ask is denied.
 - **Its report** is read by `tester.report()`. "Does not work" needs a complete problem, "works" must name none, and both need a list of what was
   tried and at least one command or action that worked. A screenshot is a number that `gate.use` gave when twinloop saved the picture, so the box
   can't pass off another file. "None" counts only if it never saw the app in a browser, on a screen or in a VM.
@@ -239,7 +243,7 @@ See "Mails" in `architecture.md`.
 - **What the agent hears.** `Repl._door_news()` puts names and descriptions in front of a task when the list changed, in a new conversation and after a compaction. The text
   comes only from `load`. `:skill <name>` tells the agent to load it: the skill's text never passes for the user's words.
 - **No rights.** Nothing reads a skill's text to decide something. `allowed-tools` is only shown as ignored. A command for the computer (`TWINLOOP_OUTSIDE=1`, also one from
-  `:allow`) that names a skill's files is denied (`why_not_outside`). That goes by the command's text, so a copy or a trick gets past it, and then it's an ordinary command
+  your settings) that names a skill's files is denied (`why_not_outside`). That goes by the command's text, so a copy or a trick gets past it, and then it's an ordinary command
   that asks.
 - **Proposals.** `propose` only keeps the files outside the box (`proposed-skills.json`), and refuses characters that can't be seen, very long lines, runs of empty lines
   and what looks like a key. After the task one line says so: no question, because a key typed for something else could answer it. `:skill new` shows all of it, a
@@ -376,7 +380,8 @@ for no-box mode, and `risk.py` / `review.py` for commands on your computer.
 - **Mails:** the agent's words, or a name with line breaks, in a mail; a mail program or settings file the agent can change; a password in the log.
 - **Dropped files:** pasted text that looks like a drop; typing or a paste that answers the question; a link, or a file swapped after the question; names that draw
   lines or break out of the `scp` command; a copy or upload folder that stays.
-- **Doors:** data in web addresses, package names from elsewhere, a door opened by the agent.
+- **Doors:** data in web addresses, package names from elsewhere, a door opened by the agent, a line in a settings file
+  that the agent or a pull wrote and that passes for yours, a settings file that is a link, an editor that loads the project's settings.
 
 ## Measured (2026-12-24, `experiments/box_tools/`)
 
@@ -416,7 +421,7 @@ They may have grown since.
 - Notebooks are read as plain JSON.
 - Empty folders aren't copied into the box, like with a git clone.
 - `~/go/pkg/mod` and `~/.cargo` can hold private modules. They're shown in
-  `:access`, and `:tools remove` takes them out.
+  `:access`, and `without_tools` in your own file takes them out.
 
 ## Build order
 
@@ -428,9 +433,9 @@ working until step 5.
 3. **Done.** Goal loop and report (`:goal`; `:check` and `:freeze` have since become lines of the goal).
 4. **Done.** Worktrees, submodules, nested repositories, old conversations.
 5. **Done.** Box always on, `--no-box`, old code deleted.
-6. **Done.** Better doors. `:open PATH` to read (a copy, like the project's, not a window onto
-   your folder), and `:open PATH write` (its work comes out like the project's, one `:undo` for both).
-   `:allow COMMAND`: one exact command on your computer without asking; the agent chooses only when.
+6. **Done.** Better doors. A folder to read (a copy, like the project's, not a window onto
+   your folder), and one to change (its work comes out like the project's, one `:undo` for both).
+   One exact command on your computer without asking; the agent chooses only when.
    Web search: "this session" covers only ordinary searches, not text that could carry data out.
    `git push`: you see the commits and files, and twinloop sends exactly those, without hooks.
 
@@ -443,6 +448,6 @@ working until step 5.
    twinloop adds exact, well-known program folders by itself and shows them (by place, not by
    judging what's in them: no links elsewhere, owned by you or the system, not writable by
    others, secret-looking files hidden). Anything else on your PATH is only listed, and goes in
-   when you add it: `:tools add PATH`, for this project, or `everywhere`. Remembered outside the
+   when you add it, for this project. Remembered outside the
    project. For what can't work in the box: one exact command you allow to run on your computer
-   (`:allow`), which lapses when the program file changes.
+   which lapses when the program file changes.
