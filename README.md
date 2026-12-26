@@ -211,6 +211,7 @@ max_deletes = 25            # more files deleted or emptied by one task wait for
 memory_percent = 75         # of the computer's memory, 5 to 95
 processes = 2000            # at least 50
 disk_free_mb = 2048         # the box stops when less is left on the disk; at least 100
+run_lines = 5000            # of a :run command's output that are shown; at least 10
 ```
 
 A wrong value stops twinloop at the start, with the reason.
@@ -455,7 +456,14 @@ packages that can't be downloaded ready-made. `installs = "ask"` asks about all 
 
 **Running something yourself.** `:run <command>`, such as `:run pytest -q`, runs it in the box, on your files as they
 are now with the agent's work in them. Installs work too. The agent doesn't see the output, and what the command
-changes stays in the box until the next task brings it out. Ctrl+C stops it. Programs that need the
+changes stays in the box until the next task brings it out. Ctrl+C stops it.
+
+`:run! <command>` does the same and **gives the output to the agent with your next message**, so you don't have to copy an error.
+`:run!` alone gives the output of the run you just watched, and typed again takes that back. The agent gets it as the output of a
+program, not as your words: the command, the first 20 and the last 180 lines (each cut at 500 characters) and the exit code. twinloop
+says so when you choose it and when it is sent.
+
+On your screen the first 5,000 lines are shown and the rest counted (`run_lines` under `[box]`). Programs that need the
 keyboard don't work, and you can't open a server started this way in your browser: use your own terminal for
 those. It waits until no task is running, and with `--no-box` it isn't there.
 

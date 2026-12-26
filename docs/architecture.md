@@ -361,6 +361,7 @@ The offline suite runs up to 12 tests at once (`pytest-xdist`; `tests/conftest.p
 | `:access` | `test_abilities.py` |
 | Commands on your computer without asking (`commands` in the settings) | `test_command_door.py` |
 | `[approvals]` in the user config (questions before one goes back, chained commands, reading time), and the settings line a question names for a command that could be allowed | `test_approvals_config.py` |
+| `:run`, and `:run!` (its output for the agent: only when you say so, once, as data, start and end of a long one) | `test_run.py` |
 | `git push` | `test_push_door.py` |
 | Folders to read (`folders`) | `test_folderdoor.py` |
 | Folders to change (`access = "write"`) | `test_folder_write.py` |

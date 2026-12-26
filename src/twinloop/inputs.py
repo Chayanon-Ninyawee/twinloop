@@ -86,7 +86,7 @@ COMMANDS = {
     f"{PREFIX}away": "deny what needs approval at once and list it for later (off: you're back)",
     f"{PREFIX}notify": "mails to you while you're away: nothing shows what is set · test (sends one now)",
     f"{PREFIX}trust": "review and trust changed CLAUDE.md / AGENTS.md / memory / skills of the project",
-    f"{PREFIX}run": "run <command> yourself, in the box (Ctrl+C stops it)",
+    f"{PREFIX}run": "run <command> yourself, in the box (Ctrl+C stops it) · run! also gives its output to the agent",
     f"{PREFIX}show": "unfold long output (Ctrl+O) · <n> prints the nth latest here",
     f"{PREFIX}todo": "the agent's task list for longer work: what is done, what it works on, what is left",
     f"{PREFIX}skill": "start a skill: <name> [what to do] · new (look at what the agent proposes) · suggest (commands it ran in several tasks) · nothing lists them",

@@ -201,7 +201,7 @@ What must hold:
      newlines, and a newline could draw a fake line next to a question.
    - `:approvals` (`approvals.py`) only reads twinloop's own logs.
    - `gate.user_command()` (`:run`) skips the approval: only ui.py may call it, with what the user typed, and it only ever
-     runs in the box. `gate.set_away()` (`:away`) only turns "ask" into "deny".
+     runs in the box. Its output reaches the agent only by the user's `:run!`, as data. `gate.set_away()` (`:away`) only turns "ask" into "deny".
    - A timeout denies, and the reason tells the agent to carry on without the action. Never make a timeout or error allow.
    - Approval fatigue (details in `docs/architecture.md`, "Rules in full"): the gate attaches `risk.assess()` (twinloop's
      own analysis, never the agent's description) to `ApprovalNeeded`; high risk is never remembered for the session, and

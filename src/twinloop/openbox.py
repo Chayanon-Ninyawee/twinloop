@@ -54,6 +54,7 @@ class BoxConfig:
     memory_percent: int = 75    # of the computer's memory
     processes: int = 2000
     disk_free_mb: int = 2048    # the box stops when less is left on the disk
+    run_lines: int = 5000       # of a `:run` command's output that are shown; the rest is counted
 
     @classmethod
     def parse(cls, data: Any, source: str) -> BoxConfig:
@@ -63,7 +64,7 @@ class BoxConfig:
             raise ValueError(f"{source}: [box] must be a table")
         if unknown := set(data) - set(cls.__dataclass_fields__):
             raise ValueError(f"{source}: unknown box setting(s): {', '.join(sorted(unknown))}")
-        for name, low, high in (("max_deletes", 0, None), ("memory_percent", 5, 95), ("processes", 50, None), ("disk_free_mb", 100, None)):
+        for name, low, high in (("max_deletes", 0, None), ("memory_percent", 5, 95), ("processes", 50, None), ("disk_free_mb", 100, None), ("run_lines", 10, None)):
             v = data.get(name, low)
             if not isinstance(v, int) or isinstance(v, bool) or v < low or high is not None and v > high:
                 raise ValueError(f"{source}: box.{name} must be a whole number, "
