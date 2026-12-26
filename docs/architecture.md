@@ -320,6 +320,10 @@ form in `CLAUDE.md` still binds, and nothing here loosens it.
   cleanup's prompt, and `Facts.refuse` (the cleanup gate's `notes_check`) denies edits that claim more. It compares with the
   notes as the cleanup found them, so what they already said may stay. It only turns a yes into a no.
 - Compaction: `compaction.py` and `Engine.compact()`; the Repl adds the memory checkpoint and the pins.
+- A cleanup pass has `lint_steps` tool calls (`[memory]`, user config; 120). Out of them is not a failure: `memory_lint.run` returns how it ended,
+  what it wrote is kept (`after_task`), `Repl._lint_stopped` says so with the notes left, and the pass starts again after the next task only if
+  it changed something, `ui.LINT_ROUNDS` times at most in one run. The prompt tells it its steps and to write a page with one Write. One cleanup
+  at a time: it works in the agent's box on one copy of the notes, and `index.md` and merges span pages.
 
 ## Which tests cover what
 

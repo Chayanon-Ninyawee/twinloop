@@ -131,6 +131,7 @@ class _Getting:
         self.terminate = task.cancel
 
 
+LINT_ROUNDS = 4  # a cleanup that was stopped at a limit goes on after the next task, this often in one run of twinloop
 LINT_FIRST = "memory cleanup has to finish first · Ctrl+C stops it, and your task starts"
 
 
@@ -141,7 +142,8 @@ class Repl:
         self.memory = memory  # memory.Store, or None (no memory)
         self.lint_engine = None   # () -> Engine for memory cleanup (set by the CLI); None: no cleanup
         self._lint: asyncio.Task | None = None
-        self._linted = False      # at most once per twinloop run
+        self._linted = False      # at most once per twinloop run, unless it was stopped before the end
+        self._lint_rounds = 0     # how often it started: LINT_ROUNDS at most
         self._notes: list[str] = []  # shown before the next prompt
         self.gate = gate  # the shared PermissionGate (for :access); may be None
         self.notify = notify          # bell + desktop notification for approvals
@@ -1155,6 +1157,7 @@ class Repl:
         if not why:
             return
         self._linted = True
+        self._lint_rounds += 1
         self.r.dim(f"tidying memory in the background ({'; '.join(why)})")
 
         async def go() -> None:
@@ -1162,7 +1165,7 @@ class Repl:
                 if self._in_box:  # it works on the box's copy of the notes: what you wrote since goes in
                     await self.gate.fill_box()
                 with self.runs.start("memory cleanup", f"tidies the notes: {'; '.join(why)}") as run:
-                    changes, summary = await memory_lint.run(self.lint_engine, self.memory, self.log, why, run.event)
+                    changes, summary, how = await memory_lint.run(self.lint_engine, self.memory, self.log, why, run.event)
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
@@ -1170,12 +1173,34 @@ class Repl:
                 return
             if changes:
                 self.log.write("memory", {"changes": [f"{s}:{m}{r}" for s, m, r in changes], "by": "cleanup"})
+            if how != "completed":  # out of steps: not a failure, and never silent. What it wrote is kept
+                self._notes.append(self._lint_stopped(how, len(changes)))
+            elif changes:
                 self._notes.append(f"memory cleanup: {len(changes)} file{'s' * (len(changes) != 1)} changed"
                                    + (f" · {summary}" if summary else "") + f" · {PREFIX}memory undo reverts")
             else:
                 self._notes.append("memory cleanup: nothing changed" + (f" · {summary}" if summary else ""))
 
         self._lint = asyncio.ensure_future(go())
+
+    def _lint_stopped(self, how: str, changed: int) -> str:
+        """What to say when the cleanup ran out of steps, and whether it goes
+        on: only if it got something done, so one that can't never loops."""
+        from twinloop import memory_lint
+
+        try:
+            left = len(self.memory.stale(trusted_only=True)) if memory_lint.reasons(self.memory) else 0
+        except OSError:
+            left = 0
+        again = bool(changed and left and self._lint_rounds < LINT_ROUNDS)
+        if again:
+            self._linted = False
+        what = {"step_limit": f"its limit of {self.memory.lint_steps} steps"}.get(how, how.replace("_", " "))
+        kept = f"{changed} file{'s' * (changed != 1)} changed and kept · {PREFIX}memory undo reverts" if changed else "nothing changed"
+        rest = f" · {left} note{'s' * (left != 1)} still to check" if left else ""
+        then = (" · it goes on after the next task" if again else
+                f" · lint_steps under [memory] in your settings gives it more ({PREFIX}config user)" if left else "")
+        return f"memory cleanup stopped at {what}: {kept}{rest}{then}"
 
     async def _wait_lint(self, timeout: float = 180) -> bool:
         """The cleanup works in the agent's box and on the notes the agent gets, so what needs either waits
@@ -1213,7 +1238,10 @@ class Repl:
             self._linted = False
             self._notes.append("memory cleanup stopped · it starts again when there is time")
         else:
-            self._notes.append("memory cleanup took too long and was stopped")
+            again = self._lint_rounds < LINT_ROUNDS
+            self._linted = not again
+            self._notes.append("memory cleanup kept your task waiting too long and was stopped: what it had tidied is kept"
+                               + (" · it goes on after the next task" if again else ""))
         return True
 
     async def _stop_lint(self) -> None:

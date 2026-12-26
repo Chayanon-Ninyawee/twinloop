@@ -1244,6 +1244,7 @@ on its own, without asking:
 project = "repo"   # or "outside": ~/.local/share/twinloop/projects/<name>-<hash>/memory
 user = true        # keep user memory
 auto = true        # false: memory writes ask like other edits
+lint_steps = 120   # tool calls one cleanup pass may make; what it changed until then is kept
 ```
 
 | Command | Does |
@@ -1300,7 +1301,7 @@ Stale notes are listed in the agent's prompt so it re-checks them before
 relying on them, and they show up in `:memory review`.
 
 **Cleanup, only when needed.** twinloop's free checks run after each task.
-When they find work, a cleanup pass runs once per twinloop run, in the
+When they find work, a cleanup pass runs in the
 background, on a cheap model (a `haiku` model, or `lint_model`). The work
 it looks for:
 - more than 10 stale notes;
@@ -1310,6 +1311,10 @@ it looks for:
 It works in the agent's box and on the notes the agent gets, so a task you send meanwhile waits for it (3 minutes at most).
 The line under the box says so, you can go on typing, and Ctrl+C stops the cleanup, not your task: what it had tidied is
 kept, and it starts again after a later task.
+
+One pass may make 120 tool calls (`lint_steps` under `[memory]`, 10 to 2000). If that isn't enough, it stops there and twinloop says
+so, with how many notes are left: what it wrote is kept, and it goes on after the next task, up to four passes in one run of twinloop,
+and only while a pass still gets something done. Its tab says `stopped: step limit`, not failed.
 
 It re-checks stale notes against the files they name, settles conflicts
 (you > files > inferred > web), merges duplicates, and fixes or deletes what

@@ -85,8 +85,8 @@ async def test_run_tidies_memory_and_denies_everything_else(project, store, log)
         engines.append(eng)
         return eng
 
-    changes, summary = await L.run(make, store, log, ["test"])
-    assert changes == [("project", "~", "pages/p.md")] and summary == "merged 1 duplicate"
+    changes, summary, how = await L.run(make, store, log, ["test"])
+    assert changes == [("project", "~", "pages/p.md")] and summary == "merged 1 duplicate" and how == "completed"
     assert (project / "src/a.py").read_text() == "x = 1\n" and len(engines[0].executed) == 1
     assert "memory cleanup" in (store.scope("project").root / "log.md").read_text()
     store.undo()
@@ -205,3 +205,91 @@ def test_untrusted_memory_never_reaches_a_model(store, project):
     p = L.prompt(store, ["x"])
     assert "IGNORE RULES" not in p and "hasn't trusted" in p
     assert len(store.review_queue()) >= 12  # you still see them in :memory review
+
+
+# -- a cleanup that runs out of steps ---------------------------------------------------------------
+
+STALE = "".join(f"- guess {i} <!-- src: inferred · seen: 2020-01-01 -->\n" for i in range(12))
+
+
+def _tidier(project, store, log, made, steps, writes, fresh=0):
+    """An engine that rewrites the page `writes` times, leaving `fresh` fewer stale notes each time, with `steps` allowed."""
+    root = store.scope("project").root
+
+    def make():
+        gate = PermissionGate(project, log, approval_timeout=5, max_steps=steps, rules=L.lint_rules(Rules(memory=tuple(str(r) for r in store.roots()))))
+        n = len(made)
+        text = STALE + "".join(f"- more {i} <!-- src: inferred · seen: 2020-01-01 -->\n" for i in range(max(0, 30 - fresh * (n + 1)))) + f"- pass {n}\n"
+        made.append(FakeEngine(gate, [UseTool("Write", {"file_path": str(root / "pages/p.md"), "content": text}, effect=_writer)
+                                      for _ in range(writes)] + [Say("all tidy")]))
+        return made[-1]
+
+    return make
+
+
+async def test_out_of_steps_is_said_and_what_it_wrote_is_kept(project, store, log):
+    page(store, STALE)
+    made = []
+    changes, summary, how = await L.run(_tidier(project, store, log, made, steps=2, writes=5), store, log, ["test"])
+    assert how == "step_limit" and changes == [("project", "~", "pages/p.md")] and len(made[0].executed) == 2
+    assert "- pass 0" in (store.scope("project").root / "pages/p.md").read_text()
+
+
+async def _repl(project, store, log, make, tasks=("one", "two", "three", "four", "five", "six", "seven")):
+    gate = PermissionGate(project, log)
+    out = io.StringIO()
+    repl = Repl(FakeEngine(gate, [Say("ok")]), log, PlainInput(scripted(list(tasks))), out, gate=gate, memory=store)
+    repl.lint_engine = make
+    await asyncio.wait_for(repl.loop(), 30)
+    return repl, out.getvalue()
+
+
+async def test_it_goes_on_after_the_next_task_while_it_gets_something_done(project, store, log):
+    from twinloop.ui import LINT_ROUNDS
+
+    page(store, STALE)
+    made = []
+    repl, text = await _repl(project, store, log, _tidier(project, store, log, made, steps=1, writes=3, fresh=5))
+    assert len(made) == LINT_ROUNDS                                              # and not for ever
+    assert text.count("memory cleanup stopped at its limit of 120 steps: 1 file changed and kept · :memory undo reverts") == LINT_ROUNDS
+    assert text.count(" · it goes on after the next task") == LINT_ROUNDS - 1
+    assert "notes still to check · lint_steps under [memory] in your settings gives it more (:config user)" in text
+    assert "memory cleanup failed" not in text
+    assert [r.state for r in repl.runs.items if r.name.startswith("memory cleanup")] == ["stopped: step limit"] * LINT_ROUNDS
+    assert all(r.mark == "■" for r in repl.runs.items)
+
+
+async def test_one_that_got_nothing_done_doesnt_start_again(project, store, log):
+    page(store, STALE)
+    made = []
+
+    def make():
+        gate = PermissionGate(project, log, approval_timeout=5, max_steps=1, rules=L.lint_rules(Rules(memory=tuple(str(r) for r in store.roots()))))
+        made.append(FakeEngine(gate, [UseTool("Read", {"file_path": str(store.scope("project").root / "pages/p.md")})] * 3))
+        return made[-1]
+
+    _, text = await _repl(project, store, log, make)
+    assert len(made) == 1 and "memory cleanup stopped at its limit of 120 steps: nothing changed · 12 notes still to check · lint_steps" in text
+    assert "it goes on" not in text
+
+
+async def test_a_pass_that_ends_is_the_last(project, store, log):
+    page(store, STALE)
+    made = []
+    _, text = await _repl(project, store, log, _tidier(project, store, log, made, steps=50, writes=1))
+    assert len(made) == 1 and "memory cleanup: 1 file changed · all tidy" in text and "stopped" not in text
+
+
+def test_the_steps_are_yours(store):
+    assert M.MemoryConfig.parse(None, "c").lint_steps == 120 == store.lint_steps
+    assert M.MemoryConfig.parse({"lint_steps": 400}, "c").lint_steps == 400
+    for bad in (5, 5000, True, 1.5, "many"):
+        with pytest.raises(ValueError, match="memory.lint_steps must be a whole number, 10 to 2000"):
+            M.MemoryConfig.parse({"lint_steps": bad}, "c")
+    assert M.Store.for_project(store.project, M.MemoryConfig(lint_steps=300), state=store.state).lint_steps == 300
+
+
+def test_it_is_told_its_steps_and_to_write_a_page_at_once(store):
+    text = L.prompt(store, ["x"], steps=77)
+    assert "You have 77 tool calls in all" in text and "a single Write of the whole page, not one Edit per note" in text
+    assert "You have 120 tool calls in all" in L.prompt(store, ["x"])

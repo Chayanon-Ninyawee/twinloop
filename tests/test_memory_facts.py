@@ -89,7 +89,7 @@ class Asked(FakeEngine):
 async def clean(store, log, *steps):
     rules = L.lint_rules(Rules(memory=tuple(str(r) for r in store.roots())))
     eng = Asked(PermissionGate(store.project, log, approval_timeout=5, rules=rules), [*steps, Say("done")])
-    changes, _ = await L.run(lambda: eng, store, log, ["test"])
+    changes, _, _ = await L.run(lambda: eng, store, log, ["test"])
     return eng, changes
 
 
@@ -333,7 +333,7 @@ async def test_the_cleanup_in_the_box(store, log, real):
             UseTool("Edit", {"file_path": str(p), "old_string": f"(`{real}`)", "new_string": "(commit not recorded)"}),
             UseTool("Edit", {"file_path": str(p), "old_string": "live suites pass", "new_string": "live tests pass"}),
             Say("done")])
-        _, _ = await L.run(lambda: eng, store, log, ["test"])
+        _, _, _ = await L.run(lambda: eng, store, log, ["test"])
         assert f"`{real}` (project memory): exists" in eng.asked
         assert p.read_text() == the_note(real).replace("live suites", "live tests")
         assert gate.notes_check is None  # only the cleanup's own gate is this strict

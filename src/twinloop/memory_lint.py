@@ -53,7 +53,7 @@ def reasons(store: M.Store) -> list[str]:
     return out
 
 
-def prompt(store: M.Store, why: list[str], commits: str = "(none)") -> str:
+def prompt(store: M.Store, why: list[str], commits: str = "(none)", steps: int | None = None) -> str:
     stale = store.stale(trusted_only=True)
     skip = ", ".join(f"{s.name} memory ({s.root})" for s in store.scopes if s.name in store.untrusted)
     why = why + ([f"don't read or change {skip}: the user hasn't trusted it"] if skip else [])
@@ -61,6 +61,8 @@ def prompt(store: M.Store, why: list[str], commits: str = "(none)") -> str:
     return f"""twinloop memory cleanup. You are tidying the memory notes described in your instructions; the user isn't watching, nothing will be approved for you.
 
 Why now: {'; '.join(why)}.
+
+You have {steps or store.lint_steps} tool calls in all, and what you haven't written by then is lost. So work one page at a time, the page with the most stale notes first: read the page once, check its notes against the files they name (several Read or Grep calls in one step where you can), then write ALL of that page's changes with a single Write of the whole page, not one Edit per note. Finish a page before you start the next, and stop reading new pages when few calls are left.
 
 Do this, using only Read, Grep and Glob (anywhere in the project) and Write or Edit on memory files:
 1. Re-check each possibly stale note against the files it names. If the files show it's wrong, fix or delete it; if they show it's right, set `checked:` to today. If you can't check it, leave it exactly as it is, date included: not finding something doesn't make a note wrong.
@@ -93,12 +95,14 @@ def lint_rules(rules: Any) -> Any:
 
 
 async def run(make_engine: Callable[[], Any], store: M.Store, log: Any, why: list[str],
-              watch: Callable[[Event], None] = lambda ev: None) -> tuple[list, str]:
-    """Tidy memory. Returns (changes, the engine's one-line summary)."""
+              watch: Callable[[Event], None] = lambda ev: None) -> tuple[list, str, str]:
+    """Tidy memory. Returns (changes, the engine's one-line summary, how it
+    ended: "completed", or a Done reason such as "step_limit"). What it
+    changed before it was stopped is kept either way."""
     from twinloop.session import run_task
 
     eng = make_engine()
-    summary = ""
+    summary, how = "", "completed"
     try:
         try:
             eng.set_model(pick_model(store, await eng.list_models()))
@@ -111,7 +115,8 @@ async def run(make_engine: Callable[[], Any], store: M.Store, log: Any, why: lis
         if gate is not None:
             gate.notes_check = lambda tool, inp: facts.refuse(tool, inp, gate)
         try:
-            async for ev in run_task(eng, prompt(store, why, facts.listed()), log, kind="memory_lint"):
+            steps = getattr(gate, "max_steps", None)
+            async for ev in run_task(eng, prompt(store, why, facts.listed(), steps), log, kind="memory_lint"):
                 watch(ev)
                 if isinstance(ev, ToolRequest):
                     from twinloop.ui import memory_write_paths
@@ -122,7 +127,7 @@ async def run(make_engine: Callable[[], Any], store: M.Store, log: Any, why: lis
                 elif isinstance(ev, Text):
                     summary = ev.text.strip().splitlines()[-1][:200] if ev.text.strip() else summary
                 elif isinstance(ev, Done) and ev.reason != "completed":
-                    summary = summary or f"stopped ({ev.reason})"
+                    how = ev.reason
         finally:
             if getattr(gate, "box", None) is not None:  # it worked on the box's copy of the notes
                 with contextlib.suppress(OSError, ValueError):
@@ -131,4 +136,4 @@ async def run(make_engine: Callable[[], Any], store: M.Store, log: Any, why: lis
             changes = store.after_task("memory cleanup", written)
     finally:
         await eng.close()
-    return changes, summary
+    return changes, summary, how

@@ -27,6 +27,7 @@ MOST_LIVE = 4_000     # characters of what is being written right now
 MOST_TASK = 300       # characters of its task, for the header
 IDLE = "idle"         # Run.how of the main agent before you send anything
 EARLIER = "only to read"  # of an earlier conversation (search.py)
+LIMITS = ("step limit", "max turns", "token limit", "took too long")  # Run.how when it ran out of what it may use
 SUB_AGENT = "sub-agent"
 _NOT_IN_A_TAB = str.maketrans({"│": "|", "[": "(", "]": ")", "‹": "<", "›": ">"})  # they'd look like the next tab, or the active one
 
@@ -84,6 +85,8 @@ class Run:
         """In words: running, done, stopped or failed, and why."""
         if self.how in ("", "done", "stopped", EARLIER):
             return self.how or "running"
+        if self.how in LIMITS:  # not a failure: it ran out of what it may use, and what it did until then stands
+            return f"stopped: {self.how}"
         return {IDLE: "waiting for you", "cancelled": "stopped", "error": "failed"}.get(self.how, f"failed: {self.how}")
 
     @property

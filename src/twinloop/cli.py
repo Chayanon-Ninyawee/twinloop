@@ -310,9 +310,9 @@ async def amain(args: argparse.Namespace) -> int:
 
             trusted = tuple(str(x.root) for x in memory.scopes if x.name not in memory.untrusted)
             lrules = dataclasses.replace(lint_rules(gate.rules), memory=trusted)  # untrusted memory: protected
-            lgate = gate.for_notes(lrules, max_steps=60)
+            lgate = gate.for_notes(lrules, max_steps=memory.lint_steps)
             lgate.prompt_sections.append(memory.prompt_section)
-            return make_engine(engine_name, lgate, project, cli_path=cli_path, max_turns=40)
+            return make_engine(engine_name, lgate, project, cli_path=cli_path, max_turns=2 * memory.lint_steps)  # the gate's step limit ends it first
 
         repl.lint_engine = make_lint_engine
 

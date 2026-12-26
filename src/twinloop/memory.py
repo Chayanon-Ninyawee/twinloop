@@ -57,6 +57,9 @@ def state_home() -> Path:
     return Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state") / "twinloop"
 
 
+LINT_STEPS = 120
+
+
 @dataclass(frozen=True)
 class MemoryConfig:
     project: str = "repo"   # "repo" | "outside"
@@ -64,6 +67,7 @@ class MemoryConfig:
     auto: bool = True       # the agent updates memory on its own
     lint: bool = True       # tidy memory with a cheap model when checks find work
     lint_model: str | None = None  # None: the engine's cheapest (a "haiku" model if listed)
+    lint_steps: int = LINT_STEPS   # tool calls one cleanup may make before it stops; what it changed until then is kept
 
     @classmethod
     def parse(cls, data: Any, source: str) -> "MemoryConfig":
@@ -71,7 +75,7 @@ class MemoryConfig:
             return cls()
         if not isinstance(data, dict):
             raise ValueError(f"{source}: [memory] must be a table")
-        unknown = set(data) - {"project", "user", "auto", "lint", "lint_model"}
+        unknown = set(data) - {"project", "user", "auto", "lint", "lint_model", "lint_steps"}
         if unknown:
             raise ValueError(f"{source}: unknown memory setting(s): {', '.join(sorted(unknown))}")
         project = data.get("project", "repo")
@@ -80,11 +84,14 @@ class MemoryConfig:
         lint_model = data.get("lint_model")
         if lint_model is not None and (not isinstance(lint_model, str) or not lint_model.strip()):
             raise ValueError(f"{source}: memory.lint_model must be a model name")
+        steps = data.get("lint_steps", LINT_STEPS)
+        if not isinstance(steps, int) or isinstance(steps, bool) or not 10 <= steps <= 2000:
+            raise ValueError(f"{source}: memory.lint_steps must be a whole number, 10 to 2000")
         for k in ("user", "auto", "lint"):
             if not isinstance(data.get(k, True), bool):
                 raise ValueError(f"{source}: memory.{k} must be true or false")
         return cls(project=project, user=data.get("user", True), auto=data.get("auto", True),
-                   lint=data.get("lint", True), lint_model=lint_model)
+                   lint=data.get("lint", True), lint_model=lint_model, lint_steps=steps)
 
 
 def project_memory_dir(project: Path, where: str = "repo") -> Path:
@@ -323,6 +330,7 @@ class Store:
     lint_model: str | None = None
     untrusted: set[str] = field(default_factory=set)  # scope names not put into the prompt
     _before: dict[str, dict[str, bytes]] = field(default_factory=dict)
+    lint_steps: int = LINT_STEPS
 
     @classmethod
     def for_project(cls, project: Path, cfg: MemoryConfig | None = None, state: Path | None = None) -> "Store":
@@ -332,7 +340,7 @@ class Store:
         scopes = [Scope("project", root, cfg.project == "repo", anchor_for(root, project))]
         if cfg.user:
             scopes.append(Scope("user", user_memory_dir(), False, anchor_for(user_memory_dir())))
-        store = cls(scopes, state or state_home(), project, cfg.auto, cfg.lint, cfg.lint_model)
+        store = cls(scopes, state or state_home(), project, cfg.auto, cfg.lint, cfg.lint_model, lint_steps=cfg.lint_steps)
         for sc in scopes:
             if not sc.usable():
                 store.untrusted.add(sc.name)
