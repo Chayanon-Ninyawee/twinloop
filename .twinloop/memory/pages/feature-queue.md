@@ -1,7 +1,6 @@
 # Feature queue (planned 2026-12-25)
 
 - The user added goals to `:queue` themselves from drafts in the chat (they said "all"; the agent can't see the list). First ten: clearer screen (`test_look`), browser, GUI apps (headless sway), VMs, a tester that uses the app, pictures in messages, agent questions, task list, skills, search of old conversations. <!-- src: user · seen: 2026-12-25 -->
-- Built 2026-12-25: the clearer `:goal draft` warning (`Drafting._compare` in `draft.py`, `test_draft_warning.py`). The user's old check is tried before the draft is shown, not after `y`, so that a second `y` can't land in a wait. <!-- src: src/twinloop/draft.py, tests/test_draft_warning.py · seen: 2026-12-25 · checked: 2026-12-26 -->
 - Built 2026-12-25: pictures in messages (`:image`, `pictures.py`, `test_images.py`). Not tried with the real CLI or `xclip`. Open: the vision docs refuse pictures over a stricter side limit (3,000 px is safe) once a conversation holds more than 20; twinloop doesn't count them. <!-- src: src/twinloop/pictures.py, web · seen: 2026-12-25 -->
 - Drafted after that, not confirmed as added: self-update. MCP servers are built (2026-12-25), see [[mcp]]. <!-- src: user, inferred · seen: 2026-12-25 -->
 - Built 2026-12-25: memory cleanup stops guessing about commits (`memory_facts.py`, `test_memory_facts.py`). Not tried with a real model yet. <!-- src: src/twinloop/memory_facts.py, tests/test_memory_facts.py · seen: 2026-12-25 -->
