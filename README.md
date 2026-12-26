@@ -139,6 +139,8 @@ running. After each task twinloop brings the work to your project by itself:
   holding them. Nothing stops for it: one line says so, and `:waiting` shows
   each change when you want: `y` puts it in the project, `n` drops it, Enter
   leaves it for later. A `y` is for exactly what you saw.
+  What still waits is said again before your next task, and the agent is told to name `:waiting` when it
+  mentions such files.
 - Build output (`dist`, `target` ...) stays in the box.
 
 The box starts empty, and these are put in, nothing else:

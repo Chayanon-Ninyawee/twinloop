@@ -334,6 +334,7 @@ The offline suite runs up to 12 tests at once (`pytest-xdist`; `tests/conftest.p
 | `:open ... write` | `test_folder_write.py` |
 | Repositories inside the project | `test_box_repos.py` |
 | `[box]` in the user config (deleted files that wait, memory, processes, disk), and a file both of you changed: the choice in `:waiting` | `test_box_limits.py` |
+| What waits is said again before the next task (`Repl._still_held`: only words), the agent knows `:waiting`, a held file that is secret by name once it is yours | `test_waiting_reminder.py` |
 | Goals and the reviewer | `test_goal.py`, `test_goal_limits.py`, `test_reviewer.py` |
 | The tester | `test_tester.py` (also with the real Chromium and a real QEMU; fails without them) |
 | Goal drafts | `test_goal_draft.py` |
