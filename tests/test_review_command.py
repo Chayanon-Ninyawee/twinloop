@@ -248,6 +248,22 @@ def test_the_same_lines_get_the_right_reason(repo, before, after, why):
     assert not c.files and c.left_out == {why: ["x.py"]}
 
 
+@pytest.mark.parametrize("filemode", ["true", "false"])
+def test_a_file_that_became_a_link_with_the_same_text_is_a_change(repo, filemode):
+    (repo / "to_link").write_bytes(b"../x")
+    (repo / "to_file").symlink_to("../y")
+    commit(repo)
+    git(repo, "config", "core.filemode", filemode)
+    (repo / "to_link").unlink()
+    (repo / "to_link").symlink_to("../x")
+    (repo / "to_file").unlink()
+    (repo / "to_file").write_bytes(b"../y")
+    c = look(repo)
+    assert not c.left_out
+    assert seen(c)["to_link"] == "--- a/to_link\n+++ b/to_link (a link; its text is where it leads)\n@@ -1,1 +1,1 @@\n-../x\n+../x"
+    assert seen(c)["to_file"] == "--- a/to_file (a link; its text is where it led)\n+++ b/to_file\n@@ -1,1 +1,1 @@\n-../y\n+../y"
+
+
 def test_submodules_and_sparse_checkouts(repo, tmp_path):
     other = tmp_path / "other"
     subprocess.run(["git", "clone", "-q", str(repo), str(other)], check=True)

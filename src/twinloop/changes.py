@@ -221,7 +221,7 @@ def read(root: Path, since: str, hidden: Callable[[list[str]], set[str]]) -> Cha
     exec_counts = _git(root, "config", "--type=bool", "--get", "core.filemode", ok=(0, 1)).strip() != b"false"
     c = Changes(what, names={n for n in [*index, *loose] if not n.endswith("/")})
 
-    todo: list[tuple[str, str, _Now | str | None]] = []  # name, object before, now (a str: that object)
+    todo: list[tuple[str, str, _Now | str | None, bool]] = []  # name, object before, now (a str: that object), was a link
     for name in sorted({*old, *index, *loose}):
         mode, sha = old.get(name, ("", ""))
         staged = index.get(name)
@@ -242,7 +242,7 @@ def read(root: Path, since: str, hidden: Callable[[list[str]], set[str]]) -> Cha
                 now = staged[1]
         if now == sha or now is None and not sha:
             continue
-        if isinstance(now, _Now) and now.sha == sha:
+        if isinstance(now, _Now) and now.sha == sha and (now.mode == LINK) == (mode == LINK):
             if now.mode != mode:
                 if exec_counts:
                     c.leave_out("only its mode changed (whether it can be run as a program)", name)
@@ -250,7 +250,7 @@ def read(root: Path, since: str, hidden: Callable[[list[str]], set[str]]) -> Cha
         if why := _not_ours(name, tracked=bool(sha or staged)):
             c.leave_out(*why)
             continue
-        todo.append((name, sha, now))
+        todo.append((name, sha, now, mode == LINK))
 
     secret = hidden([name for name, *_ in todo])
     for name in sorted(secret):
@@ -258,14 +258,14 @@ def read(root: Path, since: str, hidden: Callable[[list[str]], set[str]]) -> Cha
     todo = [t for t in todo if t[0] not in secret]
     for i in range(0, len(todo), AT_ONCE):
         some = todo[i:i + AT_ONCE]
-        blobs = _blobs(root, [s for _, sha, now in some for s in (sha, now if isinstance(now, str) else "") if s])
-        for name, sha, now in some:
-            _compare(c, blobs, name, sha, now)
+        blobs = _blobs(root, [s for _, sha, now, _ in some for s in (sha, now if isinstance(now, str) else "") if s])
+        for name, sha, now, was_link in some:
+            _compare(c, blobs, name, sha, now, was_link)
     c.files.sort()
     return c
 
 
-def _compare(c: Changes, blobs: dict[str, bytes | None], name: str, sha: str, now: _Now | str | None) -> None:
+def _compare(c: Changes, blobs: dict[str, bytes | None], name: str, sha: str, now: _Now | str | None, was_link: bool = False) -> None:
     if any(s and s not in blobs for s in (sha, now if isinstance(now, str) else "")):
         c.leave_out("its earlier version isn't in this repository", name)
         return
@@ -285,12 +285,17 @@ def _compare(c: Changes, blobs: dict[str, bytes | None], name: str, sha: str, no
         return
     a, b = _lines(before), _lines(after)
     diff = list(difflib.unified_diff(a, b, f"a/{shown(name)}" if sha else "/dev/null", f"b/{shown(name)}" if now is not None else "/dev/null", lineterm=""))
+    is_link = isinstance(now, _Now) and now.mode == LINK
+    if not diff and isinstance(now, _Now) and is_link != was_link:  # the same text, as a file and as a link
+        diff = [f"--- a/{shown(name)}", f"+++ b/{shown(name)}", f"@@ -1,{len(a)} +1,{len(b)} @@", *(f"-{row}" for row in a), *(f"+{row}" for row in b)]
     if not diff:
         if a or sha and now is not None:
             c.leave_out(_same_text(before, after), name)
             return
         diff = [f"--- {f'a/{shown(name)}' if sha else '/dev/null'}", f"+++ {f'b/{shown(name)}' if now is not None else '/dev/null'}", "@@ -0,0 +0,0 @@ (an empty file)"]
-    if isinstance(now, _Now) and now.mode == LINK:
+    if was_link and now is not None and not is_link:
+        diff[0] += " (a link; its text is where it led)"
+    if is_link:
         diff[1] += " (a link; its text is where it leads)"
     long = False
     for i, row in enumerate(diff[2:], 2):
