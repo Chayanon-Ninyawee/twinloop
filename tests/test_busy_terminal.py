@@ -37,6 +37,7 @@ SCRIPTS = {
     "view": [UseTool("Bash", {"command": "ls"}, "\\n".join(f"row {i}" for i in range(1, 101))), Wait(2), Say("All finished.")],
     "review": [UseTool("Bash", {"command": "echo n >> n.txt"}), Say("Made it.")],
     "run": [Say("Hi.")],
+    "ponder": [Think("\\n".join(f"thought {i} about it" for i in range(1, 7))), Wait(1.5), UseTool("Read", {"file_path": "a.py"}), Wait(1.5), Say("Short.")],
     "code": [Say("Before.\\n\\n```sh\\necho " + "long " * 30 + "\\necho short\\n```\\n\\nSee [the docs](https://example.com/docs) and **this**.")],
     "long": [UseTool("Bash", {"command": "ls"}, "\\n".join(f"row {i}" for i in range(1, 101))), Wait(2.5), Say("Next."),
              UseTool("Bash", {"command": "git commit -qm hi"}), Say("All finished.")],

@@ -19,6 +19,7 @@ import os
 import re
 import sys
 import time
+from collections import deque
 from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
@@ -417,6 +418,11 @@ class PromptInput:
         self._unlocked_until = 0.0  # Tab was pressed at such a question
         self.tail: Tail | None = None  # the last rows of output on the screen (set by the UI); None: not known
         self._lifted = 0  # so many of them are under the box now: it moved up to make room for the list
+        # Below 0: the box is so many rows lower than the output ends, to stay in the last rows of the screen.
+        self._reached = False  # the box has been in the last row of the screen: from then on it stays there
+        self._asked: deque[tuple[int, int, int]] = deque()  # for each question where the cursor is: (tail.forgotten, tail.count, _lifted) then
+        self._rows = 0  # how high the screen was when the terminal last said where the box is
+        self._needs = 0  # rows from where the output ends to the end of the box as it is drawn now; 0: it isn't drawn
         self._tab_first_until = 0.0  # a key came without it: the question says so for a moment
         self.before_view: Callable[[], None] = lambda: None
         self.runs = Runs()         # its other tabs; while one works, a line under the box says so
@@ -542,20 +548,38 @@ class PromptInput:
         self.tasks.app.timeoutlen = 0.4
         self.tasks.app.key_processor.before_key_press += self._key_pressed
         self.tasks.app.before_render += self._before_render
-        told = self.tasks.app.renderer.report_absolute_cursor_row
+        self.tasks.app.after_render += self._after_render
+        renderer = self.tasks.app.renderer
+        told, ask = renderer.report_absolute_cursor_row, renderer.request_absolute_cursor_position
 
-        def where(row: int) -> None:  # the terminal's answer: where the box begins
-            told(row)
-            if self.tail is not None:
-                self.tail.seen_at(self.tasks.app.output.get_size().rows - row + 1 - self._lifted)
+        def asking() -> None:  # the answer comes later: remember what it is about
+            waiting = len(renderer._waiting_for_cpr_futures)
+            ask()
+            if len(renderer._waiting_for_cpr_futures) > waiting and self.tail is not None:
+                self._asked.append((self.tail.forgotten, self.tail.count, self._lifted))
 
-        self.tasks.app.renderer.report_absolute_cursor_row = where  # type: ignore[method-assign]
+        def where(row: int) -> None:  # the terminal's answer: where the box began when it was asked
+            while len(self._asked) > max(1, len(renderer._waiting_for_cpr_futures)):
+                self._asked.popleft()  # prompt_toolkit gave up waiting for those
+            if self.tail is None or not self._asked:
+                told(row)
+                return
+            forgotten, count, lifted = self._asked.popleft()
+            # The renderer takes the answer for where the box begins now, and draws down to the last row from there.
+            told(max(1, row + lifted - self._lifted))
+            self._rows = self.tasks.app.output.get_size().rows
+            if forgotten == self.tail.forgotten:  # else rows were written since that can't be counted
+                self.tail.seen_at(self._rows - row + 1 - lifted - (self.tail.count - count))
+                self._scrolled()  # the box was drawn since
+
+        renderer.request_absolute_cursor_position = asking  # type: ignore[method-assign]
+        renderer.report_absolute_cursor_row = where  # type: ignore[method-assign]
 
         @kb.add("c-l", eager=True)
         def _(event):  # the screen is emptied: no row above the box is what it was
             if self.tail is not None:
                 self.tail.forget()
-            self._lifted = 0
+            self._lifted, self._reached = 0, False
             event.app.renderer.clear()
 
         akb = KeyBindings()
@@ -815,6 +839,7 @@ class PromptInput:
         if app is None:
             return False
         app.renderer.erase()
+        self._needs = 0
         self._back(app)
         put()
         app.invalidate()
@@ -844,8 +869,41 @@ class PromptInput:
             return 0
         return missing
 
+    def _drop_wanted(self, app) -> int:
+        """How many rows lower than the output ends the box should begin. Once it has
+        been in the last row of the screen it stays there: when it gets shorter (the
+        lines about what the agent is doing go away), the free rows are between the
+        output and the box, where the next output goes, and not under the box for good."""
+        tail = self.tail
+        size = app.output.get_size()
+        if tail is None or tail.below is None or not self._reached or app.is_done or self._view_open or size.columns != tail.width or size.rows != self._rows:
+            return 0
+        return max(0, tail.below - app.layout.container.preferred_height(size.columns, size.rows).preferred)
+
+    def _after_render(self, app) -> None:
+        """The terminal scrolled if the box needed more rows than there were."""
+        if self.tail is None or app is not self.tasks.app or self._view_open:
+            return
+        size = app.output.get_size()
+        self._needs = 0 if app.is_done else min(size.rows, app.layout.container.preferred_height(size.columns, size.rows).preferred) - self._lifted
+        if size.rows == self._rows and size.columns == self.tail.width:
+            self._scrolled()
+
+    def _scrolled(self) -> None:
+        tail = self.tail
+        if tail is None or tail.below is None or not self._needs:
+            return
+        if self._needs >= tail.below:
+            self._reached = True
+            tail.below = min(self._needs, self._rows)
+
     def _back(self, app) -> None:
-        """The cursor is where the moved box began: write the rows it covered again."""
+        """The cursor is where the moved box began: write the rows it covered again,
+        or go up to where the output ends."""
+        if self._lifted < 0:
+            app.output.cursor_up(-self._lifted)
+            app.output.flush()
+            self._lifted = 0
         if not self._lifted:
             return
         rows, self._lifted = (self.tail.last(self._lifted) if self.tail is not None else None) or [], 0
@@ -855,20 +913,29 @@ class PromptInput:
     def _before_render(self, app) -> None:
         if self.tail is None or app is not self.tasks.app:
             return
-        if self._lifted and app.output.get_size().columns != self.tail.width:
+        size = app.output.get_size()
+        if size.rows != self._rows:  # another height: where the box is isn't known until the terminal says
+            self.tail.below = None
+            if self._lifted < 0:
+                app.renderer.erase()
+                self._back(app)
+        if self._lifted > 0 and size.columns != self.tail.width:
             app.renderer.erase()  # the terminal laid the screen out anew: put them back as well as that goes
             self._back(app)
             self.tail.forget()
             return
-        want = self._lift_wanted(app)
+        want = self._lift_wanted(app) or -self._drop_wanted(app)
         if want == self._lifted:
             return
         app.renderer.erase()
+        self._needs = 0
         self._back(app)
-        if want:
+        if want > 0:
             app.output.cursor_up(want)
-            app.output.flush()
-            self._lifted = want
+        elif want:
+            app.output.cursor_down(-want)
+        app.output.flush()
+        self._lifted = want
 
     def _live_text(self):
         from prompt_toolkit.formatted_text import FormattedText

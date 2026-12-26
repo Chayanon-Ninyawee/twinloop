@@ -202,3 +202,91 @@ def test_the_box_closes_under_the_open_list(start):
     end = next(n for n, row in enumerate(rows) if row.startswith("command line (Ctrl+J"))
     assert rows[end - 3].startswith("  :w  ") and "cancel" in "\n".join(rows[end + 1:end + 4]), rows[end - 3:end + 5]
     assert len(t.screen.split("\n")) == ROWS
+
+
+def rows_of(t):
+    return ["".join(row).rstrip() for row in t.lines]
+
+
+def test_the_box_stays_in_the_last_rows_when_the_lines_above_it_go_away(start):
+    """While the agent thinks, lines about it stand above the box. When they go and
+    less output takes their place, the free rows used to stay under the box for good."""
+    t = start("ponder")
+    t.until("completed")
+    for i in range(4):
+        t.pump(0.4)
+        t.send(f"again {i}\x13")
+        t.until(f"again {i}")
+        t.pump(4.5)
+        rows = rows_of(t)
+        if not t.past:
+            continue
+        assert rows[-1].startswith(" INSERT") and rows[-4].startswith("╭"), "the box is in the last rows"
+        last = max(n for n, row in enumerate(rows[:-4]) if row)
+        assert last < ROWS - 5 and rows[last].startswith("✓ completed"), "the free rows are between the output and the box"
+    assert t.past, "the screen was full"
+    t.send("next\x13")
+    t.until("next")
+    t.pump(0.5)
+    said = [row for row in t.everything.split("\n") if row.strip() and not row.startswith((" INSERT", "╭", "│", "╰", "  thought", "⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"))]
+    at = said.index(" you ❯ again 0")
+    one = [" you ❯ again {}", "⏺ Read  a.py", "  ⎿ ok", "Short."]
+    for i in range(4):
+        assert said[at + 5 * i:at + 5 * i + 4] == [s.format(i) for s in one], "every row once, in order"
+        assert said[at + 5 * i + 4].startswith("✓ completed")
+    assert said[at + 20] == " you ❯ next"
+    whole = t.everything.split("\n")
+    for mine in (" you ❯ again 0", " you ❯ again 3", " you ❯ next"):  # the first one came before the screen was full
+        at = whole.index(mine)
+        assert whole[at - 2].startswith("✓ completed") and not whole[at - 1], "what comes next goes where the output ended: no more empty rows than ever"
+
+
+def test_a_box_that_never_was_at_the_bottom_stays_under_the_output(start):
+    t = start("ponder")
+    t.pump(5)
+    rows = [row for row in rows_of(t)]
+    top = next(n for n, row in enumerate(rows) if row.startswith("╭"))
+    assert rows[top - 2].startswith("✓ completed") and not rows[top - 1] and not t.past and not any(rows[top + 4:])
+
+
+def held_at_the_bottom(t):
+    t.until("completed")
+    for i in range(3):
+        t.pump(0.4)
+        t.send(f"again {i}\x13")
+        t.until(f"again {i}")
+        t.pump(4.5)
+    rows = rows_of(t)
+    assert t.past and rows[-4].startswith("╭") and not rows[-5], "the box is in the last rows, with free rows above it"
+
+
+def test_the_list_takes_the_free_rows_above_a_box_held_at_the_bottom(start):
+    t = start("ponder")
+    held_at_the_bottom(t)
+    before, scrolled = cells(t), len(t.past)
+    open_list(t)
+    now = rows_of(t)
+    assert [row.split()[0] for row in now[-5:-1]] == [":run", ":review", ":rewind", ":remember"] and now[-6] == ":r"
+    assert len(t.past) == scrolled and sum(row.startswith("✓ completed") for row in now) == sum(row.startswith("✓ completed") for row in rows_of_cells(before))
+    t.send("\x1b")
+    t.pump(0.5)
+    t.send("i")
+    t.pump(0.3)
+    assert cells(t) == before and len(t.past) == scrolled
+
+
+def rows_of_cells(seen):
+    return ["".join(c for c, _ in row).rstrip() for row in seen]
+
+
+def test_quitting_with_the_box_held_at_the_bottom_goes_on_where_the_output_ended(start):
+    t = start("ponder")
+    held_at_the_bottom(t)
+    t.send("\x1b")
+    t.send(":q\r")
+    t.until("HISTORY")
+    t.pump(0.5)
+    rows = [row for row in t.everything.split("\n")]
+    last = max(n for n, row in enumerate(rows) if row.startswith("✓ completed"))
+    rest = [row for row in rows[last + 1:] if row.strip()]
+    assert rows[last + 2].startswith(":q") and not any(row.startswith(("╭", "│", "╰", " INSERT", " COMMAND")) for row in rest), rest

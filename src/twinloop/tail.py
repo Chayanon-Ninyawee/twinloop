@@ -62,11 +62,14 @@ class Tail:
         self._lost = False     # until the next new line: where the cursor is isn't known
         self._unsure = False   # the row has a character that isn't one cell wide
         self._rest = ""        # the beginning of a code whose end hasn't come
+        self.count = 0         # rows begun, ever
+        self.forgotten = 0     # how often forget() was called
 
     def forget(self) -> None:
         """Something reached the screen that this can't follow."""
         self.rows.clear()
         self.below = None
+        self.forgotten += 1
         self._text, self._x, self._lost, self._rest, self._unsure = "", 0, True, "", False
 
     def at_start(self) -> bool:
@@ -95,6 +98,7 @@ class Tail:
         else:
             self.rows.append(Row(self._before, self._text, goes_on))
         self._unsure = False
+        self.count += 1
         if self.below is not None:
             self.below = max(1, self.below - 1)
         self._text, self._x, self._before = "", 0, self._state()
