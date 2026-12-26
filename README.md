@@ -227,11 +227,14 @@ come out by the rules above. A commit that moves a submodule comes out if you ha
 #### Goals (`:goal`)
 
 ```
-:check uv run pytest -q
 :goal add CSV export, with tests
+check: uv run pytest -q
+freeze: tests/conftest.py pyproject.toml
 ```
 
-The agent works until the check passes and a reviewer agrees. **twinloop runs the check itself**, in a fresh
+Every goal has its own check, as its last line: a command that exits with 0 only once the goal is reached. A goal without one
+doesn't start, and your text goes back into the input box. If you don't know a good check, `:goal draft` (below) proposes one.
+`freeze:` is optional. The agent works until the check passes and a reviewer agrees. **twinloop runs the check itself**, in a fresh
 box over the same files: an empty `/tmp`, an empty home folder and none of the programs the agent left running.
 Only exit code 0 passes, and the agent saying it's done counts for nothing.
 If it fails, the agent gets the output and goes on.
@@ -259,21 +262,18 @@ A separate model run reads the project (only reads: no commands, edits, web or a
 of requirements, a check, files to freeze, and questions where your answer would change the result. twinloop then tries the check once, in a
 fresh box whose changes are thrown away, and shows how it ends now. A check that passes already proves nothing, and the draft says so.
 
-- `y` starts it, `e` opens it in your `$EDITOR`, `a` answers the questions or asks for changes, `n` or Enter throws it away.
-  If a change brings another check, that one is tried too.
-- Nothing is saved or started before `y`. Then the check and the frozen files become the project's `:check` and `:freeze`, for later goals too.
-- If you already have another `:check`, that one is tried too (Ctrl+C skips it). After `y` you see the old and the new check one below
-  the other, with how each ends now. The old one may not test this goal, and if it passes before any work, you're told so.
-  Enter keeps the old one. `r`, then Enter, uses the new one, for later goals too. A second `y` never replaces yours.
-- If you have your own `:freeze`, it asks about that separately, and Enter keeps yours.
+- `y` starts it, `q` adds it to [the queue](#the-goal-queue-queue) instead, `e` opens it in your `$EDITOR`, `a` answers the questions or
+  asks for changes, `n` or Enter throws it away. If a change brings another check, that one is tried too.
+- Nothing is saved or started before `y` or `q`. The check and the frozen files are this goal's own, and nothing of them stays for later goals.
 - What you type while it works goes into the next version of the draft. Its tokens don't count toward the goal's limit.
 - The files it reads can mislead it, so read the requirements and the check before you say yes: the goal is built on them.
 
-- `:check <command>` is kept for the project, and only you can change it. Without one
-  (`:check off`) the agent proposes a check. You see it when it runs and in the report,
-  but it isn't asked about: it runs in the box, like everything else.
-- `:freeze tests/ pyproject.toml` keeps your version of files or folders during goals: twinloop puts them back before each check, removes
-  what was added to a frozen folder (packages installed there too), and tells you and the agent. If the check itself changes them, it counts as failed. `:freeze off` ends it.
+- **The check** (`check: <command>`, one line) is yours: the agent can't change it or propose another. It runs in the box, so it asks nothing.
+  `:goal` alone takes the text in the input box, where Enter makes the new lines.
+- **Frozen files** (`freeze: tests/ pyproject.toml`) stay your version while the goal runs: twinloop puts them back before each check, removes
+  what was added to a frozen folder (packages installed there too), and tells you and the agent. If the check itself changes them, it counts as failed.
+- `:goal continue` goes on with the same check and frozen files. Lines `check:` and `freeze:` below it replace them (`freeze: none` freezes nothing).
+- There is no `:check` or `:freeze` any more. If you had set them, twinloop names them once at start, and `:check` shows them again.
 - `:goal also <requirement>` adds something to the goal, also while it runs. The agent gets a round for it and the reviewer
   checks it. Ordinary messages only guide the agent.
 - Until the goal is reached, only memory notes leave the box. Commands for your computer
@@ -333,8 +333,7 @@ freeze: tests/conftest.py pyproject.toml
 - **A check that takes long is what makes a queue slow**, because each round of each goal runs it. Name the new test file and the test folder in one
   command, as above: it fails while the file is missing, and runs no test twice, as `pytest tests/test_json.py && pytest` would.
 - **Its own check and frozen files.** The last lines `check:` and `freeze:` are for this goal only (`freeze: none` freezes nothing).
-  Without them it gets a copy of the project's `:check` and `:freeze` as they are now, and shows them. Changing those later
-  doesn't change it, and it doesn't change those. Without any check, it isn't queued. `:queue add` alone takes the text in the input box.
+  Without a check, it isn't queued. `:queue add` alone takes the text in the input box, and `q` on a [draft](#goals-goal) queues that.
 - `:queue` shows the list. `:queue move 3 1` and `:queue remove 2` change it. These and `add` also work while it runs.
 - `:queue start` works on it. Each goal that passes comes out at once, with its report and **its own `:undo`**: undoing the last goal
   leaves the ones before it. What was still in the box before the first goal comes out first, as its own step.
@@ -668,7 +667,6 @@ This file goes into git, so everyone who works on the project gets the same rule
 deny = ["Read(private/**)"]
 
 [doors]
-check    = "uv run pytest -q"                                          # for :goal
 folders  = [{ name = "library", access = "read", why = "shared types" }]   # or access = "write"
 tools    = ["ffmpeg"]
 commands = ["systemctl --user restart myapp"]
@@ -685,8 +683,9 @@ Anyone who can change the repository can write this file, so **nothing in it ope
   yes opened is closed again, except a folder where the agent's work hasn't come out yet.
 - A yes does the same as `:open`, `:tools add`, `:allow`, `:sites add` and `:mcp add`, so what those refuse can't be asked for. A site counts in this project only.
 - Folders and programs are names, because their place differs for everyone. twinloop asks you where the folder is and looks for the program on your `PATH`.
-- What you opened or closed yourself stays that way, and your own `:check` counts before the project's. After an `n`, you can still open the door yourself.
+- What you opened or closed yourself stays that way. After an `n`, you can still open the door yourself.
 - If the agent changes the file, the change waits in `:waiting`.
+- `check` under `[doors]` is from before every goal had its own check and does nothing. twinloop says so at start if the file has it.
 
 `:access` lists what is open for this project with who asked for it (you, `.twinloop.toml` or `.twinloop.local.toml`), and what you said no to.
 

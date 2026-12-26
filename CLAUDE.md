@@ -159,16 +159,15 @@ What must hold:
      - Goals (`goal.py`, `:goal`): only exit code 0 of the check, from a fresh box (`Workshop.run_check`), passes; never the
        agent's words or the output. After that the reviewer (`reviewer.py`) can only hold work back: never let it make up
        for a failed check, and no clear answer is never a yes. It gets no words or notes of the agent, and `gate.for_review`
-       only lets it read, in a read-only box. Only the user freezes files (`:freeze`); `Box.put_back` restores them before
-       the check. Until then only notes leave (`gate.notes_leave`), and commands for outside are listed, not asked. A check
-       the agent proposed gets no more than its own commands (`gate.why_not_check`), and never replaces yours. All rounds
+       only lets it read, in a read-only box. A goal's check and frozen files are only what the user typed or said yes to in a
+       draft: none, no goal. `Box.put_back` restores frozen files before the check. Until then only notes leave (`gate.notes_leave`), and commands for outside are listed, not asked. All rounds
        share one task id (`gate.goal`). The report always names changed tests.
      - Tester (`tester.py`): off by default, only after check and reviewer, and only holds work back; no clear answer is never a yes.
        It hears only the goal: no notes, git or check. Its box throws all changes away (`Workshop.for_tester`); `gate.for_test`
        allows nothing outside it.
      - Goal drafts (`draft.py`, `:goal draft`): the engine only reads (`gate.for_draft`), its check is tried only with
-       `gate.try_check` (the agent's rights, all changes thrown away). Show all of a draft; save or start nothing before the
-       user's yes, and never replace their `:check` or `:freeze` without another.
+       `gate.try_check` (the agent's rights, `gate.why_not_check`, all changes thrown away). Show all of a draft; save, start
+       or queue nothing before the user's yes.
      - Goal queue (`goalqueue.py`, `aside.py`): only `:queue start` starts it. Unfinished or held work is set aside whole;
        never pick files, and never delete it without the user.
      - Sub-agents (`subagents.py`): only the boxed main agent's gate offers them (`gate.specs()`), for every engine; the

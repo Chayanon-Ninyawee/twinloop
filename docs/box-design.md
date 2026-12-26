@@ -90,8 +90,8 @@ screen with `:access` (replaces `:perms`), and the doors used in the final repor
 
 ## The goal loop
 
-1. You give a goal and, if you like, a check command. Without one, the agent
-   proposes one and you see it.
+1. You give a goal and its check command, as the goal's last line (`check:`). Without a
+   check no goal starts: `:goal draft` proposes one, and you say yes to it.
 2. The agent works and commits as it likes.
 3. When it says it's done, **twinloop** runs the check in a fresh box over the
    same files. The agent's word doesn't count.
@@ -102,7 +102,7 @@ screen with `:access` (replaces `:perms`), and the doors used in the final repor
 5. One report: the agent's conclusion (its `CONCLUSION:` part, shown only here and marked as its words), what changed, the check's result, doors used, what waits, and
    **whether tests or the check itself were changed**. One `:undo`, commits included.
 
-Files you froze (`:freeze`) are your version again before each check
+Files the goal froze (its `freeze:` line) are your version again before each check
 (`Box.put_back`), compiled files and package folders inside are removed, and commits that
 changed them make the check fail. The reviewer has its own box, where everything is
 read-only, `/tmp` is empty and there are no memory notes (`Workshop.for_reviewer`).
@@ -118,7 +118,12 @@ Errors of the service are tried again after a wait (`Done.temporary`).
 reviewer's kind of gate and box, so it only reads. Its check is tried with
 `gate.try_check`: a fresh box where everything the box could write to is a
 throwaway layer, so neither the project, its git nor a stopped goal's work changes.
-Nothing is saved before the user's yes.
+Nothing is saved before the user's yes: `y` starts the goal, `q` puts it in the queue (`goalqueue.put`),
+both with the draft's own check and frozen files.
+
+A goal's check and frozen files are its own (`goalqueue.its_own` reads the last lines `check:` and `freeze:`; `Saved` keeps them
+only while a goal that stopped waits). There is no check of the project: what `:check` and `:freeze` once held is kept as
+`Saved.old_check` and `old_freeze`, only to tell the user once. The agent can't propose a check, and `check` under `[doors]` opens nothing.
 
 A passing check proves only what it checks: the agent writes code *and* can write
 tests, so the report must make changed tests easy to see.
@@ -418,7 +423,7 @@ working until step 5.
 
 1. **Done.** Wall and tools: empty-start box that stays open, our tools, limits, `:access`.
 2. **Done.** Way in and out: paused box, faster copy, commits and `:undo` together.
-3. **Done.** Goal loop and report (`:goal`, `:check`).
+3. **Done.** Goal loop and report (`:goal`; `:check` and `:freeze` have since become lines of the goal).
 4. **Done.** Worktrees, submodules, nested repositories, old conversations.
 5. **Done.** Box always on, `--no-box`, old code deleted.
 6. **Done.** Better doors. `:open PATH` to read (a copy, like the project's, not a window onto
