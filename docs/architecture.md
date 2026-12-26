@@ -275,6 +275,13 @@ form in `CLAUDE.md` still binds, and nothing here loosens it.
   for `:undo`; a plain entry (the yes for a held file) never does. `n` is `Box.discard()`: the box gets your version. Something that can't be read on your
   side, or a file you saved during the bring-out, stays a plain conflict.
 - `Repl.fill_box()` tells the agent once for each such file (`_both_news`, sent by `_door_news()`): words only.
+- What waits, for you to see: `Box._sort()` decides what is held, for `bring_out()` and for `Box.waits()`, which moves and notes nothing
+  (`gate.waits()`, while the box is shut). `Repl.look_for_waiting()` uses it once at start; after that `_still_held`, `_still_both` and
+  `_still_commits` come from each `empty_box()`. They feed the line before a task and the count in `toolbar()`, and decide nothing.
+- `Held.batch` marks files held only for being among more than `max_deletes` deleted or emptied ones. `Repl._answer_many()` asks about
+  those together; the yes still carries each file's entry, so `bring_out()` checks each. A file held for any other reason is never in it.
+- `box_git.HOLDS` is the reason of a commit that holds a held file. After a no to that file `Repl._commits_without()` says the commit
+  is stuck, and `_no_news` tells the agent once (`_door_news()`): words only.
 - `openbox.BoxConfig` is `[box]` in the user config, parsed by `cli.amain` before the gate is made: `max_deletes` goes to every `Box` the gate makes
   (`gate._make_box`), the others become `openbox.Limits` for the `Workshop`. Nothing reads these from a project file.
 
@@ -334,7 +341,7 @@ The offline suite runs up to 12 tests at once (`pytest-xdist`; `tests/conftest.p
 | `:open ... write` | `test_folder_write.py` |
 | Repositories inside the project | `test_box_repos.py` |
 | `[box]` in the user config (deleted files that wait, memory, processes, disk), and a file both of you changed: the choice in `:waiting` | `test_box_limits.py` |
-| What waits is said again before the next task (`Repl._still_held`: only words), the agent knows `:waiting`, a held file that is secret by name once it is yours | `test_waiting_reminder.py` |
+| What waits is said again before the next task and at start (`gate.waits()`, only a look), the count in the status line, one answer for many deleted files, `v` in `:waiting`, waiting commits and a no to a file they hold, a held file that is secret by name once it is yours | `test_waiting_reminder.py` |
 | Goals and the reviewer | `test_goal.py`, `test_goal_limits.py`, `test_reviewer.py` |
 | The tester | `test_tester.py` (also with the real Chromium and a real QEMU; fails without them) |
 | Goal drafts | `test_goal_draft.py` |

@@ -139,8 +139,15 @@ running. After each task twinloop brings the work to your project by itself:
   holding them. Nothing stops for it: one line says so, and `:waiting` shows
   each change when you want: `y` puts it in the project, `n` drops it, Enter
   leaves it for later. A `y` is for exactly what you saw.
-  What still waits is said again before your next task, and the agent is told to name `:waiting` when it
-  mentions such files.
+  What still waits is said again before your next task and when you start twinloop again, the status line
+  counts it (`2 wait in the box (:waiting)`), and the agent is told to name `:waiting` when it mentions such files.
+  In `:waiting`:
+  - A change longer than 200 lines is cut, and says so: `v` shows all of it, then asks again.
+  - Files that wait only because the agent deleted or emptied more than `max_deletes` at once are one list with
+    one question: `y` for all, `n` for none, `o` to go through them one by one. Nothing else is ever answered together.
+  - Commits that couldn't come out are named with the reason. If you said no to a file that such a commit holds,
+    the commit can't come out as it is: you are told, and the agent hears it with your next task, so it can
+    commit again without the file.
 - Build output (`dist`, `target` ...) stays in the box.
 
 The box starts empty, and these are put in, nothing else:
