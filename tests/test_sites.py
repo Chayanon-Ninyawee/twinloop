@@ -179,8 +179,7 @@ async def test_waiting_fetches_of_that_site_are_answered_but_not_leaky_ones(proj
     assert [r.allowed for r in await asyncio.gather(*tasks)] == [True, True, False]
 
 
-async def test_sites_command(project, log):
-    _, g, out = await _chat(project, log, [":sites", f":sites add {HOST}", ":sites add github.com", ":sites", ":perms",
-                                           f":sites remove {HOST}", ":sites remove nope.org", ":sites what"], [])
-    assert "none yet" in out and "strangers can post" in out and "trusted sites" in out and "usage" in out
-    assert "isn't in your list" in out and g.rules.sites == () and sites.load() == ()
+async def test_the_sites_command_is_gone_and_says_where_they_are_now(project, log):
+    _, g, out = await _chat(project, log, [f":sites add {HOST}", ":sites"], [])
+    assert out.count(":sites is gone: a site is a line under [doors] sites in your settings now · :config") == 2
+    assert g.rules.sites == () and sites.here(project) == ()

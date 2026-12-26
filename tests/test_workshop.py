@@ -80,21 +80,25 @@ def test_what_can_never_be_added(home, proj, path):
     assert names(home, proj) == set()
 
 
-def test_add_and_remove(home, proj):
+def test_add_and_take_out(home, proj):
     other = home / "code/other"
     other.mkdir()
     program(home / "tools/bin/mine")
     program(home / ".local/bin/ruff")
     tooldoor.add("~/tools", home, proj)
     assert names(home, proj) == {"/tools", "/.local/bin/ruff"} and names(home, other) == {"/.local/bin/ruff"}
-    tooldoor.add("~/tools", home, proj, everywhere=True)
+    tooldoor.without(["~/.local/bin/ruff"], home, proj)                         # one twinloop finds by itself: without_tools
+    assert names(home, proj) == {"/tools"} and "/.local/bin/ruff" in names(home, other)
+    tooldoor.without([], home, proj)
+    assert names(home, proj) == {"/tools", "/.local/bin/ruff"}
+    assert tooldoor.take_back(str(home / "tools"), proj) and names(home, proj) == {"/.local/bin/ruff"}
+    assert not tooldoor.take_back(str(home / "tools"), proj)
+    tooldoor.add("~/tools", home, proj, everywhere=True)                         # from before: for every project,
     assert "/tools" in names(home, other)
-    assert tooldoor.remove("~/.local/bin/ruff", home, proj) and names(home, proj) == {"/tools"}
-    assert "/.local/bin/ruff" in names(home, other)
-    assert tooldoor.remove("~/tools", home, proj, everywhere=True) and names(home, proj) == set()
-    assert not tooldoor.remove("~/tools", home, proj)
-    tooldoor.add("~/tools", home, proj)
-    assert names(home, proj) == {"/tools"}
+    from twinloop import projectfile
+
+    projectfile.set_moved(other)                                                 # until that project's own file says what is open
+    assert "/tools" not in names(home, other) and "/tools" in names(home, proj)
 
 
 def test_an_added_folder_that_became_a_link_is_dropped(home, proj):

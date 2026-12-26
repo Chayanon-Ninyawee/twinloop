@@ -220,21 +220,6 @@ def add(raw: str, home: Path, project: Path, everywhere: bool = False) -> Path:
     return p
 
 
-def remove(raw: str, home: Path, project: Path, everywhere: bool = False) -> bool:
-    """Take it out, also one twinloop found by itself. False: wasn't there."""
-    p = os.path.normpath(_full(raw, home) if raw.startswith("~") else raw)
-    was = p in {t.path for t in listed(home, project)}
-    data = _load()
-    entry = data.setdefault("everywhere" if everywhere else str(project), {"add": [], "remove": []})
-    for key in ("everywhere", str(project)) if everywhere else (str(project),):
-        if key in data:
-            data[key]["add"] = [x for x in data[key]["add"] if x != p]
-    if was:
-        entry["remove"] = sorted({*entry["remove"], p})
-        _save(data)
-    return was
-
-
 def take_back(path: str, project: Path) -> bool:
     """Undo an add() for this project, and nothing else: what you added for
     every project, or twinloop finds by itself, stays."""

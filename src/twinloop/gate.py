@@ -135,8 +135,9 @@ BOX_GUIDANCE = (
     "Inside it nothing needs approval: edit, delete, build, test, run scripts and use git as you like, and work in a loop "
     "on your own (change, build, test, fix) until it works. Nothing else of the user's computer is in the box: not their "
     "home folder, and only the programs in /usr and in the tool folders on your PATH. If you need another program or "
-    "folder, say so at the end; only the user can add one (:tools add PATH for a program, :open PATH for a folder to read, "
-    ":open PATH write to change it too, :allow COMMAND for one exact command on their computer without asking). When the "
+    "folder, say so at the end, with the line for it; only the user can add one, in their settings (:config opens them; under "
+    "[doors]: tools for a program, folders for a folder to read or with access = \"write\" to change, commands for one exact "
+    "command on their computer without asking). When the "
     "task ends, twinloop copies your changes and commits to the user's project by itself, so don't try to. Files "
     "that run by themselves on the user's computer (.envrc, .vscode, .claude, git hooks ...) and commits holding them wait "
     "for the user's yes, which they give with :waiting: mention them and that command at the end. New commits only: rewriting commits the user already has isn't taken "
@@ -524,7 +525,7 @@ class PermissionGate:
 
         found = [f for f in folderdoor.listed(self.shop.home, self.project_root)[0] if f.write]
         if gone := [x for x in aside.info(self.box.dir, key).get("folders", []) if x not in [f.path for f in found]]:
-            raise ValueError(f"some of the work is in a folder that isn't open any more: :open {gone[0]} write")
+            raise ValueError(f"some of the work is in a folder that isn't open any more: put {gone[0]} back under [doors] folders, with access = \"write\" (:config)")
         return found
 
     def kept_shop(self, key: str) -> Any:

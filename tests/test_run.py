@@ -135,15 +135,15 @@ def test_the_agent_has_no_way_to_call_it():
     import twinloop
 
     files = {p.name: p.read_text() for p in Path(twinloop.__file__).parent.rglob("*.py")}
-    # projectdoors.py opens what you say yes to at start (.twinloop.toml), and only cli.py runs it.
-    # dropping.py asks you about files you dragged into the input box.
-    start = {"tooldoor.add", "folderdoor.open_", "folderdoor.close", "commanddoor.allow", "commanddoor.forget", "mcpdoor.add", "mcpdoor.remove", "vmdoor.add", "vmdoor.remove",
-             "vmdoor.set_kvm"}
-    for name in (".user_command", ".user_packages", ".drop_box", "drop.bring_in", "drop.read_picture", "tooldoor.remove", "projectdoors.Doors", "sites.set_here",
-                 "tooldoor.take_back", *start):
-        allowed = {"projectdoors.Doors": {"cli.py"}, "sites.set_here": {"projectdoors.py", "gate.py"},
-                   "tooldoor.take_back": {"projectdoors.py"},
-                   "drop.bring_in": {"dropping.py"}, "drop.read_picture": {"dropping.py"}}.get(name, {"ui.py"} | ({"projectdoors.py"} if name in start else set()))
+    # Doors are lines in your settings files. Only projectdoors.py opens and closes them: at start after your yes (cli.py),
+    # and for what you wrote with `:config` (ui.py). dropping.py asks you about files you dragged into the input box.
+    doors = {"tooldoor.add", "tooldoor.take_back", "tooldoor.without", "folderdoor.open_", "folderdoor.close", "commanddoor.allow", "commanddoor.forget",
+             "mcpdoor.add", "mcpdoor.remove", "vmdoor.add", "vmdoor.remove", "vmdoor.set_kvm", "projectfile.set_moved"}
+    for name in (".user_command", ".user_packages", ".drop_box", "drop.bring_in", "drop.read_picture", "projectdoors.Doors", "projectdoors.move",
+                 "projectdoors.edited", "sites.set_here", "configfile.write", "configfile.add", *doors):
+        allowed = {"projectdoors.Doors": {"cli.py"}, "projectdoors.move": {"cli.py"}, "projectdoors.edited": {"ui.py"},
+                   "sites.set_here": {"projectdoors.py", "gate.py"}, "configfile.write": {"ui.py"}, "configfile.add": {"projectdoors.py", "ui.py"},
+                   "drop.bring_in": {"dropping.py"}, "drop.read_picture": {"dropping.py"}}.get(name, {"projectdoors.py"} if name in doors else {"ui.py"})
         assert {n for n, text in files.items() if name + "(" in text or name + "," in text} == allowed, name
 
 

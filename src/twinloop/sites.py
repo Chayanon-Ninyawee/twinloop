@@ -174,7 +174,7 @@ def for_project(project: Path) -> tuple[str, ...]:
     """Every site you trust in this project."""
     from twinloop import projectfile
 
-    # The list for every project is from before sites were lines in a file: projectdoors.move() writes it into this project's.
+    # The list for every project is from before sites were lines in a file: `move` in projectdoors.py writes it into this project's.
     return tuple(sorted({*(() if projectfile.moved(project) else load()), *here(project)}))
 
 

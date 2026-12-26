@@ -631,25 +631,35 @@ async def test_the_change_is_on_your_screen_and_the_agent_hears_of_the_servers(s
 
 
 @needs_bwrap
-async def test_the_command(small, log):
+async def test_what_you_write_and_see(small, log):
+    from tests.config_help import config
+
     small.does()
     mcpdoor.remove("small", small.project_root)
-    said = await typed(small, log, ":mcp", ":mcp add small python3 server.py small.json", ":mcp", ":access", ":mcp remove small", ":mcp remove small", ":mcp")
-    assert "no MCP servers yet" in said and "12 tools" in said and "mcp_small_echo" in said and "aren't supported" in said
+    assert "no MCP servers yet" in await typed(small, log, ":mcp")
+    assert "✓ python3 server.py small.json" in await config(small, log, '[doors]\nmcp = [{ name = "small", command = "python3 server.py small.json" }]\n')
+    said = await typed(small, log, ":mcp", ":access")
+    assert "12 tools" in said and "mcp_small_echo" in said and "aren't supported" in said
     assert "starts   the MCP server small: python3 server.py small.json" in said and "start the MCP server small in the box" in said
-    assert "off the list" in said and "there is no MCP server small" in said and mcpdoor.listed(small.project_root) == []
+    assert "closed, because" in await config(small, log, "") and mcpdoor.listed(small.project_root) == []
+    assert "no MCP servers yet" in await typed(small, log, ":mcp")
     assert not any(n.startswith("mcp_") for n in names(small))
 
 
 @needs_bwrap
-async def test_the_command_says_why_it_does_not_start(small, log):
-    said = await typed(small, log, ":mcp add gone no-such-program-here", ":mcp add gone other", ":mcp add", ":mcp add X y", ":mcp what")
-    assert "exit code 127" in said and "must be installed" in said and "already" in said and "usage:" in said and "small letters" in said
+async def test_one_that_does_not_start_says_why(small, log):
+    from tests.config_help import config
+
+    await config(small, log, '[doors]\nmcp = [{ name = "gone", command = "no-such-program-here" }]\n')
+    said = await typed(small, log, ":mcp", ":mcp add gone other")
+    assert "exit code 127" in said and ":mcp only shows them" in said
+    said = await config(small, log, '[doors]\nmcp = [{ name = "X", command = "y" }]\n')
+    assert "not opened" in said and "small letters" in said
 
 
 async def test_without_a_box_it_says_so(proj, log):  # noqa: F811
-    said = await typed(PermissionGate(proj, log, rules=parse_rules(None, "t")), log, ":mcp add x y", ":mcp")
-    assert said.count("they need the box") == 2 and mcpdoor.listed(proj) == []
+    said = await typed(PermissionGate(proj, log, rules=parse_rules(None, "t")), log, ":mcp")
+    assert said.count("they need the box") == 1 and mcpdoor.listed(proj) == []
 
 
 @needs_bwrap
@@ -660,7 +670,7 @@ async def test_while_a_task_runs_you_only_look(small, log):
     ui.running = True
     await ui._busy_command(":mcp")
     await ui._busy_command(":mcp add other x")
-    await ui._busy_command(":mcp remove small")
+    await ui._busy_command(":config")
     assert "mcp_small_echo" in out.getvalue() and out.getvalue().count("not while a task") == 2
     assert [e.name for e in mcpdoor.listed(small.project_root)] == ["small"]
 

@@ -27,6 +27,7 @@ from tests.test_screen import Picture
 from tests.test_subagents import noone, started
 from tests.tiny_vm.build import build
 from tests.helpers import running
+from tests.config_help import config
 from twinloop import box_vm, browser, sandbox, vm, vmdoor, wall
 from twinloop.access import one_line, sections
 from twinloop.gate import PermissionGate
@@ -462,15 +463,15 @@ async def test_kvm_is_closed_until_you_open_it(lab, log, proj, monkeypatch):
     device = lambda: [m for m in lab.shop.plan()[0] if m.how == "device"]  # noqa: E731
     assert not vmdoor.kvm(proj) and device() == []
     assert "without KVM, so slowly" in await ok(lab, "start", image="tiny")
-    assert "KVM is closed" in await typed(lab, log, ":vm")
-    out = await typed(lab, log, ":vm kvm on", ":vm")
-    assert "the risk: every program in the box" in out and "KVM is open" in out
+    assert "KVM is closed" in await typed(lab, log, ":access")
+    assert "✓ /dev/kvm" in await config(lab, log, "[doors]\nkvm = true\n")
+    assert "KVM is open" in await typed(lab, log, ":access")
     assert device() == [Mount("device", "/dev/kvm", "/dev/kvm", wall.DEVICES, "you opened it")]
     assert not [m for m in lab.shop.for_reviewer().plan()[0] if m.how == "device"]
     shown = str(sections(lab, lab.shop.plan()[0], lab.preview))
     assert "every program in the box can use it" in shown and "could get out of the box" in shown and "KVM is open" in shown
     assert vmdoor.kvm(proj) and not vmdoor.kvm(proj / "other")
-    await typed(lab, log, ":vm kvm off")
+    await config(lab, log, "[doors]\nkvm = false\n")
     assert not vmdoor.kvm(proj) and device() == []
 
 
@@ -505,21 +506,22 @@ async def test_you_add_and_remove_images(gate, log, proj, home, tiny):
     file = home / "vms" / "tiny.img"
     file.write_bytes(tiny)
     await gate.fill_box()
-    assert "hasn't registered an image. Only they can, with :vm add" in await bad(gate, "start", image="tiny")
-    assert "no images yet" in await typed(gate, log, ":vm")
-    out = await typed(gate, log, f":vm add tiny {file}", ":vm", ":access")
-    assert "never changed" in out and "Claude's service sees" in out and "(raw)" in out
+    assert "the user's settings name no image. Only they can add one, under [doors] images" in await bad(gate, "start", image="tiny")
+    assert "your settings name no image" in await typed(gate, log, ":access")
+    out = await config(gate, log, f'[doors]\nimages = [{{ name = "tiny", path = "{file}" }}]\n') + await typed(gate, log, ":access")
+    assert f"✓ {file}" in out and "never changed" in out and "Claude's service sees" in out
     assert "image tiny for VMs" in out and "starts   a virtual machine from your images" in out and "96 MB of memory" in out
-    assert [r["add"] for r in records(log, "vm")] == ["tiny"]
+    assert [(r["open"], r["what"]) for r in records(log, "project_door")] == [("image", "tiny")]
     await gate.fill_box()
     assert "image must be one of tiny" in await bad(gate, "start", image="other")
     await ok(gate, "start", image="tiny")
-    assert "The file stays" in await typed(gate, log, ":vm remove tiny") and file.exists()
+    assert "closed, because" in await config(gate, log, "") and file.exists()
     await gate.fill_box()
-    assert "hasn't registered" in await bad(gate, "start", image="tiny")
-    for line in (":vm add", ":vm add x", ":vm add x /nowhere", ":vm add x /etc/passwd", ":vm remove", ":vm remove x", ":vm kvm", ":vm kvm maybe", ":vm what"):
-        await typed(gate, log, line)
+    assert "name no image" in await bad(gate, "start", image="tiny")
+    for doors in ('images = [{ name = "x", path = "/nowhere" }]', 'images = [{ name = "x", path = "/etc/passwd" }]', 'images = [{ name = "X y", path = "/x" }]'):
+        assert "not opened" in await config(gate, log, f"[doors]\n{doors}\n")
         assert vmdoor.listed(home, proj) == [] and not vmdoor.kvm(proj)
+    assert ":vm is gone: an image is a line under [doors] images" in await typed(gate, log, ":vm add x /nowhere")
 
 
 async def test_the_agent_hears_which_images_there_are(lab, log):

@@ -286,7 +286,7 @@ def _walk(parent: int, name: str, rel: str, item: Item, hidden: Hidden, take: Ca
             raise
         item.leave(OTHER, rel)
     if item.files > MAX_FILES or item.seen > MAX_FILES * 5 or item.size > MAX_SIZE:
-        raise DropError(f"{shown(item.name)} holds more than {MAX_FILES:,} files or {MAX_SIZE >> 30} GiB. {'Drop a part of it, or use :open' if item.folder else 'It is too large'}")
+        raise DropError(f"{shown(item.name)} holds more than {MAX_FILES:,} files or {MAX_SIZE >> 30} GiB. {'Drop a part of it, or name it under [doors] folders in your settings (:config)' if item.folder else 'It is too large'}")
 
 
 def _go(item: Item, hidden: Hidden, take: Callable[..., int] | None = None, to: Path | None = None) -> Item:

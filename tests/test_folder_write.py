@@ -11,6 +11,7 @@ from tests.test_access import typed
 from tests.test_box import GIT, needs_bwrap, private_state, proj  # noqa: F401
 from tests.test_box_gate import OUT, Asked, gate, read, sh, write  # noqa: F401
 from tests.test_folderdoor import home, lib  # noqa: F401
+from tests.config_help import config, folders
 from twinloop import folderdoor, sandbox
 from twinloop.rules import parse_rules
 from twinloop.undo import changed_by_task, runs, task_diff, undo_task
@@ -185,16 +186,18 @@ async def test_code_from_there_shows_before_it_runs_on_your_computer(gate, lib):
     assert any("planted" in line for _, lines in ev._diff for line in lines)
 
 
-async def test_closing_asks_before_work_is_lost(gate, lib, proj, log):  # noqa: F811
-    await opened(gate, lib)
+async def test_a_folder_stays_open_while_work_in_it_waits(gate, lib, proj, log):  # noqa: F811
+    await config(gate, log, folders(lib, write=True))
     await write(gate, lib / ".envrc", "x")
     await gate.empty_box()
-    for command in (f":close {lib}", f":open {lib}"):  # to read only: the copy is replaced
-        text = await typed(gate, log, command, "")
-        assert ".envrc" in text and "still open" in text
+    for text in ("", folders(lib)):  # taken out, or to read only: the copy would be replaced
+        said = await config(gate, log, text)
+        assert "the agent's work there isn't in your folder yet" in said and "It stays open until that comes out (:waiting)" in said
         assert folderdoor.which(str(lib), gate.shop.home, proj).write
-    assert "is closed" in await typed(gate, log, f":close {lib}", "d")
-    assert not list((gate.box.dir / "open").glob("*"))
+    box, rel = gate.shop.whose(str(lib / ".envrc"))
+    assert box.discard(rel)                                                      # your no in :waiting
+    assert "closed, because" in await config(gate, log, "")
+    assert folderdoor.which(str(lib), gate.shop.home, proj) is None and not list((gate.box.dir / "open").glob("*"))
 
 
 async def test_the_work_stays_when_the_folder_is_left_out_for_a_while(gate, lib, monkeypatch):  # noqa: F811
@@ -211,8 +214,8 @@ async def test_the_work_stays_when_the_folder_is_left_out_for_a_while(gate, lib,
 async def test_a_copy_to_read_never_comes_out(gate, lib, proj, log):  # noqa: F811
     await opened(gate, lib, write=False)
     (folderdoor.place(gate.box.dir, folderdoor.Folder(str(lib))) / "tree/src/code.py").write_text("evil")
-    text = await typed(gate, log, f":open {lib} write", ":open", ":access")
-    assert "read and change" in text and "to change too" in text and "runs the agent's code" in text
+    text = await config(gate, log, folders(lib, write=True)) + await typed(gate, log, ":access")
+    assert "read and change" in text and "runs the agent's code" in text
     assert "42" in (await read(gate, lib / "src/code.py")).text
     assert not (await gate.empty_box())[0].changed and "42" in (lib / "src/code.py").read_text()
 

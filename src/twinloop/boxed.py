@@ -56,11 +56,11 @@ def decide_boxed(tool: str, tool_input: dict[str, Any], shop: Workshop, rules: R
         why = "runs outside the box, on your computer"
         found = commanddoor.look(commanddoor.plain(cmd), shop.home, project, [b.project for b in shop.writable])
         if isinstance(found, str):
-            why += f" (you allowed it with :allow, but it asks again: {found})"
+            why += f" (your settings allow it, but it asks again: {found})"
         elif found and (r := _match(rules.ask, tool, tool_input, project, pieces)):
             why += f" (rule {r} always asks)"
         elif found:
-            return Decision(Verdict.ALLOW, "you allowed exactly this command on your computer (:allow)", door=True)
+            return Decision(Verdict.ALLOW, "your settings allow exactly this command on your computer ([doors] commands)", door=True)
         return Decision(Verdict.ASK, why, f"Bash:{cmd}")
     if r := _match(rules.ask, tool, tool_input, project, pieces):
         return Decision(Verdict.ASK, f"rule {r} always asks", sandbox=True)

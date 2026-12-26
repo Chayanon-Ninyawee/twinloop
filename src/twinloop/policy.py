@@ -359,7 +359,7 @@ def decide(tool: str, tool_input: dict[str, Any], project_root: Path, rules: Any
                 from twinloop.sites import trusted_url
 
                 if trusted_url(url, rules.sites):
-                    return Decision(Verdict.ALLOW, f"site you trust: {host} (:sites)")
+                    return Decision(Verdict.ALLOW, f"site you trust: {host} ([doors] sites)")
                 return Decision(Verdict.ASK, f"web fetch: {host} is a site you trust, but this address could carry "
                                              "data out", f"WebFetch:{host}")
             return Decision(Verdict.ASK, f"web fetch: {host}", f"WebFetch:{host}")

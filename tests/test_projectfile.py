@@ -168,7 +168,7 @@ async def test_a_yes_opens_each_door_and_removing_it_closes_it(start, gate, log,
     ok, asked, text = await sh(gate, f"{OUT} greet a")
     assert ok and not asked and "1 words: a" in text
     assert gate.rules.sites == (HOST,) and sites.load() == ()  # for this project only
-    assert "only in this project" in await typed(gate, log, ":sites")
+    assert sites.here(gate.project_root) == (HOST,)
     assert "y yes" not in await start(ALL)  # asked once
     seen = await start("")
     assert seen.count("closed, because") == 4
@@ -264,7 +264,8 @@ async def test_your_own_doors_are_left_alone(start, gate, home, lib, tool):  # n
 async def test_what_you_closed_stays_closed(start, gate, log, lib):  # noqa: F811
     text = f'[doors]\nfolders = ["lib"]\nsites = ["{HOST}"]\n'
     await start(text, "y", str(lib), "y")
-    await typed(gate, log, f":close {lib}", f":sites remove {HOST}")
+    folderdoor.close(str(lib), gate.shop.home, gate.project_root)             # closed some other way: your yes isn't asked for again,
+    gate.trust_site(HOST, False)                                                 # and doesn't open it again by itself
     assert gate.rules.sites == ()
     await start(text)
     assert opened(gate) == [] and gate.rules.sites == ()
@@ -531,8 +532,11 @@ async def test_access_says_who_asked_for_each_door(start, gate, log, home, lib, 
 
 async def test_a_door_you_opened_anew_is_yours(start, gate, log, lib):  # noqa: F811
     await start('[doors]\nfolders = ["lib"]\n', "y", str(lib))
-    text = await typed(gate, log, f":open {lib} write", ":access")
-    assert any("read and change" in x and x.endswith("you opened it") for x in map(str.strip, text.split("\n")))
+    from tests.config_help import config, folders
+
+    await config(gate, log, folders(lib, write=True))
+    text = await typed(gate, log, ":access")
+    assert any("read and change" in x and x.endswith(".twinloop.local.toml asked, you said yes") for x in map(str.strip, text.split("\n")))
 
 
 async def test_nothing_opened_and_nothing_refused_shows_no_heading(gate, log):  # noqa: F811

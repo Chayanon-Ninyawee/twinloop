@@ -28,24 +28,28 @@ async def test_adding_a_tool(gate, proj, log, tmp_path):
     (tool / "greet").write_text("#!/bin/sh\necho hello-from-tool\n")
     (tool / "greet").chmod(0o755)
     assert "hello" not in (await sh(gate, f"{tool}/greet"))[2]
-    text = await typed(gate, log, f":tools add {tool}", ":tools", ":access")
-    assert "from the next task on" in text and "(you added it)" in text and "tools you added" in text
+    from tests.config_help import config
+
+    text = await config(gate, log, f'[doors]\ntools = ["{tool}"]\n') + await typed(gate, log, ":access")
+    assert f"✓ {tool}" in text and "tools you added" in text
     await gate.fill_box()
     assert "hello-from-tool" in (await sh(gate, f"{tool}/greet"))[2]
     await sh(gate, f"echo evil > {tool}/greet; echo evil > {tool}/new")
     assert "evil" not in (tool / "greet").read_text() and not (tool / "new").exists()
-    assert "out of the box" in await typed(gate, log, f":tools remove {tool}")
+    assert "closed, because" in await config(gate, log, "")
+    assert ":tools is gone" in await typed(gate, log, f":tools add {tool}")
     await gate.fill_box()
     assert "hello" not in (await sh(gate, f"{tool}/greet"))[2]
 
 
-@pytest.mark.parametrize("line", [":tools add /etc", ":tools add nowhere", ":tools add", ":tools remove /not/there", ":tools what"])
-async def test_a_wrong_tools_command_changes_nothing(gate, log, line):
+@pytest.mark.parametrize("path", ["/etc", "/nowhere/at/all", "~/.ssh"])
+async def test_a_wrong_tool_changes_nothing(gate, log, path):
+    from tests.config_help import config
     from twinloop import tooldoor
 
     before = tooldoor._load()
-    assert "is in the box" not in await typed(gate, log, line)
-    assert tooldoor._load() == before
+    said = await config(gate, log, f'[doors]\ntools = ["{path}"]\n')
+    assert "✓" not in said and "not opened" in said and tooldoor._load() == before
 
 
 async def test_the_short_line_counts_what_the_box_has(gate):

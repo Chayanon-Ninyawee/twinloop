@@ -8,7 +8,7 @@
 The two in the project are edited as a copy and written back by twinloop, and
 only if they can be read: so what is new in the file afterwards is what you
 wrote, and never half a file. This module opens no door and asks nothing:
-ui.py does, with projectdoors.edited().
+ui.py does (`edited` in projectdoors.py).
 """
 
 from __future__ import annotations

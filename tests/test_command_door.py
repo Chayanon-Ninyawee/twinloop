@@ -212,18 +212,23 @@ async def test_a_program_that_fails_or_never_ends(gate, tool):  # noqa: F811
     assert "couldn't be started" in (await sh(gate, f"{OUT} greet fail"))[2]
 
 
-async def test_what_you_type_and_see(gate, tool, log):  # noqa: F811
-    text = await typed(gate, log, ":allow", ":allow greet a", ":allow", ":access", ":allow greet; id", ":allow remove nope", ":allow remove")
-    assert "no command runs on your computer" in text and str(tool) in text and "asks again if that file changes" in text
+async def test_what_you_write_and_see(gate, tool, log):  # noqa: F811
+    from tests.config_help import config
+
+    said = await config(gate, log, '[doors]\ncommands = ["greet a"]\n')
+    assert str(tool) in said and "asks again if that file changes" in said
+    text = await typed(gate, log, ":access")
     assert text.index("Doors that open by themselves") < text.index("exactly this command") < text.index("Doors that need your yes")
-    assert "not allowed: it runs without a shell" in text and "isn't in the list" in text and "usage" in text
+    said = await config(gate, log, '[doors]\ncommands = ["greet a", "greet; id"]\n')
+    assert "not opened" in said and "it runs without a shell" in said and commanddoor.listed(gate.project_root) == ["greet a"]
     assert "runs on your computer without asking: greet a" in await typed(gate, log)  # at each start
     assert "1 command on your computer" in one_line(gate)
     tool.write_text("#!/bin/sh\n")
-    text = await typed(gate, log, ":allow", ":access")
+    text = await typed(gate, log, ":access")
     assert "asks again: its program changed" in text
     assert text.index("Doors that need your yes") < text.index("exactly this command")
-    assert "asks again" in await typed(gate, log, ":allow remove greet a") and commanddoor.listed(gate.project_root) == []
+    assert ":allow is gone" in await typed(gate, log, ":allow greet a")
+    assert "closed, because" in await config(gate, log, "") and commanddoor.listed(gate.project_root) == []
 
 
 async def test_the_agent_is_told_once(gate, tool, log):  # noqa: F811

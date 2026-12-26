@@ -312,7 +312,7 @@ async def test_a_tool_you_took_out_stays_out(start, gate, home, monkeypatch):  #
     auto = [t.path for t in tooldoor.listed(home, gate.project_root) if not t.yours]
     if not auto:
         pytest.skip("twinloop finds no tools of its own on this computer")
-    tooldoor.remove(auto[0], home, gate.project_root)
+    tooldoor._save({str(gate.project_root): {"add": [], "remove": [auto[0]]}})   # as `:tools remove` left it
     done, _ = await moved(gate)
     assert done == [f"without the program {auto[0]}"]
     text = (gate.project_root / LOCAL_FILE).read_text()
@@ -348,3 +348,25 @@ async def test_a_tool_by_its_path_in_your_own_file(edit, gate, tool):  # noqa: F
     assert "✓" in seen and yours(gate) == [str(tool.parent)]
     seen = await edit("shared", f'[doors]\ntools = ["{tool.parent}"]\n', lines=[""])
     assert "only a name can be shared" in seen
+
+
+async def test_a_command_whose_program_changed_asks_again_at_start(edit, start, gate, tool):  # noqa: F811
+    text = doors(command=True)
+    await edit("", text)
+    tool.write_text("#!/bin/sh\necho other\n")
+    ok, asked, _ = await sh(gate, f"{OUT} greet a")
+    assert asked                                                                 # your yes was for the program as it was
+    seen = await start(None, "", local=text)
+    assert "you said yes to this before, but its program changed since" in seen
+    seen = await start(None, "y", local=text)
+    ok, asked, said = await sh(gate, f"{OUT} greet a")
+    assert ok and not asked and "other" in said
+    assert "y yes" not in await start(None, local=text)
+
+
+@pytest.mark.parametrize("old", [":open ~/x", ":close ~/x", ":tools add ~/x", ":allow ls", ":sites add a.org", ":vm kvm on"])
+async def test_the_old_commands_say_where_it_is_now(gate, log, old):  # noqa: F811
+    out = io.StringIO()
+    await Repl(FakeEngine(gate, []), log, PlainInput(scripted([]), out), out, gate=gate).command(old)
+    assert "is gone:" in out.getvalue() and ":config opens them in your editor" in out.getvalue()
+    assert old.split()[0] not in COMMANDS

@@ -806,7 +806,7 @@ def do_start(images, limits, image=None, cloud_init=None, **how):
     if _machine is not None:
         raise Problem(f"a VM runs already ({_machine.image}). There is one at a time: use stop first")
     if not images:
-        raise Problem("the user hasn't registered an image. Only they can, with :vm add <name> <file>")
+        raise Problem("the user's settings name no image. Only they can add one, under [doors] images in their own file (:config)")
     if image not in images:
         raise Problem(f"image must be one of {', '.join(images)}" if image is not None else f"start needs image: {', '.join(images)}")
     if cloud_init is not None:
@@ -818,7 +818,7 @@ def do_start(images, limits, image=None, cloud_init=None, **how):
     out = (f"Started {image}: {int(limits['memory']) >> 20} MB of memory, {limits['processors']} processor{'s' * (limits['processors'] != 1)}, "
            f"{'UEFI' if how.get('uefi') else 'BIOS'}. What it writes to its disk is gone when it stops")
     if not m.kvm:
-        out += "\nIt runs without KVM, so slowly: give it time. Only the user can change that, with :vm kvm on"
+        out += "\nIt runs without KVM, so slowly: give it time. Only the user can change that, with kvm = true in their own settings (:config)"
     return out
 
 

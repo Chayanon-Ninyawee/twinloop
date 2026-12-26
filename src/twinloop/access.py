@@ -61,7 +61,9 @@ def who_asked(gate: Any) -> list[Section]:
             if t.yours:
                 add("tool", t.path, f"use {short(t.path, home)} in the box", "you added it")
         for c in commanddoor.listed(project):
-            add("command", c, f"run on your computer: {c}", "you allowed it")
+            again = commanddoor.look(c, home, project, [b.project for b in gate.shop.writable])
+            add("command", c, f"run on your computer: {c}" + (f" (asks again: {again}; the next start asks you about it)" if isinstance(again, str) else ""),
+                "you allowed it")
         for e in mcpdoor.listed(project):
             add("mcp", e.command, f"start the MCP server {e.name} in the box: {e.command}", "you added it", how=e.command)
             now.add(e.name)
@@ -101,7 +103,7 @@ def sections(gate: Any, mounts: list[Mount], preview: Callable) -> list[Section]
         elif m.how == "empty":
             lines.append(f"changes  {short(m.dst, home)} · {m.note}")
     opened = [m for m in there if m.group == wall.FOLDERS and not m.dst.endswith("/.git")]
-    lines += [f"reads    {short(m.dst, home)} · {m.note} (:close takes it out)" for m in opened if m.how == "read"]
+    lines += [f"reads    {short(m.dst, home)} · {m.note} (:config: [doors] folders)" for m in opened if m.how == "read"]
     for m in there:
         if m.group == wall.DROPPED:
             names = [shown(n) for n in sorted(os.listdir(m.src))] if os.path.isdir(m.src) else []
@@ -150,16 +152,16 @@ def sections(gate: Any, mounts: list[Mount], preview: Callable) -> list[Section]
                          f"aren't there, and it ends with the box; screenshots are kept for you in {short(str(pictures()), home)}")
     images = [m for m in there if m.group == wall.IMAGES]
     fast = any(m.group == wall.DEVICES for m in there)
-    lines += [f"reads    {short(m.src, home)} · {m.note} for VMs, never changed (:vm remove takes it out)" for m in images]
-    lines += [f"uses     {m.dst} · {m.note}: every program in the box can use it (:vm kvm off closes it)" for m in there if m.group == wall.DEVICES]
+    lines += [f"reads    {short(m.src, home)} · {m.note} for VMs, never changed (:config: [doors] images)" for m in images]
+    lines += [f"uses     {m.dst} · {m.note}: every program in the box can use it (:config: kvm under [doors])" for m in there if m.group == wall.DEVICES]
     no_vm = gate.vm.missing() if gate.vm is not None else []
     if gate.vm is not None and not no_vm:
         does = {Verdict.ALLOW: "starts   ", Verdict.ASK: "asks for "}.get(preview("VM", {"action": "stop"})[0].verdict)
         if does and images:
             lines.append(f"{does}a virtual machine from your images, one at a time · {gate.vm.limits()}; it reaches only the box, and ends with it; "
-                         + ("KVM is open" if fast else "KVM is closed, so it's slow (:vm kvm on)"))
+                         + ("KVM is open" if fast else "KVM is closed, so it's slow (kvm = true under [doors], in your own file only)"))
         elif does:
-            lines.append(f"         no virtual machine: you registered no image (:vm add <name> <file>) · KVM is {'open' if fast else 'closed'}")
+            lines.append(f"         no virtual machine: your settings name no image ([doors] images, in your own file only) · KVM is {'open' if fast else 'closed'}")
     out: list[Section] = [("In the box, without asking (it has no network)", lines)]
 
     found, _ = grouped(gate.rules, project, preview, doors(gate.rules, project))
@@ -188,7 +190,7 @@ def sections(gate: Any, mounts: list[Mount], preview: Callable) -> list[Section]
     if no_vm:
         left.append(no_vm_text(no_vm))
     if left:
-        out.append(("Not in the box (:tools add PATH puts a program in, :open PATH a folder to read, :open PATH write to change)", left))
+        out.append(("Not in the box (:config: under [doors], tools puts a program in and folders a folder, to read or to change)", left))
     always = ["Claude's service sees whatever the agent reads. The box can't change that."]
     if opened:
         always.append("What it reads in the folders you opened can leave through every door above: a web address, a search, a "

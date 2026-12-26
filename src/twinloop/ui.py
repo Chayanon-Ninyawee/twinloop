@@ -52,6 +52,11 @@ def _short_time(seconds: float) -> str:
     return f"{s // 60}m{s % 60:02d}s"
 
 
+# Commands from before doors were lines in a file: what to write instead.
+GONE = {f"{PREFIX}open": "a folder is a line under [doors] folders", f"{PREFIX}close": "a folder is a line under [doors] folders",
+        f"{PREFIX}tools": "a program is a line under [doors] tools (without_tools takes one out)",
+        f"{PREFIX}allow": "a command for your computer is a line under [doors] commands", f"{PREFIX}sites": "a site is a line under [doors] sites",
+        f"{PREFIX}vm": "an image is a line under [doors] images, and KVM is kvm = true"}
 PAGE_LINES = 150  # of the changes, for each `v` in an approval
 WAITING_LINES = 200  # of one change in `:waiting`, before `v` shows the rest
 MANY_SHOWN = 30  # names of deleted files in `:waiting`, before `v` shows the rest
@@ -902,18 +907,10 @@ class Repl:
             await self.cmd_trust()
         elif cmd == f"{PREFIX}access":
             await self.show_access()
-        elif cmd == f"{PREFIX}tools":
-            await self.cmd_tools(arg)
-        elif cmd in (f"{PREFIX}open", f"{PREFIX}close"):
-            await self.cmd_open(arg.strip(), close=cmd == f"{PREFIX}close")
-        elif cmd == f"{PREFIX}allow":
-            await self.cmd_allow(arg.strip())
-        elif cmd == f"{PREFIX}vm":
-            await self.cmd_vm(arg.strip())
+        elif cmd in GONE:
+            self.r.warn(f"{cmd} is gone: {GONE[cmd]} in your settings now · {PREFIX}config opens them in your editor · {PREFIX}access shows what is open")
         elif cmd == f"{PREFIX}mcp":
             await self.cmd_mcp(arg.strip())
-        elif cmd == f"{PREFIX}sites":
-            self.cmd_sites(arg.split())
         elif cmd == f"{PREFIX}approvals":
             self.cmd_approvals(arg.strip())
         elif cmd == f"{PREFIX}away":
@@ -2177,35 +2174,6 @@ class Repl:
         BoxConfig.parse(data.get("box"), str(user))
         return parse_rules(data.get("permissions"), str(user))
 
-    def cmd_sites(self, args: list[str]) -> None:
-        rules, project = self._rules()
-        if project is None or self.gate.rules is None:
-            self.r.warn("no permission gate attached")
-            return
-        if len(args) == 2 and args[0] in ("add", "remove"):
-            host = args[1].lower()
-            if args[0] == "remove" and host not in rules.sites:
-                self.r.warn(f"{host} isn't in your list")
-                return
-            try:
-                self.gate.trust_site(host, trusted=args[0] == "add")
-            except (OSError, ValueError) as exc:
-                self.r.warn(str(exc))
-                return
-            self.r.line(f"  {host} is {'trusted from now on' if args[0] == 'add' else 'no longer trusted'}", "green")
-        elif args:
-            self.r.warn(f"usage: {PREFIX}sites [add <host> | remove <host>]")
-        else:
-            self.r.line("  " + (", ".join(rules.sites) or "none yet: answer t when a web page asks"))
-            from twinloop.sites import here
-
-            if only := here(project):
-                self.r.dim(f"  only in this project, because its .twinloop.toml or your .twinloop.local.toml asked and you said yes: {', '.join(only)}")
-            self.r.dim("  used without asking in every project, besides the built-in documentation sites"
-                       + ("" if rules.web == "docs" else f' (not now: web = "{rules.web}")'))
-
-    # -- the agent's task list (todo.py): only shown, never used to decide anything
-
     @property
     def _todo(self) -> Any:
         return getattr(self.gate, "todo", None)
@@ -2650,187 +2618,6 @@ class Repl:
             for text in extra:
                 self.r.line(f"  {shown(text)}")
 
-    async def cmd_tools(self, arg: str) -> None:
-        """The tools door. Only you open it: nothing the agent does ends here."""
-        from twinloop import tooldoor
-
-        if not self._in_box:
-            self.r.dim("there is no box (you started with --no-box): commands you approve can use every program you have")
-            return
-        words = arg.split()
-        project, home = self.gate.project_root, self.gate.shop.home
-        everywhere = len(words) > 2 and words[-1] == "everywhere"
-        path = arg.strip().partition(" ")[2].strip()
-        path = path.removesuffix("everywhere").strip() if everywhere else path
-        try:
-            if words[:1] == ["add"] and path:
-                p = await asyncio.to_thread(tooldoor.add, path, home, project, everywhere)
-                self.log.write("tools", {"add": str(p), "everywhere": everywhere})
-                self.r.line(f"  {shown(str(p))} is in the box from the next task on, read only"
-                            + (", in every project" if everywhere else ", for this project"), "green")
-                self.r.dim("  the agent can read everything in it, and Claude's service sees what it reads")
-            elif words[:1] == ["remove"] and path:
-                if await asyncio.to_thread(tooldoor.remove, path, home, project, everywhere):
-                    self.log.write("tools", {"remove": path, "everywhere": everywhere})
-                    self.r.line(f"  {shown(path)} is out of the box from the next task on", "green")
-                else:
-                    self.r.warn(f"{shown(path)} isn't in the list")
-            elif words:
-                self.r.warn(f"usage: {PREFIX}tools [add <path> [everywhere] | remove <path> [everywhere]]")
-            else:
-                for t in await asyncio.to_thread(tooldoor.listed, home, project):
-                    self.r.line(f"  {shown(t.path)}" + ("  (you added it)" if t.yours else ""))
-                self.r.dim(f"  read only, besides the system's own programs · {PREFIX}access shows what isn't in the box")
-        except (OSError, ValueError) as exc:
-            self.r.warn(clean(str(exc)))
-
-    async def cmd_open(self, arg: str, close: bool = False) -> None:
-        """The folders door. Only you open it, like the tools door."""
-        from twinloop import folderdoor
-
-        if not self._in_box:
-            self.r.dim("there is no box (you started with --no-box): reading in another folder asks you")
-            return
-        project, home = self.gate.project_root, self.gate.shop.home
-        try:
-            path, write = (arg, False) if close else folderdoor.split(arg, home)
-            was = folderdoor.which(path, home, project) if path else None
-            if was is not None and was.write and not write and not await self._may_lose(was):
-                self.r.dim("  still open")
-                return
-            if close and arg:
-                if gone := await asyncio.to_thread(folderdoor.close, arg, home, project):
-                    self.log.write("folder", {"close": gone})
-                    self.r.line(f"  {shown(gone)} is closed", "green")
-                    self.r.dim("  what the agent already read stays in the conversation")
-                    await self.fill_box()
-                else:
-                    self.r.warn(f"{shown(arg)} isn't open")
-            elif arg:
-                p = await asyncio.to_thread(folderdoor.open_, path, home, project, write)
-                self.log.write("folder", {"open": str(p), "write": write})
-                await self.fill_box()
-                box = next((b for b in self.gate.shop.folders if b.project == p), None)
-                if box is None:
-                    self.r.warn("it can't be put in the box now: " + clean("; ".join(self.gate.shop.folder_notes)))
-                    return
-                self.r.line(f"  {shown(str(p))} is open: the agent can read {'and change ' if write else ''}a copy of it, in this project, "
-                            f"until {PREFIX}close", "green")
-                if write:
-                    self.r.dim("  its changes there come out after each task, by the same rules as the project's")
-                hidden = await asyncio.to_thread(box.kept_back)
-                if hidden:
-                    self.r.dim(f"  not in the copy, because they look like secrets or your rules say so: {self._some(hidden)}")
-                self.r.dim("  Claude's service sees what the agent reads there")
-            else:
-                found, notes = await asyncio.to_thread(folderdoor.listed, home, project)
-                for f in found:
-                    self.r.line(f"  {shown(f.path)}  {'to change too' if f.write else 'read only'}")
-                for why in notes:
-                    self.r.warn(f"not in the box: {shown(why)}")
-                self.r.dim(("" if found or notes else "  only the project is in the box\n")
-                           + f"  {PREFIX}open <folder> lets the agent read another folder · {PREFIX}open <folder> write: change it too · "
-                             f"{PREFIX}close <folder>")
-        except (OSError, ValueError) as exc:
-            self.r.warn(shown(str(exc)))
-
-    async def cmd_allow(self, arg: str) -> None:
-        """The commands door. Only you open it, like the others."""
-        from twinloop import commanddoor
-
-        if not self._in_box:
-            self.r.dim("there is no box (you started with --no-box): every command asks you")
-            return
-        project, home = self.gate.project_root, self.gate.shop.home
-        writable = [b.project for b in self.gate.shop.writable]
-        first, _, rest = arg.partition(" ")
-        try:
-            if first == "remove":
-                if not rest.strip():
-                    self.r.warn(f"usage: {PREFIX}allow remove <command>")
-                elif commanddoor.forget(rest, project):
-                    self.log.write("command", {"remove": commanddoor.plain(rest)})
-                    self.r.line(f"  {shown(commanddoor.plain(rest))} asks again", "green")
-                else:
-                    self.r.warn(f"{shown(rest)} isn't in the list")
-            elif arg:
-                command, program = await asyncio.to_thread(commanddoor.allow, arg, home, project, writable)
-                self.log.write("command", {"allow": command, "program": program.real})
-                self.r.line(f"  the agent can run exactly this on your computer without asking: {shown(command)}", "green")
-                self.r.dim(f"  program: {shown(program.real)} · it asks again if that file changes")
-                self.r.dim(f"  it runs from {shown(str(home))}, not in the project, as often as the agent likes, also while you're away")
-                self.r.dim("  the agent and Claude's service see what it prints. twinloop doesn't check what the program loads or starts: "
-                           "if that uses this project's files, it runs the agent's code")
-                self.r.dim(f"  {PREFIX}allow remove {shown(command)} takes it back")
-            else:
-                found = await asyncio.to_thread(commanddoor.listed, project)
-                for command in found:
-                    now = await asyncio.to_thread(commanddoor.look, command, home, project, writable)
-                    self.r.line(f"  {shown(command)}" + (f"  (asks again: {shown(now)})" if isinstance(now, str) else ""))
-                self.r.dim(("" if found else "  no command runs on your computer without asking\n")
-                           + f"  {PREFIX}allow <command> · {PREFIX}allow remove <command>")
-        except (OSError, ValueError) as exc:
-            self.r.warn(f"not allowed: {shown(str(exc))}")
-
-    async def cmd_vm(self, arg: str) -> None:
-        """The VM door: images, and KVM. Only you open it, like the others."""
-        from twinloop import vmdoor
-
-        if not self._in_box:
-            self.r.dim("there is no box (you started with --no-box), and virtual machines run only there")
-            return
-        project, shop = self.gate.project_root, self.gate.shop
-        writable = [b.project for b in shop.writable]
-        first, _, rest = arg.partition(" ")
-        name, _, path = rest.strip().partition(" ")
-        try:
-            if first == "add" and path.strip():
-                image = await asyncio.to_thread(vmdoor.add, name, path.strip(), shop.home, project, writable)
-                self.log.write("vm", {"add": image.name, "path": image.path})
-                self.r.line(f"  the agent can start VMs from {shown(image.name)} ({shown(image.path)}, {image.format}) from the next task on, "
-                            "in this project", "green")
-                self.r.dim("  the file is never changed: what a VM writes is thrown away")
-                self.r.dim("  the agent can read everything in it, also passwords, and Claude's service sees what it reads")
-            elif first == "remove" and name and not path:
-                if vmdoor.remove(name, project):
-                    self.log.write("vm", {"remove": name})
-                    self.r.line(f"  {shown(name)} is off the list from the next task on. The file stays", "green")
-                else:
-                    self.r.warn(f"there is no image {shown(name)}")
-            elif first == "kvm" and rest.strip() in ("on", "off"):
-                on = rest.strip() == "on"
-                vmdoor.set_kvm(on, project)
-                self.log.write("vm", {"kvm": on})
-                if on:
-                    self.r.line("  KVM is open for this project from the next task on: VMs run fast", "yellow")
-                    self.r.dim("  the risk: every program in the box can now talk to KVM, a part of your computer's kernel. With a bug in it, a program "
-                               f"could get out of the box or crash the computer · {PREFIX}vm kvm off closes it")
-                else:
-                    self.r.line("  KVM is closed from the next task on: VMs still work, but slowly", "green")
-            elif arg:
-                self.r.warn(f"usage: {PREFIX}vm [add <name> <file> | remove <name> | kvm on | kvm off]")
-            else:
-                found = await asyncio.to_thread(vmdoor.listed, shop.home, project, writable)
-                for i in found:
-                    self.r.line(f"  {shown(i.name)}  {shown(i.path)}" + (f"  (can't be used: {shown(i.why)})" if i.why else f"  ({i.format})"))
-                if not found:
-                    self.r.dim(f"  no images yet · {PREFIX}vm add <name> <file>")
-                gone = vmdoor.no_kvm()
-                if vmdoor.kvm(project):
-                    self.r.line("  KVM is open" + (f", but {gone}" if gone else ": VMs run fast"), "yellow")
-                else:
-                    self.r.dim(f"  KVM is closed: VMs work, but slowly · {PREFIX}vm kvm on opens it (the README explains the risk)")
-                if self.gate.vm is not None:
-                    from twinloop.vm import missing_text
-
-                    self.r.dim(f"  a VM gets {self.gate.vm.limits()} ([vm] in your user config)")
-                    if lacks := self.gate.vm.missing():
-                        self.r.warn(missing_text(lacks))
-        except (OSError, ValueError) as exc:
-            self.r.warn(f"not done: {shown(str(exc))}")
-
-    # -- MCP servers (mcpdoor.py, mcpservers.py): only here and in projectdoors.py they are added
-
     @property
     def _mcp(self) -> Any:
         return getattr(self.gate, "mcp", None)
@@ -2873,44 +2660,17 @@ class Repl:
                 for text in s.left_out:
                     self.r.warn(f"    left out: {shown(text)}")
         if not entries:
-            self.r.dim(f"  no MCP servers yet · {PREFIX}mcp add <name> <command>")
+            self.r.dim(f"  no MCP servers yet · a line under [doors] mcp in your settings adds one ({PREFIX}config)")
         self.r.dim("  they run in the box: no network, no logins, and they end with it. Remote servers and servers that need a login aren't supported")
 
     async def cmd_mcp(self, arg: str) -> None:
-        from twinloop import mcpdoor
-        from twinloop.mcpservers import HINT
-
-        if self._mcp is None:
-            self.show_mcp()
+        """What the servers in your settings offer now. Which ones there are is a line in a file (:config)."""
+        if arg:
+            self.r.warn(f"{PREFIX}mcp only shows them: which MCP servers run in the box is a list under [doors] in your settings · {PREFIX}config")
             return
-        project = self.gate.project_root
-        first, _, rest = arg.partition(" ")
-        name, _, command = rest.strip().partition(" ")
-        try:
-            if first == "add" and command.strip():
-                entry = mcpdoor.add(name, command, project)
-                self.log.write("mcp", {"add": entry.name, "command": entry.command})
-                self.r.line(f"  the MCP server {entry.name} runs in the box from now on, in this project: {shown(entry.command)}", "green")
-                self.r.dim("  it can do what a command in the box can, and has no network. Its tools' descriptions are its own words, which the agent reads")
-                await self._try_mcp()
-                if (s := self._mcp.found.get(entry.name)) is not None and s.why and not self._mcp.denied(entry.name):
-                    self.r.dim(f"  {HINT}. It's tried again with each task · {PREFIX}mcp remove {entry.name}")
-            elif first == "remove" and name and not command:
-                if mcpdoor.remove(name, project):
-                    self._mcp.found.pop(name, None)
-                    self.log.write("mcp", {"remove": name})
-                    self.r.line(f"  the MCP server {name} is off the list", "green")
-                    await self.gate.close_box()  # where it may still run
-                else:
-                    self.r.warn(f"there is no MCP server {shown(name)}")
-            elif arg:
-                self.r.warn(f"usage: {PREFIX}mcp [add <name> <command> | remove <name>]")
-            else:
-                if any(s.why for s in self._mcp.found.values()) or {e.name for e in self._mcp.wanted()} != set(self._mcp.found):
-                    await self._try_mcp()
-                self.show_mcp()
-        except (OSError, ValueError) as exc:
-            self.r.warn(f"not done: {shown(str(exc))}")
+        if self._mcp is not None and (any(s.why for s in self._mcp.found.values()) or {e.name for e in self._mcp.wanted()} != set(self._mcp.found)):
+            await self._try_mcp()
+        self.show_mcp()
 
     async def _try_mcp(self) -> None:
         """Between two tasks: see what they offer, and stop them again."""
@@ -2919,15 +2679,6 @@ class Repl:
             await self.start_mcp(again=True)
         finally:
             await self.gate.close_box()
-
-    async def _may_lose(self, folder: Any) -> bool:
-        """Before a folder closes: work in its copy that didn't come out goes with it."""
-        left = await self.gate.left_in(folder)
-        if not left:
-            return True
-        self.r.warn(f"work there that isn't in your folder yet: {self._some(left)}")
-        ans = await self.read_line("  d throw it away · Enter keep the folder open ", "approval")
-        return (ans or "").strip().lower() == "d"
 
     def _door_news(self) -> str:
         """For the agent, when you opened or closed a folder, allowed a
@@ -3171,17 +2922,17 @@ class Repl:
                            f"{PREFIX}access shows everything it can reach")
                 for how, boxes in (("read", [b for b in self.gate.shop.folders if not b.by]), ("change", self.gate.shop.writable)):
                     if boxes:
-                        self.r.line(f"also open, to {how}: {self._some([str(b.project) for b in boxes])} · {PREFIX}close <folder>", "yellow")
+                        self.r.line(f"also open, to {how}: {self._some([str(b.project) for b in boxes])} · {PREFIX}config", "yellow")
                 for why in self.gate.shop.folder_notes:
                     self.r.warn(f"not in the box: {shown(why)}")
                 from twinloop import commanddoor, vmdoor
 
                 if vmdoor.kvm(project):
-                    self.r.line(f"programs in the box can use KVM, a part of your computer's kernel · {PREFIX}vm kvm off", "yellow")
+                    self.r.line(f"programs in the box can use KVM, a part of your computer's kernel · kvm under [doors] in your settings ({PREFIX}config)", "yellow")
                 if self._mcp is not None and (servers := self._mcp.wanted()):
                     self.r.dim(f"MCP servers in the box: {self._some([e.name for e in servers])} · {PREFIX}mcp")
                 if allowed := commanddoor.listed(project):
-                    self.r.line(f"runs on your computer without asking: {self._some(allowed)} · {PREFIX}allow remove <command>", "yellow")
+                    self.r.line(f"runs on your computer without asking: {self._some(allowed)} · [doors] commands in your settings ({PREFIX}config)", "yellow")
             else:
                 self.r.line(clean(no_box_line(rules, project)), "bold red")
                 self.r.dim(f"{PREFIX}access shows what asks")

@@ -260,6 +260,14 @@ class Doors:
                         self.say(f"  not opened: {w.title}: {exc}", err=True)
             if kind == "folder":  # a command may not use a folder the agent can change now
                 await self.gate.fill_box()
+                for note in self.gate.shop.folder_notes:  # open on your list, and still not there
+                    self.say(f"  not in the box: {note}", err=True)
+        for w in wants if self.boxed else ():
+            if w.kind == "command" and (a := projectfile.settled(self.project, w)) is not None and a.yes:
+                try:
+                    await self._command_again(w, asker)
+                except (OSError, ValueError) as exc:
+                    self.say(f"  not allowed again: {w.title}: {exc}", err=True)
         asker.done()
         if self.gate.rules is not None:
             self.gate.rules = dataclasses.replace(self.gate.rules, sites=sites.for_project(self.project))
@@ -284,7 +292,7 @@ class Doors:
             if f is not None and f.write == (w.how == "write"):  # else you opened it anew yourself
                 if await self.gate.left_in(f):
                     self.say(f"twinloop: {w.file} doesn't ask for {a.opened} any more, but the agent's work there isn't in your folder yet. "
-                        "It stays open until that comes out, or you :close it", err=True)
+                        "It stays open until that comes out (:waiting)", err=True)
                     return False
                 closed = folderdoor.close(a.opened, self.home, self.project) is not None
         elif w.kind == "tool":
@@ -307,7 +315,7 @@ class Doors:
             self.say(f"twinloop: closed, because {w.file} doesn't ask for it any more: {a.opened}")
         return True
 
-    # -- opening: each goes through what `:open`, `:tools add` ... use -------------------
+    # -- opening ------------------------------------------------------------------------
 
     async def _folder_at(self, w: Want, asker: Asker) -> None:
         """Your own file says where it is."""
@@ -373,6 +381,18 @@ class Doors:
         if why := commanddoor.why_not(command, self.home, self.project, writable):
             raise ValueError(why)
         if await asker.ask(w):
+            done, program = await asyncio.to_thread(commanddoor.allow, command, self.home, self.project, writable)
+            self._opened(w, done)
+            self.say(f"    program: {program.real} · it asks again if that file changes")
+
+    async def _command_again(self, w: Want, asker: Asker) -> None:
+        """Your yes was for the program as it was. If it changed, the command
+        asks each time it runs, until you say yes to the program as it is now."""
+        command, writable = commanddoor.plain(w.what), [b.project for b in self.gate.shop.writable]
+        found = commanddoor.look(command, self.home, self.project, writable)
+        if not isinstance(found, str) or commanddoor.why_not(command, self.home, self.project, writable):
+            return  # as you allowed it, gone from your list, or refused whatever the program is
+        if await asker.ask(w, f"you said yes to this before, but {found}"):
             done, program = await asyncio.to_thread(commanddoor.allow, command, self.home, self.project, writable)
             self._opened(w, done)
             self.say(f"    program: {program.real} · it asks again if that file changes")
