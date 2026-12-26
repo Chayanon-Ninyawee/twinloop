@@ -188,8 +188,7 @@ def test_only_known_reasons_get_in():
 async def test_what_you_stopped_sends_nothing(gate, proj, log, post):  # noqa: F811
     ui, _ = make(gate, log, [bash("echo 1 > h"), Wait(30)])
     turn_on(ui, post, proj)
-    await ui.command(":queue add a\ncheck: false")
-    task = asyncio.create_task(ui.command(":queue start"))
+    task = asyncio.create_task(ui.command(":goal a\ncheck: false"))
     async with asyncio.timeout(20):
         while not (gate.box.tree / "h").exists():
             await asyncio.sleep(0.01)
@@ -232,14 +231,14 @@ async def test_a_queue_and_its_last_goal_are_one_mail(gate, proj, log, post, mon
     ui, _ = make(gate, log, [bash("touch a"), Say("AGENTWORDS")], max_rounds=1, queue="skip")
     turn_on(ui, post, proj)
     for text in ("first\ncheck: test -e a", "second\ncheck: false", "third\ncheck: test -e a"):
-        await ui.command(f":queue add {text}")
-    await ui.command(":queue start")
+        goalqueue.put(ui, *await goalqueue.its_own(ui, text))  # as typed while something runs: they wait
+    await ui.command(":goal continue")
     assert [i.state for i in goalqueue.load(gate.box.dir)] == ["passed", "failed", "passed"]
     assert not post.files  # it still waits for more
     await ui.close_mail()
     mail = await post.one()
     text = body(mail)
-    assert mail["Subject"] == "twinloop, proj: goal passed, goal failed, the queue ended"
+    assert mail["Subject"] == "twinloop, proj: goal passed, goal failed, the goals ended"
     assert "Result: 2 of 3 goals passed\n" in text and "1. passed: first\n" in text and "2. failed: second\n" in text
     assert text.count("Goal: ") == 3 and "AGENTWORDS" not in text
 
@@ -554,7 +553,7 @@ def test_the_agent_has_no_way_to_it():
 
 @needs_bwrap
 async def test_what_the_agent_types_is_no_command(gate, proj, log, post):  # noqa: F811
-    ui, _ = make(gate, log, [Say(":notify test"), bash("echo ':notify test'"), Say("the queue ended")])
+    ui, _ = make(gate, log, [Say(":notify test"), bash("echo ':notify test'"), Say("the goals ended")])
     turn_on(ui, post, proj)
     await ui.run_one(":notify test")
     await ui.close_mail()

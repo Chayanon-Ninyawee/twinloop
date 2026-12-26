@@ -324,9 +324,10 @@ def test_a_goal_typed_in_the_box(start):
     t = start("goal")
     t.until("completed")
     t.pump(0.5)
-    t.send("three lines, please\rcheck: sleep 2; test $(wc -l < n.txt) = 3")
     t.send("\x1b")
-    t.send(":goal\r")
+    t.send(":goal three lines, please")
+    t.send("\n")  # Ctrl+J
+    t.send("check: sleep 2; test $(wc -l < n.txt) = 3\r")
     t.until("GOAL round 1")
     t.until("the check…")
     t.send("and a hint\x13")            # while the check runs
@@ -383,13 +384,13 @@ def test_the_words_a_command_knows_are_listed_after_it(start):
     t.until("completed")
     t.pump(0.5)
     t.send("\x1b")
-    t.send(":queue ")
-    listed = [w for w in ("show", "add", "move", "remove", "start", "aside") if any("".join(row).strip().startswith(w + " ") for row in t.lines)]
-    assert listed == ["show", "add", "move", "remove", "start", "aside"], t.screen
-    t.send("st")
+    t.send(":goal ")
+    listed = [w for w in ("draft", "continue", "also", "out", "drop", "aside", "move", "remove") if any("".join(row).strip().startswith(w + " ") for row in t.lines)]
+    assert listed == ["draft", "continue", "also", "out", "drop", "aside", "move", "remove"], t.screen
+    t.send("as")
     t.send("\t")
     t.pump(0.3)
-    assert ":queue start" in t.screen
+    assert ":goal aside" in t.screen
 
 
 @pytest.mark.parametrize("busy", [False, True])
@@ -516,9 +517,10 @@ def test_watching_the_reviewer(start):
     t.until("completed")
     t.pump(0.5)
     assert "Ctrl+O to watch" not in t.screen
-    t.send("one line\rcheck: test -e n.txt")
     t.send("\x1b")
-    t.send(":goal\r")
+    t.send(":goal one line")
+    t.send("\n")  # Ctrl+J
+    t.send("check: test -e n.txt\r")
     t.until("Ctrl+O to watch")
     assert re.search(r"\[main\]│ . reviewer · \d steps? · \d+s", t.screen)
     t.send("\x0f")

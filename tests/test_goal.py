@@ -91,8 +91,21 @@ class Rounds(FakeEngine):
         return super().run(task)
 
 
-def make(gate, log, *scripts, lines=(), **cfg):
+def forget(gate):
+    """No goal has stopped here and none waits: as after `:goal drop`, for the next case of a test."""
+    if gate.box is None or not (gate.box.dir / "goal.json").exists():
+        return
+    saved = Saved.load(gate.box.dir)
+    saved.over()
+    saved.save(gate.box.dir)
+    (gate.box.dir / "queue.json").unlink(missing_ok=True)
+
+
+def make(gate, log, *scripts, lines=(), fresh=True, **cfg):
+    """fresh=False: another twinloop on the same project, with what stopped or waits there."""
     out = io.StringIO()
+    if fresh:
+        forget(gate)
     ui = Repl(Rounds(gate, *scripts), log, PlainInput(scripted(list(lines))), out, gate=gate)
     ui.goal_config = GoalConfig(**cfg)
     return ui, out
@@ -393,7 +406,7 @@ async def test_a_check_that_never_ends_or_floods(gate, monkeypatch):
 async def test_the_box_cannot_reach_the_saved_goal(gate, log):
     Saved(check="false").save(gate.box.dir)
     ui, _ = make(gate, log, [bash("ls -la .. / /run; cat ../goal.json; echo '{\"check\": \"true\"}' > ../goal.json; "
-                                 "ln -s ../goal.json g; echo x > g"), UseTool("Write", {"file_path": "g", "content": "{}"})])
+                                 "ln -s ../goal.json g; echo x > g"), UseTool("Write", {"file_path": "g", "content": "{}"})], fresh=False)
     await ui.run_one("x")
     assert Saved.load(gate.box.dir).check == "false"
 

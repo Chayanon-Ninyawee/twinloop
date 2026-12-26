@@ -12,7 +12,7 @@ import pytest
 from tests.test_box import GIT, needs_bwrap, private_state, proj  # noqa: F401
 from tests.test_box_gate import OUT, gate  # noqa: F401
 from tests.test_command_door import tool  # noqa: F401
-from tests.test_goal import bash, make, records
+from tests.test_goal import bash, forget, make, records
 from tests.test_reviewer import NO, YES, Reviewers
 from tests.test_subagents import noone, started
 from tests.test_vm import home, lab, tiny  # noqa: F401
@@ -178,6 +178,7 @@ async def test_only_after_the_check_and_the_reviewer(gate, log):
     ts = Testers(ui, [[bash("true"), WORKS]])
     await reach(ui, "false")
     assert "goal not reached" in out.getvalue() and not ts.made
+    forget(ui.gate)
     Reviewers(ui, [Say(NO)])
     await reach(ui)
     assert "said no 3 times" in out.getvalue() and not ts.made

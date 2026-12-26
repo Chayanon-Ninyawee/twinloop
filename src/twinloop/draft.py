@@ -2,7 +2,7 @@
 
     you: idea -> an engine that only reads proposes: goal, check, files to freeze, questions
               -> twinloop tries the check once and shows how it ends now
-              -> you: start it · add it to the queue · edit it · answer or ask for changes · throw it away
+              -> you: make it a goal · edit it · answer or ask for changes · throw it away
 
 - The engine gets the reviewer's kind of gate and box (gate.for_draft): it
   reads, and nothing else. The project's files can still fool it, so all of
@@ -168,36 +168,36 @@ class Drafting:
         self.missing: list[str] = []     # what it wanted to freeze and isn't there
         self._spent = self._now = 0      # tokens, as in goal.GoalLoop
 
-    async def run(self) -> tuple[Draft | None, bool]:
-        """(the draft you said yes to, or None; whether it's for the queue
-        instead of starting now). The caller starts or queues it."""
+    async def run(self) -> Draft | None:
+        """The draft you said yes to, or None. The caller makes it a goal,
+        which starts, or waits its turn if something is before it."""
         ui = self.ui
         try:
-            accepted, queue = await self._until_answered()
+            accepted = await self._until_answered()
         finally:
             await self._close()
-        ui.log.write("goal_draft_end", {"accepted": accepted is not None, "queued": queue, "draft": asdict(accepted) if accepted else None,
+        ui.log.write("goal_draft_end", {"accepted": accepted is not None, "draft": asdict(accepted) if accepted else None,
                                         "tokens": self._spent + self._now})
         if self._spent + self._now:
             ui.r.dim(f"  the draft took {self._spent + self._now:,} new tokens")
-        return accepted, queue
+        return accepted
 
-    async def _until_answered(self) -> tuple[Draft | None, bool]:
+    async def _until_answered(self) -> Draft | None:
         ui, r = self.ui, self.ui.r
         await self._ask(first_prompt(self.idea))
         mine = ""  # what you wrote in the editor, if it can't be used yet
         while self.draft is not None and not ui.exit_requested:
             if not await self._try():
-                return None, False
+                return None
             if said := self._typed():
                 await self._ask(change_prompt(said, self._outcome()))
                 continue
             self._show()
             usable = not isinstance(self.tried[self.draft.check], str)
-            key = await self._key(("y start it · q add it to the queue · " if usable else "")
+            key = await self._key(("y make it a goal · " if usable else "")
                                   + "e edit it yourself · a answer or ask for changes · n throw it away  ")
-            if key in ("y", "q") and usable:
-                return (None, False) if ui.exit_requested else (self.draft, key == "q")
+            if key == "y" and usable:
+                return None if ui.exit_requested else self.draft
             if key == "e":
                 try:
                     mine = await edit(mine or to_file(self.draft))
@@ -209,9 +209,9 @@ class Drafting:
                 said = (await ui.read_line("your answers, or what to change: ", "reason") or "").strip()
                 if said:
                     await self._ask(change_prompt(said, self._outcome()))
-            elif key not in ("y", "q"):
-                return None, False
-        return None, False
+            elif key != "y":
+                return None
+        return None
 
     async def _key(self, prompt: str) -> str:
         """Empty for Enter, Ctrl+C and the end of the input."""

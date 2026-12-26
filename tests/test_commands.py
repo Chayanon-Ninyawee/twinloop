@@ -40,7 +40,7 @@ def completions(text):
 
 @pytest.mark.parametrize("text,expected", [
     (":mo", [":model"]),
-    (":", [":model", ":new", ":search", ":image", ":drop", ":compact", ":handoff", ":access", ":config", ":mcp", ":approvals", ":waiting", ":goal", ":queue", ":away", ":notify", ":trust", ":run", ":show", ":todo", ":skill", ":diff", ":review", ":undo", ":rewind", ":memory", ":remember", ":forget", ":help", ":exit"]),
+    (":", [":model", ":new", ":search", ":image", ":drop", ":compact", ":handoff", ":access", ":config", ":mcp", ":approvals", ":waiting", ":goal", ":away", ":notify", ":trust", ":run", ":show", ":todo", ":skill", ":diff", ":review", ":undo", ":rewind", ":memory", ":remember", ":forget", ":help", ":exit"]),
     ("/", []),
     ("/mo", []),
     (":)", []),
@@ -52,14 +52,14 @@ def completions(text):
     ("/etc/ho", []),
     (":wat ", []),
     (":model\nso", []),
-    (":goal ", ["draft", "continue", "also", "out", "drop", "always"]),
+    (":goal ", ["draft", "continue", "also", "out", "drop", "aside", "move", "remove"]),
     (":goal d", ["draft", "drop"]),
-    (":goal always ", ["on", "off"]),
+    (":goal always ", []),               # gone: always_continue in the settings
     (":goal draft ", []),                # free text from here on
     (":goal fix the d", []),             # a goal's own words are no sub-commands
     (":goal  d", []),
-    (":queue st", ["start"]),
-    (":queue start ", []),
+    (":goal mo", ["move"]),
+    (":queue st", []),                   # gone: :goal does it
     (":config s", ["shared"]),
     (":memory e", ["edit"]),
     (":review fix a", ["all"]),

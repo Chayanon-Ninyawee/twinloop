@@ -287,7 +287,7 @@ class Mailer:
                   for k, (i, state) in enumerate(zip(items, states), 1)][:MAX_GOALS]
         if n > MAX_GOALS:
             lines.append(f"(+{n - MAX_GOALS} more)")
-        self.add(Note("queue", "the queue ended", lines))
+        self.add(Note("queue", "the goals ended", lines))
 
     def approval(self, timeout: float | None) -> Waiting:
         return Waiting(self, timeout)

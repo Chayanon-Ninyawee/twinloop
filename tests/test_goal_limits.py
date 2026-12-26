@@ -200,7 +200,7 @@ async def test_frozen_files_in_commits(gate, frozen, log):
     ui, text = await goal(gate, log, [bash(f"echo > tests/test_a.py; echo x = 2 > src/a.py; {c}")], rounds=1)
     assert "goal not reached" in text and "tests/test_a.py (changed in a commit)" in text
     assert "Make those commits again" in ui.engine.history[1]
-    ui, out = make(gate, log, [bash(f"git reset -q HEAD~1; {c}")])
+    ui, out = make(gate, log, [bash(f"git reset -q HEAD~1; {c}")], fresh=False)
     await ui.command(":goal continue")
     assert "goal reached" in out.getvalue()
 
@@ -209,7 +209,7 @@ async def test_frozen_files_in_commits(gate, frozen, log):
 async def test_code_that_changes_frozen_files_during_the_check(gate, frozen, log):
     ui, text = await goal(gate, log, [bash("printf \"x = 2\\nopen('tests/test_a.py', 'w').write('')\\n\" > src/a.py")], rounds=1)
     assert "goal not reached" in text and "changed files the user froze" in text
-    ui, out = make(gate, log, [bash("printf \"x = 2\\nopen('tests/out.txt', 'w').write('')\\n\" > src/a.py")])
+    ui, out = make(gate, log, [bash("printf \"x = 2\\nopen('tests/out.txt', 'w').write('')\\n\" > src/a.py")], fresh=False)
     await ui.command(":goal continue")
     assert "goal reached" in out.getvalue() and not (frozen / "tests/out.txt").exists()
 

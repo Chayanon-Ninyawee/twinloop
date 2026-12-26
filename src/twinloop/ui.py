@@ -18,7 +18,7 @@ from collections.abc import Callable, Coroutine
 from pathlib import Path
 from typing import Any, TextIO
 
-from twinloop import codereview, goalqueue, pictures, rewind
+from twinloop import aside, codereview, goalqueue, pictures, rewind
 from twinloop.drop import Drop
 from twinloop.dropping import Dropping
 from twinloop.engines.base import Engine, ModelInfo, describe_model
@@ -445,8 +445,8 @@ class Repl:
             self.show_notify()
         elif cmd == f"{PREFIX}rewind":
             self.r.warn(f"{cmd}: not now, {rewind.refused(self) or 'twinloop is busy'}")
-        elif cmd == f"{PREFIX}queue" and (parsed[1].split() or ["show"])[0] in ("show", "add", "move", "remove"):
-            await goalqueue.command(self, parsed[1])
+        elif cmd == f"{PREFIX}goal":  # show, move, remove, and a new goal, which waits its turn
+            await self.cmd_goal(parsed[1].strip())
         else:
             self.r.warn(f"{cmd or line}: not while a task is running")
 
@@ -869,8 +869,8 @@ class Repl:
             away = f"NO BOX: real computer · {away}"
         if self.goal is not None:
             away = f"GOAL round {self.goal.round} · {away}"
-        if self.queue_run is not None:
-            away = f"QUEUE {self.queue_run.at} · {away}"
+        if self.queue_run is not None and self.queue_run.at:
+            away = f"GOAL {self.queue_run.at} · {away}"
         return f"{away}{self.engine.name} · {self.model_label()} · {ctx}"
 
     async def cmd_model(self, arg: str) -> None:
@@ -931,7 +931,8 @@ class Repl:
         elif cmd == f"{PREFIX}goal":
             await self.cmd_goal(arg.strip())
         elif cmd == f"{PREFIX}queue":
-            await goalqueue.command(self, arg)
+            self.r.warn(f"{PREFIX}queue is gone: {PREFIX}goal does it all now. {PREFIX}goal <goal> adds one (it waits if something runs or others wait) · "
+                        f"{PREFIX}goal shows the list · {PREFIX}goal continue works on it · {PREFIX}goal move|remove|out|drop <n> · {PREFIX}goal aside")
         elif cmd in (f"{PREFIX}check", f"{PREFIX}freeze"):
             self._no_such_setting()
         elif cmd in (f"{PREFIX}run", f"{PREFIX}run!"):
@@ -1599,24 +1600,38 @@ class Repl:
         return Saved.load(self.gate.box.dir)
 
     async def cmd_goal(self, arg: str) -> None:
+        """`:goal ...`, as you typed it. One list of goals (goalqueue.py), which mostly holds one."""
         if not self._in_box:
             self.r.warn("goals need the box (you started with --no-box): unfinished work stays there until the check passes")
             return
         saved, folder = self._saved_goal(), self.gate.box.dir
-        if not arg and hasattr(self.input, "take_draft"):  # what you typed in the box is the goal
-            arg = self.input.take_draft()
-            if arg:
-                self.r.user_message(arg)
+        busy = self.running or self.goal is not None or self.queue_run is not None
+        word, _, rest = arg.partition(" ")
+        rest = rest.strip()
         if arg in ("always on", "always off"):
-            self.goal_config = dataclasses.replace(self.goal_config, always_continue=arg.endswith("on"))
-            self.r.line("  goals go on even without progress" + ("" if self.goal_config.max_tokens else
-                        "; no usage limit is set ([goal] max_tokens)") if arg.endswith("on") else
-                        f"  goals stop after {self.goal_config.rounds} rounds without progress", "green")
-            return
-        if arg in ("continue", "out", "drop") and not saved.goal:
-            self.r.dim("no goal has stopped here")
-            return
-        if arg == "out":
+            self.r.warn(f"{PREFIX}goal always is gone: always_continue = true or false under [goal] in your settings now · {PREFIX}config user "
+                        "opens them in your editor")
+        elif not arg:
+            self._show_goal(saved)
+        elif arg == "also" or arg.startswith("also "):
+            self._add_to_goal(arg[4:].strip())
+        elif re.fullmatch(r"move \d+ \d+", arg):
+            if (item := self._goal_numbered(word, rest.split()[0])) is not None:
+                goalqueue._move(self, goalqueue.load(folder), goalqueue.load(folder).index(item), rest.split()[1])
+        elif re.fullmatch(r"remove \d+", arg):
+            if (item := self._goal_numbered(word, rest)) is not None:
+                goalqueue._remove(self, goalqueue.load(folder), goalqueue.load(folder).index(item))
+        elif busy and (arg in ("continue", "out", "drop", "aside", "draft") or re.match(r"(continue|out|drop|draft)\s", arg)):
+            self.r.warn(f"{PREFIX}goal {word}: not while a task is running")
+        elif arg == "aside":
+            await goalqueue._aside(self)
+        elif re.fullmatch(r"(out|drop) \d+", arg):
+            if (item := self._goal_numbered(word, rest)) is not None:
+                await (goalqueue._out if word == "out" else goalqueue._drop)(self, item)
+        elif arg in ("out", "drop") and not saved.goal:
+            self.r.dim("no goal has stopped here" + (f" · for work that was set aside: {PREFIX}goal {arg} <its number>"
+                                                    if any(aside.kept(folder, i.id) for i in goalqueue.load(folder)) else ""))
+        elif arg == "out":
             goalqueue.mark(folder, saved.queued, "out")
             task = saved.goal
             saved.over()
@@ -1624,8 +1639,7 @@ class Repl:
             self.gate.start_run()  # its own step for :undo
             await self.empty_with_notes(task)
             self.show_changes()
-            return
-        if arg == "drop":
+        elif arg == "drop":
             ans = await self.read_line("  d throw away everything in the box that isn't in your project · Enter keep it ", "approval")
             if (ans or "").strip().lower() != "d":
                 self.r.dim("  kept")
@@ -1639,31 +1653,45 @@ class Repl:
             saved.over()
             saved.save(folder)
             self.r.line("  dropped: the box is a fresh copy of your project", "green")
-            return
-        if not arg:
-            self._show_goal(saved)
-            return
-        if arg == "also" or arg.startswith("also "):
-            self._add_to_goal(arg[4:].strip())
-            return
-        if arg == "draft" or arg.startswith("draft "):
+        elif arg == "draft" or arg.startswith("draft "):
             await self._draft_goal(arg[5:].strip())
-            return
-        if saved.goal and re.fullmatch(r"continue(\s.*)?", arg, re.DOTALL):
+        elif saved.goal and re.fullmatch(r"continue(\s.*)?", arg, re.DOTALL):
             await self._continue_goal(saved, arg[8:])
-            return
-        try:
-            goal, check, freeze = await goalqueue.its_own(self, arg)
-        except ValueError as exc:
-            self.r.warn(f"not started: {exc}")
-            if hasattr(self.input, "put_back"):
-                self.input.put_back(arg)
-            return
-        await self._work_on_goal(goal, check, freeze)
+        elif arg == "continue":
+            await goalqueue.start(self)
+        elif re.fullmatch(r"continue \d+(\s.*)?", arg, re.DOTALL):
+            number, _, answer = rest.partition(" ")
+            if (item := self._goal_numbered(word, number)) is not None:
+                await goalqueue._continue(self, item, answer.strip())
+        else:
+            try:
+                goal, check, freeze = await goalqueue.its_own(self, arg, fill=not busy)
+            except ValueError as exc:
+                self.r.warn(f"not started: {exc}")
+                if hasattr(self.input, "put_back"):
+                    self.input.put_back(arg)
+                return
+            await self._new_goal(goal, check, freeze)
+
+    def _goal_numbered(self, word: str, number: str) -> Any:
+        item = goalqueue.number(self, number)
+        if item is None:
+            self.r.warn(f"{PREFIX}goal {word}: no goal has the number {shown(number)} · {PREFIX}goal shows the list")
+        return item
+
+    async def _new_goal(self, goal: str, check: str, freeze: list[str]) -> None:
+        """A goal you typed, or said yes to. It starts if nothing runs and
+        nothing is before it; else it waits its turn."""
+        busy = self.running or self.goal is not None or self.queue_run is not None
+        before = self._saved_goal().goal or any(i.state == goalqueue.WAITING for i in goalqueue.load(self.gate.box.dir))
+        item = goalqueue.put(self, goal, check, freeze, starts=not busy and not before)
+        if not busy and not before:
+            await goalqueue.start(self, here=item)
 
     async def _continue_goal(self, saved: Saved, more: str) -> None:
         """`:goal continue`, with your answer (the reviewer sees it too), and
-        with another check or other frozen files if its last lines say so."""
+        with another check or other frozen files if its last lines say so.
+        Then the goals that wait."""
         try:
             answer, check, freeze = goalqueue.split(more)
             if check and check.startswith("TWINLOOP_OUTSIDE="):
@@ -1680,38 +1708,16 @@ class Repl:
             return
         if answer:
             self.r.dim(f"going on with: {cut(shown(" ".join(saved.goal.split())), 200)}")
-        await self._work_on_goal(saved.goal, check, freeze, True, answer)
-
-    async def _work_on_goal(self, goal: str, check: str, freeze: list[str], again: bool = False, answer: str = "") -> None:
-        saved = self._saved_goal()
-        loop = GoalLoop(self, goal, check, cfg=self.goal_config, folder=self.gate.box.dir,
-                        also=[*saved.also, *([answer] if answer else [])] if again else [], told=saved.told if again else 0, frozen=freeze)
-        if again and saved.queued:
-            loop.queued = saved.queued
-        elif saved.queued:
-            goalqueue.mark(self.gate.box.dir, saved.queued, "failed", "its work went on into another goal")
-        if saved.goal and not again:
-            self.r.dim("the work of the goal that stopped is still in the box, so this goes on from there")
-        self.r.dim(f"check: {shown(loop.check)}")
-        if loop.frozen:
-            self.r.dim(f"frozen: {self._some(loop.frozen)}")
-            if not again:
-                self.hint_unfrozen(loop.frozen)
-        if with_it := self._take_attached():
-            self._carried += with_it  # its first round gets them; take_queued() has them back if there is none
-            self.r.dim(f"with your pictures: {', '.join(self._labels(with_it))}")
-        if not await loop.run(again):
-            self._last_done = None  # unread messages go back to the box: a new task would bring the work out
-        self._maybe_lint()
+        saved.check, saved.freeze = check, list(freeze)
+        saved.save(self.gate.box.dir)
+        if saved.queued:
+            goalqueue.update(self.gate.box.dir, saved.queued, check=check, freeze=list(freeze))
+        await goalqueue.start(self, answer=answer)
 
     async def _draft_goal(self, idea: str) -> None:
         """`:goal draft`: draft.py proposes, and only your yes starts it."""
         from twinloop.draft import Drafting
 
-        if not idea and hasattr(self.input, "take_draft"):
-            idea = self.input.take_draft()
-            if idea:
-                self.r.user_message(idea)
         if not idea:
             self.r.warn(f"usage: {PREFIX}goal draft <what you want, roughly>")
             return
@@ -1722,15 +1728,13 @@ class Repl:
             self.r.dim("the draft is made without your pictures: the agent gets them when the goal starts")
         await self.fill_box()
         if self._saved_goal().goal:
-            self.r.dim("the work of the goal that stopped is still in the box, so the draft sees it. Starting a new goal goes on from there.")
-        accepted, queue = await Drafting(self, idea).run()
+            self.r.dim("the work of the goal that stopped is still in the box, so the draft sees it. A new goal waits until that one is continued, brought out or dropped.")
+        accepted = await Drafting(self, idea).run()
         self._last_done = None  # unread messages go back to the box
         if accepted is None:
             self.r.dim("  nothing was saved or started")
-        elif queue:
-            goalqueue.put(self, accepted.text(), accepted.check, accepted.freeze)
         else:
-            await self._work_on_goal(accepted.text(), accepted.check, accepted.freeze)
+            await self._new_goal(accepted.text(), accepted.check, accepted.freeze)
 
     def freezable(self, raw: str) -> str | None:
         """The name of a file or folder in the project that the agent sees, or None."""
@@ -1798,12 +1802,15 @@ class Repl:
             saved.old_told = True
             saved.save(self.gate.box.dir)
 
-    def _show_goal(self, saved: Saved) -> None:
-        if saved.goal:
+    def _show_goal(self, saved: Saved, listed: bool = True) -> None:
+        """`:goal` alone: the list. listed=False: only a goal that stopped (at start, where one line names the rest)."""
+        if listed and goalqueue.load(self.gate.box.dir):
+            goalqueue.show(self)
+        elif saved.goal:
             self.r.line(f"stopped: {shown(saved.why)}", "yellow")
             self.r.line(f"  goal: {cut(shown(" ".join(saved.goal.split())), 300)}")
             self.r.line(f"  check: {shown(saved.check) or 'none'} · frozen: {self._some(saved.freeze) or 'nothing'}"
-                        + ("  (from the queue)" if saved.queued else ""))
+                        )
             for text in saved.also:
                 self.r.line(f"  also: {cut(shown(text), 300)}")
             self.r.line(f"  its work is in the box: {PREFIX}goal continue · {PREFIX}goal out brings it to your project · {PREFIX}goal drop")
@@ -1813,7 +1820,7 @@ class Repl:
         self.r.dim(f"  a goal is worked on until its check passes{' and a reviewer agrees' if cfg.review else ''}{', then a tester uses the app' if cfg.tester else ''}, and stops "
                    + ("only when you stop it" if cfg.always_continue else f"after {cfg.rounds} rounds without progress")
                    + "".join(f" or {n:,} {what}" for n, what in ((cfg.max_rounds, "rounds"), (cfg.max_minutes, "minutes"),
-                                                                  (cfg.max_tokens, "new tokens")) if n) + f" · {PREFIX}goal always on|off")
+                                                                  (cfg.max_tokens, "new tokens")) if n) + f" · [goal] in your settings ({PREFIX}config user)")
 
     def _work_stays(self, kind: str) -> bool:
         """A goal's work leaves the box when its check passes. After a goal
@@ -1956,7 +1963,7 @@ class Repl:
             await self.fill_box()  # also makes it, before the first task
             some = await self._answer_held()
         for item in goalqueue.answerable(self.gate.box.dir):  # held when their goal passed
-            self.r.line(f"from the queue: {cut(shown(" ".join(item.goal.split())), 200)}", "bold")
+            self.r.line(f"from the goal: {cut(shown(" ".join(item.goal.split())), 200)}", "bold")
             some = await self._answer_held(item.id) or some
             await goalqueue.tidy(self, item.id)
         if not some:
@@ -3018,7 +3025,7 @@ class Repl:
         self.r.dim(f"log: {self.log.path} · {PREFIX}help · Ctrl+C cancels a task · {PREFIX}q or Ctrl+D exits")
         self.flush_transcript()
         if self._in_box and (saved := self._saved_goal()).goal:
-            self._show_goal(saved)
+            self._show_goal(saved, listed=False)
         if self._in_box:
             goalqueue.at_start(self)
             self.tell_old_check()

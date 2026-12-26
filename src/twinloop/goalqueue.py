@@ -1,17 +1,18 @@
-"""The goal queue (`:queue`): several goals, one after another, while you're away.
+"""The list of goals (`:goal`): one goal, or several, one after another, while you're away.
 
-    you: :queue add ... :queue start
+    you: :goal ...   -> nothing runs: it starts, in this conversation
+                     -> something runs, or goals wait: it waits its turn (:goal continue works on them)
          -> goal 1 (goal.py) -> passed: its work comes out, with its own :undo -> goal 2 ...
-                             -> failed, or needs you: the queue stops, or (your setting) its work is
+                             -> failed, or needs you: the list stops, or (your setting) its work is
                                 set aside (aside.py) and goal 2 starts from your project as it is
 
-- Each goal has its own check and frozen files, as every goal has (goal.py).
-  One without a check isn't queued.
-- Each goal gets a conversation of its own, and its memory notes leave the box
+- Each goal has its own check and frozen files (goal.py). One without a check isn't listed.
+- A goal that starts when you type it runs in the conversation you're in. One that starts
+  after another gets a conversation of its own, and its memory notes leave the box
   only with its work: the next goal and your project get nothing of one that failed.
 - The list is kept next to the box, where the agent can't reach it. Nothing
-  the agent says or writes is read here. Only ui.py calls command(), with
-  what you typed, and only `:queue start` starts anything.
+  the agent says or writes is read here. Only ui.py calls these, with
+  what you typed, and only `:goal <text>` and `:goal continue` start anything.
 - What a passed goal leaves behind (files that wait for your yes, conflicts)
   is set aside too, and `:waiting` goes through it.
 """
@@ -147,43 +148,12 @@ def split(text: str) -> tuple[str, str | None, list[str] | None]:
     return "\n".join(lines).strip(), own.get("check"), None if freeze is None else [] if freeze.lower() == "none" else freeze.split()
 
 
-async def command(ui: Any, arg: str) -> None:
-    """`:queue ...`, as you typed it."""
-    r = ui.r
-    if not ui._in_box:
-        r.warn("goals need the box (you started with --no-box)")
-        return
-    word, _, rest = arg.strip().partition(" ")
-    if "\n" in word:  # `:queue add` with the goal below it
-        word, _, rest = arg.strip().partition("\n")
-    rest = rest.strip()
-    if word in ("", "show"):
-        show(ui)
-    elif word == "add":
-        await _add(ui, rest)
-    elif word == "start" and not rest:
-        await start(ui)
-    elif word == "aside" and not rest:
-        await _aside(ui)
-    elif word in ("move", "remove", "continue", "out", "drop"):
-        number, _, more = rest.partition(" ")
-        items = load(ui.gate.box.dir)
-        if not number.isascii() or not number.isdigit() or not 1 <= int(number) <= len(items):
-            r.warn(f"usage: :queue {word} <number>{' <new place>' if word == 'move' else ''} · :queue shows the numbers")
-        elif more and word not in ("move", "continue"):
-            r.warn(f"usage: :queue {word} <number>")
-        elif word == "move":
-            _move(ui, items, int(number) - 1, more.strip())
-        elif word == "remove":
-            _remove(ui, items, int(number) - 1)
-        elif word == "continue":
-            await _continue(ui, items[int(number) - 1], more.strip())
-        elif word == "out":
-            await _out(ui, items[int(number) - 1])
-        else:
-            await _drop(ui, items[int(number) - 1])
-    else:
-        r.warn("usage: :queue · add <goal> · move <n> <to> · remove <n> · start · aside · continue <n> · out <n> · drop <n>")
+def number(ui: Any, text: str) -> Item | None:
+    """The goal with that number in the list, or None."""
+    items = load(ui.gate.box.dir)
+    if text.isascii() and text.isdigit() and 1 <= int(text) <= len(items):
+        return items[int(text) - 1]
+    return None
 
 
 NO_CHECK = ("it has no check. End it with a line check: <command>, which exits with 0 only once the goal is reached (and, if you like, a line "
@@ -207,8 +177,9 @@ async def its_own(ui: Any, text: str, fill: bool = True) -> tuple[str, str, list
     return goal, check, freeze or []
 
 
-def put(ui: Any, goal: str, check: str, freeze: list[str]) -> None:
-    """A goal with its check goes to the end of the queue. Only for what you typed, or said yes to."""
+def put(ui: Any, goal: str, check: str, freeze: list[str], starts: bool = False) -> Item:
+    """A goal with its check goes to the end of the list. Only for what you
+    typed, or said yes to. starts: it's worked on right away, so nothing is said."""
     r, folder = ui.r, ui.gate.box.dir
     items = load(folder)
     if not any(i.state in (WAITING, RUNNING) or i.id == ui._saved_goal().queued for i in items):  # those before are all over
@@ -217,32 +188,22 @@ def put(ui: Any, goal: str, check: str, freeze: list[str]) -> None:
     items.append(item)
     save(folder, items)
     ui.log.write("queue_add", {"id": item.id, "goal": goal, "check": check, "frozen": item.freeze})
-    r.line(f"  queued as {len(items)}: {_short(goal)}", "green")
+    if starts:
+        return item
+    r.line(f"  it waits its turn, as {len(items)}: {_short(goal)}", "green")
     if ui.attached:
-        r.dim("  goals in the queue can't keep pictures: yours stay attached, for your next message")
+        r.dim("  goals that wait can't keep pictures: yours stay attached, for your next message")
     if ui.drops.kept:
-        r.dim("  goals in the queue can't keep files you dropped: each starts a new conversation. Copy what they need into the project")
+        r.dim("  goals that wait can't keep files you dropped: each starts a new conversation. Copy what they need into the project")
     r.line(f"    check: {shown(check)}")
     r.line(f"    frozen: {ui._some(item.freeze, 20) or 'nothing'}")
     ui.hint_unfrozen(item.freeze)
     if ui.queue_run is None:
-        r.dim("    :queue start works on the queue")
-
-
-async def _add(ui: Any, text: str) -> None:
-    r = ui.r
-    if not text and hasattr(ui.input, "take_draft"):  # what you typed in the box is the goal
-        text = ui.input.take_draft()
-        if text:
-            r.user_message(text)
-    try:
-        goal, check, freeze = await its_own(ui, text, fill=ui.queue_run is None)
-    except ValueError as exc:
-        r.warn(f"not queued: {exc}")
-        if text and hasattr(ui.input, "put_back"):
-            ui.input.put_back(text)
-        return
-    put(ui, goal, check, freeze)
+        if ui._saved_goal().goal:
+            r.dim("    a goal stopped with its work in the box: :goal continue goes on with that one and then with this · :goal shows the list")
+        else:
+            r.dim("    :goal continue works on the goals that wait · :goal shows the list")
+    return item
 
 
 def _short(goal: str, most: int = 200) -> str:
@@ -258,7 +219,7 @@ def _in_box(ui: Any, item: Item) -> bool:
 
 def _move(ui: Any, items: list[Item], at: int, to: str) -> None:
     if not to.isascii() or not to.isdigit() or not 1 <= int(to) <= len(items):
-        ui.r.warn("usage: :queue move <number> <new place>")
+        ui.r.warn("usage: :goal move <number> <new place> · :goal shows the numbers")
         return
     items.insert(int(to) - 1, items.pop(at))
     save(ui.gate.box.dir, items)
@@ -270,7 +231,7 @@ def _remove(ui: Any, items: list[Item], at: int) -> None:
     if item.state == RUNNING and ui.queue_run is not None:
         ui.r.warn("it's being worked on: Ctrl+C stops it")
     elif aside.kept(ui.gate.box.dir, item.id):
-        ui.r.warn(f"its work is kept: :queue drop {at + 1} throws that away first")
+        ui.r.warn(f"its work is kept: :goal drop {at + 1} throws that away first")
     elif _in_box(ui, item):
         ui.r.warn("its work is in the box: :goal out or :goal drop first")
     else:
@@ -283,7 +244,7 @@ def show(ui: Any) -> None:
     r, folder = ui.r, ui.gate.box.dir
     items = load(folder)
     if not items:
-        r.dim("  the queue is empty · :queue add <goal> · :queue start works on its goals one after another")
+        r.dim("  no goals are listed")
         return
     for n, item in enumerate(items, 1):
         _show_one(ui, n, item)
@@ -292,9 +253,9 @@ def show(ui: Any) -> None:
             r.dim(f"      frozen: {ui._some(item.freeze, 20) or 'nothing'}")
     if ui.queue_run is None:
         if any(i.state == WAITING or _in_box(ui, i) for i in items):
-            r.dim("  :queue start works on them · :queue move <n> <to> · :queue remove <n>")
+            r.dim("  :goal continue works on them · :goal move <n> <to> · :goal remove <n>")
         r.dim("  when one fails or needs you: " + ("the next one starts, and its work is set aside" if ui.goal_config.queue == "skip" else
-                                                   "the queue stops") + ' ([goal] queue = "stop" or "skip")')
+                                                   "the goals after it wait") + ' ([goal] queue = "stop" or "skip")')
 
 
 def _show_one(ui: Any, n: int, item: Item) -> None:
@@ -303,29 +264,29 @@ def _show_one(ui: Any, n: int, item: Item) -> None:
     if state == RUNNING and ui.queue_run is None and ui.goal is None:
         state, why = STOPPED, "twinloop ended while it worked on it"
     sign, style = MARKS.get(state, ("·", ""))
-    ui.r.line(f"  {n} {sign} {'left from before the queue' if state == EARLIER else state}{': ' + shown(why)[:500] if why else ''}", style)
+    ui.r.line(f"  {n} {sign} {'left from before these goals' if state == EARLIER else state}{': ' + shown(why)[:500] if why else ''}", style)
     if state != EARLIER:
         ui.r.line(f"      {_short(item.goal)}")
     if _in_box(ui, item) and ui.goal is None:
         answer = "continue <your answer>" if state == NEEDS_YOU else "continue"
-        ui.r.line(f"      its work is in the box: :goal {answer} · :goal out · :goal drop · :queue aside, to go on without it", "yellow")
+        ui.r.line(f"      its work is in the box: :goal {answer} · :goal out · :goal drop · :goal aside, to go on without it", "yellow")
     elif aside.kept(ui.gate.box.dir, item.id):
         if state in UNFINISHED:
-            ui.r.line(f"      its work is set aside: :queue continue {n} · :queue out {n} · :queue drop {n}", "yellow")
+            ui.r.line(f"      its work is set aside: :goal continue {n} · :goal out {n} · :goal drop {n}", "yellow")
         else:
             ui.r.line(f"      not in your project: {ui._some(item.held) or 'some of its work'} · :waiting shows files that need your yes · "
-                      f":queue drop {n}", "yellow")
+                      f":goal drop {n}", "yellow")
             ui.r.line(f"      the goal's versions of them: {shown(str(aside.place(ui.gate.box.dir, item.id) / 'tree'))}")
 
 
 def at_start(ui: Any) -> None:
-    """One line when twinloop starts. It never starts the queue."""
+    """One line when twinloop starts. It never starts a goal."""
     items = load(ui.gate.box.dir)
     waiting = sum(i.state == WAITING for i in items)
     kept = sum(aside.kept(ui.gate.box.dir, i.id) for i in items)
     if waiting or kept:
         parts = [f"{waiting} goal{'s' * (waiting != 1)} not started"] * bool(waiting) + [f"work of {kept} set aside"] * bool(kept)
-        ui.r.line(f"queue: {' · '.join(parts)} · :queue shows it" + (" · :queue start works on it" if waiting else ""), "yellow")
+        ui.r.line(f"goals: {' · '.join(parts)} · :goal shows them" + (" · :goal continue works on them" if waiting else ""), "yellow")
 
 
 # -- work that was set aside --------------------------------------------------------------
@@ -345,7 +306,7 @@ async def tidy(ui: Any, key: str) -> None:
         return
     update(ui.gate.box.dir, key, held=left)
     if left:
-        ui.r.dim(f"  still set aside: {ui._some(left)} · :queue")
+        ui.r.dim(f"  still set aside: {ui._some(left)} · :goal")
     else:
         items = load(ui.gate.box.dir)
         save(ui.gate.box.dir, [i for i in items if i.id != key or i.state != EARLIER])
@@ -374,8 +335,7 @@ async def _free_box(ui: Any) -> bool:
 
 def _other_goal(ui: Any) -> bool:
     if ui._saved_goal().goal:
-        ui.r.warn("a goal stopped with its work in the box. First: :goal continue · :goal out · :goal drop" +
-                  (" · :queue aside" if ui._saved_goal().queued else ""))
+        ui.r.warn("a goal stopped with its work in the box. First: :goal continue · :goal out · :goal drop · :goal aside")
         return True
     return False
 
@@ -383,12 +343,13 @@ def _other_goal(ui: Any) -> bool:
 def _kept_goal(ui: Any, item: Item) -> bool:
     if item.state in UNFINISHED and aside.kept(ui.gate.box.dir, item.id):
         return True
-    ui.r.warn("no unfinished work of that goal is set aside" + (" · it's in the box: see :goal" if _in_box(ui, item) else
+    ui.r.warn("no unfinished work of that goal is set aside" + (" · it's in the box: :goal continue, :goal out or :goal drop, without a number" if _in_box(ui, item) else
               " · :waiting shows what waits for your yes" if aside.kept(ui.gate.box.dir, item.id) else ""))
     return False
 
 
 async def _continue(ui: Any, item: Item, answer: str) -> None:
+    """`:goal continue <n>`: work that was set aside goes back into the box, and on."""
     if not _kept_goal(ui, item) or _other_goal(ui) or not await _free_box(ui):
         return
     try:
@@ -398,7 +359,9 @@ async def _continue(ui: Any, item: Item, answer: str) -> None:
         return
     await ui.new_conversation()  # the one so far is about other goals
     saved = ui._saved_goal()
-    await ui._work_on_goal(saved.goal, saved.check or item.check, saved.freeze if saved.check else item.freeze, True, answer)
+    if saved.check:
+        update(ui.gate.box.dir, item.id, check=saved.check, freeze=list(saved.freeze))
+    await start(ui, answer=answer)
 
 
 async def _out(ui: Any, item: Item) -> None:
@@ -416,7 +379,7 @@ async def _out(ui: Any, item: Item) -> None:
 async def _drop(ui: Any, item: Item) -> None:
     folder = ui.gate.box.dir
     if not aside.kept(folder, item.id):
-        ui.r.warn("no work of that goal is set aside" + (" · :goal drop throws away what is in the box" if _in_box(ui, item) else ""))
+        ui.r.warn("no work of that goal is set aside" + (" · :goal drop, without a number, throws away what is in the box" if _in_box(ui, item) else ""))
         return
     ans = await ui.read_line("  d throw away the work that was set aside · Enter keep it ", "approval")
     if (ans or "").strip().lower() != "d":
@@ -435,13 +398,13 @@ async def _drop(ui: Any, item: Item) -> None:
 
 
 async def _aside(ui: Any) -> None:
-    """`:queue aside`: go on without the goal that stopped."""
+    """`:goal aside`: go on without the goal that stopped."""
     key = ui._saved_goal().queued
     if not key or not await _put_away(ui, key):
         if not key:
-            ui.r.warn("no goal of the queue has stopped in the box")
+            ui.r.warn("no goal has stopped with its work in the box")
         return
-    ui.r.line("  set aside: the box is a fresh copy of your project · :queue shows it · :queue start goes on with the next goal", "green")
+    ui.r.line("  set aside: the box is a fresh copy of your project · :goal shows it · :goal continue goes on with the next goal", "green")
 
 
 async def _put_away(ui: Any, key: str) -> bool:
@@ -466,57 +429,73 @@ async def _put_away(ui: Any, key: str) -> bool:
 # -- working on it ------------------------------------------------------------------------
 
 
-async def start(ui: Any) -> None:
+QUIET = ("", "a goal needs you", "a goal failed", "you stopped it", "it was interrupted")  # the goal's own report says it
+
+
+async def start(ui: Any, here: Item | None = None, answer: str = "") -> None:
+    """Work on the list. A goal that stopped with its work in the box goes on
+    first (answer: yours, for it). here: the goal you just typed, when nothing
+    is before it: it runs in this conversation."""
     folder, saved = ui.gate.box.dir, ui._saved_goal()
     items = load(folder)
     first = next((i for i in items if i.id == saved.queued), None) if saved.goal else None
-    if saved.goal and first is None:
-        _other_goal(ui)
-        return
-    if first is None and not any(i.state == WAITING for i in items):
-        ui.r.dim("no goal in the queue is waiting · :queue add <goal>")
+    if saved.goal and first is None:  # stopped before goals were a list: it joins, as the first
+        first = Item(str(time.time_ns()), saved.goal, saved.check, list(saved.freeze), STOPPED, saved.why, also=list(saved.also), told=saved.told)
+        save(folder, [first, *items])
+        saved.queued = first.id
+        saved.save(folder)
+    if first is None and here is None and not any(i.state == WAITING for i in items):
+        ui.r.dim("no goal is waiting")
         return
     folder.mkdir(parents=True, exist_ok=True, mode=0o700)
     with open(folder / "queue.lock", "w") as f:
         try:
             fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:
-            ui.r.warn("another twinloop is working on this project's queue")
+            ui.r.warn("another twinloop is working on this project's goals")
             return
-        await Run(ui).run(first)
+        await Run(ui).run(first or here, again=first is not None, here=first is None and here is not None, answer=answer)
 
 
 class Run:
     def __init__(self, ui: Any):
         self.ui, self.folder = ui, ui.gate.box.dir
         self.stopped = False  # Ctrl+C, set by the Repl
-        self.at = ""          # for the bottom bar
+        self.at = ""          # for the bottom bar: empty while it's one goal
         self.tokens = 0       # of all its goals
+        self.count = 0        # goals it worked on
+        self.single = True    # one goal and none that waits: its own report says everything
 
     @property
     def _over(self) -> bool:
         return self.stopped or self.ui.exit_requested
 
-    async def run(self, first: Item | None) -> None:
-        """first: a goal that stopped with its work in the box, which goes on."""
+    async def run(self, first: Item | None, again: bool = False, here: bool = False, answer: str = "") -> None:
+        """first: the goal to begin with. again: it stopped with its work in
+        the box, and goes on. here: you just typed it, and it runs in this
+        conversation. Else the goals that wait, each in a conversation of its own."""
         ui = self.ui
-        ui.queue_run, self.at = self, "starting"
+        ui.queue_run = self
         ui.log.write("queue", {"skip": ui.goal_config.queue == "skip"})
         note, began = "it was interrupted", time.monotonic()
         try:
-            note = await self._goals(first)
+            note = await self._goals(first, again, here, answer)
         finally:
             ui.queue_run = None
             if not ui.exit_requested:
                 ui._interrupt.clear()
             self._summary(note)
-            if not self._over:
+            if not self._over and not self.single:
                 ui.mail.queue([i for i in load(self.folder) if i.state != EARLIER], time.monotonic() - began, self.tokens)
-        await ui.tell("the queue ended")
+        if not self.single:
+            await ui.tell("the goals ended")
         ui._maybe_lint()
 
-    async def _goals(self, first: Item | None) -> str:
-        """Why the queue stopped before its end, or empty."""
+    def _waits(self, but: str = "") -> bool:
+        return any(i.state == WAITING and i.id != but for i in load(self.folder))
+
+    async def _goals(self, first: Item | None, again: bool, here: bool, answer: str) -> str:
+        """Why it stopped before the end of the list, or empty."""
         ui, broken = self.ui, 0
         if first is None and not await _free_box(ui):
             return "the box isn't ready"
@@ -525,27 +504,37 @@ class Run:
             item = first or next((i for i in items if i.state == WAITING), None)
             if item is None:
                 return ""
-            self.at = f"{next((n for n, i in enumerate(items, 1) if i.id == item.id), 0)} of {len(items)}"
-            again, first = first is not None, None
-            ui.r.line()
-            ui.r.line(f"queue: goal {self.at}: {_short(item.goal)}", "bold")
+            again, here, answer = again and first is not None, here and first is not None, answer if first is not None else ""
+            first = None
+            if self.count or self._waits(item.id):
+                self.single = False
+            self.count += 1
+            self.at = "" if self.single else f"{next((n for n, i in enumerate(items, 1) if i.id == item.id), 0)} of {len(items)}"
+            if not self.single:
+                ui.r.line()
+                ui.r.line(f"goal {self.at}: {_short(item.goal)}", "bold")
             try:
-                loop = await self._ready(item, again)
+                loop = await self._ready(item, again, here, answer)
             except (OSError, ValueError) as exc:
                 return f"the box isn't ready: {exc}"
             try:
                 reached = await loop.run(again)
             finally:
                 self.tokens += loop.tokens
-            self._unread()
+            if self._state(item.id) in (WAITING, RUNNING):  # the loop always says how it ended; if not, never work on it twice
+                update(self.folder, item.id, state=PASSED if reached else FAILED)
+            if self._waits():
+                self._unread()
+            elif not reached:
+                ui._last_done = None  # unread messages go back to the box: a new task would bring the work out
             if reached:
                 broken = 0
-                if not await self._leave_nothing(item.id):
-                    return "its last goal passed, but its work couldn't be brought out"
+                if self._waits() and not await self._leave_nothing(item.id):
+                    return "a goal passed, but its work couldn't be brought out"
                 continue
             if self._over or loop.stopped:
                 break
-            if ui.goal_config.queue != "skip":
+            if ui.goal_config.queue != "skip" or not self._waits():  # nothing to go on with: the work stays where you can continue it
                 return "a goal needs you" if self._state(item.id) == NEEDS_YOU else "a goal failed"
             if not await _put_away(ui, item.id):
                 return "the work of a goal that failed couldn't be set aside"
@@ -556,22 +545,28 @@ class Run:
                 return "the agent couldn't work twice in a row, so the rest would fail too"
         return "you stopped it"
 
-    async def _ready(self, item: Item, again: bool) -> Any:
+    async def _ready(self, item: Item, again: bool, here: bool, answer: str) -> Any:
         """The box and the conversation, for this goal and with its own check."""
         from twinloop.goal import GoalLoop
 
         ui = self.ui
         saved = ui._saved_goal()
-        if not again:
+        if not again and not here:
             await ui.new_conversation()
             await ui.gate.fill_box()
-        await ui.gate.hold_notes()
-        loop = GoalLoop(ui, item.goal, item.check, cfg=ui.goal_config, folder=self.folder, also=saved.also if again else [],
-                        told=saved.told if again else 0, frozen=item.freeze)
-        loop.queued, loop.hints = item.id, False
+        if not here:
+            await ui.gate.hold_notes()
+        loop = GoalLoop(ui, item.goal, item.check, cfg=ui.goal_config, folder=self.folder,
+                        also=[*saved.also, *([answer] if answer else [])] if again else [], told=saved.told if again else 0, frozen=item.freeze)
+        loop.queued, loop.hints = item.id, self.single
         ui.r.dim(f"check: {shown(loop.check)}")
         if loop.frozen:
             ui.r.dim(f"frozen: {ui._some(loop.frozen)}")
+            if here:
+                ui.hint_unfrozen(loop.frozen)
+        if here and (with_it := ui._take_attached()):
+            ui._carried += with_it  # its first round gets them; take_queued() has them back if there is none
+            ui.r.dim(f"with your pictures: {', '.join(ui._labels(with_it))}")
         return loop
 
     def _unread(self) -> None:
@@ -580,7 +575,7 @@ class Run:
         self.ui.take_queued()
 
     async def _leave_nothing(self, key: str) -> bool:
-        """The goal passed. What didn't come out isn't for the next goal."""
+        """The goal passed, and another follows. What didn't come out isn't for that one."""
         ui, came = self.ui, self.ui.last_out
         if came is None:  # nothing came out: it isn't done
             update(self.folder, key, state=FAILED, why="the check passed, but its work couldn't be brought out")
@@ -606,13 +601,17 @@ class Run:
     def _summary(self, note: str) -> None:
         r, items = self.ui.r, load(self.folder)
         goals = [i for i in items if i.state != EARLIER]
+        self.ui.log.write("queue_end", {"why": note, "goals": [{"id": i.id, "state": i.state, "why": i.why, "held": i.held} for i in goals]})
+        if self.single:
+            if note not in QUIET:
+                r.warn(shown(note))
+            return
         passed = sum(i.state == PASSED for i in goals)
         r.line()
-        r.line(f"queue {'stopped' if note else 'finished'}: {passed} of {len(goals)} goal{'s' * (len(goals) != 1)} passed"
+        r.line(f"goals {'stopped' if note else 'finished'}: {passed} of {len(goals)} passed"
                + (f" · {shown(note)}" if note else ""), "bold green" if passed == len(goals) else "bold yellow")
         for n, item in enumerate(items, 1):
             if item.state != EARLIER:
                 _show_one(self.ui, n, item)
         if any(i.state == WAITING for i in items):
-            r.dim("  :queue start goes on")
-        self.ui.log.write("queue_end", {"why": note, "goals": [{"id": i.id, "state": i.state, "why": i.why, "held": i.held} for i in goals]})
+            r.dim("  :goal continue goes on")
