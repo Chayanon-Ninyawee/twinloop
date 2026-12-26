@@ -237,6 +237,36 @@ Without a model, and only from twinloop's own logs.
 - **Log text is data.** Commands are cut to `MAX_SHOWN` characters and `MAX_STEPS` for a sequence and go through `policy_paths.shown()`, on one line, before the
   agent or the screen gets them.
 
+## Rules in full
+
+`CLAUDE.md` has room only for what must hold. These are the full texts of rules that are shorter there, as they stood before they were shortened; the short
+form in `CLAUDE.md` still binds, and nothing here loosens it.
+
+- Checking code before a yes: `review.worth_checking()` picks the changed lines that could do harm. It's a reading aid by
+  pattern: never let it allow anything or lower a risk, never use a model or the agent's words, and always say it can
+  miss things. `undo.load_seen()` leaves out changes the user was shown before an earlier yes, across restarts. `v` gives
+  more time (`gate.MAX_READING`; the engine's own limit must be longer). A yes is void if code the command could run
+  changed after it was shown (`gate._changed_meanwhile`).
+
+- Approval fatigue: the gate attaches `risk.assess()` (twinloop's own analysis, never the agent's description) to
+  `ApprovalNeeded`; high risk is never remembered for the session, and an analysis error counts as high. Answers are
+  single keys, with no delays or typed words. A Bash command that would
+  ask and is `risk.too_long()` (several lines, > 4 chained, or nested: `risk.nested_commands()`) is denied with
+  `gate.SPLIT_MESSAGE` without asking (`long_commands = "split"`, the default). `s` answers with `Answer(sandbox=True)`,
+  and the gate returns a box result. Tests: `test_risk.py`; add a case for every new risk pattern. `shelldata.mask()`
+  hides words that are certainly plain text (sed scripts, grep patterns, awk programs) from the path checks. It must
+  prove a word harmless; anything unclear stays visible. Access grants (`risk.ACCESS_PATHS` / `ACCESS_COMMANDS`: SSH keys
+  and config, sudoers, accounts, firewall, tunnels, remote desktop) are always high + host, named first; never weaken
+  that.
+
+- Planted code: the gate passes `undo.changed_since()` to `risk.assess(recent=...)` so approvals warn about it, and adds
+  `ApprovalNeeded.changes` (summaries) and `_diff` (for `v`, never logged). `githooks.commit_runs_code()` decides if a
+  commit counts; any doubt means it does. Shell parsing for nesting lives in `shellscan.py` (quote-aware); add a case to
+  `test_risk.py` for every new wrapper or nesting form.
+
+- Auth: twinloop is for personal, single-user use only. Anthropic forbids offering claude.ai login in products for others; the docs don't address the personal
+  case. If that changes, switch to API-key auth in the engine only.
+
 ## Memory
 
 - Plain .md files in `<project>/.twinloop/memory` (or outside, from `[memory]` in the user config only) and the user scope.

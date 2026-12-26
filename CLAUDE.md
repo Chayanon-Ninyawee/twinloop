@@ -100,11 +100,10 @@ What must hold:
    - Red (high) must stay rare: planted code is red only for files that decide what runs (`risk._decides_what_runs`), else
      medium, and always listed. After `PROMPTS_BEFORE_NUDGE` prompts in a task the next one is sent back once; the count
      never allows or permanently blocks anything.
-   - Checking code before a yes: `review.worth_checking()` picks the changed lines that could do harm. It's a reading aid by
-     pattern: never let it allow anything or lower a risk, never use a model or the agent's words, and always say it can
-     miss things. `undo.load_seen()` leaves out changes the user was shown before an earlier yes, across restarts. `v` gives
-     more time (`gate.MAX_READING`; the engine's own limit must be longer). A yes is void if code the command could run
-     changed after it was shown (`gate._changed_meanwhile`).
+   - Checking code before a yes (`review.worth_checking()`, details in `docs/architecture.md`, "Rules in full"): a reading
+     aid by pattern. Never let it allow anything or lower a risk, never use a model or the agent's words, and always say it
+     can miss things. `v` gives more time (`gate.MAX_READING`; the engine's own limit must be longer). A yes is void if
+     code the command could run changed after it was shown (`gate._changed_meanwhile`).
    - Approval boxes must never cut text without saying so: the console's `soft_wrap=True` crops panels, tables and code
      blocks, so print those with `soft_wrap=False`, and shorten lines with `render.cut()`.
    - In use outside the project (`homelinks.py`: linked from the home folder, loaded by `.envrc`, hiding a program on PATH,
@@ -200,20 +199,14 @@ What must hold:
    - `gate.user_command()` (`:run`) skips the approval: only ui.py may call it, with what the user typed, and it only ever
      runs in the box. `gate.set_away()` (`:away`) only turns "ask" into "deny".
    - A timeout denies, and the reason tells the agent to carry on without the action. Never make a timeout or error allow.
-   - Approval fatigue: the gate attaches `risk.assess()` (twinloop's own analysis, never the agent's description) to
-     `ApprovalNeeded`; high risk is never remembered for the session, and an analysis error counts as high. Answers are
-     single keys, with no delays or typed words. A Bash command that would
-     ask and is `risk.too_long()` (several lines, > 4 chained, or nested: `risk.nested_commands()`) is denied with
-     `gate.SPLIT_MESSAGE` without asking (`long_commands = "split"`, the default). `s` answers with `Answer(sandbox=True)`,
-     and the gate returns a box result. Tests: `test_risk.py`; add a case for every new risk pattern. `shelldata.mask()`
-     hides words that are certainly plain text (sed scripts, grep patterns, awk programs) from the path checks. It must
-     prove a word harmless; anything unclear stays visible. Access grants (`risk.ACCESS_PATHS` / `ACCESS_COMMANDS`: SSH keys
-     and config, sudoers, accounts, firewall, tunnels, remote desktop) are always high + host, named first; never weaken
-     that.
-   - Planted code: the gate passes `undo.changed_since()` to `risk.assess(recent=...)` so approvals warn about it, and adds
-     `ApprovalNeeded.changes` (summaries) and `_diff` (for `v`, never logged). `githooks.commit_runs_code()` decides if a
-     commit counts; any doubt means it does. Shell parsing for nesting lives in `shellscan.py` (quote-aware); add a case to
-     `test_risk.py` for every new wrapper or nesting form.
+   - Approval fatigue (details in `docs/architecture.md`, "Rules in full"): the gate attaches `risk.assess()` (twinloop's
+     own analysis, never the agent's description) to `ApprovalNeeded`; high risk is never remembered for the session, and
+     an analysis error counts as high. Answers are single keys, with no delays or typed words. `shelldata.mask()` must
+     prove a word harmless; anything unclear stays visible. Access grants (`risk.ACCESS_PATHS` / `ACCESS_COMMANDS`) are
+     always high + host, named first; never weaken that. Tests: `test_risk.py`; add a case for every new risk pattern.
+   - Planted code (details in `docs/architecture.md`, "Rules in full"): approvals warn about what the agent changed
+     (`undo.changed_since()`); `ApprovalNeeded._diff` is never logged. `githooks.commit_runs_code()` decides if a commit counts; any doubt means it does. Add a case
+     to `test_risk.py` for every new wrapper or nesting form (`shellscan.py`).
    - Tests: `test_bashsafe.py` (adversarial), `test_rules.py`, `test_rules_cli.py`, `test_policy.py`, `test_old_attacks.py`
      (what reviews of the earlier sandbox found, against the box). Add a case for every new read-only command or rule form.
 4. SDK hardening lives in `claude_sdk.harden()` and is applied LAST:
@@ -228,8 +221,7 @@ What must hold:
 5. **Auth**: twinloop uses the user's own Claude Code login through the unmodified `claude` CLI. Never read, copy,
    store, log or pass tokens or credential files. Don't open `~/.claude` credentials. If `ANTHROPIC_API_KEY`,
    `ANTHROPIC_AUTH_TOKEN` or `CLAUDE_CODE_OAUTH_TOKEN` is set, warn and stop. This is personal, single-user use only.
-   Anthropic forbids offering claude.ai login in products for others; the docs don't address the personal case. If that
-   changes, switch to API-key auth in the engine only.
+   Why, and what to do if that changes: `docs/architecture.md`, "Rules in full".
 6. Logs go outside the repo, by default `~/.local/state/twinloop/logs`. Log events and decisions only, never the
    environment.
 7. Git: small commits, one per step. No co-author or "generated with" lines. No remote, no push. Don't change
