@@ -15,9 +15,11 @@ from pathlib import PurePath
 from typing import Any, TextIO
 
 from rich.console import Console, Group
-from rich.markdown import Markdown
+from rich.control import ControlType
+from rich.markdown import CodeBlock, Markdown
 from rich.panel import Panel
 from rich.segment import Segment
+from rich.style import Style
 from rich.syntax import Syntax
 from rich.table import Table
 from rich.text import Text
@@ -96,14 +98,21 @@ def _lexer_for(path: str) -> str:
         return "text"
 
 
-def _wrapped(element: Any) -> Any:
-    """This markdown element with its long lines wrapped. The console leaves
-    wrapping to the terminal (so text copies well), but blocks with a width
-    of their own would be cut at the edge."""
+def _wrapped(element: Any, always: bool = True) -> Any:
+    """This markdown element with its long lines wrapped, between words. The
+    console leaves wrapping to the terminal, which breaks a line in the middle
+    of a word and cuts blocks with a width of their own at the edge. always
+    False: only on a terminal, so a file or a pipe gets a paragraph as one line."""
 
     class Wrapped(element):
         def __rich_console__(self, console: Console, options: Any) -> Any:
+            if not always and not console.is_terminal:
+                yield from super().__rich_console__(console, options)
+                return
             opts = options.update(no_wrap=False, overflow="fold")
+            yield from _no_spaces_at_the_end(self._parts(console, opts))
+
+        def _parts(self, console: Console, opts: Any) -> Any:
             for part in super().__rich_console__(console, opts):
                 if isinstance(part, Segment):  # already rendered, such as a list's bullets
                     yield part
@@ -113,15 +122,84 @@ def _wrapped(element: Any) -> Any:
     return Wrapped
 
 
+def _no_spaces_at_the_end(segments: Any) -> Any:
+    """Without the spaces rich fills a wrapped line with: you would copy them."""
+    row: list[Segment] = []
+
+    def out() -> Any:
+        while row and not row[-1].control and not row[-1].text.strip(" ") and not _drawn(row[-1].style):
+            row.pop()
+        if row and not row[-1].control and not _drawn(row[-1].style):
+            row[-1] = Segment(row[-1].text.rstrip(" "), row[-1].style)
+        yield from row
+        row.clear()
+
+    for seg in segments:
+        if seg.control or "\n" not in seg.text:
+            row.append(seg)
+            continue
+        *before, last = seg.text.split("\n")
+        for text in before:
+            if text:
+                row.append(Segment(text, seg.style))
+            yield from out()
+            yield Segment.line()
+        if last:
+            row.append(Segment(last, seg.style))
+    yield from out()
+
+
+def _drawn(style: Any) -> bool:
+    """Does a space in this style show?"""
+    return bool(style) and (style.bgcolor is not None or bool(style.reverse) or bool(style.underline) or bool(style.strike))
+
+
+ERASE_TO_END = "\x1b[K"  # in the color that is on: the block reaches the edge without spaces that would be copied
+
+
+class _Code(CodeBlock):
+    """A code block. as_typed (a reply): on a background of its own, with
+    nothing in front of a line and no line breaks of ours: the terminal wraps
+    a long line, so what you copy is what was written. Else (inside a quote,
+    which needs lines of a known width) wrapped by us, without a background."""
+
+    as_typed = False
+
+    @classmethod
+    def create(cls, markdown: Any, token: Any) -> Any:
+        block = super().create(markdown, token)
+        block.as_typed = getattr(markdown, "code_as_typed", False)
+        return block
+
+    def __rich_console__(self, console: Console, options: Any) -> Any:
+        code = str(self.text).rstrip()
+        if not self.as_typed:
+            yield Syntax(code, self.lexer_name, theme=THEME, word_wrap=True)
+            return
+        text = Syntax(code, self.lexer_name, theme=look.CODE[0], background_color=look.CODE[1]).highlight(code)
+        text.expand_tabs(4)
+        text.rstrip()
+        colors = console.is_terminal and not console.no_color and console.color_system is not None
+        for row in text.split("\n", allow_blank=True):
+            row.end = ""
+            yield from row.render(console)
+            if colors:
+                yield Segment(ERASE_TO_END, text.style if isinstance(text.style, Style) else None, [(ControlType.ERASE_IN_LINE, 0)])
+            yield Segment.line()
+
+
 class _Markdown(Markdown):
     elements = {**Markdown.elements,
-                **{k: _wrapped(Markdown.elements[k]) for k in Markdown.elements if k != "paragraph_open"}}
+                **{k: _wrapped(Markdown.elements[k]) for k in Markdown.elements if k not in ("paragraph_open", "fence", "code_block")},
+                "paragraph_open": _wrapped(Markdown.elements["paragraph_open"], always=False),
+                "fence": _Code, "code_block": _Code}
 
-    def __init__(self, markup: str, **how: Any):
+    def __init__(self, markup: str, code_as_typed: bool = False, **how: Any):
+        self.code_as_typed = code_as_typed
         super().__init__(markup, code_theme=THEME, **how)
 
 
-# No background in a reply: only your own messages have one (look.py).
+# No background in a reply but that of a code block: only your own messages have another (look.py).
 NO_BACKGROUND = Theme({"markdown.code": "bold cyan", "markdown.code_block": "cyan"})
 
 
@@ -241,7 +319,8 @@ class Renderer:
 
     def line(self, text: str = "", style: str = "") -> None:
         self.flush()
-        self.console.print(Text(clean(text), style=style))
+        # On a terminal the line is broken between words, by us: the terminal itself breaks it anywhere.
+        self.console.print(Text(clean(text), style=style), soft_wrap=not self.console.is_terminal)
 
     def dim(self, text: str) -> None:
         self.line(text, "dim")
@@ -255,7 +334,7 @@ class Renderer:
         self._partial = ""  # the finished text replaces the live preview
         self._thinking_over()
         self.flush()
-        self.console.print(_Markdown(keep_line_breaks(clean(text))))
+        self.console.print(_Markdown(keep_line_breaks(clean(text)), code_as_typed=True))
 
     def text_over(self) -> None:
         """Reply text ended that isn't printed."""

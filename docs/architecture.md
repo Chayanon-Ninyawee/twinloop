@@ -17,13 +17,18 @@ Moved out of `CLAUDE.md`, which has to stay short enough to reach the agent whol
   method defaults it to False.
 - The status line is inserted right under the box. `bottom_toolbar` would
   pin it to the bottom of the terminal.
-- Completions are listed under the box, not as a floating menu.
+- Completions are listed under the box, not as a floating menu. Their text has a color of its own (`STYLE`): prompt_toolkit's is black.
+- **Wrapping** (`render.py`): on a terminal twinloop breaks paragraphs and its own lines between words (`_wrapped`, `Renderer.line`),
+  because a terminal breaks a line anywhere. A file or a pipe gets each as one line. A code block in a reply (`_Code`) is the
+  exception: no line breaks and nothing in front, so it copies as written; its background (`look.CODE`) reaches the edge with
+  "erase to the end of the line" in place of spaces.
 - The input fits its text (`dont_extend_height`, `reserve_space_for_menu=0`).
 - `erase_when_done` clears the box, and `Renderer.user_message()` prints your message in its place.
 - Vim-style: `editing_mode=VI`, `multiline=True`. Enter never submits:
   our eager bindings override prompt_toolkit's (vi navigation Enter and
   Esc+Enter both accept by default). Ctrl+S and `:w` send. `:` in normal
-  mode opens a separate one-line command `Buffer` under the box; a command
+  mode opens a separate command `Buffer` under the box, as tall as its lines (Enter runs it, Ctrl+J is a new line,
+  because a goal ends with a line `check:`); a command
   ends the prompt with `Cmd(text)` and keeps the draft for the next prompt.
   `PromptInput.commands_in_text = False`, so the Repl treats typed text as
   a task; `PlainInput` (True) still parses `:commands` from lines.

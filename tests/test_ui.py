@@ -289,3 +289,84 @@ def test_escape_sequences_in_tool_output_are_shown_not_sent():
     Renderer(out2).approval(safe_event(ev), hidden_chars=True)
     assert "hidden control characters" in out2.getvalue() and "\\x0d" in out2.getvalue()
     assert "\x1b[2K" not in out2.getvalue()
+
+
+# -- how a reply is laid out: wrapping, code blocks ------------------------------------------------
+
+WIDE = "word " * 30 + "end."
+
+
+def laid_out(terminal, width=40):
+    from rich.console import Console
+
+    from twinloop import render
+
+    out = io.StringIO()
+    r = render.Renderer(out)
+    r.console = Console(file=out, force_terminal=terminal, width=width, soft_wrap=True, highlight=False, emoji=False, theme=render.NO_BACKGROUND,
+                        color_system="truecolor" if terminal else None)
+    return r, out
+
+
+def plain(out):
+    import re
+
+    return re.sub(r"\x1b\[[\d;]*[A-Za-z]", "", out.getvalue())
+
+
+def test_on_a_terminal_lines_break_between_words():
+    r, out = laid_out(True)
+    r.text(WIDE + "\n\n- " + WIDE)
+    r.line("  twinloop says " + WIDE, "dim")
+    rows = plain(out).split("\n")
+    assert len(rows) > 12 and all(len(row) <= 40 for row in rows)
+    assert all(part in ("word", "end.", "•", "twinloop", "says") for row in rows for part in row.split()), "no word is cut"
+    paragraph = rows[:rows.index("")]
+    assert all(row == row.rstrip() for row in paragraph), "and no spaces of ours at the end, which you would copy"
+
+
+def test_a_file_or_a_pipe_gets_a_paragraph_as_one_line():
+    r, out = laid_out(False)
+    r.text(WIDE)
+    r.line("  twinloop says " + WIDE)
+    assert out.getvalue() == WIDE + "\n  twinloop says " + WIDE + "\n"
+
+
+def test_a_code_block_copies_as_it_was_written():
+    from twinloop import look, render
+
+    code = "def f(x):\n\n\treturn x  # " + "far " * 20 + "end"
+    r, out = laid_out(True)
+    r.text("Before.\n\n```python\n" + code + "\n```\n\nAfter.")
+    raw = out.getvalue()
+    assert plain(out) == "Before.\n\n" + code.expandtabs(4) + "\n\nAfter.\n", "nothing in front, no line breaks or spaces of ours"
+    red, green, blue = (int(look.CODE[1][i:i + 2], 16) for i in (1, 3, 5))
+    behind = f"48;2;{red};{green};{blue}m"
+    block = raw[raw.index("Before.") + 9:raw.index("After.") - 1]
+    assert block.count(behind + render.ERASE_TO_END) == 3, "each line's background goes on to the edge, without spaces"
+    assert all(behind in part for part in block.split("\x1b[0m") if part.strip("\n")), "all of it has the background"
+    assert render.ERASE_TO_END not in raw.replace(block, "")
+
+    r, out = laid_out(False)
+    r.text("```\n" + code + "\n```")
+    assert out.getvalue() == code.expandtabs(4) + "\n", "a file gets no codes at all"
+
+    r, out = laid_out(True)
+    r.console.no_color = True
+    r.text("```\n" + code + "\n```")
+    assert "48;2" not in out.getvalue() and render.ERASE_TO_END not in out.getvalue()
+
+
+def test_a_reply_cannot_send_the_code_that_ends_a_code_block_s_line():
+    from twinloop import render
+
+    r, out = laid_out(True)
+    r.text("```\nx\x1b[K\x1b[2Jy\n```\n\n\x1b[K")
+    assert out.getvalue().count(render.ERASE_TO_END) == 1 and "\x1b[2J" not in out.getvalue()
+
+
+def test_code_inside_a_quote_keeps_the_bar_in_front_of_every_line():
+    r, out = laid_out(True)
+    r.quote("title", "```\n" + WIDE + "\n```")
+    rows = plain(out).rstrip("\n").split("\n")
+    assert len(rows) > 3 and all(row.startswith("  │ ") and len(row) <= 40 for row in rows)

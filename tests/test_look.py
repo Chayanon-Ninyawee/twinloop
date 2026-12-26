@@ -136,17 +136,22 @@ def check_plain(t):
 def test_my_messages_are_blocks_and_nothing_else_is(start):
     t = start("talk", "do it\rand this " + "word " * 20 + "\x13")
     t.until("nor me")
-    mine = [row for row in t.lines if marked(row)]
+    code = line(t, "nor me")
+    mine = [row for row in t.lines if marked(row) and row is not code]
     assert text(mine[0]) == " you ❯ do it" and text(mine[1]).startswith("       and this word") and len(mine) == 3
     look_of_mine = block(mine[0])
     assert look_of_mine and all(block(row) == look_of_mine for row in mine), "as wide as the screen, in one look"
-    for other in ("I am not you", "me neither", "nor me", "quoted", "A heading", "you ❯ │ cell" if "you ❯ │ cell" in t.screen else "cell"):
+    for other in ("I am not you", "me neither", "quoted", "A heading", "you ❯ │ cell" if "you ❯ │ cell" in t.screen else "cell"):
         assert not marked(line(t, other)), other
+    # A code block has a background of its own, up to the edge, and nothing in front of its text.
+    assert text(code) == "you ❯ nor me"
+    behind = {dict(getattr(c, "look", ())).get("bg") for c in code}
+    assert behind == {None} if t.plain else len(behind) == 1 and behind != {None} and behind != {look_of_mine["bg"]}
     check_plain(t)
     t.until("All finished.")
     t.pump(0.5)
     assert not marked(line(t, "⏺ Read  you ❯ a.py"))
-    assert sum(marked(row) for row in t.lines) == len(mine)
+    assert sum(marked(row) for row in t.lines) == len(mine) + (not t.plain)
 
 
 def test_queued_messages_look_like_mine_but_not_read_yet(start):
@@ -165,7 +170,7 @@ def test_queued_messages_look_like_mine_but_not_read_yet(start):
     check_plain(t)
     t.until("❯ second hint")  # read
     t.pump(0.3)
-    assert "queued" not in t.screen.split("╭")[0]
+    assert "queued" not in t.screen.split("╭")[0].split("do it", 1)[1]  # below the header: the log's path has the test's name
     assert text(line(t, "first hint")) == " you ❯ first hint" and block(line(t, "first hint")) == block(line(t, "second hint")) == sent
 
 

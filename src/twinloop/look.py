@@ -4,7 +4,8 @@ the ones the agent hasn't read, and what is selected.
 Each has a background and a text color of its own, so it reads the same on
 light and dark terminals. With NO_COLOR it's reverse video. The words and
 marks next to it ("you", "queued", ">", "[ ]") say the same without either.
-Nothing else that twinloop prints may have a background.
+A code block in a reply has a background too (CODE), so that you see where
+it begins and ends. Nothing else that twinloop prints may have one.
 """
 
 from __future__ import annotations
@@ -16,6 +17,9 @@ BLOCKS = {  # text, background, more, and what it is with NO_COLOR
     "queued": ("#d0d0d0", "#444444", "", "dim reverse"),
     "selected": ("#ffffff", "#5f5f87", "bold", "bold reverse"),
 }
+
+
+CODE = ("monokai", "#383838")  # the colors of the words in a code block (a pygments style), and its background
 
 
 def no_color() -> bool:
