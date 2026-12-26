@@ -1,9 +1,11 @@
 """The gate and the engine with a box: nothing asks inside, the doors do, and
 only a call that was checked runs."""
 
+import asyncio
 import io
 import os
 import subprocess
+import threading
 from pathlib import Path
 
 import pytest
@@ -322,3 +324,53 @@ async def test_live_cli_works_in_the_box(proj, tmp_path, monkeypatch, log):
     await gate.empty_box()
     await gate.shop.close()
     assert (proj / "src/a.py").read_text() == "x = 2\n" and (proj / "src/new.txt").read_text().strip() == "two"
+
+
+@pytest.mark.parametrize("cancels", [1, 3])
+async def test_a_stopped_refresh_keeps_the_box_until_its_thread_ends(gate, proj, monkeypatch, cancels):
+    """Ctrl+C cancels the task, but nothing stops a thread: the locks stay
+    until it's through, or the next task would open a half-made copy."""
+    began, go, real, held = threading.Event(), threading.Event(), gate._fill, []
+
+    def slow():
+        began.set()
+        go.wait(20)
+        held.append(gate.on_box.locked())
+        return real()
+
+    monkeypatch.setattr(gate, "_fill", slow)
+    (proj / "late.txt").write_text("late\n")
+    task = asyncio.create_task(gate.fill_box())
+    await asyncio.to_thread(began.wait, 20)
+    for _ in range(cancels):
+        task.cancel()
+        await asyncio.sleep(0.05)
+    assert not task.done() and gate.on_box.locked()
+    other = asyncio.create_task(gate.left_over())  # the next one waits
+    await asyncio.sleep(0.05)
+    assert not other.done()
+    go.set()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert held == [True] and (gate.box.tree / "late.txt").read_text() == "late\n"
+    assert await other == [] and not gate.on_box.locked()
+
+
+async def test_an_error_after_a_refresh_was_stopped_breaks_nothing(gate, monkeypatch):
+    began, go = threading.Event(), threading.Event()
+
+    def broken():
+        began.set()
+        go.wait(20)
+        raise OSError("disk full")
+
+    monkeypatch.setattr(gate, "_fill", broken)
+    task = asyncio.create_task(gate.fill_box())
+    await asyncio.to_thread(began.wait, 20)
+    task.cancel()
+    go.set()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert not gate.on_box.locked()
+    monkeypatch.undo()
+    assert await gate.fill_box() == []

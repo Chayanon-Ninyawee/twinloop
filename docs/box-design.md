@@ -174,6 +174,8 @@ See "Mails" in `architecture.md`.
   a box may only open while nothing can write to the files. So `_enter()` takes `gate.on_box`
   and shuts the main box; then all that run share one read-only box; the last one closes it. Refreshing,
   bringing out, checks and commands for outside need the same two locks, so they wait.
+  Their file work runs in threads, which can't be stopped: when Ctrl+C cancels one, `gate._to_the_end()` waits for the
+  thread before the locks go, so nothing opens the box over a half-refreshed copy.
   The price: programs left running with `&` end.
 - **No queue.** Places are taken before the first `await`, over all calls together. Too many: all of
   the call is refused, with the limit and what to do. A waiting line would hide how long it takes.
