@@ -49,7 +49,10 @@ WANTED = ('"type": "event", "kind": "tool_request"', '"type": "decision"', '"req
 MAIN = ("task", "goal_round")
 ANY, NUMBER = "…", "N"
 # Looking around: a sequence of nothing else is no way of working.
-PLAIN = frozenset({"cd", "ls", "pwd", "cat", "echo", "true", "head", "tail", "which", "export", "set", "sleep", "clear", "date", "wc"})
+PLAIN = frozenset({"cd", "ls", "pwd", "cat", "echo", "true", "head", "tail", "which", "export", "set", "sleep", "clear", "date", "wc",
+                   "grep", "egrep", "fgrep", "rg", "sed", "awk", "find", "fd", "tree", "stat", "file", "du", "df", "diff", "sort", "uniq", "cut",
+                   "less", "more", "nl", "tr", "xargs", "test", "printf", "env", "type", "command"})
+PLAIN_TWO = frozenset({"git status", "git diff", "git log", "git show", "git branch", "git blame"})  # the same, with a subcommand
 
 _QUOTED = re.compile(r"""\$?'[^']*'|\$?"(?:[^"\\]|\\.)*"|`[^`]*`""", re.DOTALL)
 _REDIRECT = re.compile(r"\d*(?:&>>?|>>?|<<?<?)(?:&\d+|&-)?")
@@ -138,7 +141,7 @@ def cores(command: str) -> set[str]:
             continue
         words = [w for w in part if not w.endswith(f"={ANY}") or w.startswith("-")]
         words = [w for n, w in enumerate(words) if _WORD.fullmatch(w) and w != NUMBER or n == 0 and w not in (ANY, ">")]
-        if words and words[0] not in PLAIN and words[0] != ">":
+        if words and words[0] not in PLAIN and words[0] != ">" and " ".join(words[:2]) not in PLAIN_TWO:
             out.add(" ".join(words))
     return out
 

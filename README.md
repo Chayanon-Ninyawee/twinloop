@@ -941,7 +941,8 @@ The agent sees only the names and descriptions, and loads the whole text when a 
   and that the diff isn't against it. A proposal with a new name is shown as before.
 - **Commands the agent runs again and again can become a skill.** twinloop looks in its own logs of this project, without a model: if the agent ran the same
   Bash commands one after another in at least 3 tasks, it gets one hint in front of a task, with the commands and the number of tasks, and may propose a skill.
-  Commands count as the same without paths, numbers and quoted text; repeats in one task count once, and other projects never. `:skill suggest` shows you what was
+  Commands count as the same without paths, numbers and quoted text; repeats in one task count once, and other projects never. A sequence
+  needs at least two steps that do more than read or search (`ls`, `cat`, `grep`, `sed`, `find`, `git status`, `git diff` ... don't count). `:skill suggest` shows you what was
   found. The hint is only text: it saves and allows nothing, and a skill is still saved only by your yes in `:skill new`. There is none for a sequence a usable
   skill already names, none again after your `n` to a proposal for it (kept in `~/.local/state/twinloop/skill-hints.json`; Enter is no answer), none in a `:goal`,
   and each sequence is hinted at most once while twinloop runs. Whether a skill covers a sequence is judged by the commands in its text, so it's a guess.

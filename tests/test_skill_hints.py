@@ -92,6 +92,12 @@ def test_looking_around_is_no_way_of_working(tmp_path):
     p.mkdir()
     write(logs, "a", p, *[["ls src", "cat a.py", "cd /tmp && pwd"]] * 4)
     assert found(logs, p) == []
+    write(logs, "b", p, *[['grep -n -A25 "async def typed" tests/test_access.py', "sed -n 115,165p README.md"]] * 5)
+    write(logs, "c", p, *[["sed -i 's/a/b/' tests/test_commands.py", "sed -n 90,125p tests/test_sites.py", "rg -n x src | sort"]] * 5)
+    write(logs, "d", p, *[["git status", "git diff HEAD~1", "git log --oneline -5", "find . -name x.py"]] * 5)
+    assert found(logs, p) == []
+    write(logs, "e", p, *[["git status", "make test", "git diff", "git commit -m 'x'"]] * 3)  # between steps that do something, they stay
+    assert [s.steps for s in found(logs, p)] == [steps(["git status", "make test", "git diff", "git commit -m 'x'"])]
 
 
 def test_the_longest_is_named_and_a_part_only_if_seen_more_often(tmp_path):

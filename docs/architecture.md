@@ -224,7 +224,7 @@ Without a model, and only from twinloop's own logs.
 - **Comparing.** `shape(command)` masks quoted text, splits at `&&`, `|`, `;` and keeps the program (its base name), plain words (subcommands) and option names;
   paths, numbers, hashes, values of options and of `NAME=` become `…` or `N`. The same shape twice in a row is one step. Every run of 2 to `MAX_STEPS` steps of
   a task is noted with the task's id in a set, so repeats in one task count once. A sequence counts from `MIN_TASKS` (3) tasks on, if at least two of its steps
-  do more than look around (`cores()`, `PLAIN`). A part of a longer sequence seen as often is dropped; at most `MAX_FOUND` are kept.
+  do more than look around or change text (`cores()`; `PLAIN`: `ls`, `cat`, `grep`, `sed`, `find` ...; `PLAIN_TWO`: `git status`, `git diff`, `git log` ...). A part of a longer sequence seen as often is dropped; at most `MAX_FOUND` are kept.
 - **No hint** (`judged()`, which fills `Sequence.why`): a usable skill's text names every step (`covers()`: `cores()` of its lines and of text in backticks, a guess
   that can only keep a hint back), or `kept()` has your answer for it or for a sequence it is part of. `answered()` writes that list
   (`state_home()/skill-hints.json`, by project); only `ui.py` calls it, from `_proposal_answered()` after `y` or `n` in `:skill new`, for the sequence the
