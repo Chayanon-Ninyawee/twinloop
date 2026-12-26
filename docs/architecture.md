@@ -47,6 +47,15 @@ Moved out of `CLAUDE.md`, which has to stay short enough to reach the agent whol
   with too few rows known nothing moves: the list opens as it used to, with the empty rows afterwards. A line the terminal
   broke is written back unbroken, so it still copies whole. Nothing decides by what `Tail` holds. Tests: `test_tail.py`,
   `test_list_room.py`.
+- The box stays in the last rows (`PromptInput._drop_wanted`): the lines above the box about what the agent is doing take
+  rows, and when they go and less output takes their place, the terminal can't scroll back: empty rows stayed under the
+  box. So once the box has been in the last row of the screen (`_reached`), it is drawn so many rows lower than the output
+  ends (`_lifted` below 0), and the free rows are between the output and the box, where the next output goes; before
+  anything is printed, and when the box closes, the cursor goes back up to where the output ended. This needs to know
+  where the box is: the terminal's answer (asked once per box) minus the rows written since it was asked (`Tail.count`;
+  not used if the tail forgot in between), and after each drawing the height of the box if that is more (the terminal
+  scrolled). The renderer is told the row where the box begins as drawn, or it would fill rows that aren't there and
+  scroll. Another height: nothing is known until the next answer, and the box isn't moved. Ctrl+L starts anew.
 - `@` (`mentions.py`): `Files` lists the project with `git ls-files` (its own call: no fsmonitor, no fetching, for a folder without
   a repository an empty one elsewhere, so `.gitignore` still counts), in a daemon thread, anew at each typed `@`. Secret files go by
   `secretfiles.py`, as for the box, and names through `shown()`. `FileCompleter` opens only for an `@` the user typed (`_at`), so
@@ -225,7 +234,7 @@ The offline suite runs up to 12 tests at once (`pytest-xdist`; `tests/conftest.p
 | Bugs in your changes (`:review`) | `test_review_command.py` |
 | Other runs (tabs) | `test_runs.py` |
 | Typing while a task runs | `test_busy_input.py`, `test_busy_terminal.py` |
-| Room for the command line and its list at the bottom of the screen | `test_tail.py`, `test_list_room.py` |
+| Room for the command line and its list at the bottom of the screen; the box stays in the last rows | `test_tail.py`, `test_list_room.py` |
 | `@` in the input box | `test_mentions.py` |
 | Pictures in messages (`:image`) | `test_images.py` |
 | Files dragged into the input box, `:drop`, uploads over SSH | `test_drop.py` (`scp` itself isn't run) |
