@@ -923,6 +923,8 @@ class Repl:
             await self.cmd_notify(arg.strip())
         elif cmd == f"{PREFIX}waiting":
             await self.cmd_waiting()
+        elif cmd == f"{PREFIX}config":
+            await self.cmd_config(arg.strip())
         elif cmd == f"{PREFIX}goal":
             await self.cmd_goal(arg.strip())
         elif cmd == f"{PREFIX}queue":
@@ -2076,6 +2078,91 @@ class Repl:
             more = f" (+{len(paths) - 6} more)" if len(paths) > 6 else ""
             self.r.dim(f"changed: {', '.join(shown(p) for p in paths[:6])}{more} · {PREFIX}diff shows it · "
                        f"{PREFIX}undo reverts it")
+
+    async def cmd_config(self, arg: str) -> None:
+        """Your editor on one of twinloop's three files (configfile.py). In the
+        two of the project, a line that is new after your editor closed is one
+        you wrote: it counts without a question (projectdoors.edited). Whatever
+        got into them another way still asks at start."""
+        from twinloop import configfile, localfile, projectdoors, projectfile
+        from twinloop.config import config_path
+        from twinloop.rules import LOCAL_FILE, RulesError, load_toml, parse_rules
+
+        if self.gate is None:
+            self.r.warn("no settings to edit here")
+            return
+        if self.r.screen.tail is not None:
+            self.r.screen.tail.forget()  # the editor has the screen
+        user = config_path()
+        if arg == configfile.USER:
+            try:
+                await configfile.edit_in_place(user)
+                self._user_rules(user)
+            except (OSError, ValueError, RulesError) as exc:
+                self.r.warn(f"{clean(str(exc))} · twinloop won't start with a mistake in this file: {PREFIX}config user")
+                return
+            self.r.line(f"  {shown(str(user))} is saved: it applies from the next start of twinloop", "green")
+            return
+        if arg not in configfile.WHICH:
+            self.r.dim(f"  {PREFIX}config: your settings for this project ({LOCAL_FILE}, out of git) · {PREFIX}config shared: the project's, for everyone "
+                       f"({projectfile.PROJECT_FILE}) · {PREFIX}config user: for all your projects ({shown(str(user))})")
+            return
+        name, project = configfile.WHICH[arg], self.gate.project_root
+        try:
+            base = self._user_rules(user)
+            old = configfile.read(project, name)
+        except (OSError, ValueError, RulesError) as exc:
+            self.r.warn(clean(str(exc)))
+            return
+        before = projectdoors.keys(project, base, name)
+        start = text = configfile.TEMPLATES[name] if old is None else old.decode("utf-8", errors="replace")
+        while True:
+            try:
+                text = await configfile.edit(text, name)
+            except OSError as exc:
+                self.r.warn(clean(str(exc)))
+                return
+            if text == start:
+                self.r.dim(f"  nothing changed in {name}")
+                return
+            pf = projectfile.parsed(text.encode("utf-8"), project / name, base, name)
+            if not (pf.error or pf.door_error):
+                break
+            self.r.warn(f"{name} can't be used like this: {clean(pf.error or pf.door_error)}")
+            if (await self.read_line("  e edit it again · Enter leave the file as it was ", "approval") or "").strip().lower() != "e":
+                self.r.dim("  nothing was saved")
+                return
+        try:
+            configfile.write(project, name, text.encode("utf-8"))
+        except (OSError, ValueError) as exc:
+            self.r.warn(f"{name} couldn't be saved: {clean(str(exc))}")
+            return
+        if name == LOCAL_FILE and (note := localfile.keep_out_of_git(project)):
+            self.r.dim(f"  {note}")
+
+        def say(words: str, err: bool = False) -> None:
+            (self.r.warn if err else self.r.line)(cut(shown(words), 700))
+
+        try:
+            new = await projectdoors.edited(project, self.gate, self.log, base, name, before, say)
+        except (OSError, ValueError) as exc:
+            self.r.warn(f"{name} is saved, but not all of it could be applied: {clean(str(exc))}")
+            new = []
+        await self.fill_box()
+        self.r.line(f"  {name} is saved" + (f": {len(new)} new line{'s' * (len(new) != 1)} of yours count{'s' * (len(new) == 1)} now" if new else "")
+                    + f" · {PREFIX}access shows what the agent can reach", "green")
+
+    @staticmethod
+    def _user_rules(user: Path) -> Any:
+        """Your own rules, read again. RulesError, ValueError: a mistake in the file."""
+        from twinloop.openbox import BoxConfig
+        from twinloop.rules import Rules, load_toml, parse_rules
+
+        if not user.exists():
+            return Rules()
+        data = load_toml(user)
+        BoxConfig.parse(data.get("box"), str(user))
+        return parse_rules(data.get("permissions"), str(user))
 
     def cmd_sites(self, args: list[str]) -> None:
         rules, project = self._rules()

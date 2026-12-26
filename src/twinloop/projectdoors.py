@@ -13,6 +13,7 @@ import shutil
 import sys
 from collections import Counter
 from pathlib import Path
+from collections.abc import Callable
 from typing import Any
 
 from twinloop import commanddoor, folderdoor, localfile, mcpdoor, projectfile, sites, tooldoor
@@ -33,8 +34,8 @@ def say(text: str, err: bool = False) -> None:
 class Asker:
     """One question at a time."""
 
-    def __init__(self, project: Path) -> None:
-        self.project = project
+    def __init__(self, project: Path, say: Callable[..., None] = say) -> None:
+        self.project, self.say = project, say
         self.enough = False  # you said: not now, for the rest too
         self.unanswered: Counter[str] = Counter()  # by file
         self.last = ""  # the file that asked last
@@ -47,16 +48,16 @@ class Asker:
             return False
         if w.file != self.last:
             print()
-            say(f"{self.project / w.file} asks for things that need your yes. "
+            self.say(f"{self.project / w.file} asks for things that need your yes. "
                 + ("It's meant to be yours alone: if you didn't write it, say no." if w.file == LOCAL_FILE
                    else "Anyone who can change this project can write that file."))
             self.last = w.file
         print()
-        say(f"  {w.title}")
+        self.say(f"  {w.title}")
         if w.why:
-            say(f"    the {'file' if w.file == LOCAL_FILE else 'project'} says: {w.why}")
+            self.say(f"    the {'file' if w.file == LOCAL_FILE else 'project'} says: {w.why}")
         for text in (*extra, f"risk: {w.risk}"):
-            say(f"    {text}")
+            self.say(f"    {text}")
         got = (await asyncio.to_thread(input, "  y yes · n no, don't ask again · Enter not now · q not now for all ")).strip().lower()
         if got in ("n", "no"):
             projectfile.answer(self.project, w.key, Answer(False, file=w.file))
@@ -67,14 +68,68 @@ class Asker:
 
     def done(self) -> None:
         for file, n in self.unanswered.items():
-            say(f"twinloop: {n} thing{'s' * (n != 1)} {file} asks for {'are' if n != 1 else 'is'} not allowed: "
+            self.say(f"twinloop: {n} thing{'s' * (n != 1)} {file} asks for {'are' if n != 1 else 'is'} not allowed: "
                 + ("you're asked again at the next start" if in_terminal() else "start twinloop in a terminal to answer"), err=True)
 
 
-async def rules_for(project: Path, base: Rules) -> Rules:
+class Yours(Asker):
+    """After `:config`: a line you just wrote there is your yes. Nothing is
+    asked here, and everything else waits for the next start."""
+
+    def __init__(self, project: Path, new: set[str], say: Callable[..., None] = say) -> None:
+        super().__init__(project, say)
+        self.new = new
+
+    async def ask(self, w: Want, *extra: str) -> bool:
+        if w.key in self.new:
+            return True
+        self.unanswered[w.file] += 1
+        return False
+
+    def done(self) -> None:
+        for file, n in self.unanswered.items():
+            self.say(f"{n} thing{'s' * (n != 1)} {file} asks for {'are' if n != 1 else 'is'} not allowed yet: you're asked at the next start")
+        self.unanswered.clear()
+
+
+def keys(project: Path, base: Rules, name: str) -> set[str]:
+    """What this file asks for now, as Want.key, read as at start (the shared
+    file first, with your answers). Unreadable or broken: nothing."""
+    rules = base
+    for n in FILES:
+        pf = projectfile.load(project, rules, n)
+        if n == name:
+            return set() if pf is None or pf.error else {w.key for w in (*pf.wants, *pf.doors)}
+        if pf is not None and not pf.error:
+            said = projectfile.answers(project)
+            rules = pf.with_yes(rules, {w.key for w in pf.wants if w.key in said and said[w.key].yes})
+    return set()
+
+
+async def edited(project: Path, gate: Any, log: Any, base: Rules, name: str, before: set[str], say: Callable[..., None]) -> list[str]:
+    """You changed this file with `:config`. What is new in it since `before`
+    (keys()) was written by you, so it opens without a question; what is gone
+    closes; the rest is as at start. Only ui.py calls this. Returns what is new."""
+    new = keys(project, base, name) - before
+    for key in new:  # a no from before was to a line that was there: you wrote this one now
+        a = projectfile.answers(project).get(key)
+        if a is not None and not a.yes:
+            projectfile.answer(project, key, None)
+    asker = Yours(project, new, say)
+    rules, old = await rules_for(project, base, asker), gate.rules
+    if old is not None:
+        gate.rules = dataclasses.replace(rules, memory=old.memory, memory_auto=old.memory_auto, sites=old.sites)
+    await Doors(project, gate, log, asker).run()
+    if log:
+        log.write("config_edit", {"file": name, "new": sorted(new)})
+    return sorted(new)
+
+
+async def rules_for(project: Path, base: Rules, asker: Asker | None = None) -> Rules:
     """Your rules, refined by the project's file and then by your own for this
     project: what is stricter counts at once, each looser rule needs your yes."""
-    asker, rules, wants, broken = Asker(project), base, [], False
+    asker = asker or Asker(project)
+    say, rules, wants, broken = asker.say, base, [], False
     for name in FILES:
         pf = projectfile.load(project, rules, name)
         if pf is None:
@@ -105,8 +160,10 @@ async def rules_for(project: Path, base: Rules) -> Rules:
 
 
 class Doors:
-    def __init__(self, project: Path, gate: Any, log: Any) -> None:
+    def __init__(self, project: Path, gate: Any, log: Any, asker: Asker | None = None) -> None:
         self.project, self.gate, self.log = project, gate, log
+        self.asker = asker or Asker(project)
+        self.say = self.asker.say
         self.boxed = gate.box is not None
         self.home = gate.shop.home if self.boxed else Path.home()
         self.was: dict[str, str] = {}  # folder name -> where it was, when only its access changed
@@ -119,9 +176,9 @@ class Doors:
             if pf is None:
                 continue
             if pf.door_error:
-                say(f"twinloop: ignoring [doors] in {pf.path}: {pf.door_error}", err=True)
+                self.say(f"twinloop: ignoring [doors] in {pf.path}: {pf.door_error}", err=True)
             if pf.old_check and self.boxed:
-                say(f"twinloop: check under [doors] in {pf.path.name} does nothing any more: every goal has its own check now, as its last "
+                self.say(f"twinloop: check under [doors] in {pf.path.name} does nothing any more: every goal has its own check now, as its last "
                     "line (check: <command>), or from :goal draft")
             broken = broken or bool(pf.error or pf.door_error)  # rules_for said the first
             asked.update({w.same: w for w in pf.doors})
@@ -131,14 +188,14 @@ class Doors:
             for w, a in projectfile.gone(self.project, wants, kinds):
                 if await self.close(w, a):
                     projectfile.answer(self.project, w.key, None)
-        asker = Asker(self.project)
+        asker = self.asker
         for kind in kinds if wants else ():
             for w in wants:
                 if w.kind == kind and projectfile.settled(self.project, w) is None:
                     try:
                         await getattr(self, f"_{kind}")(w, asker)
                     except (OSError, ValueError) as exc:
-                        say(f"  not opened: {w.title}: {exc}", err=True)
+                        self.say(f"  not opened: {w.title}: {exc}", err=True)
             if kind == "folder":  # a command may not use a folder the agent can change now
                 await self.gate.fill_box()
         asker.done()
@@ -149,7 +206,7 @@ class Doors:
         projectfile.answer(self.project, w.key, Answer(True, opened, w.file))
         if self.log:
             self.log.write("project_door", {"open": w.kind, "what": w.what, "how": w.how, "opened": opened, "file": w.file})
-        say(f"  ✓ {opened or 'it was open already'}")
+        self.say(f"  ✓ {opened or 'it was open already'}")
 
     # -- closing --------------------------------------------------------------------
 
@@ -164,7 +221,7 @@ class Doors:
             f = folderdoor.which(a.opened, self.home, self.project)
             if f is not None and f.write == (w.how == "write"):  # else you opened it anew yourself
                 if await self.gate.left_in(f):
-                    say(f"twinloop: {w.file} doesn't ask for {a.opened} any more, but the agent's work there isn't in your folder yet. "
+                    self.say(f"twinloop: {w.file} doesn't ask for {a.opened} any more, but the agent's work there isn't in your folder yet. "
                         "It stays open until that comes out, or you :close it", err=True)
                     return False
                 closed = folderdoor.close(a.opened, self.home, self.project) is not None
@@ -180,7 +237,7 @@ class Doors:
         if closed:
             if self.log:
                 self.log.write("project_door", {"close": w.kind, "what": w.what, "opened": a.opened})
-            say(f"twinloop: closed, because {w.file} doesn't ask for it any more: {a.opened}")
+            self.say(f"twinloop: closed, because {w.file} doesn't ask for it any more: {a.opened}")
         return True
 
     # -- opening: each goes through what `:open`, `:tools add` ... use -------------------
@@ -201,6 +258,10 @@ class Doors:
             return await self._folder_at(w, asker)
         if not await asker.ask(w):
             return
+        if isinstance(asker, Yours):  # no questions here: where it is, is asked at the next start
+            self.say(f"  {w.title}: twinloop asks where it is at the next start. In {LOCAL_FILE} you can name it by its full path instead")
+            asker.unanswered[w.file] += 1
+            return
         write = w.how == "write"
         guess = Path(self.was.get(w.what) or self.project.parent / w.what)
         near = str(guess) if folderdoor.why_not(guess, self.home, self.project, write) is None else ""
@@ -215,7 +276,7 @@ class Doors:
             try:
                 p = await asyncio.to_thread(folderdoor.open_, raw, self.home, self.project, write)
             except (OSError, ValueError) as exc:
-                say(f"  {exc}")
+                self.say(f"  {exc}")
                 continue
             self._opened(w, str(p))
             return
@@ -224,7 +285,7 @@ class Doors:
     async def _tool(self, w: Want, asker: Asker) -> None:
         path = shutil.which(w.what)
         if path is None:
-            say(f"twinloop: the project uses {w.what}, which isn't on this computer's PATH", err=True)
+            self.say(f"twinloop: the project uses {w.what}, which isn't on this computer's PATH", err=True)
             return
         p, real = Path(os.path.normpath(path)), Path(os.path.realpath(path))
         have = [Path(t.path) for t in await asyncio.to_thread(tooldoor.listed, self.home, self.project)] + [Path("/usr")]
@@ -244,7 +305,7 @@ class Doors:
         if await asker.ask(w):
             done, program = await asyncio.to_thread(commanddoor.allow, command, self.home, self.project, writable)
             self._opened(w, done)
-            say(f"    program: {program.real} · it asks again if that file changes")
+            self.say(f"    program: {program.real} · it asks again if that file changes")
 
     async def _mcp(self, w: Want, asker: Asker) -> None:
         there = next((e.command for e in mcpdoor.listed(self.project) if e.name == w.what), None)

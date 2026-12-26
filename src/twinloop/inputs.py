@@ -84,6 +84,7 @@ COMMANDS = {
     f"{PREFIX}vm": "images for the agent's virtual machines: show · add <name> <file> · remove <name> · kvm on|off (faster, less safe)",
     f"{PREFIX}mcp": "MCP servers that run in the box: show · add <name> <command> · remove <name>",
     f"{PREFIX}sites":"web sites you trust: show · add <host> · remove <host>",
+    f"{PREFIX}config": "edit twinloop's settings in your editor: for this project (yours alone) · shared (the project's file, for everyone) · user (all your projects)",
     f"{PREFIX}approvals": "what asked for your approval before, and your answers (all: more)",
     f"{PREFIX}waiting": "changes that wait for your yes before they reach the project",
     f"{PREFIX}goal": "work until its check passes: <goal>, with a last line check: <command> (and freeze: <files>) · draft <idea> · continue [your answer] · also <more> · out · drop · always on|off",
@@ -176,6 +177,7 @@ SUBCOMMANDS: dict[str, dict[str, str]] = {
     f"{PREFIX}review fix": {"all": ""},
     f"{PREFIX}rewind": {"all": "every message", "undo": "take the last rewind back"},
     f"{PREFIX}memory": {"show": "", "review": "", "undo": "", "edit": "[page]", "trust": ""},
+    f"{PREFIX}config": {"shared": "the project's file, for everyone", "user": "for all your projects"},
     f"{PREFIX}remember": {"-u": "about you, for all projects"},
 }
 

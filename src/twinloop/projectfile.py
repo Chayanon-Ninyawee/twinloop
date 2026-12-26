@@ -230,11 +230,19 @@ def load(project: Path, base: Rules, name: str = PROJECT_FILE) -> ProjectFile | 
     try:
         with open(path, "rb") as f:
             raw = f.read(MAX_BYTES + 1)
+    except OSError as exc:
+        return ProjectFile(path, error=str(exc) or type(exc).__name__)
+    return parsed(raw, path, base, name)
+
+
+def parsed(raw: bytes, path: Path, base: Rules, name: str = PROJECT_FILE) -> ProjectFile:
+    """What a file with this content says. It reads nothing."""
+    try:
         if len(raw) > MAX_BYTES:
             raise RulesError("it's too big")
         data = tomllib.loads(raw.decode("utf-8"))
         rules, strict, shown, wants = _split(data.get("permissions"), str(path), base, name)
-    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError, RecursionError, RulesError) as exc:
+    except (UnicodeDecodeError, tomllib.TOMLDecodeError, RecursionError, RulesError) as exc:
         return ProjectFile(path, error=str(exc) or type(exc).__name__)
     try:
         doors, door_error = _doors(data.get("doors"), name), ""
