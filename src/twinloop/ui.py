@@ -124,6 +124,9 @@ class _Getting:
         self.terminate = task.cancel
 
 
+LINT_FIRST = "memory cleanup has to finish first · Ctrl+C stops it, and your task starts"
+
+
 class Repl:
     def __init__(self, engine: Engine, log: EventLog, input: LineInput, out: TextIO | None = None,
                  *, gate=None, notify: bool = False, notify_after: float = 10.0, memory=None):
@@ -1137,15 +1140,34 @@ class Repl:
         self._lint = asyncio.ensure_future(go())
 
     async def _wait_lint(self, timeout: float = 180) -> None:
-        if self._lint is None:
+        """The cleanup works in the agent's box and on the notes the agent gets, so what needs either waits
+        for it: with the input box open, and Ctrl+C stops the cleanup instead of what you asked for."""
+        if self._lint is None or self._lint.done():
             return
+
+        async def wait() -> str:
+            try:
+                await asyncio.wait_for(asyncio.shield(self._lint), timeout)
+            except asyncio.TimeoutError:
+                return "late"
+            except Exception:
+                pass
+            return "done"
+
+        was = self.running, self._kind
         try:
-            await asyncio.wait_for(asyncio.shield(self._lint), timeout)
-        except asyncio.TimeoutError:
-            await self._stop_lint()
+            got = await self.busy(LINT_FIRST, wait())
+        finally:
+            self.running, self._kind = was  # busy() ended both
+            self._sigints = 0  # a Ctrl+C here was for the cleanup: the next one isn't the second
+        if got == "done":
+            return
+        await self._stop_lint()
+        if got is None:  # you stopped it: what it had tidied is kept, the rest is looked at again later
+            self._linted = False
+            self._notes.append("memory cleanup stopped · it starts again when there is time")
+        else:
             self._notes.append("memory cleanup took too long and was stopped")
-        except Exception:
-            pass
 
     async def _stop_lint(self) -> None:
         if self._lint is not None and not self._lint.done():
@@ -2673,9 +2695,7 @@ class Repl:
             send = f"{rewind.rebuilt(*before)}\n\n---\n\n{send or task}"
         if kind == "task" and self.goal is None and self._in_box and self._saved_goal().goal:
             self.r.dim("the work of the goal that stopped is still in the box, and comes out after this task")
-        if self._lint is not None and not self._lint.done():
-            self.r.dim("finishing memory cleanup first…")
-            await self._wait_lint()
+        await self._wait_lint()
         for note in self._notes:
             self.r.dim(note)
         self._notes.clear()

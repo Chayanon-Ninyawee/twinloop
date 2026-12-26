@@ -1,5 +1,6 @@
 """Memory cleanup: when it runs (free checks), what its gate allows, the Repl."""
 
+import asyncio
 import io
 from pathlib import Path
 
@@ -111,6 +112,41 @@ async def test_repl_runs_cleanup_once_in_background_only_when_needed(project, st
     text = out.getvalue()
     assert len(made) == 1 and "tidying memory in the background" in text
     assert "memory cleanup: nothing changed · deleted 12 stale guesses" in text
+
+
+async def test_ctrl_c_stops_a_cleanup_that_is_in_the_way_and_the_task_goes_on(project, store, log):
+    """It works in the agent's box, so a task waits for it. That wait showed nothing and couldn't be ended."""
+    from twinloop.engines.fake import Wait
+    from twinloop.ui import LINT_FIRST
+
+    page(store, "".join(f"- guess {i} <!-- src: inferred · seen: 2020-01-01 -->\n" for i in range(12)))
+    made, shown = [], []
+
+    def make():
+        made.append(FakeEngine(PermissionGate(project, log, rules=L.lint_rules(Rules(memory=tuple(str(r) for r in store.roots())))),
+                               [Wait(60), Say("never")] if not made else [Say("tidied")]))
+        return made[-1]
+
+    gate = PermissionGate(project, log)
+    out = io.StringIO()
+    main = FakeEngine(gate, [Say("ok")])
+    repl = Repl(main, log, PlainInput(scripted(["one", "two", "three"])), out, gate=gate, memory=store)
+    repl.lint_engine = make
+    busy = repl.busy
+
+    async def watched(what, work):
+        shown.append(what)
+        if len(shown) == 1:  # the second cleanup is short: that one is waited for
+            asyncio.get_running_loop().call_later(0.2, repl.on_sigint)
+        return await busy(what, work)
+
+    repl.busy = watched
+    await asyncio.wait_for(repl.loop(), 20)
+    text = out.getvalue()
+    assert set(shown) == {LINT_FIRST} and "Ctrl+C stops it" in LINT_FIRST
+    assert main.history == ["one", "two", "three"], "your task ran, and Ctrl+C didn't end twinloop"
+    assert "memory cleanup stopped · it starts again when there is time" in text
+    assert len(made) == 2 and "memory cleanup: nothing changed · tidied" in text  # after the next task, to the end
 
 
 async def test_no_cleanup_engine_when_not_needed(project, store, log):

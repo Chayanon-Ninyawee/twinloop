@@ -1200,6 +1200,10 @@ it looks for:
 - notes tagged `conflict`;
 - memory near its size caps.
 
+It works in the agent's box and on the notes the agent gets, so a task you send meanwhile waits for it (3 minutes at most).
+The line under the box says so, you can go on typing, and Ctrl+C stops the cleanup, not your task: what it had tidied is
+kept, and it starts again after a later task.
+
 It re-checks stale notes against the files they name, settles conflicts
 (you > files > inferred > web), merges duplicates, and fixes or deletes what
 the files show to be wrong. What it can't check stays as it was.

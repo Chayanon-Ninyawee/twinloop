@@ -242,9 +242,7 @@ async def command(ui: Any, arg: str) -> None:
     if ui._saved_goal().goal:
         ui.r.warn(f"the work of a goal that stopped is still in the box, so sub-agents would see that instead of your files · {PREFIX}goal shows it")
         return
-    if ui._lint is not None and not ui._lint.done():
-        ui.r.dim("finishing memory cleanup first…")
-        await ui._wait_lint()
+    await ui._wait_lint()
 
     async def prepare() -> tuple[Changes, list[str]]:
         await gate.fill_box()  # they read the box's copy

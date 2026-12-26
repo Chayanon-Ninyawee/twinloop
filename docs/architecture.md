@@ -186,6 +186,8 @@ Moved out of `CLAUDE.md`, which has to stay short enough to reach the agent whol
 - The system prompt is BOX_GUIDANCE (AGENT_GUIDANCE without a box) and `gate.prompt_sections`, such as the memory indexes.
 - Staleness: source fingerprints, ageing, and notes that read like instructions.
 - `memory_lint.py` runs cleanup only when `reasons()` finds work, with a throwaway engine.
+  It shares the agent's box, so tasks, `:compact`, `:memory` and `:review` wait for it in `Repl._wait_lint()`: through `busy()`,
+  so the box stays open and Ctrl+C stops the cleanup (it starts again later), never what was asked for.
 - `memory_facts.py`: the cleanup can't run git, so `look_up()` asks `git cat-file` (through `box_git`) about each commit hash in
   trusted notes: exists, missing or unknown. "Missing" needs certainty; any doubt is unknown. The answers go into the
   cleanup's prompt, and `Facts.refuse` (the cleanup gate's `notes_check`) denies edits that claim more. It compares with the
