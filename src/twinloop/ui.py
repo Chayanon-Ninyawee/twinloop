@@ -211,6 +211,7 @@ class Repl:
             if self.gate is not None:  # what `@` offers
                 value.files = Files(self.gate.project_root, lambda: getattr(self.gate.rules, "secrets", "hide") == "show")
             self.r.screen.above = value.print_above
+            value.tail = self.r.screen.tail
             self.r.unfold = "Ctrl+O"
 
     async def read_line(self, prompt: str, kind: Kind, abort: asyncio.Future | None = None) -> str | None:
@@ -1383,6 +1384,8 @@ class Repl:
         before = s.snap()
         path.parent.mkdir(parents=True, exist_ok=True)
         editor = shlex.split(os.environ.get("VISUAL") or os.environ.get("EDITOR") or "vi")
+        if self.r.screen.tail is not None:
+            self.r.screen.tail.forget()  # the editor has the screen
         await asyncio.to_thread(subprocess.run, [*editor, str(path)])
         changes = mem.edit_by_user(s, before, f":memory edit {rel}")
         self._show_memory_changes([(s.name, m, r) for m, r in changes])

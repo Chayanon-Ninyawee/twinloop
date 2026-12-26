@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import difflib
 import json
+import os
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -33,6 +34,7 @@ from twinloop.events import (ApprovalNeeded, Done, Error, Event, MessageRead, Qu
 from twinloop.folds import Fold, Folds
 from twinloop.policy_paths import shown as shown_name
 from twinloop.review import HIDDEN as HIDES_TEXT
+from twinloop.tail import Tail
 
 THEME = "ansi_dark"
 MAX_PREVIEW_LINES = 8     # of an output that is an error
@@ -211,14 +213,30 @@ class _Screen:
     def __init__(self, out: TextIO):
         self._out = out
         self.above: Any = None  # Callable[[Callable[[], None]], bool] | None
+        self.tail: Tail | None = None  # the last rows on the screen, for the input box (tail.py)
+        try:
+            if out.isatty():
+                os.get_terminal_size(out.fileno())
+                self.tail = Tail()
+        except (OSError, ValueError, AttributeError):
+            pass
+
+    def _seen(self, s: str) -> None:
+        if self.tail is not None:
+            try:
+                self.tail.feed(s, os.get_terminal_size(self._out.fileno()).columns)
+            except (OSError, ValueError):
+                self.tail.forget()
 
     def write(self, s: str) -> int:
         def put() -> None:
             self._out.write(s)
             self._out.flush()
+            self._seen(s)
 
         if s and (self.above is None or not self.above(put)):
             self._out.write(s)
+            self._seen(s)
         return len(s)
 
     def __getattr__(self, name: str) -> Any:

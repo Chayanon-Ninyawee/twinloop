@@ -33,6 +33,7 @@ from twinloop.drop import Drop
 from twinloop.folds import Folds
 from twinloop.mentions import FileCompleter, Files
 from twinloop.runs import Runs
+from twinloop.tail import Tail, drawn
 from twinloop.viewer import Screen, tab_names
 
 # "busy": the task box while a task runs (only inputs with busy_box = True).
@@ -414,6 +415,8 @@ class PromptInput:
         self._drop: Drop | None = None    # not handed over yet
         self._drop_timer: asyncio.TimerHandle | None = None
         self._unlocked_until = 0.0  # Tab was pressed at such a question
+        self.tail: Tail | None = None  # the last rows of output on the screen (set by the UI); None: not known
+        self._lifted = 0  # so many of them are under the box now: it moved up to make room for the list
         self._tab_first_until = 0.0  # a key came without it: the question says so for a moment
         self.before_view: Callable[[], None] = lambda: None
         self.runs = Runs()         # its other tabs; while one works, a line under the box says so
@@ -538,6 +541,22 @@ class PromptInput:
         self.tasks.app.ttimeoutlen = 0.05
         self.tasks.app.timeoutlen = 0.4
         self.tasks.app.key_processor.before_key_press += self._key_pressed
+        self.tasks.app.before_render += self._before_render
+        told = self.tasks.app.renderer.report_absolute_cursor_row
+
+        def where(row: int) -> None:  # the terminal's answer: where the box begins
+            told(row)
+            if self.tail is not None:
+                self.tail.seen_at(self.tasks.app.output.get_size().rows - row + 1 - self._lifted)
+
+        self.tasks.app.renderer.report_absolute_cursor_row = where  # type: ignore[method-assign]
+
+        @kb.add("c-l", eager=True)
+        def _(event):  # the screen is emptied: no row above the box is what it was
+            if self.tail is not None:
+                self.tail.forget()
+            self._lifted = 0
+            event.app.renderer.clear()
 
         akb = KeyBindings()
         for key in APPROVAL_KEYS:
@@ -796,9 +815,60 @@ class PromptInput:
         if app is None:
             return False
         app.renderer.erase()
+        self._back(app)
         put()
         app.invalidate()
         return True
+
+    # -- room for the list, without scrolling (tail.py) ---------------------------------
+
+    def _passing_rows(self, app, size) -> int:
+        """The rows that are there only for a moment: the command line and the list."""
+        state = app.current_buffer.complete_state
+        rows = min(MENU_ROWS, len(state.completions)) if state is not None and state.completions else 0
+        if self._cmd_active:
+            rows += self._cmd_window.preferred_height(size.columns, size.rows).preferred
+        return rows
+
+    def _lift_wanted(self, app) -> int:
+        """How many rows of output the box should cover, so that the command line and
+        the list fit without the terminal scrolling. 0 whenever that isn't certainly right."""
+        tail = self.tail
+        size = app.output.get_size()
+        if tail is None or app.is_done or self._view_open or size.columns != tail.width or not (rows := self._passing_rows(app, size)):
+            return 0
+        whole = app.layout.container.preferred_height(size.columns, size.rows).preferred
+        room = max(whole - rows, tail.below or 0)  # from where the box begins to the last row of the screen
+        missing = min(rows, whole - room)
+        if missing <= 0 or whole > size.rows or tail.last(missing) is None:
+            return 0
+        return missing
+
+    def _back(self, app) -> None:
+        """The cursor is where the moved box began: write the rows it covered again."""
+        if not self._lifted:
+            return
+        rows, self._lifted = (self.tail.last(self._lifted) if self.tail is not None else None) or [], 0
+        app.output.write_raw(drawn(rows))
+        app.output.flush()
+
+    def _before_render(self, app) -> None:
+        if self.tail is None or app is not self.tasks.app:
+            return
+        if self._lifted and app.output.get_size().columns != self.tail.width:
+            app.renderer.erase()  # the terminal laid the screen out anew: put them back as well as that goes
+            self._back(app)
+            self.tail.forget()
+            return
+        want = self._lift_wanted(app)
+        if want == self._lifted:
+            return
+        app.renderer.erase()
+        self._back(app)
+        if want:
+            app.output.cursor_up(want)
+            app.output.flush()
+            self._lifted = want
 
     def _live_text(self):
         from prompt_toolkit.formatted_text import FormattedText
@@ -949,17 +1019,37 @@ class PromptInput:
         return FormattedText([(f"class:mode.{mode}", badge), ("", info), ("", " " * max(1, gap)),
                               ("class:status.hint", hints)])
 
-    @staticmethod
-    def _echo(prompt_style: str, prompt: str, text: str) -> None:
-        """After the box is erased, leave a compact copy of what was entered."""
+    def _print(self, parts: list[tuple[str, str]]) -> None:
+        """A line of the input box's own, after the box is erased. The tail
+        reads it like all other output."""
+        import io
+
         from prompt_toolkit import print_formatted_text
         from prompt_toolkit.formatted_text import FormattedText
+        from prompt_toolkit.output.vt100 import Vt100_Output
 
+        if self.tail is None:
+            print_formatted_text(FormattedText(parts), style=_style())
+            return
+        real, text = self.tasks.app.output, io.StringIO()
+        try:
+            size = real.get_size()
+            print_formatted_text(FormattedText(parts), style=_style(), color_depth=real.get_default_color_depth(),
+                                 output=Vt100_Output(text, lambda: size, term=os.environ.get("TERM")))
+            real.write_raw(text.getvalue())
+            real.flush()
+            self.tail.feed(text.getvalue(), size.columns)
+        except Exception:
+            self.tail.forget()
+            raise
+
+    def _echo(self, prompt_style: str, prompt: str, text: str) -> None:
+        """After the box is erased, leave a compact copy of what was entered."""
         lines = text.split("\n") or [""]
         parts = [(prompt_style, prompt), ("class:echo.text", lines[0])]
         for extra in lines[1:]:
             parts += [("", "\n" + " " * len(prompt)), ("class:echo.text", extra)]
-        print_formatted_text(FormattedText(parts), style=_style())
+        self._print(parts)
 
     def _echo_message(self, text: str) -> None:
         """After the box is erased, what you sent stays, as a block."""
@@ -967,14 +1057,9 @@ class PromptInput:
 
         (self.show_message or Renderer().user_message)(text)
 
-    @staticmethod
-    def _echo_cmd(text: str) -> None:
-        from prompt_toolkit import print_formatted_text
-        from prompt_toolkit.formatted_text import FormattedText
-
+    def _echo_cmd(self, text: str) -> None:
         cmd = known_command(text)
-        parts = [("class:command", cmd), ("class:echo.text", text[len(cmd):])] if cmd else [("class:echo.text", text)]
-        print_formatted_text(FormattedText(parts), style=_style())
+        self._print([("class:command", cmd), ("class:echo.text", text[len(cmd):])] if cmd else [("class:echo.text", text)])
 
     def _own_session(self):
         """For one prompt or the viewer: prompt_toolkit's slot for the running
@@ -988,7 +1073,11 @@ class PromptInput:
 
     async def _prompt(self, session, message, **options):
         with self._own_session():
-            return await session.prompt_async(message, **options)
+            try:
+                return await session.prompt_async(message, **options)
+            finally:
+                if self._lifted:  # it ended in a way that put nothing back: better late than never
+                    self._back(session.app)
 
     async def read(self, prompt: str, kind: Kind) -> str | Cmd | Drop | None | object:
         from prompt_toolkit.formatted_text import FormattedText

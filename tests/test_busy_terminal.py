@@ -37,6 +37,7 @@ SCRIPTS = {
     "view": [UseTool("Bash", {"command": "ls"}, "\\n".join(f"row {i}" for i in range(1, 101))), Wait(2), Say("All finished.")],
     "review": [UseTool("Bash", {"command": "echo n >> n.txt"}), Say("Made it.")],
     "run": [Say("Hi.")],
+    "code": [Say("Before.\\n\\n```sh\\necho " + "long " * 30 + "\\necho short\\n```\\n\\nSee [the docs](https://example.com/docs) and **this**.")],
     "long": [UseTool("Bash", {"command": "ls"}, "\\n".join(f"row {i}" for i in range(1, 101))), Wait(2.5), Say("Next."),
              UseTool("Bash", {"command": "git commit -qm hi"}), Say("All finished.")],
     "goal": [UseTool("Bash", {"command": "echo n >> n.txt"}), Say("I think so.")],
@@ -68,7 +69,7 @@ async def main():
 
 asyncio.run(main())
 '''
-SEQ = re.compile(r"\x1b\[([?>]?)([\d;]*)([A-Za-z])|\x1b\][^\x07]*\x07|\x1b[()][A-Z0-9]|\x1b[=>78]")
+SEQ = re.compile(r"\x1b\[([?>]?)([\d;]*)([A-Za-z])|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[()][A-Z0-9]|\x1b[=>78]")
 
 
 class Cell(str):
