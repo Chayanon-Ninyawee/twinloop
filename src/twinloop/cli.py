@@ -232,6 +232,7 @@ async def amain(args: argparse.Namespace) -> int:
     try:
         gate = PermissionGate(project, log, approval_timeout=timeout, max_steps=args.max_steps, rules=rules, box=boxed, box_config=limits)
         await gate.fill_box()  # before the engine starts in it
+        await projectdoors.move(project, gate, log)  # once: what you opened by command becomes lines in your own file
         await projectdoors.Doors(project, gate, log).run()
     except (OSError, ValueError) as exc:
         if not boxed:

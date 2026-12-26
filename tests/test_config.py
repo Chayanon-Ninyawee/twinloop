@@ -268,3 +268,83 @@ async def test_no_kvm_on_this_computer_says_so(edit, gate, monkeypatch):  # noqa
     monkeypatch.setattr(vmdoor, "no_kvm", lambda: "there is no /dev/kvm on this computer")
     seen = await edit("", "[doors]\nkvm = true\n")
     assert "not opened" in seen and "there is no /dev/kvm" in seen and not vmdoor.kvm(gate.project_root)
+
+
+# -- once: what you opened by command, before doors were lines in a file ---------------------------
+
+
+async def moved(gate, log=None):  # noqa: F811
+    from twinloop import projectdoors
+
+    said = []
+    done = await projectdoors.move(gate.project_root, gate, log, lambda text, err=False: said.append(text))
+    return done, "\n".join(said)
+
+
+async def test_what_you_opened_by_command_becomes_lines_and_stays_open(start, gate, lib, tool, image, home, monkeypatch):  # noqa: F811
+    from twinloop import folderdoor, mcpdoor, sites, tooldoor, vmdoor
+
+    project = gate.project_root
+    folderdoor.open_(str(lib), home, project, True)
+    tooldoor.add(str(tool.parent), home, project, everywhere=True)
+    commanddoor.allow("greet a", home, project)
+    mcpdoor.add("db", "greet serve", project)
+    vmdoor.add("small", str(image), home, project)
+    sites.add(HOST)                                                              # trusted in every project, as it was
+    done, said = await moved(gate)
+    assert len(done) == 6 and "6 things you opened by command are lines" in said and ":config edits it" in said
+    text = (project / LOCAL_FILE).read_text()
+    for part in (f'path = "{lib}"', 'access = "write"', f'path = "{tool.parent}"', '"greet a"', 'name = "db"', f'path = "{image}"', HOST):
+        assert part in text, part
+    seen = await start(None, local=text)                                         # the next start: nothing asks, nothing closes
+    assert "y yes" not in seen and "closed" not in seen
+    assert [f.path for f in opened(gate)] == [str(lib)] and yours(gate) == [str(tool.parent)] and gate.rules.sites == (HOST,)
+    assert await moved(gate) == ([], "")                                         # once
+    seen = await start(None, local="# all gone\n")                               # and now the file says what is open
+    assert seen.count("closed, because") == 6
+    assert opened(gate) == [] and yours(gate) == [] and commanddoor.listed(project) == [] and mcpdoor.listed(project) == [] and vms(gate) == []
+    assert gate.rules.sites == () and sites.load() == (HOST,)                    # the old list for every project counts no more here
+
+
+async def test_a_tool_you_took_out_stays_out(start, gate, home, monkeypatch):  # noqa: F811
+    from twinloop import tooldoor
+
+    auto = [t.path for t in tooldoor.listed(home, gate.project_root) if not t.yours]
+    if not auto:
+        pytest.skip("twinloop finds no tools of its own on this computer")
+    tooldoor.remove(auto[0], home, gate.project_root)
+    done, _ = await moved(gate)
+    assert done == [f"without the program {auto[0]}"]
+    text = (gate.project_root / LOCAL_FILE).read_text()
+    assert f'without_tools = ["{auto[0]}"]' in text
+    await start(None, local=text)
+    assert auto[0] not in [t.path for t in tooldoor.listed(home, gate.project_root)]
+    await start(None, local="")                                                  # taking the line out brings it back
+    assert auto[0] in [t.path for t in tooldoor.listed(home, gate.project_root)]
+
+
+async def test_what_a_file_opened_is_not_written_twice(start, gate, tool):  # noqa: F811
+    await start(doors(tool=True), "y")
+    done, _ = await moved(gate)
+    assert done == [] and not (gate.project_root / LOCAL_FILE).exists()
+
+
+async def test_your_comments_stay_and_a_broken_file_is_left_alone(gate, lib, home):  # noqa: F811
+    from twinloop import folderdoor
+
+    path = gate.project_root / LOCAL_FILE
+    folderdoor.open_(str(lib), home, gate.project_root)
+    path.write_text("[doors\n")
+    done, said = await moved(gate)
+    assert done == [] and "couldn't be written" in said and "It stays open" in said and path.read_text() == "[doors\n"
+    assert not projectfile.moved(gate.project_root) and [f.path for f in opened(gate)] == [str(lib)]
+    path.write_text('# mine\n[doors]\ntools = ["rg"]  # fast\n')
+    done, _ = await moved(gate)
+    assert len(done) == 1 and path.read_text().startswith('# mine\n[doors]\ntools = ["rg"]  # fast\n') and str(lib) in path.read_text()
+
+
+async def test_a_tool_by_its_path_in_your_own_file(edit, gate, tool):  # noqa: F811
+    seen = await edit("", f'[doors]\ntools = ["{tool.parent}"]\n')
+    assert "✓" in seen and yours(gate) == [str(tool.parent)]
+    seen = await edit("shared", f'[doors]\ntools = ["{tool.parent}"]\n', lines=[""])
+    assert "only a name can be shared" in seen

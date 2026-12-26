@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 
+from twinloop import projectfile
 from twinloop.secretfiles import is_secret_name
 from twinloop.wall import TOOLS, Mount
 
@@ -246,12 +247,33 @@ def take_back(path: str, project: Path) -> bool:
     return True
 
 
+def without(paths: list[str], home: Path, project: Path) -> None:
+    """Exactly these, which twinloop would find by itself, stay out of the box
+    in this project (`without_tools` in your own file). It only takes out."""
+    data = _load()
+    entry = data.setdefault(str(project), {"add": [], "remove": []})
+    want = sorted({os.path.normpath(_full(p, home) if p.startswith("~") else p) for p in paths} - set(entry["add"]))
+    if entry["remove"] != want:
+        entry["remove"] = want
+        _save(data)
+
+
+def hidden(home: Path, project: Path) -> list[str]:
+    """What you took out here by command, from before it was a line in a file."""
+    data = _load()
+    empty: dict[str, list[str]] = {"add": [], "remove": []}
+    here, every = data.get(str(project), empty), data.get("everywhere", empty)
+    return sorted({*here["remove"], *(x for x in every["remove"] if x not in here["add"])})
+
+
 def listed(home: Path, project: Path) -> list[Tool]:
     """All of them, as they are now. Yours are checked again each time: a
     folder can have become a link to somewhere else."""
     data = _load()
     empty: dict[str, list[str]] = {"add": [], "remove": []}
     here, every = data.get(str(project), empty), data.get("everywhere", empty)
+    if projectfile.moved(project):  # your own file for this project says it all now
+        every = empty
     gone = {*here["remove"], *(x for x in every["remove"] if x not in here["add"])}
     mine = [x for x in dict.fromkeys([*every["add"], *here["add"]])
             if x not in gone and os.path.exists(x) and why_not(Path(x), home, project) is None]

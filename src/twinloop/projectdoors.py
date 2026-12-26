@@ -16,7 +16,7 @@ from pathlib import Path
 from collections.abc import Callable
 from typing import Any
 
-from twinloop import commanddoor, folderdoor, localfile, mcpdoor, projectfile, sites, tooldoor, vmdoor
+from twinloop import commanddoor, configfile, folderdoor, localfile, mcpdoor, projectfile, sites, tooldoor, vmdoor
 from twinloop.policy_paths import shown
 from twinloop.projectfile import DOOR_KINDS, FILES, Answer, Want
 from twinloop.render import cut
@@ -159,6 +159,66 @@ async def rules_for(project: Path, base: Rules, asker: Asker | None = None) -> R
     return rules
 
 
+async def move(project: Path, gate: Any, log: Any, say: Callable[..., None] = say) -> list[str]:
+    """Once for a project: what you had opened by command, before doors were
+    lines in a file, is written into your own file for it, as if you had
+    written it with `:config`. Nothing opens or closes by this. From then on
+    only the files say what is open. Returns what was written."""
+    if projectfile.moved(project):
+        return []
+    boxed = gate.box is not None
+    home = gate.shop.home if boxed else Path.home()
+    said = {(w.kind, a.opened) for w, a in projectfile.answered(project) if a.yes}
+    todo: list[tuple[str, Any, Want, str]] = []  # the list in the file, the entry, what it asks, what is open
+    if boxed:
+        writable = [b.project for b in gate.shop.writable]
+        for f in folderdoor.listed(home, project)[0]:
+            how = "write" if f.write else "read"
+            todo.append(("folders", {"path": f.path, **({"access": "write"} if f.write else {})}, Want("folder", f.path, how, file=LOCAL_FILE), f.path))
+        for t in await asyncio.to_thread(tooldoor.listed, home, project):
+            if t.yours:
+                todo.append(("tools", {"path": t.path}, Want("tool", t.path, file=LOCAL_FILE), t.path))
+        for c in commanddoor.listed(project):
+            todo.append(("commands", c, Want("command", c, file=LOCAL_FILE), c))
+        for e in mcpdoor.listed(project):
+            todo.append(("mcp", {"name": e.name, "command": e.command}, Want("mcp", e.name, e.command, file=LOCAL_FILE), e.command))
+        for i in vmdoor.listed(home, project, writable):
+            todo.append(("images", {"name": i.name, "path": i.path}, Want("image", i.name, i.path, file=LOCAL_FILE), i.path))
+        if vmdoor.kvm(project):
+            todo.append(("kvm", True, Want("kvm", "kvm", "on", file=LOCAL_FILE), vmdoor.KVM))
+    for host in sites.for_project(project):
+        todo.append(("sites", host, Want("site", host, file=LOCAL_FILE), host))
+    todo = [x for x in todo if (x[2].kind, x[3]) not in said]
+    hidden = tooldoor.hidden(home, project) if boxed else []
+    try:
+        for key, item, _, _ in todo:
+            configfile.add(project, key, item)
+        for path in hidden:
+            configfile.add(project, "without_tools", path)
+    except (OSError, ValueError) as exc:
+        say(f"twinloop: what you opened by command couldn't be written into {LOCAL_FILE} ({exc}). It stays open; fix the file, and "
+            "the next start tries again", err=True)
+        return []
+    for _, _, w, opened in todo:
+        if w.kind == "tool":
+            tooldoor.add(opened, home, project)  # one you added for every project is this project's now
+        elif w.kind == "site":
+            sites.set_here(opened, project, True)
+        projectfile.answer(project, w.key, Answer(True, opened, LOCAL_FILE))
+    if hidden:
+        tooldoor.without(hidden, home, project)
+    projectfile.set_moved(project)
+    done = [w.title for _, _, w, _ in todo] + [f"without the program {p}" for p in hidden]
+    if done:
+        if log:
+            log.write("config_moved", {"n": len(done)})
+        say(f"twinloop: {len(done)} thing{'s' * (len(done) != 1)} you opened by command {'are lines' if len(done) != 1 else 'is a line'} in "
+            f"{project / LOCAL_FILE} now, and stay{'s' * (len(done) == 1)} open. From now on that file says what is open here: :config edits it")
+        for line in done[:30]:
+            say(f"  {line}")
+    return done
+
+
 class Doors:
     def __init__(self, project: Path, gate: Any, log: Any, asker: Asker | None = None) -> None:
         self.project, self.gate, self.log = project, gate, log
@@ -182,6 +242,8 @@ class Doors:
                     "line (check: <command>), or from :goal draft")
             broken = broken or bool(pf.error or pf.door_error)  # rules_for said the first
             asked.update({w.same: w for w in pf.doors})
+            if pf.without is not None and self.boxed and projectfile.moved(self.project):
+                tooldoor.without(list(pf.without), self.home, self.project)
         kinds = DOOR_KINDS if self.boxed else ("site",)  # the others are doors of the box
         wants = [w for kind in kinds for w in asked.values() if w.kind == kind]
         if not broken:  # else what is open stays: a typing mistake shouldn't throw your answers away
@@ -288,7 +350,10 @@ class Doors:
         asker.unanswered[w.file] += 1
 
     async def _tool(self, w: Want, asker: Asker) -> None:
-        path = shutil.which(w.what)
+        by_path = w.what.startswith(("/", "~/"))  # only your own file can
+        path = folderdoor._typed(w.what, self.home) if by_path else shutil.which(w.what)
+        if by_path and not os.path.exists(path):
+            raise ValueError(f"{path} doesn't exist")
         if path is None:
             self.say(f"twinloop: the project uses {w.what}, which isn't on this computer's PATH", err=True)
             return

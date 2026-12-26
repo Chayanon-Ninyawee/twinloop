@@ -172,7 +172,10 @@ def here(project: Path) -> tuple[str, ...]:
 
 def for_project(project: Path) -> tuple[str, ...]:
     """Every site you trust in this project."""
-    return tuple(sorted({*load(), *here(project)}))
+    from twinloop import projectfile
+
+    # The list for every project is from before sites were lines in a file: projectdoors.move() writes it into this project's.
+    return tuple(sorted({*(() if projectfile.moved(project) else load()), *here(project)}))
 
 
 def set_here(host: str, project: Path, trusted: bool) -> None:

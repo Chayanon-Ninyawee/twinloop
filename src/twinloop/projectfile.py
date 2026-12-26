@@ -134,6 +134,7 @@ class ProjectFile:
     wants: tuple[Want, ...] = ()    # rules that need a yes
     doors: tuple[Want, ...] = ()
     old_check: bool = False         # it still names a check for goals, from before each goal had its own
+    without: tuple[str, ...] | None = None  # your own file: programs twinloop finds by itself and you don't want in the box
 
     def with_yes(self, base: Rules, yes: Iterable[str]) -> Rules:
         """Your rules, made stricter by the file, and looser by what you said
@@ -161,7 +162,7 @@ def _doors(data: Any, file: str = PROJECT_FILE) -> tuple[Want, ...]:
         return ()
     if not isinstance(data, dict):
         raise RulesError("[doors] must be a table")
-    if unknown := set(data) - {"check", "images", "kvm", *DOORS}:
+    if unknown := set(data) - {"check", "images", "kvm", "without_tools", *DOORS}:
         raise RulesError(f"unknown door(s): {', '.join(sorted(unknown))}")
     out: list[Want] = []
     for name, (kind, field) in DOORS.items():
@@ -169,7 +170,7 @@ def _doors(data: Any, file: str = PROJECT_FILE) -> tuple[Want, ...]:
         if not isinstance(items, list):
             raise RulesError(f"[doors] {name} must be a list")
         for item in items:
-            by_path = kind == "folder" and (item.startswith(("/", "~/")) if isinstance(item, str) else isinstance(item, dict) and "path" in item)
+            by_path = kind in ("folder", "tool") and (item.startswith(("/", "~/")) if isinstance(item, str) else isinstance(item, dict) and "path" in item)
             if by_path and file != LOCAL_FILE:
                 raise RulesError(f"[doors] {name}: only a name can be shared, because where it is differs for everyone. A path goes into {LOCAL_FILE}")
             key = "path" if by_path else field
@@ -212,6 +213,8 @@ def _doors(data: Any, file: str = PROJECT_FILE) -> tuple[Want, ...]:
             raise RulesError("[doors] kvm must be true or false")
         if data["kvm"]:
             out.append(Want("kvm", "kvm", "on", file=file))
+    if "without_tools" in data and file != LOCAL_FILE:
+        raise RulesError(f"[doors] without_tools can't be shared: it names places on your computer. It goes into {LOCAL_FILE}")
     if "check" in data:  # from before every goal had its own: read, so that an old file still counts, and not used
         _text(data["check"], "check")
     if len(out) > MAX_WANTS:
@@ -275,7 +278,55 @@ def parsed(raw: bytes, path: Path, base: Rules, name: str = PROJECT_FILE) -> Pro
     except RulesError as exc:
         doors, door_error = (), str(exc)
     old_check = isinstance(data.get("doors"), dict) and "check" in data["doors"]
-    return ProjectFile(path, "", door_error, rules, strict, shown, wants, doors, old_check)
+    without = None
+    if name == LOCAL_FILE and not door_error:
+        try:
+            without = _without(data.get("doors"))
+        except RulesError as exc:
+            doors, door_error = (), str(exc)
+    return ProjectFile(path, "", door_error, rules, strict, shown, wants, doors, old_check, without)
+
+
+def _without(data: Any) -> tuple[str, ...]:
+    """`without_tools` under [doors]: it only takes things out, so it needs no yes."""
+    items = data.get("without_tools", []) if isinstance(data, dict) else []
+    if not isinstance(items, list) or len(items) > 100:
+        raise RulesError("[doors] without_tools must be a list of at most 100 paths")
+    for item in items:
+        if not _text(item, "without_tools").startswith(("/", "~/")):
+            raise RulesError(f"[doors] without_tools: {item!r} must be a full path, such as ~/.cargo/bin")
+    return tuple(items)
+
+
+# -- from before doors were lines in a file ---------------------------------------------
+
+def _moved_file() -> Path:
+    from twinloop.memory import state_home
+
+    return state_home() / "config_moved.json"
+
+
+def moved(project: Path) -> bool:
+    """Whether what you had opened here by command was written into your own
+    file (projectdoors.move). From then on only the files say what is open."""
+    try:
+        data = json.loads(_moved_file().read_text(encoding="utf-8"))
+        return isinstance(data, list) and str(project) in data
+    except (OSError, ValueError):
+        return False
+
+
+def set_moved(project: Path) -> None:
+    try:
+        data = json.loads(_moved_file().read_text(encoding="utf-8"))
+        data = [str(x) for x in data] if isinstance(data, list) else []
+    except (OSError, ValueError):
+        data = []
+    p = _moved_file()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_suffix(".tmp")
+    tmp.write_text(json.dumps(sorted({*data, str(project)}), indent=1), encoding="utf-8")
+    os.replace(tmp, p)
 
 
 # -- your answers -------------------------------------------------------------------
