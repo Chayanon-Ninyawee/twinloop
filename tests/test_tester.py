@@ -89,8 +89,7 @@ def outputs(log):
 
 
 async def reach(ui, check="true", goal="x"):
-    await ui.command(f":check {check}")
-    await asyncio.wait_for(ui.command(f":goal {goal}"), 60)
+    await asyncio.wait_for(ui.command(f":goal {goal}\ncheck: {check}"), 60)
 
 
 # -- its report ----------------------------------------------------------------------
@@ -245,8 +244,7 @@ async def test_the_time_limit_the_step_limit_and_ctrl_c(gate, log, monkeypatch):
 
     ui, out = make(gate, log, [Say("a")], tester=True)
     ts = Testers(ui, [[bash("true"), Wait(60), WORKS]])
-    await ui.command(":check true")
-    t = asyncio.create_task(ui.command(":goal x"))
+    t = asyncio.create_task(ui.command(":goal x\ncheck: true"))
     while not ts.made or not ts.made[0].executed:
         await asyncio.sleep(0.02)
     ui.on_sigint()
@@ -288,8 +286,7 @@ async def test_off_unless_you_turn_it_on(gate, log):
 async def test_a_requirement_added_during_the_test(gate, log):
     ui, out = make(gate, log, [Say("a")], tester=True)
     ts = Testers(ui, [[bash("true"), Wait(0.5), WORKS]], [[bash("true"), WORKS]])
-    await ui.command(":check true")
-    t = asyncio.create_task(ui.command(":goal x"))
+    t = asyncio.create_task(ui.command(":goal x\ncheck: true"))
     while not ts.made:
         await asyncio.sleep(0.02)
     await ui._busy_command(":goal also a changelog")

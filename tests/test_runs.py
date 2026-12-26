@@ -127,8 +127,7 @@ def test_many_tabs_fit():
 async def test_reviews_get_tabs_and_change_nothing(gate, proj, log):
     ui, out = make(gate, log, [bash("echo 1 > ok")], [bash("echo 2 > ok")])
     Reviewers(ui, [UseTool("Read", {"file_path": "ok"}), Say(NO)], [Say(YES)])
-    await ui.command(":check test -e ok")
-    await ui.command(":goal x")
+    await ui.command(":goal x\ncheck: test -e ok")
     first, second = ui.runs.items
     assert (first.name, first.how, first.steps) == ("reviewer", "done", 1) and (second.name, second.how) == ("reviewer 2", "done")
     assert "no docs" in first.folds.items[-1].text and "goal reached" in out.getvalue()

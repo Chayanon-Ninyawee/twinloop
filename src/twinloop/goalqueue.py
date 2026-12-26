@@ -5,8 +5,8 @@
                              -> failed, or needs you: the queue stops, or (your setting) its work is
                                 set aside (aside.py) and goal 2 starts from your project as it is
 
-- Each goal keeps its own check and frozen files. The project's :check and
-  :freeze are only copied, when you add a goal without its own.
+- Each goal has its own check and frozen files, as every goal has (goal.py).
+  One without a check isn't queued.
 - Each goal gets a conversation of its own, and its memory notes leave the box
   only with its work: the next goal and your project get nothing of one that failed.
 - The list is kept next to the box, where the agent can't reach it. Nothing
@@ -186,42 +186,34 @@ async def command(ui: Any, arg: str) -> None:
         r.warn("usage: :queue · add <goal> · move <n> <to> · remove <n> · start · aside · continue <n> · out <n> · drop <n>")
 
 
-async def _add(ui: Any, text: str) -> None:
-    r, folder = ui.r, ui.gate.box.dir
-    if not text and hasattr(ui.input, "take_draft"):  # what you typed in the box is the goal
-        text = ui.input.take_draft()
-        if text:
-            r.user_message(text)
+NO_CHECK = ("it has no check. End it with a line check: <command>, which exits with 0 only once the goal is reached (and, if you like, a line "
+            "freeze: <files>), or let a model propose one: :goal draft <what you want>")
 
-    def no(why: str) -> None:
-        r.warn(f"not queued: {why}")
-        if text and hasattr(ui.input, "put_back"):
-            ui.input.put_back(text)
 
-    try:
-        goal, check, freeze = split(text)
-    except ValueError as exc:
-        return no(str(exc))
+async def its_own(ui: Any, text: str, fill: bool = True) -> tuple[str, str, list[str]]:
+    """The goal you typed, with its check and frozen files. ValueError says
+    why it can't be worked on."""
+    goal, check, freeze = split(text)
     if not goal:
-        return no("there is no goal. :queue add <what you want>, and if you like, below it a line check: <command> and a line freeze: <files>")
-    saved = ui._saved_goal()
-    own_check, own_freeze = check is not None, freeze is not None
-    check = check or saved.check
+        raise ValueError("there is no goal. Write what you want, and below it a line check: <command> and, if you like, a line freeze: <files>")
     if not check:
-        return no("it has no check, and this project has none to copy. Set one with :check, or end the goal with a line check: <command>")
+        raise ValueError(NO_CHECK)
     if check.startswith("TWINLOOP_OUTSIDE="):
-        return no("the check only runs in the box")
-    if own_freeze:
-        if ui.queue_run is None:
+        raise ValueError("the check only runs in the box")
+    if freeze:
+        if fill:
             await ui.fill_box()  # also makes it, before the first task
-        names = [(raw, ui.freezable(raw)) for raw in freeze]
-        if gone := next((raw for raw, name in names if name is None), None):
-            return no(f"{shown(gone)} isn't a file or folder of the project that the agent sees")
-        freeze = list(dict.fromkeys(name for _, name in names))
+        freeze = ui.frozen_names(freeze)
+    return goal, check, freeze or []
+
+
+def put(ui: Any, goal: str, check: str, freeze: list[str]) -> None:
+    """A goal with its check goes to the end of the queue. Only for what you typed, or said yes to."""
+    r, folder = ui.r, ui.gate.box.dir
     items = load(folder)
     if not any(i.state in (WAITING, RUNNING) or i.id == ui._saved_goal().queued for i in items):  # those before are all over
         items = [i for i in items if aside.kept(folder, i.id)]
-    item = Item(str(time.time_ns()), goal, check, freeze if own_freeze else list(saved.freeze))
+    item = Item(str(time.time_ns()), goal, check, list(freeze))
     items.append(item)
     save(folder, items)
     ui.log.write("queue_add", {"id": item.id, "goal": goal, "check": check, "frozen": item.freeze})
@@ -230,10 +222,27 @@ async def _add(ui: Any, text: str) -> None:
         r.dim("  goals in the queue can't keep pictures: yours stay attached, for your next message")
     if ui.drops.kept:
         r.dim("  goals in the queue can't keep files you dropped: each starts a new conversation. Copy what they need into the project")
-    r.line(f"    check: {shown(check)}" + ("" if own_check else "  (a copy of the project's :check)"))
-    r.line(f"    frozen: {ui._some(item.freeze, 20) or 'nothing'}" + ("" if own_freeze else "  (a copy of the project's :freeze)"))
+    r.line(f"    check: {shown(check)}")
+    r.line(f"    frozen: {ui._some(item.freeze, 20) or 'nothing'}")
+    ui.hint_unfrozen(item.freeze)
     if ui.queue_run is None:
         r.dim("    :queue start works on the queue")
+
+
+async def _add(ui: Any, text: str) -> None:
+    r = ui.r
+    if not text and hasattr(ui.input, "take_draft"):  # what you typed in the box is the goal
+        text = ui.input.take_draft()
+        if text:
+            r.user_message(text)
+    try:
+        goal, check, freeze = await its_own(ui, text, fill=ui.queue_run is None)
+    except ValueError as exc:
+        r.warn(f"not queued: {exc}")
+        if text and hasattr(ui.input, "put_back"):
+            ui.input.put_back(text)
+        return
+    put(ui, goal, check, freeze)
 
 
 def _short(goal: str, most: int = 200) -> str:
@@ -389,7 +398,7 @@ async def _continue(ui: Any, item: Item, answer: str) -> None:
         return
     await ui.new_conversation()  # the one so far is about other goals
     saved = ui._saved_goal()
-    await ui._work_on_goal(saved, saved.goal, True, answer)
+    await ui._work_on_goal(saved.goal, saved.check or item.check, saved.freeze if saved.check else item.freeze, True, answer)
 
 
 async def _out(ui: Any, item: Item) -> None:
@@ -442,7 +451,7 @@ async def _put_away(ui: Any, key: str) -> bool:
         item = update(folder, key, also=saved.also, told=saved.told)
         if item is not None and item.state not in UNFINISHED:  # twinloop ended in the middle of it
             item = update(folder, key, state=STOPPED, why=saved.why)
-        about = asdict(item or Item(key, saved.goal, saved.own_check, saved.own_freeze, FAILED, saved.why, also=saved.also, told=saved.told))
+        about = asdict(item or Item(key, saved.goal, saved.check, saved.freeze, FAILED, saved.why, also=saved.also, told=saved.told))
     else:
         about = next((asdict(i) for i in load(folder) if i.id == key), {"id": key})
     try:
@@ -557,7 +566,7 @@ class Run:
             await ui.new_conversation()
             await ui.gate.fill_box()
         await ui.gate.hold_notes()
-        loop = GoalLoop(ui, item.goal, item.check, yours=True, cfg=ui.goal_config, folder=self.folder, also=saved.also if again else [],
+        loop = GoalLoop(ui, item.goal, item.check, cfg=ui.goal_config, folder=self.folder, also=saved.also if again else [],
                         told=saved.told if again else 0, frozen=item.freeze)
         loop.queued, loop.hints = item.id, False
         ui.r.dim(f"check: {shown(loop.check)}")

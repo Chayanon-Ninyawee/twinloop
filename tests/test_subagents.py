@@ -558,9 +558,8 @@ async def test_their_tokens_stop_a_goal_while_they_run(gate, log):
     from twinloop.goal import GoalConfig
 
     ui.goal_config = GoalConfig(max_tokens=12_000)
-    await ui.command(":check false")
     async with asyncio.timeout(15):  # they would go on for 30 s
-        await ui.command(":goal x")
+        await ui.command(":goal x\ncheck: false")
     text = out.getvalue()
     assert "your limit of 12,000 new tokens is used up" in text and "15,000 new tokens" in text  # 2 × (1000 + 6000 + 500)
     assert "not reached\n" not in text.split("goal not reached")[0] and not subs._jobs and subs._shop is None

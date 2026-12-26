@@ -86,7 +86,7 @@ class NotifyConfig:
 # Why a goal stopped, as goal.py says it. What follows a ": " there can be the
 # agent's words or a file's name, and is left out.
 REASONS = re.compile(
-    r"the agent needs you|the agent says it's impossible|the agent stopped with an error|the agent proposed no usable check"
+    r"the agent needs you|the agent says it's impossible|the agent stopped with an error"
     r"|\d+ rounds? without progress|your limit of [\d,]+ (?:new tokens|minutes|rounds) is used up"
     r"|the (?:check|review|test) couldn't run|the (?:reviewer|tester) gave no answer"
     r"|the reviewer said no \d+ times|the tester found problems \d+ times")

@@ -2,16 +2,15 @@
 
     you: idea -> an engine that only reads proposes: goal, check, files to freeze, questions
               -> twinloop tries the check once and shows how it ends now
-              -> you: start it · edit it · answer or ask for changes · throw it away
+              -> you: start it · add it to the queue · edit it · answer or ask for changes · throw it away
 
 - The engine gets the reviewer's kind of gate and box (gate.for_draft): it
   reads, and nothing else. The project's files can still fool it, so all of
   the draft is shown, and only your yes makes anything of it.
 - The check runs in a fresh box whose changes are thrown away
-  (gate.try_check), with no more rights than the agent's own commands. If you
-  have another check already, that one is tried too, to compare them.
-- Until your yes nothing is saved. Replacing a check or frozen files you set
-  yourself needs a yes of its own.
+  (gate.try_check), with no more rights than the agent's own commands.
+- Until your yes nothing is saved or started. The check and the frozen files
+  are this goal's own, as every goal has its own (goal.py).
 """
 
 from __future__ import annotations
@@ -99,11 +98,9 @@ FORM = """Reply with exactly one ```json block, and nothing after it:
 - questions: only where the user's answer changes the result and the files don't answer it. Usually none, at most 5."""
 
 
-def first_prompt(idea: str, check: str, frozen: list[str]) -> str:
-    own = ([f"The user already has this check: {check}\nPropose it unchanged if it proves this goal."] if check else []) + (
-        [f"The user already froze: {', '.join(frozen)}"] if frozen else [])
+def first_prompt(idea: str) -> str:
     return "\n\n".join(["Write a draft of a goal for the user's idea. First read what you need to know in the project: what exists already, "
-                        "its conventions, how its tests run.", f"The idea, in the user's words:\n{idea}", *own, FORM])
+                        "its conventions, how its tests run.", f"The idea, in the user's words:\n{idea}", FORM])
 
 
 def change_prompt(said: str, tried: str) -> str:
@@ -167,41 +164,40 @@ class Drafting:
         self.eng: Any = None
         self.draft: Draft | None = None
         self.tried: dict[str, Any] = {}  # check -> how it ended, or why it can't be used
-        self._skipped: set[str] = set()  # your own checks whose trial you stopped
         self._fresh = False              # the engine just wrote it: you may have been typing
         self.missing: list[str] = []     # what it wanted to freeze and isn't there
         self._spent = self._now = 0      # tokens, as in goal.GoalLoop
 
-    async def run(self) -> Draft | None:
-        """The draft you said yes to, with its check and files to freeze
-        saved, or None: then nothing was."""
+    async def run(self) -> tuple[Draft | None, bool]:
+        """(the draft you said yes to, or None; whether it's for the queue
+        instead of starting now). The caller starts or queues it."""
         ui = self.ui
         try:
-            accepted = await self._until_answered()
+            accepted, queue = await self._until_answered()
         finally:
             await self._close()
-        ui.log.write("goal_draft_end", {"accepted": accepted is not None, "draft": asdict(accepted) if accepted else None,
+        ui.log.write("goal_draft_end", {"accepted": accepted is not None, "queued": queue, "draft": asdict(accepted) if accepted else None,
                                         "tokens": self._spent + self._now})
         if self._spent + self._now:
             ui.r.dim(f"  the draft took {self._spent + self._now:,} new tokens")
-        return accepted
+        return accepted, queue
 
-    async def _until_answered(self) -> Draft | None:
+    async def _until_answered(self) -> tuple[Draft | None, bool]:
         ui, r = self.ui, self.ui.r
-        saved = ui._saved_goal()
-        await self._ask(first_prompt(self.idea, saved.check, saved.freeze))
+        await self._ask(first_prompt(self.idea))
         mine = ""  # what you wrote in the editor, if it can't be used yet
         while self.draft is not None and not ui.exit_requested:
             if not await self._try():
-                return None
+                return None, False
             if said := self._typed():
                 await self._ask(change_prompt(said, self._outcome()))
                 continue
             self._show()
             usable = not isinstance(self.tried[self.draft.check], str)
-            key = await self._key(("y start it · " if usable else "") + "e edit it yourself · a answer or ask for changes · n throw it away  ")
-            if key == "y" and usable:
-                return await self._accept()
+            key = await self._key(("y start it · q add it to the queue · " if usable else "")
+                                  + "e edit it yourself · a answer or ask for changes · n throw it away  ")
+            if key in ("y", "q") and usable:
+                return (None, False) if ui.exit_requested else (self.draft, key == "q")
             if key == "e":
                 try:
                     mine = await edit(mine or to_file(self.draft))
@@ -213,9 +209,9 @@ class Drafting:
                 said = (await ui.read_line("your answers, or what to change: ", "reason") or "").strip()
                 if said:
                     await self._ask(change_prompt(said, self._outcome()))
-            elif key != "y":
-                return None
-        return None
+            elif key not in ("y", "q"):
+                return None, False
+        return None, False
 
     async def _key(self, prompt: str) -> str:
         """Empty for Enter, Ctrl+C and the end of the input."""
@@ -252,7 +248,7 @@ class Drafting:
             if self.eng is None:
                 self.eng = ui.draft_engine()
                 if self.draft is not None:  # the conversation is gone, so it needs all of it
-                    text = "\n\n".join([first_prompt(self.idea, "", []), f"Your draft so far:\n{json.dumps(asdict(self.draft))}", text])
+                    text = "\n\n".join([first_prompt(self.idea), f"Your draft so far:\n{json.dumps(asdict(self.draft))}", text])
             try:
                 got = await ui.busy("the draft (it only reads)", self._turn(text))
             except (OSError, ValueError) as exc:
@@ -284,19 +280,15 @@ class Drafting:
 
     async def _try(self) -> bool:
         """Run a check that wasn't tried yet, once, and let you finish what
-        you type before the draft asks something. If you have another check,
-        it runs here too: _accept then compares them without a wait, in which
-        a second y could go astray. False: you stopped it."""
-        ui, check, yours = self.ui, self.draft.check, self.ui._saved_goal().check
+        you type before the draft asks something. False: you stopped it."""
+        ui, check = self.ui, self.draft.check
         todo = [] if check in self.tried else [check]
-        if yours and yours != check and yours not in self.tried and yours not in self._skipped:
-            todo.append(yours)
 
         async def look() -> bool:
             if not todo:
                 await asyncio.sleep(0.1)  # until the box is open again with your text
             for c in todo:
-                ui.r.line(f"trying the draft’s check: {shown(c)}" if c == check else f"trying your own check, to compare: {shown(c)}", "bold")
+                ui.r.line(f"trying the draft’s check: {shown(c)}", "bold")
                 try:
                     self.tried[c] = await ui.gate.try_check(c, ui.goal_config.check_minutes * 60)
                 except (OSError, ValueError) as exc:
@@ -306,12 +298,7 @@ class Drafting:
         if not todo and not self._fresh:  # you just edited it, or answered nothing
             return True
         self._fresh = False
-        if await ui.busy("the check", ui.when_free(look(), "the draft is ready: Tab shows it (your text is kept)")):
-            return True
-        if yours in todo and check in self.tried and yours not in self.tried:  # only the comparison was stopped
-            self._skipped.add(yours)
-            return True
-        return False
+        return bool(await ui.busy("the check", ui.when_free(look(), "the draft is ready: Tab shows it (your text is kept)")))
 
     def _outcome(self) -> str:
         res = self.tried.get(self.draft.check)
@@ -366,52 +353,3 @@ class Drafting:
             r.line("  questions (the agent decides these itself if you don't answer):")
             for i, text in enumerate(d.questions, 1):
                 r.line(f"    {i}. {shown(text)}", "yellow")
-
-    def _compare(self, old: str, new: str) -> None:
-        """Your check and the draft's, one below the other, right above the
-        question which of them counts."""
-        r = self.ui.r
-        r.line()
-        r.line("⚠ you have your own check, and the draft has another one. Only one can decide when this goal is reached.", "bold yellow")
-        for name, check in (("OLD, yours:      ", old), ("NEW, the draft's:", new)):
-            how, odd = self._ends(check)
-            r.line(f"    {name} {shown(check)}", "bold")
-            r.line(f"      {how}", "yellow" if odd else "")
-        r.line()
-        r.warn("  The old check wasn't written for this goal, so it may not test it.")
-        if (res := self.tried.get(old)) is not None and not isinstance(res, str) and res.passed:
-            r.line("  It passes already, before any work: if you keep it, it can't show whether this goal is reached.", "bold yellow")
-        r.line("    Enter          keeps the old check. The new one is dropped.")
-        r.line("    r, then Enter  uses the new check. It replaces yours as the project's :check, for later goals too.")
-
-    async def _accept(self) -> Draft | None:
-        """Your yes. What you set yourself is only replaced with another one,
-        for which y isn't the key: it may have been pressed twice."""
-        ui, r, d = self.ui, self.ui.r, self.draft
-        saved = ui._saved_goal()
-        check, freeze = saved.check or d.check, saved.freeze or d.freeze
-        if saved.check and saved.check != d.check:
-            self._compare(saved.check, d.check)
-            ans = await ui.read_line("  Enter keep the OLD check · r, then Enter: use the NEW one  ", "approval")
-            if ans is None:
-                return None
-            if ans.strip().lower() == "r":
-                check = d.check
-                r.line(f"  the new check decides: {shown(check)}", "green")
-            else:
-                r.line(f"  your old check stays and decides: {shown(check)}", "green")
-        if saved.freeze and set(saved.freeze) != set(d.freeze):
-            r.line(f"  you froze these yourself: {', '.join(shown(f) for f in saved.freeze)}", "yellow")
-            ans = await ui.read_line("  Enter keep yours · a freeze the draft's too · r, then Enter: only the draft's  ", "approval")
-            if ans is None:
-                return None
-            if ans.strip().lower() == "a":
-                freeze = list(dict.fromkeys([*saved.freeze, *d.freeze]))
-            elif ans.strip().lower() == "r":
-                freeze = d.freeze
-        if ui.exit_requested:
-            return None
-        saved.check, saved.freeze = check, freeze
-        saved.save(ui.gate.box.dir)
-        r.line("  ✓ saved as the project’s :check and :freeze, for later goals too", "green")
-        return replace(d, check=check, freeze=freeze)

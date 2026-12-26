@@ -46,8 +46,7 @@ def test_saved_goals_of_an_older_or_damaged_file(tmp_path):
 @needs_bwrap
 async def test_a_temporary_error_is_tried_again(gate, log):
     ui, out = make(gate, log, [Fail()], [Fail()], [bash("echo 1 > ok")])
-    await ui.command(":check test -e ok")
-    await ui.command(":goal x")
+    await ui.command(":goal x\ncheck: test -e ok")
     assert "goal reached" in out.getvalue() and "1 round " in out.getvalue()
     assert "cut off" in ui.engine.history[1] and ui.engine.history[1].count("cut off") == ui.engine.history[2].count("cut off") == 1
 
@@ -56,8 +55,7 @@ async def test_a_temporary_error_is_tried_again(gate, log):
 @pytest.mark.parametrize("fail,runs", [(Fail(), 4), (Fail("not logged in", temporary=False), 1)])
 async def test_it_gives_up_after_three_retries_and_at_once_for_others(gate, log, fail, runs):
     ui, out = make(gate, log, [fail])
-    await ui.command(":check false")
-    await ui.command(":goal x")
+    await ui.command(":goal x\ncheck: false")
     assert len(ui.engine.history) == runs and f"stopped with an error: {fail.message}" in out.getvalue()
     assert Saved.load(gate.box.dir).goal == "x"
 
@@ -66,8 +64,7 @@ async def test_it_gives_up_after_three_retries_and_at_once_for_others(gate, log,
 async def test_ctrl_c_ends_the_waiting(gate, log, monkeypatch):
     monkeypatch.setattr(G, "RETRY_WAITS", (60,))
     ui, out = make(gate, log, [Fail()])
-    await ui.command(":check false")
-    t = asyncio.create_task(ui.command(":goal x"))
+    t = asyncio.create_task(ui.command(":goal x\ncheck: false"))
     while "trying again" not in out.getvalue() or ui._kind != "busy":
         await asyncio.sleep(0.02)
     ui.on_sigint()
@@ -81,45 +78,34 @@ async def test_ctrl_c_ends_the_waiting(gate, log, monkeypatch):
 @needs_bwrap
 async def test_needs_you_stops_and_the_answer_goes_on(gate, log):
     ui, out = make(gate, log, [Say("STOP: needs you, red or blue?")], [bash("echo 1 > ok")])
-    await ui.command(":check test -e ok")
-    await ui.command(":goal x")
+    await ui.command(":goal x\ncheck: test -e ok")
     assert "red or blue?" in out.getvalue() and ":goal continue <your answer>" in out.getvalue() and len(ui.engine.history) == 1
     await ui.command(":goal continue blue")
     assert "goal reached" in out.getvalue() and "The user added: blue" in ui.engine.history[1]
-    assert Saved.load(gate.box.dir) == Saved(check="test -e ok")
+    assert Saved.load(gate.box.dir) == Saved()
 
 
 @needs_bwrap
 async def test_impossible_gets_one_more_round(gate, log):
     ui, out = make(gate, log, [Say("STOP: impossible, no API")])
-    await ui.command(":check false")
-    await ui.command(":goal x")
+    await ui.command(":goal x\ncheck: false")
     assert len(ui.engine.history) == 2 and "one more way" in ui.engine.history[1] and "says it's impossible: no API" in out.getvalue()
-
-
-@needs_bwrap
-async def test_it_stops_without_a_check_too(gate, log):
-    ui, out = make(gate, log, [Say("STOP: needs you, what?")])
-    await ui.command(":goal x")
-    assert "the agent needs you: what?" in out.getvalue() and len(ui.engine.history) == 1
 
 
 @needs_bwrap
 async def test_the_check_beats_what_the_agent_says(gate, log):
     ui, out = make(gate, log, [Say("STOP: impossible, no API")])
-    await ui.command(":check true")
-    await ui.command(":goal x")
+    await ui.command(":goal x\ncheck: true")
     assert "goal reached" in out.getvalue() and "last words were: impossible, no API" in out.getvalue()
 
 
 @needs_bwrap
 async def test_max_rounds_and_minutes(gate, log):
     ui, out = make(gate, log, [Say("a")], always_continue=True, max_rounds=4)
-    await ui.command(":check false")
-    await ui.command(":goal x")
+    await ui.command(":goal x\ncheck: false")
     assert len(ui.engine.history) == 4 and "limit of 4 rounds" in out.getvalue()
     ui, out = make(gate, log, [Say("a")], always_continue=True, max_minutes=0.02)
-    await ui.command(":goal x")
+    await ui.command(":goal x\ncheck: false")
     assert "minutes is used up" in out.getvalue()
 
 
@@ -137,8 +123,7 @@ async def test_a_requirement_added_meanwhile_gets_a_round(gate, log):
         return await real(*a)
 
     gate.run_check = typed
-    await ui.command(":check test -e ok")
-    await ui.command(":goal x")
+    await ui.command(":goal x\ncheck: test -e ok")
     assert "goal reached" in out.getvalue() and len(ui.engine.history) == 2 and "with docs" in ui.engine.history[1]
 
 
@@ -146,8 +131,7 @@ async def test_continue_with_words_is_a_new_goal_if_none_stopped(gate, log):
     ui, _ = make(gate, log, [Say("a")])
     await ui.command(":goal also x")
     assert not ui.engine.history
-    await ui.command(":check true")
-    await ui.command(":goal continue the refactoring")
+    await ui.command(":goal continue the refactoring\ncheck: true")
     assert "continue the refactoring" in ui.engine.history[0]
 
 
@@ -164,15 +148,13 @@ def frozen(proj):
     return proj
 
 
-CHECK = ":check python3 -B tests/test_a.py"
+CHECK = "check: python3 -B tests/test_a.py"
 GOOD = bash("echo x = 2 > src/a.py")
 
 
 async def goal(gate, log, *scripts, **cfg):
     ui, out = make(gate, log, *scripts, **cfg)
-    await ui.command(":freeze tests/")
-    await ui.command(CHECK)
-    await ui.command(":goal x")
+    await ui.command(f":goal x\n{CHECK}\nfreeze: tests/")
     return ui, out.getvalue()
 
 
@@ -241,16 +223,14 @@ async def test_your_own_edit_of_a_frozen_file_counts(gate, frozen, log):
 
 
 @needs_bwrap
-async def test_the_freeze_command(gate, frozen, log):
-    ui, out = make(gate, log, [Say("a")])
+async def test_the_freeze_line(gate, frozen, log):
+    ui, out = make(gate, log, [Say("a")], rounds=1)
     for bad in ("nope", "/etc/passwd", "..", ".", ".env", "../proj/../x"):
-        await ui.command(f":freeze {bad}")
-        assert not Saved.load(gate.box.dir).freeze, bad
-    await ui.command(f":freeze ./tests/ {frozen}/run.sh")
-    assert Saved.load(gate.box.dir).freeze == ["tests", "run.sh"]
+        await ui.command(f":goal x\ncheck: false\nfreeze: tests {bad}")
+        assert "not started" in out.getvalue().splitlines()[-1] and not ui.engine.history and not Saved.load(gate.box.dir).goal, bad
+    await ui.command(f":goal x\ncheck: false\nfreeze: ./tests/ {frozen}/run.sh")
+    assert Saved.load(gate.box.dir).freeze == ["tests", "run.sh"] and ui.engine.history
     assert "aren't frozen: conftest.py" in out.getvalue()
-    await ui.command(":freeze off")
-    assert not Saved.load(gate.box.dir).freeze
 
 
 PYC = "import py_compile as p; p.compile('/tmp/e.py', '{0}', invalidation_mode=p.PycInvalidationMode.UNCHECKED_HASH)"

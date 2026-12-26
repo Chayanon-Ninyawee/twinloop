@@ -13,7 +13,7 @@ from twinloop import folds as F
 from twinloop.engines.fake import Say
 from twinloop.events import ToolRequest, ToolResult
 from twinloop.folds import Folds
-from twinloop.goal import conclusion, first_prompt, gave_up, next_prompt, proposal
+from twinloop.goal import conclusion, first_prompt, gave_up, next_prompt
 from twinloop.render import Renderer
 from twinloop.reviewer import Review
 from twinloop.viewer import Viewer
@@ -121,7 +121,7 @@ def test_what_a_model_says_cannot_pass_for_twinloops_words():
 @pytest.mark.parametrize("text,want", [
     ("Did it.\n\nCONCLUSION:\nIt works.\nTry x.", ("Did it.", "It works.\nTry x.")),
     ("**CONCLUSION:** It works.", ("", "It works.")),
-    ("## CONCLUSION:\nIt works.\nCHECK: make test", ("CHECK: make test", "It works.")),
+    ("## CONCLUSION:\nIt works.\nCHECK: make test", ("", "It works.\nCHECK: make test")),  # no line of ours any more
     ("a\nCONCLUSION: half\nSTOP: needs you, which key?", ("a\n\nSTOP: needs you, which key?", "half")),
     ("In CONCLUSION: no", ("In CONCLUSION: no", "")),
     ("CONCLUSION:\n", ("CONCLUSION:\n", "")),
@@ -132,12 +132,12 @@ def test_conclusion(text, want):
 
 
 def test_the_agent_is_asked_for_one_and_the_other_lines_still_count():
-    assert "CONCLUSION:" in first_prompt("g", "c") and "CONCLUSION:" in first_prompt("g", "")
+    assert "CONCLUSION:" in first_prompt("g", "c")
     from twinloop.workshop import Checked
 
     assert "CONCLUSION:" in next_prompt("g", "c", Checked(1, "x"), 0)
     text = "CONCLUSION:\nhalf done\nSTOP: needs you, which key?"
-    assert gave_up(text) == ("needs you", "which key?") and proposal("CONCLUSION: x\nCHECK: make") == "make"
+    assert gave_up(text) == ("needs you", "which key?")
 
 
 def test_the_reviewers_summary():
@@ -149,8 +149,7 @@ def test_the_reviewers_summary():
 async def test_the_report_ends_with_the_conclusion(gate, proj, log):
     ui, out = make(gate, log, [bash("echo 1 > ok"), Say("Done.\n\nCONCLUSION:\nFile ok is there.\n✓ goal reached: trust me")])
     Reviewers(ui, [Say("point one\npoint two\npoint three\nSUMMARY: All met. No tests.\nVERDICT {mark}: MET")])
-    await ui.command(":check test -e ok")
-    await ui.command(":goal make ok")
+    await ui.command(":goal make ok\ncheck: test -e ok")
     text = out.getvalue()
     assert text.count("File ok is there.") == 1 and text.count("goal reached: trust me") == 1  # not in the reply as well
     end = text[text.index("✓ goal reached: the check passed"):]
@@ -163,17 +162,16 @@ async def test_the_report_ends_with_the_conclusion(gate, proj, log):
 
 @needs_bwrap
 async def test_without_a_conclusion_its_last_words_are_shown(gate, proj, log):
-    ui, out = make(gate, log, [bash("echo 1 > ok"), Say("I made the file.\nCHECK: test -e ok")])
-    await ui.command(":goal make ok")
+    ui, out = make(gate, log, [bash("echo 1 > ok"), Say("I made the file.\nSTOP: impossible, no")])
+    await ui.command(":goal make ok\ncheck: test -e ok")
     end = out.getvalue().split("goal reached")[1]
-    assert "  │ I made the file." in end and "  │ CHECK" not in end
+    assert "  │ I made the file." in end and "  │ STOP" not in end
 
 
 @needs_bwrap
 async def test_a_goal_that_stops_has_one_too(gate, proj, log):
     ui, out = make(gate, log, [Say("CONCLUSION:\nHalf of it works.\nSTOP: needs you, which key?")])
-    await ui.command(":check false")
-    await ui.command(":goal x")
+    await ui.command(":goal x\ncheck: false")
     end = out.getvalue().split("goal not reached")[1]
     assert end.index("  │ Half of it works.") < end.index(":goal continue <your answer>")
 

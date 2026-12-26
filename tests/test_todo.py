@@ -254,8 +254,7 @@ def test_it_opens_at_the_latest_output_and_keeps_the_list():
 async def test_the_text_of_an_item_cannot_draw_anything(listing, log):
     ui, out = make_goal(listing, log, [UseTool(TOOL, steps(EVIL)), UseTool("Bash", {"command": "touch a.txt"})])
     listing.log = log
-    await ui.command(":check test -e a.txt")
-    await ui.command(":goal make a")
+    await ui.command(":goal make a\ncheck: test -e a.txt")
     shown_by(ui, out)
     ui.r.start_activity(hosted=True)
     ui._kind = "task"
@@ -297,8 +296,7 @@ async def test_a_goals_next_round_gets_it_after_a_compaction(listing, log):
             await ui.compact(manual=True)
 
     ui.compact_if_due = due
-    await ui.command(":check test -e a.txt")
-    await ui.command(":goal make a")
+    await ui.command(":goal make a\ncheck: test -e a.txt")
     assert "[doing] write the tests" in ui.engine.history[-1] and "Go on with the goal" in ui.engine.history[-1]
 
 
@@ -378,8 +376,7 @@ async def test_continuing_from_the_command_line(proj, tmp_path, monkeypatch):  #
 @needs_bwrap
 async def test_open_steps_dont_hold_a_goal_back(listing, log):
     ui, out = make_goal(listing, log, [UseTool(TOOL, SEVEN), UseTool("Bash", {"command": "touch a.txt"})])
-    await ui.command(":check test -e a.txt")
-    await ui.command(":goal make a")
+    await ui.command(":goal make a\ncheck: test -e a.txt")
     report = out.getvalue()[out.getvalue().index("goal reached"):]
     assert "still open on the agent's task list (5 of 7), which doesn't decide" in report
     assert "▸  3 │ write the tests" in report and "☐  7 │ tidy" in report and "│ plan" not in report
@@ -388,8 +385,7 @@ async def test_open_steps_dont_hold_a_goal_back(listing, log):
 @needs_bwrap
 async def test_a_finished_list_doesnt_reach_a_goal(listing, log):
     ui, out = make_goal(listing, log, [UseTool(TOOL, steps("all of it", done=1)), Say("Everything is done.")], rounds=1)
-    await ui.command(":check test -e a.txt")
-    await ui.command(":goal make a")
+    await ui.command(":goal make a\ncheck: test -e a.txt")
     report = out.getvalue()[out.getvalue().index("goal not reached"):]
     assert "still open" not in report
 
@@ -416,8 +412,7 @@ async def test_the_reviewer_doesnt_get_it(listing, log):
         async def close(self): ...
 
     ui.review_engine = Reviewer
-    await ui.command(":check test -e a.txt")
-    await ui.command(":goal make a")
+    await ui.command(":goal make a\ncheck: test -e a.txt")
     assert asked and "secret plan" not in "".join(asked) and "goal reached" in out.getvalue()
 
 

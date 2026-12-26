@@ -139,11 +139,9 @@ async def test_a_check_that_is_only_tried_gets_them_too(shop, packages):
 @needs_uv
 async def test_a_goal_cannot_be_passed_with_a_changed_package(shop, packages, log):
     ui, out = make(shop, log, [bash("uv add demo-pkg"), bash(POISON)], rounds=1)
-    await ui.command(f":check {PY} | grep -q 666")
-    await ui.command(":goal x")
+    await ui.command(f":goal x\ncheck: {PY} | grep -q 666")
     assert "goal not reached" in out.getvalue() and "goal reached" not in out.getvalue()
-    await ui.command(f":check {PY} | grep -q 42")
-    await ui.command(":goal continue")
+    await ui.command(f":goal continue\ncheck: {PY} | grep -q 42")
     assert "goal reached" in out.getvalue() and "installed fresh from uv.lock, which the agent changed" in out.getvalue()
 
 

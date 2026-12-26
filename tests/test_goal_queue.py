@@ -86,8 +86,6 @@ def test_unclear_lines_are_refused(bad):
 async def test_each_goal_has_its_own_check_and_frozen_files(gate, proj, log):  # noqa: F811
     """The agent changes both files in both goals: each goal puts back only its own."""
     ui, out = make(gate, log, [bash("echo bad > src/a.py; echo bad > run.sh; echo 1 >> n")])
-    await ui.command(":check false")
-    await ui.command(":freeze src/a.py")
     ran = []
     real = gate.run_check
 
@@ -98,25 +96,22 @@ async def test_each_goal_has_its_own_check_and_frozen_files(gate, proj, log):  #
     gate.run_check = watch
     await add(ui, "one\ncheck: grep -q x src/a.py && grep -q bad run.sh\nfreeze: src/a.py",
               "two\ncheck: grep -q bad src/a.py && grep -q bad run.sh\nfreeze: none")
-    before = Saved.load(gate.box.dir)
     await ui.command(":queue start")
     assert states(gate) == ["passed", "passed"], out.getvalue()
     assert [c.split()[2] for c in dict.fromkeys(ran)] == ["x", "bad"]
     assert "one" in out.getvalue() and (proj / "src/a.py").read_text() == "bad\n"
-    assert Saved.load(gate.box.dir) == before and before.check == "false" and before.freeze == ["src/a.py"]
+    assert Saved.load(gate.box.dir) == Saved(), "nothing of a goal that is over stays"
 
 
-async def test_a_copy_of_the_project_s_check_and_freeze(gate, proj, log):  # noqa: F811
+async def test_nothing_is_queued_without_a_check_of_its_own(gate, proj, log):  # noqa: F811
+    """Also when the project had a `:check` and a `:freeze` before every goal had its own."""
     ui, out = make(gate, log, [bash("echo bad > src/a.py; echo 1 > a")])
+    (gate.box.dir / "goal.json").write_text(json.dumps({"check": "test -e a", "freeze": ["src/a.py"]}))
     await ui.command(":queue add nothing to check it with")
-    assert "not queued" in out.getvalue() and "no check" in out.getvalue() and not items(gate)
-    await ui.command(":check test -e a")
-    await ui.command(":freeze src/a.py")
-    await add(ui, "one")
+    assert "not queued" in out.getvalue() and "no check" in out.getvalue() and ":goal draft" in out.getvalue() and not items(gate)
+    await add(ui, "one\ncheck: test -e a\nfreeze: src/a.py")
     text = out.getvalue()
-    assert "check: test -e a  (a copy of the project's :check)" in text and "frozen: src/a.py  (a copy of" in text
-    await ui.command(":check false")
-    await ui.command(":freeze off")
+    assert "check: test -e a\n" in text and "frozen: src/a.py\n" in text and "a copy of" not in text
     [item] = items(gate)
     assert (item.check, item.freeze) == ("test -e a", ["src/a.py"])
     await ui.command(":queue start")
@@ -234,8 +229,7 @@ async def test_your_own_work_in_the_box_first(gate, proj, log):  # noqa: F811
 
 async def test_not_while_another_goal_is_stopped(gate, log):  # noqa: F811
     ui, out = make(gate, log, [Say("x")], rounds=1)
-    await ui.command(":check false")
-    await ui.command(":goal other")
+    await ui.command(":goal other\ncheck: false")
     n = len(ui.engine.history)
     await add(ui, "one\ncheck: true")
     await ui.command(":queue start")
@@ -323,10 +317,9 @@ async def test_it_stops_when_a_goal_fails(gate, proj, log):  # noqa: F811
     assert not (proj / "half").exists() and (gate.box.tree / "half").exists()
     assert "one" in text and "two" in text and "three" in text
     # You fix it, and the same goal goes on with its own check, then the rest.
-    await ui.command(":check false")
     (proj / "fixed").write_text("")
     await ui.command(":queue start")
-    assert states(gate) == ["passed"] * 3 and (proj / "half").exists() and Saved.load(gate.box.dir).check == "false"
+    assert states(gate) == ["passed"] * 3 and (proj / "half").exists() and Saved.load(gate.box.dir) == Saved()
 
 
 async def test_it_stops_when_a_goal_needs_you(gate, proj, log):  # noqa: F811
@@ -511,13 +504,12 @@ async def test_continue_it_after_a_restart(gate, proj, log):  # noqa: F811
     g = again(proj, log)
     try:
         ui, out = make(g, log, [bash("cat half /tmp/t; echo bad > src/a.py; echo 1 > more")])
-        await ui.command(":check false")
         (proj / "yours").write_text("new since then")
         await ui.command(":queue continue 1 use more")
         assert states(g) == ["passed", "passed"], out.getvalue()
         assert (proj / "half").exists() and (proj / "more").exists() and (proj / "yours").exists()
         assert (proj / "src/a.py").read_text() == "x = 1\n" and any("use more" in t for t in ui.engine.history)
-        assert not aside.every(g.box.dir) and Saved.load(g.box.dir).check == "false" and not Saved.load(g.box.dir).goal
+        assert not aside.every(g.box.dir) and Saved.load(g.box.dir) == Saved()
         undo_task(proj)
         assert not (proj / "half").exists() and (proj / "ok").exists()
     finally:
@@ -571,8 +563,7 @@ async def test_you_can_set_a_stopped_goal_aside_yourself(gate, proj, log):  # no
 
 async def test_continuing_never_mixes_two_goals(gate, proj, log):  # noqa: F811
     ui, out = await skipped(gate, proj, log, [bash("echo other > other")])
-    await ui.command(":check false")
-    await ui.command(":goal other")
+    await ui.command(":goal other\ncheck: false")
     await ui.command(":queue continue 1")
     assert Saved.load(gate.box.dir).goal == "other" and (gate.box.tree / "other").exists()
     assert not (gate.box.tree / "half").exists() and aside.every(gate.box.dir)
@@ -639,7 +630,7 @@ async def test_a_crash_while_it_moves(gate, proj, log, monkeypatch, way):  # noq
             assert not (gate.box.tree / "half").exists()
             assert (root / "tmp/t").exists() and (root / "packages/.venv/p").exists()
         else:
-            assert (saved.queued, saved.own_check) == (item.id, "false") and (tools / ".venv/p").exists()
+            assert (saved.queued, saved.check) == (item.id, "false") and (tools / ".venv/p").exists()
         if way == "out" and kept:
             await gate.back_in(item.id)
         if done:
@@ -714,7 +705,7 @@ async def test_the_agent_cannot_change_or_start_it(gate, proj, log):  # noqa: F8
     assert not records(log, "queue"), "it started the queue"
     await ui.command(":queue start")
     assert [(i.id, i.goal, i.check, i.freeze) for i in items(gate)] == before and states(gate) == ["failed", "not started"]
-    assert len(records(log, "queue")) == 1 and not Saved.load(gate.box.dir).check
+    assert len(records(log, "queue")) == 1 and Saved.load(gate.box.dir).check == "false"
 
 
 async def test_what_the_agent_says_cannot_draw_in_the_list(gate, log):  # noqa: F811
@@ -731,7 +722,7 @@ async def test_the_agent_s_check_is_never_used(gate, log):  # noqa: F811
     await add(ui, "one\ncheck: false")
     await ui.command(":queue start")
     await ui.command(":goal continue")
-    assert states(gate) == ["failed"] and items(gate)[0].check == "false" and Saved.load(gate.box.dir).own_check == "false"
+    assert states(gate) == ["failed"] and items(gate)[0].check == "false" and Saved.load(gate.box.dir).check == "false"
 
 
 # -- 12, 14: what you read ----------------------------------------------------------------------------

@@ -271,8 +271,7 @@ async def test_leaving_while_it_waits(asking):
 async def test_a_goal_asks_nobody_and_lists_it_at_the_end(asking, log):
     ui, out = make_goal(asking, log, [UseTool(TOOL, DB), UseTool("Bash", {"command": "echo 1 > a.txt"}), Say("I chose SQLite.")])
     ui.input._readline = noone  # reading an answer would fail
-    await ui.command(":check test -e a.txt")
-    await ui.command(":goal make a")
+    await ui.command(":goal make a\ncheck: test -e a.txt")
     text = out.getvalue()
     assert "goal reached" in text and "The agent asks you" not in text
     assert told_to_decide(results(ui)[0]) and "goal" in results(ui)[0]

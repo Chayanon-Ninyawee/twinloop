@@ -385,7 +385,7 @@ async def test_the_first_round_of_a_goal_gets_what_is_attached(pics, log, monkey
 
     monkeypatch.setattr(goal.GoalLoop, "run", run)
     await r.command(":image a.png")
-    await r._work_on_goal(goal.Saved(), "like the picture")
+    await r._work_on_goal("like the picture", "true", [])
     assert names(eng) == [("the goal: like the picture", ["a.png"])] and r.attached == []
 
 

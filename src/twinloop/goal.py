@@ -13,7 +13,10 @@
   still say no. It can't say yes to a check that failed.
 - A tester (tester.py), off by default, then uses the finished app like a
   person would. It can only say no, too.
-- Files you froze (:freeze) are your version again before every check.
+- Every goal has its own check and frozen files: the last lines of what you
+  typed (`check: ...`, `freeze: ...`), or a draft you said yes to (draft.py).
+  Without a check it doesn't start.
+- Files you froze are your version again before every check.
 - Until then nothing leaves the box: commands on your computer aren't
   run but listed for the end.
 - It also stops when you stop it, at your limits (tokens, rounds, minutes),
@@ -88,39 +91,47 @@ class GoalConfig:
 
 @dataclass
 class Saved:
-    """Kept for each project, next to its box (the agent can't see it)."""
+    """A goal that stopped, with its work still in the box. Kept for each
+    project, next to its box (the agent can't see it)."""
 
-    check: str = ""     # the check you set with :check
-    goal: str = ""      # a goal that stopped, with its work still in the box
+    goal: str = ""
     why: str = ""       # why it stopped
-    proposed: str = ""  # that goal's check, if the agent proposed it
+    check: str = ""     # its own
+    freeze: list[str] = field(default_factory=list)  # its own
     also: list[str] = field(default_factory=list)  # what you added to that goal since
     told: int = 0       # how many of those the agent has been told
-    freeze: list[str] = field(default_factory=list)  # files the agent can't change during a goal (:freeze)
-    queued: str = ""    # the stopped goal is this one of the queue (goalqueue.py), with a check and frozen files of its own:
-    own_check: str = ""
-    own_freeze: list[str] = field(default_factory=list)
+    queued: str = ""    # it is this one of the queue (goalqueue.py)
+    # From before every goal had its own: what :check and :freeze held, until you were told (ui.py).
+    old_check: str = ""
+    old_freeze: list[str] = field(default_factory=list)
+    old_told: bool = False
 
     @classmethod
     def load(cls, folder: Path) -> Saved:
         try:
             data = json.loads((folder / "goal.json").read_text())
-            texts = {k: str(data.get(k, "")) for k in ("check", "goal", "why", "proposed", "queued", "own_check")}
-            lists = {k: [str(x) for x in v] if isinstance(v := data.get(k), list) else [] for k in ("also", "freeze", "own_freeze")}
+            texts = {k: str(data.get(k, "")) for k in ("check", "goal", "why", "queued", "old_check")}
+            lists = {k: [str(x) for x in v] if isinstance(v := data.get(k), list) else [] for k in ("also", "freeze", "old_freeze")}
             told = data.get("told")
-            return cls(**texts, **lists, told=told if isinstance(told, int) else 0)
+            if data.get("v") != 2:  # then check and freeze were the project's, for every goal
+                theirs = bool(texts["queued"])
+                texts["old_check"], lists["old_freeze"] = texts["check"], lists["freeze"]
+                texts["check"] = str(data.get("own_check", "") if theirs else texts["check"] or data.get("proposed", "")) if texts["goal"] else ""
+                lists["freeze"] = ([str(x) for x in v] if theirs and isinstance(v := data.get("own_freeze"), list) else
+                                   [] if theirs else lists["freeze"]) if texts["goal"] else []
+            return cls(**texts, **lists, told=told if isinstance(told, int) else 0, old_told=data.get("old_told") is True)
         except (OSError, ValueError, AttributeError):
             return cls()
 
     def over(self) -> None:
-        """No goal is stopped here any more. The check and :freeze stay."""
-        self.goal = self.why = self.proposed = self.queued = self.own_check = ""
-        self.also, self.told, self.own_freeze = [], 0, []
+        """No goal is stopped here any more."""
+        self.goal = self.why = self.queued = self.check = ""
+        self.also, self.told, self.freeze = [], 0, []
 
     def save(self, folder: Path) -> None:
         folder.mkdir(parents=True, exist_ok=True, mode=0o700)  # before the first task there's no box yet
         tmp = folder / "goal.json.tmp"
-        tmp.write_text(json.dumps(asdict(self)))
+        tmp.write_text(json.dumps({**asdict(self), "v": 2}))
         os.replace(tmp, folder / "goal.json")
 
 
@@ -134,11 +145,7 @@ WITH_CHECK = "When you stop, twinloop runs this check itself, in a fresh box ove
              "It runs in any case, so if it takes long, don't run all of it yourself first: run the tests for what you changed."
 CONCLUDE = ("End your reply with a line CONCLUSION: and below it a short conclusion for the user, who reads that and maybe nothing else: what "
             "works now and how to try it, what you decided for them, and what is missing or worth a look. About the whole goal, not only the "
-            "latest round. Plain words, at most 10 short lines. A STOP or CHECK line comes after it.")
-PROPOSE = ("When you stop, twinloop runs a check itself, in a fresh box over your files, and exit code 0 means the goal is reached. The "
-           "user gave no check, so end your last reply with one line, CHECK: <command>. One shell command on one line, that fails as long as "
-           "the goal isn't reached (usually the tests that cover it), and runs no test twice.")
-ASK_AGAIN = "twinloop: your reply had no usable check{why}. Reply with only one line, CHECK: <command>"
+            "latest round. Plain words, at most 10 short lines. A STOP line comes after it.")
 MAX_TOLD = 12_000  # characters of a check's output
 
 
@@ -153,8 +160,7 @@ def _frozen(frozen: list[str]) -> str:
 
 
 def first_prompt(goal: str, check: str, frozen: list[str] | None = None) -> str:
-    return (f"{goal}\n\n---\n\ntwinloop: this is a goal. {RULES}\n{CONCLUDE}{_frozen(frozen or [])}\n"
-            f"{WITH_CHECK.format(check=check) if check else PROPOSE}")
+    return f"{goal}\n\n---\n\ntwinloop: this is a goal. {RULES}\n{CONCLUDE}{_frozen(frozen or [])}\n{WITH_CHECK.format(check=check)}"
 
 
 def _go_on(goal: str, said: str, frozen: list[str] | None) -> list[str]:
@@ -216,29 +222,13 @@ def gave_up(text: str) -> tuple[str, str] | None:
     return None
 
 
-CHECK_LINE = re.compile(r"^[\s>*_`-]*CHECK:[\s*_]*(.+?)\s*$", re.MULTILINE)
-
-
-def proposal(text: str) -> str | None:
-    """The last `CHECK: command` line in a reply."""
-    found = CHECK_LINE.findall(text)
-    if not found:
-        return None
-    cmd = found[-1].strip()
-    if m := re.fullmatch(r"(`+)(.+)\1", cmd):
-        cmd = m[2].strip()
-    elif cmd.endswith("`") and cmd.count("`") == 1:  # `CHECK: ...` as a whole
-        cmd = cmd[:-1].strip()
-    return cmd or None
-
-
 CONCLUSION = re.compile(r"^[ \t>*_#`-]*CONCLUSION:[ \t*_`]*", re.MULTILINE)
 
 
 def conclusion(text: str) -> tuple[str, str]:
-    """(the rest of a reply, its conclusion). STOP and CHECK lines are for
-    twinloop, so they belong to the rest."""
-    ours = [s for s in text.splitlines() if STOP_LINE.fullmatch(s) or CHECK_LINE.match(s)]
+    """(the rest of a reply, its conclusion). A STOP line is for twinloop,
+    so it belongs to the rest."""
+    ours = [s for s in text.splitlines() if STOP_LINE.fullmatch(s)]
     found = list(CONCLUSION.finditer(text))
     if not found:
         return text, ""
@@ -322,9 +312,11 @@ MAX_LINKS = 12  # to the tester's pictures, in the report
 
 
 class GoalLoop:
-    def __init__(self, ui: Any, goal: str, check: str, *, yours: bool, cfg: GoalConfig, folder: Path, also: list[str] | None = None,
+    def __init__(self, ui: Any, goal: str, check: str, *, cfg: GoalConfig, folder: Path, also: list[str] | None = None,
                  told: int = 0, frozen: list[str] | None = None):
-        self.ui, self.goal, self.check, self.yours = ui, goal, check, yours
+        if not check.strip():
+            raise ValueError("a goal needs a check")
+        self.ui, self.goal, self.check = ui, goal, check
         self.cfg, self.folder = cfg, folder
         self.also, self.told = list(also or []), told
         self.frozen = list(frozen or [])
@@ -332,7 +324,6 @@ class GoalLoop:
         self.last: Any = None              # how the latest check ended
         self.changed: dict[str, str] = {}  # what the agent changed, as of the latest check
         self.put_back: dict[str, str] = {}  # files you froze and it changed, in any round
-        self.earlier: list[str] = []       # checks the agent proposed before the current one
         self.progress = Progress()
         self.gave_up: tuple[str, str] | None = None  # what the agent said at the end of the latest round
         self.noes = 0                      # from the reviewer
@@ -349,7 +340,6 @@ class GoalLoop:
         self._concluded = 0
         self.queued = ""                   # its id in the queue, if it's from there
         self.hints = True                  # say what you can do with unfinished work (the queue does that itself)
-        self._why_not = ""                # why the latest proposal can't be used
 
     # -- limits: the Repl reports every Usage event here
 
@@ -412,7 +402,7 @@ class GoalLoop:
             goalqueue.began(self)
         gate.begin_goal()
         self.ui.goal = self
-        self.ui.log.write("goal", {"goal": self.goal, "also": self.also, "check": self.check, "yours": self.yours, "frozen": self.frozen,
+        self.ui.log.write("goal", {"goal": self.goal, "also": self.also, "check": self.check, "frozen": self.frozen,
                                    "again": again})
         try:
             why = await self._rounds(again)
@@ -434,16 +424,13 @@ class GoalLoop:
         saved.over()
         if why:
             saved.goal, saved.why, saved.also, saved.told = self.goal, why, list(self.also), self.told
-            saved.proposed = "" if self.yours else self.check
-            if self.queued:
-                saved.queued, saved.own_check, saved.own_freeze = self.queued, self.check, list(self.frozen)
+            saved.check, saved.freeze, saved.queued = self.check, list(self.frozen), self.queued
         saved.save(self.folder)
 
     async def _rounds(self, again: bool) -> str:
         """Why it stopped; empty: the goal is reached."""
         ui = self.ui
-        send = None if again and self.check else first_prompt(whole(self.goal, self.also), self.check, self.frozen)
-        asked = False
+        send = None if again else first_prompt(whole(self.goal, self.also), self.check, self.frozen)
         if send is None:  # the first check runs before any task: take in what you changed meanwhile
             await ui.fill_box()
         while True:
@@ -454,18 +441,7 @@ class GoalLoop:
                     return f"your limit of {self.cfg.max_rounds} rounds is used up"
                 if why := await self._work(send):
                     return why
-            if not self.check:
-                if self.gave_up:
-                    if why := self._give_up():
-                        return why
-                    send = "\n".join([GAVE_UP.format(why=self.gave_up[1]), *_go_on(whole(self.goal, self.also), ui.take_for_round(), self.frozen),
-                                      PROPOSE])
-                    continue
-                if asked:
-                    return "the agent proposed no usable check (set one with :check)"
-                asked, send = True, ASK_AGAIN.format(why=f" ({self._why_not})" if self._why_not else "")
-                continue
-            ui.r.line(f"checking{'' if self.yours else ' (the check is the agent’s)'}: {shown(self.check)}", "bold")
+            ui.r.line(f"checking: {shown(self.check)}", "bold")
             try:
                 got = await ui.busy("the check", self._run_check())
             except (OSError, ValueError) as exc:
@@ -572,7 +548,7 @@ class GoalLoop:
 
         async def look() -> reviewer.Review:
             mark = reviewer.new_mark()
-            text = reviewer.prompt(whole(self.goal, self.also), self.check, self.yours, self.last.output, await ui.gate.goal_work(),
+            text = reviewer.prompt(whole(self.goal, self.also), self.check, self.last.output, await ui.gate.goal_work(),
                                    self.frozen, mark)
             with ui.runs.start("reviewer", f"checks the goal: {self.goal}") as run:
                 return await reviewer.run(ui.review_engine, text, mark, ui.log, self.on_usage, run.event)
@@ -666,7 +642,7 @@ class GoalLoop:
         texts = [e.text for e in ui.turns[-1].events[before:] if isinstance(e, Text)]
         said = "\n".join(texts)
         if self._concluded != self.round and texts:  # it wrote none: its last words, unless they're only for twinloop
-            last = "\n".join(s for s in texts[-1].splitlines() if not STOP_LINE.fullmatch(s) and not CHECK_LINE.match(s)).strip()
+            last = "\n".join(s for s in texts[-1].splitlines() if not STOP_LINE.fullmatch(s)).strip()
             if last:
                 self.conclusion, self._concluded = last, self.round
         await ui.compact_if_due(done)
@@ -676,12 +652,6 @@ class GoalLoop:
         if self._halted:
             return "you stopped it"
         self.gave_up = gave_up(said)
-        if not self.yours and (new_check := proposal(said)) and new_check != self.check:
-            self._why_not = ui.gate.why_not_check(new_check) or ""
-            if not self._why_not:
-                if self.check:
-                    self.earlier.append(self.check)
-                self.check = new_check
         return ""
 
     # -- the report
@@ -699,10 +669,7 @@ class GoalLoop:
             r.line(f"■ goal not reached: {shown(why)} · {' · '.join(facts)}", "bold yellow")
         else:
             r.line(f"✓ goal reached: the check passed · {' · '.join(facts)}", "bold green")
-        if self.check:
-            r.line(f"  check: {shown(self.check)}" + ("" if self.yours else "  (proposed by the agent: does it prove the goal?)"))
-        for old in self.earlier[-3:]:
-            r.warn(f"  the agent used another check before: {shown(old)}")
+        r.line(f"  check: {shown(self.check)}")
         if why and self.last is not None and not self.last.passed:
             r.output(f"check  {self.check}", COLOUR.sub("", self.last.output))
         if not why and self.review is not None and self.review.met:

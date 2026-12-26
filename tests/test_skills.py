@@ -538,8 +538,7 @@ async def test_only_a_few_wait_and_a_changed_list_is_checked_again(skilled, proj
 @needs_bwrap
 async def test_a_goal_isnt_held_up_by_a_proposal(skilled, log):
     ui, out = make_goal(skilled, log, [UseTool(TOOL, new()), UseTool("Bash", {"command": "touch a.txt"})])
-    await ui.command(":check test -f a.txt")
-    await ui.command(":goal make a.txt")
+    await ui.command(":goal make a.txt\ncheck: test -f a.txt")
     said = out.getvalue()
     assert "goal reached" in said and said.count("proposes a skill: fresh") == 1
 

@@ -14,6 +14,7 @@ from tests.test_box import needs_bwrap, private_state, proj  # noqa: F401
 from tests.test_box_gate import gate  # noqa: F401
 from tests.test_goal import Rounds, bash, make, records
 from twinloop import draft as D
+from twinloop import goalqueue
 from twinloop.engines.fake import Fail, FakeEngine, Say, UseTool, Wait
 from twinloop.goal import GoalConfig, Saved
 from twinloop.inputs import PromptInput
@@ -136,49 +137,41 @@ async def test_yes_saves_and_starts(gate, proj, log):
         assert part in text, part
     assert "double things" in dr.asked[0] and len(dr.asked) == 1
     assert "2. it has a test" in ui.engine.history[0] and "test -e ok" in ui.engine.history[0] and "froze these files: run.sh" in ui.engine.history[0]
-    s = Saved.load(gate.box.dir)
-    assert (s.check, s.freeze, s.goal) == ("test -e ok", ["run.sh"], "") and (proj / "ok").exists()
+    assert Saved.load(gate.box.dir) == Saved() and (proj / "ok").exists() and not goalqueue.load(gate.box.dir)
     assert len(records(log, "check_tried")) == 1, "tried once"
     assert all(r["conversation_id"] == ui.engine.conversation_id for r in records(log, "turn_end")), "-c must not go on with the draft"
 
 
 @needs_bwrap
-@pytest.mark.parametrize("lines", [["n"], [""], ["x"], [], ["d"], ["a", "", "n"], ["yy"]])
+@pytest.mark.parametrize("lines", [["n"], [""], ["x"], [], ["d"], ["a", "", "n"], ["yy"], ["qq"], ["yq"]])
 async def test_anything_but_yes_saves_and_starts_nothing(gate, proj, log, lines):
-    Saved(check="mine", freeze=["src"]).save(gate.box.dir)
+    Saved(goal="before", why="it stopped", check="mine", freeze=["src"]).save(gate.box.dir)
     await gate.run_check("true", 30)
     saved, tree, project = (gate.box.dir / "goal.json").read_bytes(), files(gate.box.tree), files(proj)
     ui, out, _ = drafting(gate, log, [reply(check="echo 1 > made; false")], lines=lines)
     await ui.command(":goal draft x")
     assert "nothing was saved or started" in out.getvalue() and not ui.engine.history and ui.goal is None
-    assert (gate.box.dir / "goal.json").read_bytes() == saved
+    assert (gate.box.dir / "goal.json").read_bytes() == saved and not goalqueue.load(gate.box.dir)
     assert not dict(files(gate.box.tree).items() ^ tree.items()) and not dict(files(proj).items() ^ project.items())
 
 
 @needs_bwrap
-@pytest.mark.parametrize("lines,check,freeze", [
-    (["y"], None, None), (["y", ""], None, None),  # the input ended at a question: nothing
-    (["y", "", ""], "false", ["src"]),
-    (["y", "y", "y"], "false", ["src"]),           # y pressed again isn't a yes to that
-    (["y", "r", "r"], "test -e ok", ["run.sh"]), (["y", "", "a"], "false", ["src", "run.sh"]), (["y", "r", ""], "test -e ok", ["src"]),
-])
-async def test_yours_is_replaced_only_with_its_own_yes(gate, log, lines, check, freeze):
-    Saved(check="false", freeze=["src"]).save(gate.box.dir)
-    ui, out, dr = drafting(gate, log, [reply()], lines=lines)
-    ui.goal_config = GoalConfig(rounds=1)
+@pytest.mark.parametrize("stopped", [Saved(goal="before", why="it stopped", check="mine", freeze=["src"]), Saved()])
+async def test_q_adds_it_to_the_queue_and_starts_nothing(gate, proj, log, stopped):
+    """Its check and frozen files go along, and a goal that stopped before stays as it is."""
+    stopped.save(gate.box.dir)
+    saved = (gate.box.dir / "goal.json").read_bytes()
+    ui, out, _ = drafting(gate, log, [reply()], lines=["q"])
     await ui.command(":goal draft x")
-    s = Saved.load(gate.box.dir)
-    assert "already has this check: false" in dr.asked[0] and "already froze: src" in dr.asked[0]
-    assert bool(ui.engine.history) == (check is not None)
-    assert (s.check, s.freeze) == (check or "false", freeze or ["src"])
-
-
-@needs_bwrap
-async def test_the_same_as_yours_asks_nothing_more(gate, log):
-    Saved(check="test -e ok", freeze=["run.sh"]).save(gate.box.dir)
-    ui, out, _ = drafting(gate, log, [reply()], lines=["y"])
-    await ui.command(":goal draft x")
-    assert "goal reached" in out.getvalue()
+    [item] = goalqueue.load(gate.box.dir)
+    assert (item.goal, item.check, item.freeze, item.state) == (D.parse(reply().text).text(), "test -e ok", ["run.sh"], goalqueue.WAITING)
+    assert "queued as 1: Add double()" in out.getvalue() and ":queue start works on the queue" in out.getvalue()
+    assert not ui.engine.history and ui.goal is None and (gate.box.dir / "goal.json").read_bytes() == saved and not (proj / "ok").exists()
+    assert records(log, "goal_draft_end")[-1]["queued"] is True and "nothing was saved or started" not in out.getvalue()
+    if stopped.goal:
+        return
+    await ui.command(":queue start")
+    assert "froze these files: run.sh" in ui.engine.history[0] and goalqueue.load(gate.box.dir)[0].state == "passed", out.getvalue()
 
 
 @needs_bwrap
@@ -270,7 +263,8 @@ async def test_all_of_a_long_draft_is_shown(gate, log):
 @needs_bwrap
 async def test_frozen_names_that_lead_elsewhere(gate, proj, log):
     names = ["../x", "/etc/passwd", ".", "..", ".env", ".git/config", "src/../..", "nope", "./src/"]
-    ui, out, _ = drafting(gate, log, [reply(freeze=names)], lines=["y"])
+    ui, out, _ = drafting(gate, log, [reply(freeze=names)], lines=["y"], work=[Say("not yet")])
+    ui.goal_config = GoalConfig(rounds=1)
     await ui.command(":goal draft x")
     assert Saved.load(gate.box.dir).freeze == ["src"] and "left out, not in the project: ../x, /etc/passwd" in out.getvalue()
 
@@ -293,8 +287,7 @@ async def test_your_deny_rules_hold_for_the_check(proj, log):
 async def test_the_work_of_a_stopped_goal_stays(gate, proj, log):
     ui, out, _ = drafting(gate, log, [reply(check="echo 1 > src/a.py; false")], lines=["n"], work=[bash("echo x = 9 > src/a.py")])
     ui.goal_config = GoalConfig(rounds=1)
-    await ui.command(":check false")
-    await ui.command(":goal old")
+    await ui.command(":goal old\ncheck: false")
     await ui.command(":goal draft x")
     s = Saved.load(gate.box.dir)
     assert s.goal == "old" and (gate.box.tree / "src/a.py").read_text() == "x = 9\n" and (proj / "src/a.py").read_text() == "x = 1\n"
@@ -369,7 +362,6 @@ async def test_usage_and_no_box(gate, proj, log):
 
 @needs_bwrap
 async def test_with_real_keys_typed_text_is_no_answer(gate, log, tmp_path):
-    Saved(check="false").save(gate.box.dir)
     with create_pipe_input() as pipe, create_app_session(input=pipe, output=DummyOutput()):
         out = io.StringIO()
         ui = Repl(Rounds(gate, [bash("echo 1 > ok")]), log, None, out, gate=gate)
@@ -389,17 +381,14 @@ async def test_with_real_keys_typed_text_is_no_answer(gate, log, tmp_path):
         await asyncio.sleep(0.2)
         pipe.send_text("iyes")          # typing in the box when the draft arrives
         await asyncio.sleep(1.5)
-        assert "you have your own" not in out.getvalue() and not ui.engine.history
+        assert "draft of a goal" not in out.getvalue() and not ui.engine.history
         pipe.send_text("\t")
         await until("draft of a goal")
         await asyncio.sleep(0.6)  # keys right after typing are ignored
         pipe.send_text("y")
-        await until("you have your own check")
-        await asyncio.sleep(0.6)
-        pipe.send_text("r\r")
         await until("goal reached")
         await asyncio.wait_for(t, 20)
-        assert Saved.load(gate.box.dir).check == "test -e ok"
+        assert "check: test -e ok" in out.getvalue()
         assert "yes" in ui.input._draft.text
 
 

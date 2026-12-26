@@ -145,8 +145,7 @@ async def test_only_your_own_config_turns_it_on(proj, tmp_path, monkeypatch, cli
 async def test_a_goal_that_passed(gate, proj, log, post):  # noqa: F811
     ui, out = make(gate, log, [Say("AGENTWORDS"), bash("echo FILEWORDS > made.txt"), Say("CONCLUSION: AGENTWORDS")])
     turn_on(ui, post, proj)
-    await ui.command(":check echo CHECKWORDS; test -e made.txt")
-    await ui.command(":goal Make the file\nwith SECONDLINE")
+    await ui.command(":goal Make the file\nwith SECONDLINE\ncheck: echo CHECKWORDS; test -e made.txt")
     mail = await post.one()
     text = body(mail)
     assert mail["To"] == ME and post.args == [[ME]] and mail["Subject"] == "twinloop, proj: goal passed"
@@ -171,8 +170,7 @@ async def test_a_goal_that_passed(gate, proj, log, post):  # noqa: F811
 async def test_a_goal_that_didnt(gate, proj, log, post, script, cfg, subject, result):  # noqa: F811
     ui, _ = make(gate, log, script, **cfg)
     turn_on(ui, post, proj)
-    await ui.command(":check echo AGENTWORDS; false")
-    await ui.command(":goal g")
+    await ui.command(":goal g\ncheck: echo AGENTWORDS; false")
     mail = await post.one()
     assert mail["Subject"].endswith(subject) and f"Result: {result}\n" in body(mail) and b"AGENTWORDS" not in post.files[0].read_bytes()
 
@@ -181,7 +179,6 @@ def test_only_known_reasons_get_in():
     """Also if goal.py gets a new one with the agent's words in it."""
     assert reason("the agent stopped with an error: AGENT") == "the agent stopped with an error"
     assert reason("the check couldn't run: secret.py") == "the check couldn't run"
-    assert reason("the agent proposed no usable check (set one with :check)") == "the agent proposed no usable check"
     assert reason("your limit of 1,000 new tokens is used up") == "your limit of 1,000 new tokens is used up"
     for bad in ("the agent wants AGENT", "AGENT: x", "", "the agent needs you AGENT", "3 rounds without progress\nAGENT", "it was interrupted"):
         assert reason(bad) == "see twinloop"
@@ -211,9 +208,8 @@ async def test_a_crash_of_twinloop_itself_sends_one(gate, proj, log, post, monke
         raise RuntimeError("AGENTWORDS")
 
     monkeypatch.setattr(ui, "run_one", broken)
-    await ui.command(":check false")
     with pytest.raises(RuntimeError):
-        await ui.command(":goal g")
+        await ui.command(":goal g\ncheck: false")
     await ui.close_mail()  # as cli.py does in the end
     assert "Result: failed (see twinloop)" in body(await post.one())
 
@@ -222,8 +218,7 @@ async def test_a_crash_of_twinloop_itself_sends_one(gate, proj, log, post, monke
 async def test_only_the_events_you_want(gate, proj, log, post):  # noqa: F811
     ui, _ = make(gate, log, [bash("touch a")])
     mail = turn_on(ui, post, proj, events=("failed", "approval"))
-    await ui.command(":check test -e a")
-    await ui.command(":goal g")
+    await ui.command(":goal g\ncheck: test -e a")
     await ui.close_mail()
     assert not post.files and mail._task is None
 
@@ -383,8 +378,7 @@ async def test_a_failed_mail_is_one_line_and_no_password(gate, proj, log, post):
     post.does("echo hunter2; echo hunter2 >&2; exit 77")
     ui, out = make(gate, log, [bash("touch a")])
     turn_on(ui, post, proj)
-    await ui.command(":check test -e a")
-    await ui.command(":goal g")
+    await ui.command(":goal g\ncheck: test -e a")
     assert "goal reached" in out.getvalue() and (proj / "a").exists()
     await ui.close_mail()
     text = out.getvalue()
@@ -399,9 +393,8 @@ async def test_a_program_that_hangs_delays_nothing_and_is_ended(gate, proj, log,
     post.does(f"sleep 60 & echo $! > {post.folder}/child; wait")
     ui, out = make(gate, log, [bash("touch a")])
     turn_on(ui, post, proj)
-    await ui.command(":check test -e a")
     began = time.monotonic()
-    await ui.command(":goal g")
+    await ui.command(":goal g\ncheck: test -e a")
     assert ui.mail._task is not None
     await ui.mail._task
     assert "longer than 1 seconds" in ui.mail.last and time.monotonic() - began < 30
@@ -572,8 +565,7 @@ async def test_what_the_agent_types_is_no_command(gate, proj, log, post):  # noq
 async def test_an_error_of_the_engine_keeps_its_words(gate, proj, log, post):  # noqa: F811
     ui, _ = make(gate, log, [Crash("AGENTWORDS")])
     turn_on(ui, post, proj)
-    await ui.command(":check false")
-    await ui.command(":goal g")
+    await ui.command(":goal g\ncheck: false")
     mail = await post.one()
     assert "failed (the agent stopped with an error)" in body(mail) and "AGENTWORDS" not in body(mail)
 

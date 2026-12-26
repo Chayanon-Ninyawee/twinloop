@@ -886,10 +886,8 @@ class Repl:
             await self.cmd_goal(arg.strip())
         elif cmd == f"{PREFIX}queue":
             await goalqueue.command(self, arg)
-        elif cmd == f"{PREFIX}check":
-            self.cmd_check(arg.strip())
-        elif cmd == f"{PREFIX}freeze":
-            await self.cmd_freeze(arg.strip())
+        elif cmd in (f"{PREFIX}check", f"{PREFIX}freeze"):
+            self._no_such_setting()
         elif cmd == f"{PREFIX}run":
             await self.cmd_run(arg.strip())
         elif cmd == f"{PREFIX}show":
@@ -1534,28 +1532,54 @@ class Repl:
         if arg == "draft" or arg.startswith("draft "):
             await self._draft_goal(arg[5:].strip())
             return
-        again, answer = arg == "continue", ""
-        if saved.goal and arg.startswith("continue "):  # with your answer, which the reviewer sees too
-            again, answer = True, arg.removeprefix("continue ").strip()
-            self.r.dim(f"going on with: {cut(shown(" ".join(saved.goal.split())), 200)}")
-        await self._work_on_goal(saved, saved.goal if again else arg, again, answer)
+        if saved.goal and re.fullmatch(r"continue(\s.*)?", arg, re.DOTALL):
+            await self._continue_goal(saved, arg[8:])
+            return
+        try:
+            goal, check, freeze = await goalqueue.its_own(self, arg)
+        except ValueError as exc:
+            self.r.warn(f"not started: {exc}")
+            if hasattr(self.input, "put_back"):
+                self.input.put_back(arg)
+            return
+        await self._work_on_goal(goal, check, freeze)
 
-    async def _work_on_goal(self, saved: Saved, goal: str, again: bool = False, answer: str = "") -> None:
-        own = bool(again and saved.queued)  # from the queue: it keeps its own check and frozen files
-        check = saved.own_check if own else saved.check
-        loop = GoalLoop(self, goal, check or (saved.proposed if again else ""),
-                        yours=bool(check), cfg=self.goal_config, folder=self.gate.box.dir, also=[*saved.also, *([answer] if answer else [])] if again else [],
-                        told=saved.told if again else 0, frozen=saved.own_freeze if own else saved.freeze)
-        if own:
+    async def _continue_goal(self, saved: Saved, more: str) -> None:
+        """`:goal continue`, with your answer (the reviewer sees it too), and
+        with another check or other frozen files if its last lines say so."""
+        try:
+            answer, check, freeze = goalqueue.split(more)
+            if check and check.startswith("TWINLOOP_OUTSIDE="):
+                raise ValueError("the check only runs in the box")
+            if freeze:
+                await self.fill_box()
+                freeze = self.frozen_names(freeze)
+        except ValueError as exc:
+            self.r.warn(f"not continued: {exc}")
+            return
+        check, freeze = check or saved.check, saved.freeze if freeze is None else freeze
+        if not check:  # a goal from before every goal had its own
+            self.r.warn(f"not continued: it has no check. {PREFIX}goal continue, and below it a line check: <command>")
+            return
+        if answer:
+            self.r.dim(f"going on with: {cut(shown(" ".join(saved.goal.split())), 200)}")
+        await self._work_on_goal(saved.goal, check, freeze, True, answer)
+
+    async def _work_on_goal(self, goal: str, check: str, freeze: list[str], again: bool = False, answer: str = "") -> None:
+        saved = self._saved_goal()
+        loop = GoalLoop(self, goal, check, cfg=self.goal_config, folder=self.gate.box.dir,
+                        also=[*saved.also, *([answer] if answer else [])] if again else [], told=saved.told if again else 0, frozen=freeze)
+        if again and saved.queued:
             loop.queued = saved.queued
         elif saved.queued:
             goalqueue.mark(self.gate.box.dir, saved.queued, "failed", "its work went on into another goal")
         if saved.goal and not again:
             self.r.dim("the work of the goal that stopped is still in the box, so this goes on from there")
-        if loop.check:
-            self.r.dim(f"check: {shown(loop.check)}")
+        self.r.dim(f"check: {shown(loop.check)}")
         if loop.frozen:
             self.r.dim(f"frozen: {self._some(loop.frozen)}")
+            if not again:
+                self.hint_unfrozen(loop.frozen)
         if with_it := self._take_attached():
             self._carried += with_it  # its first round gets them; take_queued() has them back if there is none
             self.r.dim(f"with your pictures: {', '.join(self._labels(with_it))}")
@@ -1582,12 +1606,14 @@ class Repl:
         await self.fill_box()
         if self._saved_goal().goal:
             self.r.dim("the work of the goal that stopped is still in the box, so the draft sees it. Starting a new goal goes on from there.")
-        accepted = await Drafting(self, idea).run()
+        accepted, queue = await Drafting(self, idea).run()
         self._last_done = None  # unread messages go back to the box
         if accepted is None:
             self.r.dim("  nothing was saved or started")
+        elif queue:
+            goalqueue.put(self, accepted.text(), accepted.check, accepted.freeze)
         else:
-            await self._work_on_goal(self._saved_goal(), accepted.text())
+            await self._work_on_goal(accepted.text(), accepted.check, accepted.freeze)
 
     def freezable(self, raw: str) -> str | None:
         """The name of a file or folder in the project that the agent sees, or None."""
@@ -1613,64 +1639,64 @@ class Repl:
             saved.save(self.gate.box.dir)
             self.r.line(f"  added · {PREFIX}goal continue goes on with it", "green")
 
-    async def cmd_freeze(self, arg: str) -> None:
-        """Files the agent can't change while it works on a goal."""
+    def frozen_names(self, raw: list[str]) -> list[str]:
+        """The files and folders a goal freezes, as the box names them.
+        ValueError: one of them isn't there. The box must be filled."""
+        names = [(r, self.freezable(r)) for r in raw]
+        if gone := next((r for r, name in names if name is None), None):
+            raise ValueError(f"{shown(gone)} isn't a file or folder of the project that the agent sees")
+        return list(dict.fromkeys(name for _, name in names if name is not None))
+
+    def hint_unfrozen(self, frozen: list[str]) -> None:
+        """Which other files decide what tests do, when a goal freezes some."""
         from twinloop.box import is_frozen
         from twinloop.goal import TEST_SETTINGS
 
-        if not self._in_box:
-            self.r.warn("this is for goals, which need the box (you started with --no-box)")
-            return
+        others = [f for f in self.gate.box.base if frozen and not is_frozen(f, frozen)
+                  and (TEST_SETTINGS.search(f) or os.path.basename(f) == "conftest.py")]
+        if others:
+            self.r.dim(f"  these can change what tests do too, and aren't frozen: {self._some(sorted(others))}")
+
+    def _no_such_setting(self) -> None:
+        """`:check` and `:freeze`, from before every goal had its own."""
+        old = self._saved_goal() if self._in_box else Saved()
+        self.r.warn(f"{PREFIX}check and {PREFIX}freeze are gone: every goal has its own check and frozen files now")
+        self._how_to_goal()
+        if old.old_check or old.old_freeze:
+            self.r.line(f"  yours were · check: {shown(old.old_check) or 'none'} · frozen: {self._some(old.old_freeze, 20) or 'nothing'}")
+
+    def _how_to_goal(self) -> None:
+        self.r.line(f"  {PREFIX}goal <what you want>, and below it:")
+        self.r.line("    check: <a command that exits with 0 only once the goal is reached>")
+        self.r.line("    freeze: <files the agent can't change>   (if you like)")
+        self.r.line(f"  or {PREFIX}goal draft <what you want, roughly>: a model proposes all of it, and you say yes")
+
+    def tell_old_check(self) -> None:
+        """Once, at start: what :check and :freeze held."""
         saved = self._saved_goal()
-        if arg:
-            await self.fill_box()  # also makes it, before the first task
-            files = self.gate.box.base
-            new: list[str] = []
-            for raw in [] if arg == "off" else arg.split():
-                if (name := self.freezable(raw)) is None:
-                    self.r.warn(f"nothing changed: {shown(raw)} isn't a file or folder of the project that the agent sees")
-                    return
-                new.append(name)
-            saved.freeze = list(dict.fromkeys(new))
+        if (saved.old_check or saved.old_freeze) and not saved.old_told:
+            self.r.line(f"{PREFIX}check and {PREFIX}freeze are gone: every goal has its own check and frozen files now, as its last lines "
+                        f"(check: ..., freeze: ...). Yours were · check: {shown(saved.old_check) or 'none'} · frozen: "
+                        f"{self._some(saved.old_freeze, 20) or 'nothing'} · {PREFIX}check shows them again", "yellow")
+            saved.old_told = True
             saved.save(self.gate.box.dir)
-            others = [f for f in files if saved.freeze and TEST_SETTINGS.search(f) and not is_frozen(f, saved.freeze)
-                      or saved.freeze and os.path.basename(f) == "conftest.py" and not is_frozen(f, saved.freeze)]
-            if others:
-                self.r.dim(f"  these can change what tests do too, and aren't frozen: {self._some(sorted(others))}")
-        self.r.line(f"  frozen during goals: {self._some(saved.freeze, 20)}" if saved.freeze else
-                    f"  nothing is frozen · {PREFIX}freeze tests/ keeps your version of those files during a goal")
 
     def _show_goal(self, saved: Saved) -> None:
         if saved.goal:
             self.r.line(f"stopped: {shown(saved.why)}", "yellow")
             self.r.line(f"  goal: {cut(shown(" ".join(saved.goal.split())), 300)}")
-            if saved.queued:
-                self.r.line(f"  from the queue, with its own check: {shown(saved.own_check)} · frozen: {self._some(saved.own_freeze) or 'nothing'}")
+            self.r.line(f"  check: {shown(saved.check) or 'none'} · frozen: {self._some(saved.freeze) or 'nothing'}"
+                        + ("  (from the queue)" if saved.queued else ""))
             for text in saved.also:
                 self.r.line(f"  also: {cut(shown(text), 300)}")
             self.r.line(f"  its work is in the box: {PREFIX}goal continue · {PREFIX}goal out brings it to your project · {PREFIX}goal drop")
-        self.r.line(f"  check: {shown(saved.check) if saved.check else 'none, so the agent proposes one'} · {PREFIX}check <command> sets it")
-        if saved.freeze:
-            self.r.line(f"  frozen: {self._some(saved.freeze)} · {PREFIX}freeze off")
+        else:
+            self._how_to_goal()
         cfg = self.goal_config
-        self.r.dim(f"  {PREFIX}goal <what you want> works until the check passes{' and a reviewer agrees' if cfg.review else ''}{', then a tester uses the app' if cfg.tester else ''}, and stops "
+        self.r.dim(f"  a goal is worked on until its check passes{' and a reviewer agrees' if cfg.review else ''}{', then a tester uses the app' if cfg.tester else ''}, and stops "
                    + ("only when you stop it" if cfg.always_continue else f"after {cfg.rounds} rounds without progress")
                    + "".join(f" or {n:,} {what}" for n, what in ((cfg.max_rounds, "rounds"), (cfg.max_minutes, "minutes"),
                                                                   (cfg.max_tokens, "new tokens")) if n) + f" · {PREFIX}goal always on|off")
-
-    def cmd_check(self, arg: str) -> None:
-        """The command that decides whether a goal is reached, for this project."""
-        if not self._in_box:
-            self.r.warn("goals and their check need the box (you started with --no-box)")
-            return
-        saved = self._saved_goal()
-        if arg.startswith("TWINLOOP_OUTSIDE="):
-            self.r.warn("the check only runs in the box")
-            return
-        if arg:
-            saved.check = "" if arg == "off" else arg
-            saved.save(self.gate.box.dir)
-        self.r.line(f"  check: {shown(saved.check)}" if saved.check else "  no check: the agent proposes one for each goal")
 
     def _work_stays(self, kind: str) -> bool:
         """A goal's work leaves the box when its check passes. After a goal
@@ -2776,6 +2802,7 @@ class Repl:
             self._show_goal(saved)
         if self._in_box:
             goalqueue.at_start(self)
+            self.tell_old_check()
             self._skill_notes(after=True)
         self._mail_problems()
         while not self.exit_requested:
