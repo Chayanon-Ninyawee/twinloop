@@ -621,6 +621,8 @@ class Renderer:
             head += [t, Text("")]
         if ev.sandboxed:
             head.append(Text("runs in the box, not on your computer", style="green"))
+        if ev.line:
+            parts.append(Text(f"to never be asked for exactly this command: {shown_name(ev.line)} under [doors] in your settings (:config)", style="dim"))
         body = Group(*head, *parts)
         level = ev.risk if ev.risk in RISK_STYLE else "low"
         color = {"high": "red", "medium": "yellow", "low": "yellow"}[level]

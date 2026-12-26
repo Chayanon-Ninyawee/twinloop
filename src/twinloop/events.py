@@ -80,6 +80,9 @@ class ApprovalNeeded:
     # Set by the gate: called when this is allowed for the session, so
     # requests for the same thing that are already waiting are answered too.
     _on_remember: Callable[[], None] | None = field(default=None, repr=False)
+    # The line in your settings that would let this command run without
+    # asking (commanddoor.line_for), or None. Only shown: no key writes it.
+    line: str | None = None
     # The site approve_site() would trust for good, or None: not offered.
     site: str | None = None
     _on_site: Callable[[], None] | None = field(default=None, repr=False)

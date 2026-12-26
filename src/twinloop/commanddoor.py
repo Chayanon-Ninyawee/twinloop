@@ -175,7 +175,21 @@ def _why_not_program(real: str, folders: list[Path]) -> str | None:
 def allow(raw: str, home: Path, project: Path, writable: Iterable[Path] = ()) -> tuple[str, Program]:
     """You allow a command. Raises ValueError with the reason if it can't be.
     Allowing one again takes its program as it is now."""
-    command, folders = plain(raw), [project, *writable]
+    command = plain(raw)
+    path, real = _program(command, home, project, writable)
+    data = _load()
+    mine = data.setdefault(str(project), {})
+    if command not in mine and len(mine) >= MAX_COMMANDS:
+        raise ValueError(f"{MAX_COMMANDS} commands are allowed already: take one out first")
+    mine[command] = Program(path, real, _sha256(real))
+    _save(data)
+    return command, mine[command]
+
+
+def _program(command: str, home: Path, project: Path, writable: Iterable[Path]) -> tuple[str, str]:
+    """The program these words would start: (as found, the file itself).
+    ValueError: why the command can't be allowed."""
+    folders = [project, *writable]
     if why := why_not(command, home, project, writable):
         raise ValueError(why)
     name = shlex.split(command)[0]
@@ -189,13 +203,24 @@ def allow(raw: str, home: Path, project: Path, writable: Iterable[Path] = ()) ->
         raise ValueError("the program is in a folder the agent can change")
     if why := _why_not_program(real, folders):
         raise ValueError(why)
-    data = _load()
-    mine = data.setdefault(str(project), {})
-    if command not in mine and len(mine) >= MAX_COMMANDS:
-        raise ValueError(f"{MAX_COMMANDS} commands are allowed already: take one out first")
-    mine[command] = Program(path, real, _sha256(real))
-    _save(data)
-    return command, mine[command]
+    return path, real
+
+
+def line_for(raw: str, home: Path, project: Path, writable: Iterable[Path] = ()) -> str | None:
+    """The line under `[doors]` in your settings that would let exactly this
+    command run without asking, or None: it can't be allowed, or its words
+    wouldn't survive being written there. Only a hint for you: it allows
+    nothing, and the same checks run again when you write the line."""
+    import json
+
+    command = plain(raw)
+    try:
+        _program(command, home, project, list(writable))
+    except (ValueError, OSError):
+        return None
+    if "\\" in command or len(command) > 200:
+        return None
+    return f"commands = [{json.dumps(command, ensure_ascii=False)}]"
 
 
 def forget(raw: str, project: Path) -> bool:
