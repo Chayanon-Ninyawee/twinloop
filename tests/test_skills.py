@@ -24,7 +24,7 @@ from twinloop.inputs import PlainInput
 from twinloop.memory import data_home, state_home
 from twinloop.render import summarize_input
 from twinloop.rules import parse_rules
-from twinloop.skills import INSIDE, MAX_BODY, MAX_WAITING, TOOL, Skills, find, parse, problem
+from twinloop.skills import ABOUT, INSIDE, MAX_BODY, MAX_WAITING, TOOL, Skills, find, hint, parse, problem
 from twinloop.subagents import SubagentConfig, Subagents
 from twinloop.todo import TodoList
 from twinloop.ui import Repl
@@ -224,7 +224,7 @@ async def test_only_names_and_descriptions_until_it_loads_one(skilled, log):
     assert not ans.error and "SECRET-BODY" in ans.text and "references/more.md" in ans.text and "MORE" not in ans.text
     assert "MORE" in (await skilled.use("Read", {"file_path": f"{INSIDE}/tidy/references/more.md"}, noone)).text
     await ui.run_one("again")
-    assert "tidy" not in ui.engine.history[1]                                 # told once
+    assert "- tidy:" not in ui.engine.history[1]                              # told once (the hint after a task names it)
     put(mine(), "second")
     await ui.run_one("more")
     assert "- second:" in ui.engine.history[2]
@@ -241,6 +241,94 @@ async def test_after_a_compaction_it_hears_of_them_again(skilled, log):
     await ui.compact(manual=True)
     await ui.run_one("two")
     assert "- tidy:" in ui.engine.history[-1] and "You had loaded tidy" in ui.engine.history[-1]
+
+
+# -- the hint after a task with a skill ----------------------------------------------------------------
+
+
+def hints(sent):
+    return [line for line in sent.split("\n") if "in the task before this one you loaded" in line]
+
+
+@needs_bwrap
+async def test_the_hint_names_the_skills_loaded_in_this_task(skilled, proj, log):  # noqa: F811
+    put(mine())
+    put(mine(), "second")
+    ui, out = chat(skilled, log, UseTool(TOOL, load()), UseTool(TOOL, load("second")), UseTool(TOOL, load()), Say("done"))
+    await ui.run_one("one")
+    assert hints(ui.engine.history[0]) == [] and len(ui.engine.history) == 1  # no turn of its own
+    files = everywhere(proj)
+    ui.engine.script = [Say("ok")]
+    await ui.run_one("two")
+    sent = ui.engine.history[1]
+    (said,) = hints(sent)
+    assert said == hint(["tidy", "second"]) and "the skills tidy, second." in said and sent.endswith("two")
+    assert "wrong, out of date or missing" in said and "propose a new version" in said
+    assert "at most one for a task" in said and "At most one for a task" in ABOUT  # the limit stays
+    assert "Nothing is saved" in said and everywhere(proj) == files and skilled.skills.proposed() == []
+    assert "in the task before" not in out.getvalue()                        # for the agent, not for you
+    await ui.run_one("three")
+    assert hints(ui.engine.history[2]) == [] and len(ui.engine.history) == 3  # once
+
+
+@needs_bwrap
+async def test_no_hint_without_a_loaded_skill(skilled, log):
+    put(mine())
+    ui, _ = chat(skilled, log, UseTool(TOOL, load("nope")), UseTool(TOOL, new()), Say("done"))
+    await ui.run_one("one")
+    await ui.run_one("two")
+    assert hints("\n".join(ui.engine.history)) == [] and hint([]) == ""
+
+
+@needs_bwrap
+async def test_a_skill_loaded_in_an_earlier_task_is_not_named(skilled, log):
+    put(mine())
+    put(mine(), "second")
+    ui, _ = chat(skilled, log, UseTool(TOOL, load()))
+    await ui.run_one("one")
+    ui.engine.script = [UseTool(TOOL, load("second"))]
+    await ui.run_one("two")
+    ui.engine.script = []
+    await ui.run_one("three")
+    assert hints(ui.engine.history[1]) == [hint(["tidy"])] and hints(ui.engine.history[2]) == [hint(["second"])]
+    assert "tidy" not in hint(["second"]) and "the skill second." in hint(["second"])
+
+
+@needs_bwrap
+async def test_no_hint_after_a_new_conversation(skilled, log):
+    put(mine())
+    ui, _ = chat(skilled, log, UseTool(TOOL, load()))
+    await ui.run_one("one")
+    await ui.new_conversation()
+    await ui.run_one("new")
+    assert hints(ui.engine.history[0]) == []
+
+
+@needs_bwrap
+async def test_the_hint_waits_for_your_next_message_after_a_compaction(skilled, log):
+    put(mine())
+    ui, _ = chat(skilled, log, UseTool(TOOL, load()))
+    await ui.run_one("one")
+    await ui.compact(manual=True)
+    assert hints("\n".join(ui.engine.history)) == []
+    await ui.run_one("two")
+    assert hints(ui.engine.history[-1]) == [hint(["tidy"])]
+
+
+@needs_bwrap
+async def test_no_hint_in_a_goals_rounds(skilled, log):
+    for name in ("tidy", "second", "third"):
+        put(mine(), name)
+    ui, out = make_goal(skilled, log, [UseTool(TOOL, load())], [UseTool(TOOL, load("second"))],
+                        [UseTool(TOOL, load("third")), UseTool("Bash", {"command": "touch a.txt"})], [], [])
+    await ui.run_one("before")                                                # its hint would land in a round: dropped
+    await ui.command(":goal make a.txt\ncheck: test -f a.txt")
+    assert "goal reached" in out.getvalue() and "2 rounds" in out.getvalue()
+    assert len(ui.engine.history) == 3 and hints("\n".join(ui.engine.history)) == []
+    await ui.run_one("after")
+    assert hints(ui.engine.history[-1]) == [hint(["second", "third"])]        # all of the goal is one task
+    await ui.run_one("later")
+    assert hints(ui.engine.history[-1]) == []
 
 
 @needs_bwrap
@@ -511,6 +599,65 @@ async def test_a_new_version_keeps_the_old_one(skilled, proj, log):  # noqa: F81
     assert "takes its place" in out.getvalue() and [p.name for p in (mine() / "fresh").iterdir()] == ["SKILL.md"]
     (old,) = (state_home() / "replaced-skills").iterdir()
     assert "OLD" in (old / "SKILL.md").read_text()
+
+
+def has(said, words):
+    """Whatever the breaks of long lines."""
+    return "".join(words.split()) in "".join(said.replace("│", "").split())
+
+
+@needs_bwrap
+async def test_skill_new_shows_what_changed(skilled, proj, log):  # noqa: F811
+    put(mine(), "fresh", body="keep this\nOLD-LINE\nand this", files={"old.txt": "x\n", "same.txt": "SAME-TEXT\n"})
+    files = [{"path": "SKILL.md", "text": text("fresh", body="keep this\nNEW-LINE\nONE-MORE\nand this")},
+             {"path": "same.txt", "text": "SAME-TEXT\n"}, {"path": "scripts/a.sh", "text": "#!/bin/sh\necho hi\n"}]
+    ui, out = chat(skilled, log, UseTool(TOOL, {"action": "propose", "files": files}), lines=["", "", "", "y"])
+    await ui.run_one("x")
+    await ui.command(":skill new")
+    said = out.getvalue()
+    assert has(said, f"what changes against the one in {mine() / 'fresh'}:")
+    assert has(said, "4 lines added, 2 removed · file added: scripts/a.sh · file removed: old.txt")
+    assert "-OLD-LINE" in said and "+NEW-LINE" in said and "+ONE-MORE" in said and "-x" in said and "+echo hi" in said
+    assert "@@ scripts/a.sh (new, it can be run)" in said and "@@ old.txt (gone)" in said and "@@ same.txt" not in said
+    assert "there is another" not in said
+    whole = said[said.index("all of the new one:"):]                          # and all of it, as before
+    assert "── SKILL.md" in whole and "│ keep this" in whole and "│ NEW-LINE" in whole and "│ SAME-TEXT" in whole and "OLD-LINE" not in whole
+    assert (mine() / "fresh/old.txt").exists() and skilled.skills.proposed()  # Enter: nothing saved
+    await ui.command(":skill new")                                            # y: saved as before
+    assert "NEW-LINE" in (mine() / "fresh/SKILL.md").read_text() and not (mine() / "fresh/old.txt").exists()
+    (old,) = (state_home() / "replaced-skills").iterdir()
+    assert "OLD-LINE" in (old / "SKILL.md").read_text() and skilled.skills.proposed() == []
+
+
+@needs_bwrap
+async def test_skill_new_for_a_new_name_shows_no_diff(skilled, proj, log):  # noqa: F811
+    put(mine())
+    ui, out = chat(skilled, log, UseTool(TOOL, new()), lines=[""])
+    await ui.run_one("x")
+    await ui.command(":skill new")
+    said = out.getvalue()
+    assert "what changes against" not in said and "all of the new one" not in said and "@@" not in said and "there is another" not in said
+    assert "── SKILL.md" in said and "SECRET-BODY" in said
+
+
+@needs_bwrap
+async def test_skill_new_with_the_same_name_in_both_places(skilled, proj, log):  # noqa: F811
+    yours, theirs = put(mine(), body="MINE-LINE"), put(proj / ".agents/skills", body="THEIRS-LINE")
+    ui, out = chat(skilled, log, UseTool(TOOL, new("tidy")), lines=[""] * 6)
+    await ui.run_one("x")
+    await ui.command(":skill new")                                            # the project's isn't trusted: the agent loads yours
+    said = out.getvalue()
+    assert has(said, f"what changes against the one in {yours}:") and "1 line added, 1 removed" in said
+    assert "-MINE-LINE" in said and "THEIRS-LINE" not in said
+    assert has(said, f"there is another tidy in {theirs}: the agent") and has(said, "the agent doesn't load that one, and this isn't compared with it")
+    trust(proj)                                                               # now the project's wins
+    out.seek(0)
+    out.truncate()
+    await ui.command(":skill new")
+    said = out.getvalue()
+    assert has(said, f"what changes against the one in {theirs}:") and "-THEIRS-LINE" in said and "MINE-LINE" not in said
+    assert has(said, f"there is another tidy in {yours}: the agent") and has(said, "this isn't compared with it")
+    assert "SECRET-BODY" in said[said.index("all of the new one:"):]
 
 
 @needs_bwrap

@@ -210,21 +210,50 @@ class Found:
 
     def diff(self) -> list[str]:
         """What changed since you trusted it: all of it if you never did."""
-        old, out = self._before(), []
-        for rel in sorted(old.keys() | self.files.keys(), key=lambda r: (r != "SKILL.md", r)):
-            a, b = old.get(rel), self.files.get(rel)
-            if a == b:
-                continue
-            how = "gone" if b is None else "new" if a is None else "changed"
-            notes = [how, *(["it can be run"] if b is not None and b[1] and (a is None or not a[1]) else [])]
-            out.append(f"@@ {shown(rel)} ({', '.join(notes)})")
-            try:
-                was, now = ((x[0].decode() if x else "").splitlines() for x in (a, b))
-            except UnicodeDecodeError:
-                out.append(f"  not text: {len(b[0]) if b else 0:,} bytes")
-                continue
-            out += list(difflib.unified_diff(list(was), list(now), lineterm="", n=2))[2:]
-        return out
+        return compare(self._before(), self.files).lines
+
+
+@dataclass
+class Changes:
+    """From one set of a skill's files to another, to read."""
+    lines: list[str] = field(default_factory=list)  # safe to show
+    added: int = 0       # lines
+    removed: int = 0
+    new: list[str] = field(default_factory=list)   # files
+    gone: list[str] = field(default_factory=list)
+
+    def summary(self) -> str:
+        if not self.lines:
+            return "nothing: it is the same"
+        parts = [f"{self.added:,} line{'s' * (self.added != 1)} added, {self.removed:,} removed"]
+        for word, files in (("added", self.new), ("removed", self.gone)):
+            if files:
+                parts.append(f"file{'s' * (len(files) != 1)} {word}: {', '.join(map(shown, files))}")
+        return " · ".join(parts)
+
+
+def compare(old: Files, new: Files) -> Changes:
+    out = Changes()
+    for rel in sorted(old.keys() | new.keys(), key=lambda r: (r != "SKILL.md", r)):
+        a, b = old.get(rel), new.get(rel)
+        if a == b:
+            continue
+        how = "gone" if b is None else "new" if a is None else "changed"
+        if how != "changed":
+            (out.gone if b is None else out.new).append(rel)
+        notes = [how, *(["it can be run"] if b is not None and b[1] and (a is None or not a[1]) else []),
+                 *(["it can't be run any more"] if a is not None and b is not None and a[1] and not b[1] else [])]
+        out.lines.append(f"@@ {shown(rel)} ({', '.join(notes)})")
+        try:
+            was, now = ((x[0].decode() if x else "").splitlines() for x in (a, b))
+        except UnicodeDecodeError:
+            out.lines.append(f"  not text: {len(b[0]) if b else 0:,} bytes")
+            continue
+        rows = list(difflib.unified_diff(list(was), list(now), lineterm="", n=2))[2:]
+        out.added += sum(r.startswith("+") for r in rows)
+        out.removed += sum(r.startswith("-") for r in rows)
+        out.lines += rows
+    return out
 
 
 def _read(path: str) -> tuple[bytes, bool]:
@@ -396,6 +425,10 @@ class Proposal:
     def runs(self, text: str) -> bool:
         return text.startswith("#!")
 
+    def against(self, old: Found) -> Changes:
+        """What saving it instead of this one would change."""
+        return compare(old.files, {rel: (text.encode(), self.runs(text)) for rel, text in self.files})
+
 
 def place_for(name: str, project: Path | None) -> Path:
     """Where a new one is saved: in the project, or (None) in your folder."""
@@ -448,6 +481,7 @@ class Skills:
         self.gate = gate
         self.found: list[Found] = []
         self.loaded: list[str] = []  # in this conversation
+        self.in_task: list[str] = []  # since ui.py last asked: the task, or all of a goal
 
     # -- which there are
 
@@ -473,6 +507,19 @@ class Skills:
 
     def get(self, name: str) -> Found | None:
         return next((s for s in self.usable() if s.name == name), None)
+
+    def named(self, name: str) -> tuple[Found | None, list[Found]]:
+        """For a proposal with this name: (the one there is to compare it with,
+        the others with the name). The first is the one the agent loads; if it
+        loads none, the first whose files can be read."""
+        them = [s for s in self.found if s.name == name]
+        base = self.get(name) or next((s for s in them if not s.why), None)
+        return base, [s for s in them if s is not base]
+
+    def take_loaded(self) -> list[str]:
+        """Those loaded since the last call. Only ui.py asks, when a task starts."""
+        names, self.in_task = self.in_task, []
+        return names
 
     def untrusted(self) -> list[Found]:
         return [s for s in self.found if not s.why and not s.trusted]
@@ -508,6 +555,8 @@ class Skills:
             return Answer(f"There is no skill {shown(tool_input['name'][:80])} you can use. There are: {names}", True)
         if skill.name not in self.loaded:
             self.loaded.append(skill.name)
+        if skill.name not in self.in_task:
+            self.in_task.append(skill.name)
         return Answer(self._text(skill), False)
 
     def _text(self, skill: Found) -> str:
@@ -593,3 +642,17 @@ def for_the_agent(listed: list[tuple[str, str]], loaded: Iterable[str] = ()) -> 
             + (f"\nYou had loaded {', '.join(again)}, but their text may be gone from the conversation: load one again if you still need it."
                if again else "") + "]")
 
+
+
+def hint(loaded: Iterable[str]) -> str:
+    """Told to the agent once, in front of the message after a task in which
+    it loaded these. Only words: nothing is saved or allowed by them."""
+    names = list(dict.fromkeys(loaded))
+    if not names:
+        return ""
+    one = len(names) == 1
+    return (f"[twinloop: in the task before this one you loaded the skill{'' if one else 's'} {', '.join(names)}. If you had to work around an "
+            f"instruction in {'it' if one else 'one of them'} that was wrong, out of date or missing, propose a new version of that skill with the "
+            f"{TOOL} tool: action propose, with the same name and all of its files, changed only where it was wrong. That is this task's one "
+            "proposal: still at most one for a task. Nothing is saved by it: the user sees what changed and decides. If the "
+            f"skill{'' if one else 's'} served you well, propose nothing and don't mention this note.]")

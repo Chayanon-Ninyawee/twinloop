@@ -35,7 +35,7 @@ from twinloop.render import Renderer, clean, cut, has_control, safe_event, summa
 from twinloop.runs import IDLE, Runs, how_it_ended
 from twinloop.search import Found
 from twinloop.session import run_task
-from twinloop.skills import NEW, for_the_agent
+from twinloop.skills import NEW, for_the_agent, hint
 from twinloop.transcript import Turn
 
 
@@ -169,6 +169,7 @@ class Repl:
         self._images_told: tuple[list[Any], bool] = [], False  # the same for VM images, and KVM
         self._skills_told: list[tuple[str, str]] = []  # the same for skills
         self._mcp_told: list[tuple[str, int]] = []  # the same for MCP servers
+        self._skills_before: list[str] = []       # loaded in the task before, until the agent got the hint
         self._skills_shown: set[tuple[str, str]] = set()  # what _skill_notes() said already
         self._typing: asyncio.Task | None = None  # the box that stays open while a task runs
         self._queue: list[tuple[str, str]] = []   # (id, text) sent while running, not read by the agent yet
@@ -937,6 +938,8 @@ class Repl:
         self._skills_told, self._mcp_told = [], []
         if self._skills is not None:
             self._skills.loaded = []
+            self._skills.take_loaded()
+        self._skills_before = []
         self.runs.main.again("")
         self.runs.main.over(IDLE)
         self._folders_told, self._commands_told, self._images_told = [], [], ([], False)
@@ -2126,6 +2129,19 @@ class Repl:
                 if os.path.lexists(place := place_for(name, where)):
                     self.r.warn(f"  there is one already in {shown(str(place))}: saved there, this takes its place")
             rows: list[tuple[str, str, str]] = []
+            self._skills.look()
+            base, others = self._skills.named(name)
+            if base is not None:
+                # Against the one the agent loads, so you see what its work would change.
+                diff = new.against(base)
+                used = "" if base.usable else ", which isn't used now"
+                rows.append(("  ", f"what changes against the one in {shown(str(base.folder))}{used}:", "bold"))
+                rows.append(("  ", diff.summary(), "bold"))
+                rows += [("  ", line, "") for line in diff.lines]
+                for other in others:
+                    rows.append(("  ", f"there is another {name} in {shown(str(other.folder))}: the agent doesn't load that one, and this isn't "
+                                 "compared with it", "yellow"))
+                rows.append(("  ", "all of the new one:", "bold"))
             for path, text in new.files:
                 rows.append(("  ", f"── {path}{' (a program)' if new.runs(text) else ''}", "bold"))
                 rows += [("  ", line, "") for line in text.removesuffix("\n").split("\n")]
@@ -2631,6 +2647,9 @@ class Repl:
         if self._skills is not None and (skills := self._skills.listed()) != self._skills_told:
             self._skills_told = skills
             news.append(for_the_agent(skills, self._skills.loaded))
+        if self._skills is not None and self._skills_before:  # only words for the agent (skills.hint)
+            news.append(hint(self._skills_before))
+            self._skills_before = []
         if self._mcp is not None and (servers := self._mcp.state()) != self._mcp_told:
             from twinloop import mcpservers
 
@@ -2728,6 +2747,10 @@ class Repl:
             self._skill_notes()
             await self.start_mcp()
             self.running, self._kind = True, "task" if kind == "goal_round" else kind  # busy() ended both
+        if kind == "task" and self._skills is not None:
+            # A goal is one task: its rounds hear nothing, and what was loaded before it is no longer "the task before".
+            loaded = self._skills.take_loaded()
+            self._skills_before = loaded if self.goal is None else []
         main = self.runs.main
         main.again({"checkpoint": "saves what matters to memory", "compact": "makes the conversation shorter"}.get(kind, turn.task))
         if kind in ("task", "goal_round") and (note := self._door_news()):
