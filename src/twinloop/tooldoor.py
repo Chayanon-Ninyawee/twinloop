@@ -4,8 +4,8 @@ twinloop adds well-known program folders by itself, by exact place. It does
 not judge what is in them: what keeps your computer safe is the box they run
 in. What they contain can be read by the agent, so files that look like
 secrets, and sockets, are covered. Anything else on your PATH is only listed;
-you add it with `:tools add PATH`. Only ui.py, with what you typed, and
-projectdoors.py, after your yes at start, change the list; it's kept outside
+you add it with a line under `[doors] tools` in your settings. Only
+projectdoors.py, after your yes, changes the list; it's kept outside
 every project.
 """
 

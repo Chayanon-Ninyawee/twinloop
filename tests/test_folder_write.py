@@ -238,13 +238,6 @@ async def test_which_folders_can_only_be_read(gate, home, lib, proj, monkeypatch
     assert "uses all of it" in why(lib)
 
 
-def test_what_you_typed(home, lib):  # noqa: F811
-    assert folderdoor.split("~/lib write", home) == ("~/lib", True)
-    assert folderdoor.split("~/lib", home) == ("~/lib", False)
-    (home / "lib write").mkdir()
-    assert folderdoor.split("~/lib write", home) == ("~/lib write", False)
-
-
 async def test_a_goal_covers_it(gate, lib):  # noqa: F811
     await opened(gate, lib)
     await write(gate, lib / "src/code.py", "ANSWER = 1\n")

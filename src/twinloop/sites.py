@@ -1,4 +1,4 @@
-"""Web sites you trust for good (the `t` answer, `:sites`), on top of the
+"""Web sites you trust for good (the `t` answer, `[doors] sites` in your settings), on top of the
 built-in documentation sites (rules.DOC_SITES).
 
 Fetching a page can go wrong in two ways: the page tells the agent what to

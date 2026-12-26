@@ -575,7 +575,7 @@ class Workshop:
 
 async def on_computer(command: str | Ready, folder: Path, timeout: float = 120, env: dict[str, str] | None = None) -> Answer:
     """Run a command on your computer itself: one you approved, in the
-    project, or a Ready one (:allow, a push), without a shell."""
+    project, or a Ready one (a command from your settings, a push), without a shell."""
     argv, program = (["/bin/bash", "-c", command], None) if isinstance(command, str) else (command.argv, command.program)
     with tempfile.TemporaryFile() as out:
         proc = await asyncio.create_subprocess_exec(*argv, executable=program, cwd=folder, env=env, stdin=asyncio.subprocess.DEVNULL,

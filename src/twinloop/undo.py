@@ -159,7 +159,7 @@ class Backup:
         self.meta = {"project": str(self.project), "command": command, "started": time.time_ns(),
                      "session": self.session, "task": task,
                      "reviewed": reviewed}  # you approved this very change
-        self.by, self.state = by, state  # the project whose agent changed this folder (`:open ... write`)
+        self.by, self.state = by, state  # the project whose agent changed this folder (a folder open to change)
         if by is not None:
             self.meta["by"] = str(by)
 
@@ -347,7 +347,7 @@ def _runs_in(pdir: Path, rewinds: bool = False) -> list[dict]:
     return out
 
 
-# Folders opened next to the project (`:open PATH write`) keep their own
+# Folders opened next to the project (`access = "write"`) keep their own
 # records, so that a twinloop started there knows them too. Here they count
 # with the project's: one task, one :undo. Their paths are given in full.
 

@@ -1,4 +1,4 @@
-"""A project's `.twinloop.toml`: what the project wants, shared through git.
+"""A project's `.twinloop.toml`: what is open for it and its rules, shared through git.
 
     [permissions]            # rules.py
     deny = ["Read(private/**)"]
@@ -13,19 +13,21 @@
     mcp      = [{ name = "db", command = "uv run db-server" }]
 
 Anyone who can change the repository can write this file, so nothing in it
-opens a door:
+opens a door by being there (a line you wrote with `:config` is your yes:
+projectdoors.edited):
 - rules that only make things stricter count at once;
 - everything else is a Want: a question for you, one at a time. Your answer is
   kept outside every project and is for exactly those words. A changed one is
   a new question, and one that is gone from the file is closed again;
-- a yes goes through the same functions as `:open`, `:tools add`, `:allow`,
-  `:sites add` and `:mcp add`, so what those refuse can't be asked for;
+- a yes goes through the door modules (folderdoor, tooldoor, commanddoor,
+  mcpdoor, vmdoor, sites), so what those refuse can't be asked for;
 - folders and programs are names. Where they are on this computer is yours to
   say, and never in the file;
 - the reason it gives is the project's own words, and shown as such.
 
 `.twinloop.local.toml` is the same for you alone, and out of git (localfile.py).
-It can also name a folder by its path. It's read second, and where both ask for
+Only it can name places on your computer: a folder or tool by path, `images`,
+`kvm`, `without_tools`. It's read second, and where both ask for
 the same thing it counts instead of the shared one.
 
 Only cli.py asks, at start and in a terminal. This module never prints.

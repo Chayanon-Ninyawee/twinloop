@@ -45,7 +45,7 @@ class Decision:
     remember: str | None = None
     # It runs in the box (only boxed.py sets this).
     sandbox: bool = False
-    # A command you allowed with :allow; it runs as commanddoor.py says (only
+    # A command you allowed in your settings; it runs as commanddoor.py says (only
     # boxed.py sets this).
     door: bool = False
 

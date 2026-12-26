@@ -1,4 +1,4 @@
-"""The folders door: other folders of yours in the box (`:open PATH [write]`).
+"""The folders door: other folders of yours in the box (`[doors] folders` in your settings).
 
 What goes in is a copy, made the same way as the project's (box.Box): files
 that look like secrets, files your rules don't let the agent read, sockets
@@ -10,7 +10,7 @@ task by the project's rules: what runs by itself waits for your yes, your
 version wins, one :undo takes back all of it. The two kinds of copy are kept
 apart: a copy to read never turns into one whose changes come out.
 
-Only ui.py, with what you typed, and projectdoors.py, after your yes at start,
+Only projectdoors.py, after your yes (at start, or a line you wrote with `:config`),
 call open_() and close(). The list is kept per project, outside every project, and shown at each start: an open door
 must not be forgotten.
 """
@@ -119,13 +119,6 @@ def too_big(path: Path) -> str | None:
 
 def _typed(raw: str, home: Path) -> str:
     return str(home) + raw[1:] if raw == "~" or raw.startswith("~/") else raw
-
-
-def split(arg: str, home: Path) -> tuple[str, bool]:
-    """What you typed after `:open`: (folder, to change it too). A folder
-    that is really called `x write` is that folder, to read."""
-    path = arg.removesuffix(" write").rstrip()
-    return (path, True) if path != arg and not os.path.lexists(_typed(arg, home)) else (arg, False)
 
 
 def open_(raw: str, home: Path, project: Path, write: bool = False) -> Path:

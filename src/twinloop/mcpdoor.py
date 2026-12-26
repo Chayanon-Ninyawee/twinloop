@@ -1,11 +1,11 @@
-"""The MCP door: which MCP servers run in the box (`:mcp add <name> <command>`).
+"""The MCP door: which MCP servers run in the box (`[doors] mcp` in your settings).
 
 A server is a command that twinloop starts in the box and talks to over stdin
 and stdout. It has what any command there has and no more, so what this door
 adds is only that its tools are offered to the agent, in the server's words.
 
-Only ui.py, with what you typed, and projectdoors.py, after your yes to the
-exact command, call add(); only they take one away. The list is kept per
+Only projectdoors.py, after your yes to the exact command, calls add() and
+takes one away. The list is kept per
 project, outside every project, with the tools you were told of (saw()).
 """
 

@@ -1,5 +1,5 @@
 """The commands door: exact commands you let the agent run on your computer
-without asking (`:allow COMMAND`).
+without asking (`[doors] commands` in your settings).
 
 The agent can choose only when it runs, nothing else: not a word of it, not
 the program, and not a file it uses. So:
@@ -10,9 +10,9 @@ the program, and not a file it uses. So:
   command asks again.
 
 What twinloop can't see: libraries and settings the program loads, and
-services it talks to. `:allow` says so.
+services it talks to. The README says so.
 
-Only ui.py, with what you typed, and projectdoors.py, after your yes at start,
+Only projectdoors.py, after your yes (at start, or a line you wrote with `:config`),
 call allow() and forget(). The list is kept per project, outside every project.
 """
 

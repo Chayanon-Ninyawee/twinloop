@@ -52,7 +52,7 @@ def decide_boxed(tool: str, tool_input: dict[str, Any], shop: Workshop, rules: R
         if _mentions_credentials(tool_input):
             return Decision(Verdict.DENY, "touches Claude login credentials")
         # Out of the box: always your decision, whatever the rules allow. You
-        # can have made it before, for exactly this command (:allow).
+        # can have made it before, for exactly this command (commanddoor.py).
         why = "runs outside the box, on your computer"
         found = commanddoor.look(commanddoor.plain(cmd), shop.home, project, [b.project for b in shop.writable])
         if isinstance(found, str):

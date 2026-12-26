@@ -59,7 +59,7 @@ class GateResult:
     reason: str
     sandbox: bool = False  # it runs in the box (gate.use), never as it is on the computer
     reviewed: bool = False  # you approved this very action (not "this session")
-    door: bool = False  # a command you allowed with :allow (commanddoor.py)
+    door: bool = False  # a command you allowed in your settings (commanddoor.py)
     push: Any = None  # the pushdoor.Push you said yes to: twinloop does it, the command doesn't run
 
 
@@ -902,10 +902,10 @@ class PermissionGate:
         if self.notes_check is not None and tool in EDIT_TOOLS and d.verdict is not Verdict.DENY and (
                 why := self.notes_check(tool, tool_input)):
             return Decision(Verdict.DENY, f"memory: {why}")
-        if self.testing and d.verdict is not Verdict.DENY and not d.sandbox:  # also what you allowed the agent with :allow
+        if self.testing and d.verdict is not Verdict.DENY and not d.sandbox:  # also what you allowed the agent in your settings
             return Decision(Verdict.DENY, "nothing outside the box can be reached here")
         if tool == "Bash" and self.skills is not None and d.verdict is not Verdict.DENY and not d.sandbox and (
-                why := self.skills.why_not_outside(str(tool_input.get("command", "")))):  # also what you allowed with :allow
+                why := self.skills.why_not_outside(str(tool_input.get("command", "")))):  # also what your settings allow
             return Decision(Verdict.DENY, why)
         return d
 

@@ -1,5 +1,6 @@
 """The VM door: which disk images the agent may start in a virtual machine
-(`:vm add <name> <file>`), and whether the box gets /dev/kvm (`:vm kvm on`).
+(`[doors] images` in your own settings file), and whether the box gets /dev/kvm
+(`kvm = true` there).
 
 An image is in the box read only, so a VM can only write to its own throwaway
 layer. The agent can read what is in it, and start it as often as it likes.
@@ -7,8 +8,8 @@ layer. The agent can read what is in it, and start it as often as it likes.
 program in the box can talk to a part of your computer's kernel (see
 docs/box-design.md).
 
-Only ui.py, with what you typed, calls add(), remove() and set_kvm(). There is
-no way to ask for them in a project file. The list is kept per project, outside
+Only projectdoors.py, after your yes, calls add(), remove() and set_kvm(), and
+only for lines in your own file: the shared one can't ask for them. The list is kept per project, outside
 every project.
 """
 
