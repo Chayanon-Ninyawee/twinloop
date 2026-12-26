@@ -288,7 +288,7 @@ class Dropping:
 
     def _show_command(self, up: Upload) -> None:
         self.ui.r.line("run this on your own computer, in a new terminal:", "bold")
-        self.ui.r.line(up.command)
+        self.ui.r.to_copy(up.command)
         self.ui.r.dim(f"  if you reach this server by another name, put that in. twinloop sees when the files are here and shows them to you · {PREFIX}drop stop ends it")
 
     def _watch(self, up: Upload) -> None:

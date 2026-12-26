@@ -322,6 +322,11 @@ class Renderer:
         # On a terminal the line is broken between words, by us: the terminal itself breaks it anywhere.
         self.console.print(Text(clean(text), style=style), soft_wrap=not self.console.is_terminal)
 
+    def to_copy(self, text: str) -> None:
+        """A line you are meant to copy, such as a command: never broken by us, so it copies in one piece."""
+        self.flush()
+        self.console.print(Text(clean(text)), soft_wrap=True)
+
     def dim(self, text: str) -> None:
         self.line(text, "dim")
 
