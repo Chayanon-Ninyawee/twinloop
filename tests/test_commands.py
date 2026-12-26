@@ -52,6 +52,21 @@ def completions(text):
     ("/etc/ho", []),
     (":wat ", []),
     (":model\nso", []),
+    (":goal ", ["draft", "continue", "also", "out", "drop", "always"]),
+    (":goal d", ["draft", "drop"]),
+    (":goal always ", ["on", "off"]),
+    (":goal draft ", []),                # free text from here on
+    (":goal fix the d", []),             # a goal's own words are no sub-commands
+    (":goal  d", []),
+    (":queue st", ["start"]),
+    (":queue start ", []),
+    (":vm kvm o", ["on", "off"]),
+    (":memory e", ["edit"]),
+    (":review fix a", ["all"]),
+    (":image remove ", ["all"]),
+    (":new ", []),                       # a command without any
+    (":goals ", []),
+    (":goal\nd", []),
 ])
 def test_completion_only_for_commands(text, expected):
     assert completions(text) == expected
@@ -136,3 +151,14 @@ def test_vim_quit_spellings(cmd):
 
     parsed = parse_command(cmd)
     assert parsed and ALIASES.get(parsed[0], parsed[0]) == ":exit"
+
+
+def test_every_sub_command_belongs_to_a_command_and_is_in_its_help():
+    from twinloop.inputs import COMMANDS, SUBCOMMANDS
+
+    for before, words in SUBCOMMANDS.items():
+        cmd = before.split()[0]
+        assert cmd in COMMANDS, before
+        for word in words:
+            assert " " not in word
+            assert word in COMMANDS[cmd], f"{before} {word}: the help of {cmd} doesn't name it"

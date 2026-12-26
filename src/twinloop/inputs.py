@@ -130,10 +130,58 @@ def known_command(text: str) -> str | None:
     return None
 
 
+# What can follow a command, for the list while you type: the words before the
+# one being typed, then each word that fits there and what it does. Only a help
+# for typing: the commands themselves decide what a word means.
+_ON_OFF = {"on": "", "off": ""}
+SUBCOMMANDS: dict[str, dict[str, str]] = {
+    f"{PREFIX}search": {"read": "<n>: read a result", "continue": "<n>: go on with that conversation"},
+    f"{PREFIX}image": {"paste": "from the clipboard", "remove": "[n|all]"},
+    f"{PREFIX}image remove": {"all": ""},
+    f"{PREFIX}drop": {"remove": "[n|all]", "stop": "stop waiting for an upload"},
+    f"{PREFIX}drop remove": {"all": ""},
+    f"{PREFIX}tools": {"add": "<path> [everywhere]", "remove": "<path> [everywhere]"},
+    f"{PREFIX}allow": {"remove": "<command>"},
+    f"{PREFIX}vm": {"add": "<name> <file>", "remove": "<name>", "kvm": "on|off (faster, less safe)"},
+    f"{PREFIX}vm kvm": _ON_OFF,
+    f"{PREFIX}mcp": {"add": "<name> <command>", "remove": "<name>"},
+    f"{PREFIX}sites": {"add": "<host>", "remove": "<host>"},
+    f"{PREFIX}approvals": {"all": "more of them"},
+    f"{PREFIX}goal": {
+        "draft": "<idea>: the agent writes the goal and its check, you say yes",
+        "continue": "[your answer]: go on with the stopped goal",
+        "also": "<more>: add to the goal",
+        "out": "take the stopped goal's work out as it is",
+        "drop": "throw the stopped goal's work away",
+        "always": "on|off: go on even without progress",
+    },
+    f"{PREFIX}goal always": _ON_OFF,
+    f"{PREFIX}queue": {
+        "show": "the goals that wait",
+        "add": "<goal with its check: line>",
+        "move": "<n> <to>",
+        "remove": "<n>",
+        "start": "work on them one after another",
+        "aside": "work that was set aside",
+        "continue": "<n>: go on with work set aside",
+        "out": "<n>: take work set aside out as it is",
+        "drop": "<n>: throw work set aside away",
+    },
+    f"{PREFIX}away": _ON_OFF,
+    f"{PREFIX}notify": {"test": "send a mail now"},
+    f"{PREFIX}skill": {"new": "look at what the agent proposes"},
+    f"{PREFIX}review": {"fix": "<n ...|all>: have findings fixed"},
+    f"{PREFIX}review fix": {"all": ""},
+    f"{PREFIX}rewind": {"all": "every message", "undo": "take the last rewind back"},
+    f"{PREFIX}memory": {"show": "", "review": "", "undo": "", "edit": "[page]", "trust": ""},
+    f"{PREFIX}remember": {"-u": "about you, for all projects"},
+}
+
+
 class SlashCompleter(Completer):
-    """Completes command names while the first word is being typed, and model
-    names after `:model `. Nothing for ordinary text, even if it mentions a
-    command."""
+    """Completes command names while the first word is being typed, then the
+    words a command knows (`SUBCOMMANDS`), and model names after `:model `.
+    Nothing for ordinary text, even if it mentions a command."""
 
     def __init__(self, model_names: Callable[[], Iterable[tuple[str, str]]]):
         self.model_names = model_names
@@ -142,20 +190,23 @@ class SlashCompleter(Completer):
         text = document.text_before_cursor
         if not text.startswith(PREFIX) or "\n" in text:
             return
-        model_cmd = f"{PREFIX}model "
-        if text.startswith(model_cmd) and known_command(text) == f"{PREFIX}model":
-            arg = text[len(model_cmd):]
-            if " " in arg:
-                return
-            for name, meta in self.model_names():
-                if name.startswith(arg):
-                    yield Completion(name, start_position=-len(arg), display_meta=meta)
+        if re.fullmatch(re.escape(PREFIX) + r"[\w-]*", text):
+            for cmd, meta in COMMANDS.items():
+                if cmd.startswith(text):
+                    yield Completion(cmd, start_position=-len(text), display_meta=meta)
             return
-        if not re.fullmatch(re.escape(PREFIX) + r"[\w-]*", text):
+        if (cmd := known_command(text)) is None:
             return
-        for cmd, meta in COMMANDS.items():
-            if cmd.startswith(text):
-                yield Completion(cmd, start_position=-len(text), display_meta=meta)
+        *before, word = re.split(r"[ \t]", text)  # the last one is being typed, and may be empty
+        if "" in before:
+            return  # two spaces: free text, not our words
+        if ALIASES.get(cmd, cmd) == f"{PREFIX}model":
+            found = self.model_names() if len(before) == 1 else ()
+        else:
+            found = SUBCOMMANDS.get(" ".join([ALIASES.get(cmd, cmd), *before[1:]]), {}).items()
+        for name, meta in found:
+            if name.startswith(word):
+                yield Completion(name, start_position=-len(word), display_meta=meta)
 
 
 class CommandLexer(Lexer):

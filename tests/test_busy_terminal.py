@@ -375,6 +375,21 @@ def test_the_list_of_commands_can_be_read(start):
     assert len(set(front)) == 2, "the command in one color, what it does in another"
 
 
+def test_the_words_a_command_knows_are_listed_after_it(start):
+    """Only the commands themselves were listed, nothing after one."""
+    t = start("run")
+    t.until("completed")
+    t.pump(0.5)
+    t.send("\x1b")
+    t.send(":queue ")
+    listed = [w for w in ("show", "add", "move", "remove", "start", "aside") if any("".join(row).strip().startswith(w + " ") for row in t.lines)]
+    assert listed == ["show", "add", "move", "remove", "start", "aside"], t.screen
+    t.send("st")
+    t.send("\t")
+    t.pump(0.3)
+    assert ":queue start" in t.screen
+
+
 def test_ctrl_c_still_works_as_a_signal(start):
     t = start("slow")
     t.until("Thinking…")

@@ -30,6 +30,9 @@ Moved out of `CLAUDE.md`, which has to stay short enough to reach the agent whol
   mode opens a separate command `Buffer` under the box, as tall as its lines (Enter runs it, Ctrl+J is a new line,
   because a goal ends with a line `check:`); a command
   ends the prompt with `Cmd(text)` and keeps the draft for the next prompt.
+  Its list (`SlashCompleter`) offers the commands, then the words a command knows (`inputs.SUBCOMMANDS`, a table
+  only for typing: add a word there when a command learns one) and model names; Enter runs what is typed, only Tab
+  takes from the list.
   `PromptInput.commands_in_text = False`, so the Repl treats typed text as
   a task; `PlainInput` (True) still parses `:commands` from lines.
 - `@` (`mentions.py`): `Files` lists the project with `git ls-files` (its own call: no fsmonitor, no fetching, for a folder without
