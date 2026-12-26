@@ -184,3 +184,13 @@ def test_the_agent_is_told_what_waits_for_you(project):
     assert "never push" in text.lower() and "commit only if" in text.lower()
 
 
+
+
+def test_the_agent_is_told_where_what_you_copy_goes(project):
+    """Only a code block is shown without line breaks and spaces of twinloop's own. Not for the reviewer, the tester or a draft: nobody reads theirs to copy."""
+    from twinloop import gate as g
+
+    for text in (PermissionGate(project).system_prompt(), g.BOX_GUIDANCE, g.AGENT_GUIDANCE):
+        assert "meant to copy" in text and "fenced code block (```)" in text
+    for other in (g.REVIEW_GUIDANCE, g.TEST_GUIDANCE):
+        assert "meant to copy" not in other

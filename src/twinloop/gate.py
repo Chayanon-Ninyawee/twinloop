@@ -122,6 +122,13 @@ AGENT_GUIDANCE = (
     "user or the project's instructions want commits; never push unless asked."
 )
 
+# Only a code block is shown so that it copies exactly: no line breaks or spaces of twinloop's own (render._Code).
+TO_COPY = (
+    " Whatever the user is meant to copy, such as a command to run or text to type or paste, goes in a fenced code block "
+    "(```), each in a block of its own and without anything else in it: only there it is shown so that it copies exactly."
+)
+AGENT_GUIDANCE += TO_COPY
+
 # The same while the agent works in a box.
 BOX_GUIDANCE = (
     "You are running inside twinloop. You work in a box: a private copy of the project in {project}, without network. "
@@ -143,6 +150,7 @@ BOX_GUIDANCE = (
     "real computer (for the network or their login, such as git push). Avoid those unless the task needs them; keep "
     "them short, one step per call. Commit only if the user or the project's instructions want commits; never push unless asked."
 )
+BOX_GUIDANCE += TO_COPY
 
 # For the reviewer of a goal (reviewer.py), which sees nothing of the agent's.
 REVIEW_GUIDANCE = (
