@@ -223,8 +223,12 @@ class PermissionGate:
         rules: Any = None,
         sandbox_available: Callable[[], bool] | None = None,
         box: bool = False,
+        box_config: Any = None,
     ):
+        from twinloop.openbox import BoxConfig
+
         self.project_root = project_root.resolve()
+        self.box_config = box_config or BoxConfig()  # openbox.BoxConfig: your limits, from the user config only
         # box.Box: the agent works on a private copy of the project, and
         # workshop.Workshop runs its tools there (boxed.py judges them).
         self.box: Any = None
@@ -286,7 +290,7 @@ class PermissionGate:
             from twinloop.workshop import Workshop
 
             self.box = self._make_box()
-            self.shop = Workshop(self.box, self.started_ns)
+            self.shop = Workshop(self.box, self.started_ns, self.box_config.limits())
 
     # -- the box ---------------------------------------------------------------
 
@@ -304,7 +308,7 @@ class PermissionGate:
                    show_secrets=getattr(self.rules, "secrets", "hide") == "show",
                    notes=None if folder else next((str(Path(m).relative_to(root)) for m in getattr(self.rules, "memory", ())
                                                    if Path(m).is_relative_to(root)), None),
-                   place=place, by=self.project_root if folder else None)
+                   place=place, by=self.project_root if folder else None, max_deletes=self.box_config.max_deletes)
 
     def _unread(self) -> list[Any]:
         return [r for r in getattr(self.rules, "deny", ()) if r.tool in ("Read", "Grep") and r.pattern is not None]
@@ -370,7 +374,7 @@ class PermissionGate:
         async with self.on_box, self.shop.shut(wait):
             res, moved, waiting = await _to_the_end(leave)
         if self.log:
-            self.log.write("box_out", {"changed": res.changed, "held": [h.path for h in res.held], "conflicts": res.conflicts,
+            self.log.write("box_out", {"changed": res.changed, "held": [h.path for h in res.held], "conflicts": res.conflicts, "both": [h.path for h in res.both],
                                        "failed": res.failed, "branches": moved, "commits_wait": waiting,
                                        "approved": sorted(approved or {}), "notes_refused": self.notes_refused})
         return res, moved, waiting
@@ -524,7 +528,7 @@ class PermissionGate:
         if not aside.kept(self.box.dir, key):
             raise ValueError("nothing is kept there")
         place = aside.place(self.box.dir, key)
-        shop = Workshop(self._make_box(place=place), self.started_ns)
+        shop = Workshop(self._make_box(place=place), self.started_ns, self.box_config.limits())
         shop.writable = [self._make_box(Path(f.path), at) for f in self._kept_folders(key) if (at := folderdoor.place(place, f)).is_dir()]
         shop.notes.given = [Path(m) for m in getattr(self.rules, "memory", ())]
         return shop

@@ -171,6 +171,8 @@ class Repl:
         self._mcp_told: list[tuple[str, int]] = []  # the same for MCP servers
         self._skills_before: list[str] = []       # loaded in the task before, until the agent got the hint
         self._skills_shown: set[tuple[str, str]] = set()  # what _skill_notes() said already
+        self._both_news: list[str] = []           # files you and the agent both changed, until the agent heard
+        self._both_told: set[str] = set()
         self._seqs: list[Any] | None = None       # skill_hints.found(), read once
         self._seqs_hinted: set[tuple[str, ...]] = set()  # each at most once while twinloop runs
         self._seq_now: Any = None                 # the one this task got a hint for
@@ -1460,7 +1462,10 @@ class Repl:
             self.r.warn(f"the box couldn't take in your latest changes: {clean(str(exc))}")
             return
         if both:
-            self.r.warn(f"changed by you and by the agent, so the agent still sees its own version: {self._some(both)}")
+            self.r.warn(f"changed by you and by the agent, so the agent still sees its own version: {self._some(both)} · "
+                        f"{PREFIX}waiting shows the difference, and you choose")
+            self._both_news = [b for b in both if b not in self._both_told]  # the agent hears of each once
+        self._both_told = set(both)
         if behind := self.gate.shop.git_behind():
             where = self._some([b for b in behind if b])
             self.r.dim(f"your new commits{f' ({where})' if where else ''} aren't in the box: the agent has commits of its own that "
@@ -1499,7 +1504,12 @@ class Repl:
         if moved:
             self.r.dim(f"commits: {self._some(moved)}")
         if res.conflicts:
-            self.r.warn(f"you changed these too, so yours were kept: {self._some(res.conflicts)}")
+            ask = {h.path for h in res.both}
+            if ask:
+                self.r.warn(f"you changed these too. Yours are in the project, the agent's versions wait in the box: "
+                            f"{self._some([c for c in res.conflicts if c in ask])} · {PREFIX}waiting shows the difference, and you choose")
+            if rest := [c for c in res.conflicts if c not in ask]:
+                self.r.warn(f"you changed these too, so yours were kept: {self._some(rest)}")
         if res.failed:
             self.r.warn(f"not brought out: {self._some(res.failed)}")
         for why in waiting[:5]:
@@ -1906,9 +1916,12 @@ class Repl:
         except (OSError, ValueError) as exc:
             self.r.warn(f"couldn't look into the box: {clean(str(exc))}")
             return True
+        from twinloop.box import Over
+
         yes: dict[str, Any] = {}
-        for h in res.held:
+        for n, h in enumerate([*res.held, *res.both]):
             box, rel = shop.whose(h.path)
+            both = n >= len(res.held)  # a conflict: one version or the other
             lines = box.diff(dataclasses.replace(h, path=rel))
             files = [(h.path, lines)]
             checks = worth_checking(files)
@@ -1916,16 +1929,18 @@ class Repl:
             self._print_diff(files, 200, checks)
             self.r.worth_checking(checks)
             where = "the project" if box is shop.copy else "that folder"
-            ans = (await self.read_line(f"  y put it in {where} · n drop it · Enter decide later ", "approval") or "").strip().lower()
+            ask = (f"  y the agent's version replaces yours ({PREFIX}undo brings yours back) · n keep yours and drop the agent's · Enter decide later "
+                   if both else f"  y put it in {where} · n drop it · Enter decide later ")
+            ans = (await self.read_line(ask, "approval") or "").strip().lower()
             if ans == "y":
-                yes[h.path] = h.entry
+                yes[h.path] = Over(h.entry, h.yours) if both else h.entry
             elif ans == "n":
                 ok = box.discard(rel)
                 self.r.line("  dropped" if ok else "  couldn't drop it", "" if ok else "red")
         if yes:
             await self.empty_box(yes, kept)
             self.show_changes()
-        return bool(res.held)
+        return bool(res.held or res.both)
 
     def _note_work(self, notes: list[str] | None = None) -> None:
         """What `:rewind` needs to know of the latest task, in the log too:
@@ -2737,6 +2752,11 @@ class Repl:
         if self._skills is not None and self._skills_before:  # only words for the agent (skills.hint)
             news.append(hint(self._skills_before))
             self._skills_before = []
+        if self._both_news:
+            news.append("[twinloop: the user changed these files too, after you did: " + ", ".join(shown(n) for n in self._both_news[:20])
+                        + ". The project has the user's version; the box still has yours, and you can't see theirs. The user decides which one "
+                        "stays. Until then don't build on your version of these files more than the task needs, and say so in your answer.]")
+            self._both_news = []
         if self._seq_hint:  # only words for the agent (skill_hints.for_the_agent)
             news.append(self._seq_hint)
             self._seq_hint = ""

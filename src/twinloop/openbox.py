@@ -46,6 +46,35 @@ class Limits:
         return self.memory or os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") * 3 // 4
 
 
+@dataclass(frozen=True)
+class BoxConfig:
+    """[box] in the user config. A project file can't set any of it."""
+
+    max_deletes: int = 25       # more files deleted or emptied by one task wait for your yes (copyback.MAX_DELETES)
+    memory_percent: int = 75    # of the computer's memory
+    processes: int = 2000
+    disk_free_mb: int = 2048    # the box stops when less is left on the disk
+
+    @classmethod
+    def parse(cls, data: Any, source: str) -> BoxConfig:
+        if data is None:
+            return cls()
+        if not isinstance(data, dict):
+            raise ValueError(f"{source}: [box] must be a table")
+        if unknown := set(data) - set(cls.__dataclass_fields__):
+            raise ValueError(f"{source}: unknown box setting(s): {', '.join(sorted(unknown))}")
+        for name, low, high in (("max_deletes", 0, None), ("memory_percent", 5, 95), ("processes", 50, None), ("disk_free_mb", 100, None)):
+            v = data.get(name, low)
+            if not isinstance(v, int) or isinstance(v, bool) or v < low or high is not None and v > high:
+                raise ValueError(f"{source}: box.{name} must be a whole number, "
+                                 + (f"{low} to {high}" if high is not None else f"at least {low}"))
+        return cls(**data)
+
+    def limits(self) -> Limits:
+        whole = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
+        return Limits(whole * self.memory_percent // 100, self.processes, self.disk_free_mb << 20)
+
+
 def _tree(root: int) -> dict[int, int]:
     """Every process below `root` and the memory it holds, in bytes."""
     kids: dict[int, list[int]] = {}

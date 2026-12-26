@@ -18,7 +18,8 @@
   change, is held in the box until you say yes to exactly that content.
 
 `base` is what box and project last agreed on, so a file you changed is
-never overwritten: when both sides changed it, yours stays (a conflict).
+never overwritten: when both sides changed it, yours stays (a conflict), and
+the agent's version waits in the box until you choose one (Brought.both, Over).
 """
 
 from __future__ import annotations
@@ -68,6 +69,19 @@ class Held:
     path: str
     why: str
     entry: Entry | None  # None: the agent deleted it
+    yours: Entry | None = None  # for a conflict (Brought.both): what the project had; None: you deleted it
+
+
+@dataclass(frozen=True)
+class Over:
+    """Your yes to a conflict: the agent's version takes the place of yours,
+    if both are still what you were shown."""
+
+    theirs: Entry | None
+    yours: Entry | None
+
+
+BOTH = "you changed it too: yours is in the project, the agent's version is in the box"
 
 
 @dataclass
@@ -76,6 +90,7 @@ class Brought:
     held: list[Held] = field(default_factory=list)
     conflicts: list[str] = field(default_factory=list)
     failed: list[str] = field(default_factory=list)
+    both: list[Held] = field(default_factory=list)  # the conflicts you can answer: one version or the other
 
 
 def _copy_file(src: Path, dst: str) -> None:
@@ -128,7 +143,7 @@ class Box:
     def __init__(self, project: Path, state: Path, *, unread: list[Rule] | tuple[Rule, ...] = (),
                  kept_folders: list[str] | tuple[str, ...] = (), kept_rules: list[str] | tuple[str, ...] = (),
                  on_path: tuple[list[str], str] = ([], ""), show_secrets: bool = False, notes: str | None = None,
-                 place: Path | None = None, by: Path | None = None):
+                 place: Path | None = None, by: Path | None = None, max_deletes: int = MAX_DELETES):
         """place: where to keep it, for a folder opened next to a project
         (folderdoor.py): it can be a project of its own, with its own box.
         by: that project, if you let its agent change the folder too."""
@@ -140,6 +155,7 @@ class Box:
         self.unread = tuple(unread)  # your deny rules for reading
         self.show_secrets = show_secrets
         self.by = by
+        self.max_deletes = max_deletes  # yours, from the user config
         self.notes = notes  # the memory folder in the project, if it is there
         self.kept = {"kept_folders": kept_folders, "kept_rules": kept_rules, "on_path": on_path}
         self.base: dict[str, Entry] = {}
@@ -562,7 +578,9 @@ class Box:
                 t, b, p = mine.get(rel), self.base.get(rel), theirs.get(rel)
                 if t == b:
                     continue
-                ok = rel in approved and approved[rel] == t
+                yes = approved.get(rel)
+                over = isinstance(yes, Over)
+                ok = rel in approved and (yes.theirs if over else yes) == t
                 why = None if ok else self._why_held(cb, rel, t, secret)
                 if why:  # before comparing: "the same as yours" would tell the agent what a secret is
                     res.held.append(Held(rel, why, t))
@@ -570,12 +588,17 @@ class Box:
                     self._agree(rel, t)
                 elif p != b or (p is None and _real_dir_chain_ok(self.project, str(Path(rel).parent))  # not through a link
                                 and os.path.lexists(self.project / rel) and not os.path.isdir(self.project / rel)):
+                    if ok and over and p != b and yes.yours == p:  # you saw both and chose the agent's; yours is backed up for :undo
+                        todo.append((rel, t))
+                        continue
                     res.conflicts.append(rel)
+                    if p != b:
+                        res.both.append(Held(rel, BOTH, t, p))
                 elif not answering or ok:  # answering about held files moves nothing else
                     todo.append((rel, t))
             gone = [(r, t) for r, t in todo if r not in approved
                     and (t is None or (t.digest == EMPTY and t.kind == "file" and r in self.base))]
-            if len(gone) > MAX_DELETES:
+            if len(gone) > self.max_deletes:
                 res.held += [Held(r, f"one of {len(gone)} files it deleted or emptied", t) for r, t in gone]
                 todo = [x for x in todo if x not in gone]
             try:

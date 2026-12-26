@@ -221,8 +221,16 @@ async def amain(args: argparse.Namespace) -> int:
     timeout = args.approval_timeout or rules.approval_timeout
     log.write("start", {"project": str(project), "engine": engine_name, "model": model, "max_steps": args.max_steps,
                         "rules": rules.describe(), "rule_sources": list(rules.sources)})
+    from twinloop.openbox import BoxConfig
+
     try:
-        gate = PermissionGate(project, log, approval_timeout=timeout, max_steps=args.max_steps, rules=rules, box=boxed)
+        limits = BoxConfig.parse((load_toml(config_path()) if config_path().exists() else {}).get("box"), str(config_path()))
+    except (RulesError, ValueError) as exc:
+        print(f"twinloop: {exc}", file=sys.stderr)
+        log.close()
+        return 2
+    try:
+        gate = PermissionGate(project, log, approval_timeout=timeout, max_steps=args.max_steps, rules=rules, box=boxed, box_config=limits)
         await gate.fill_box()  # before the engine starts in it
         await projectdoors.Doors(project, gate, log).run()
     except (OSError, ValueError) as exc:

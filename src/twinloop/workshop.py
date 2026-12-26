@@ -284,6 +284,7 @@ class Workshop:
                 continue
             res.changed += [str(at / x) for x in got.changed]
             res.held += [replace(h, path=str(at / h.path)) for h in got.held]
+            res.both += [replace(h, path=str(at / h.path)) for h in got.both]
             res.conflicts += [str(at / x) for x in got.conflicts]
             res.failed += [str(at / x) for x in got.failed]
             moved += [f"{at}: {x}" for x in there]
