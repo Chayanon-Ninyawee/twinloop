@@ -232,7 +232,7 @@ STYLE = {
     "status": "#8a8a8a",
     # completion list under the box
     "completion-menu": "bg:default",
-    "completion-menu.completion": "bg:default",
+    "completion-menu.completion": "bg:default #875fff",  # the default text is black: unreadable on a dark terminal
     "completion-menu.meta.completion": "bg:default #6c6c6c",
     "scrollbar.background": "bg:default",
     "scrollbar.button": "bg:#5f5f5f",

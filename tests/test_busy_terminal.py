@@ -136,6 +136,13 @@ class Term:
                 cell.look = frozenset(self.look.items())
                 self.x += 1
 
+    def blank(self):
+        if "bg" not in self.look:
+            return " "
+        cell = Cell(" ")
+        cell.look = frozenset({("bg", self.look["bg"])})
+        return cell
+
     def down(self):
         if self.y == ROWS - 1:
             self.past.append("".join(self.lines.pop(0)).rstrip())
@@ -187,8 +194,9 @@ class Term:
             self.y, self.x = min(ROWS, int(row or 1)) - 1, min(COLS, int(col or 1)) - 1
         elif op == "G":
             self.x = step - 1
-        elif op == "K":
-            self.lines[self.y][self.x if n == 0 else 0:] = [" "] * (COLS - (self.x if n == 0 else 0))
+        elif op == "K":  # in the background color that is on, as terminals do it
+            start = self.x if n == 0 else 0
+            self.lines[self.y][start:] = [self.blank() for _ in range(COLS - start)]
         elif op == "J":
             self.lines[self.y][self.x:] = [" "] * (COLS - self.x)
             for y in range(self.y + 1, ROWS):
@@ -329,6 +337,42 @@ def test_a_goal_typed_in_the_box(start):
     t.send(":q\r")
     t.until("three lines, please")
     t.until("The user says: and a hint")
+
+
+@pytest.mark.skipif(not sandbox.available(), reason="no bubblewrap here")
+@pytest.mark.parametrize("how", ["typed", "pasted"])
+def test_a_command_of_several_lines(start, how):
+    """A goal ends with a line `check:`. Enter runs the command, so Ctrl+J makes the new line; a paste brings its own."""
+    t = start("goal")
+    t.until("completed")
+    t.pump(0.5)
+    t.send("\x1b")
+    if how == "typed":
+        t.send(":goal three lines")
+        t.send("\n")  # Ctrl+J
+        t.send("check: test -e n.txt")
+    else:
+        t.send(":")
+        t.send("\x1b[200~goal three lines\ncheck: test -e n.txt\x1b[201~")
+    box = t.screen.split("╰")[-1]
+    assert ":goal three lines\ncheck: test -e n.txt\n" in box, "all of it is there to read before it runs"
+    assert "Ctrl+J new line" in box and "GOAL" not in t.everything
+    t.send("\r")
+    t.until("goal reached: the check passed")
+    assert "check: test -e n.txt" in t.everything.split("goal reached")[1]
+
+
+def test_the_list_of_commands_can_be_read(start):
+    """Its text was black, prompt_toolkit's own color for it: on a dark terminal that can't be read."""
+    t = start("run")
+    t.until("completed")
+    t.pump(0.5)
+    t.send("\x1b")
+    t.send(":g")
+    row = next(row for row in t.lines if "".join(row).strip().startswith(":goal  "))
+    front = [dict(c.look).get("fg") for c in row if c != " "]
+    assert None not in front and not {(5, 0), (5, 16), 30, 90, (2, 0, 0, 0)} & set(front), front
+    assert len(set(front)) == 2, "the command in one color, what it does in another"
 
 
 def test_ctrl_c_still_works_as_a_signal(start):
