@@ -180,6 +180,7 @@ What must hold:
        tester don't get it. Item text goes through `shown()`.
      - Skills (`skills.py`): text without rights; `allowed-tools` counts for nothing. A project's needs trust in its exact files, and
        its scripts run only in the box. Only ui.py trusts or saves one, after the user saw all of it.
+       Hints (`skill_hints.py`): twinloop's logs only, no model, no rights.
      - Browser (`browser.py`, `box_browser.py`): only the boxed main agent and a goal's tester have it. It runs in the box and ends with it; the
        wall keeps it off the network, not its flags. Never use the user's browser or profile. Page text, console and
        pictures decide nothing outside. `test_browser.py`, `test_screen.py` and `test_vm.py` use real programs: never let them skip.
@@ -260,8 +261,4 @@ CLAUDE.md/AGENTS.md reach the agent only as text the user trusted
 
 ## Commands
 
-```sh
-uv run pytest          # offline suite
-uv run pytest -m live  # real CLI, uses your login
-uv run twinloop -C <project>
-```
+`uv run pytest` (offline) · `uv run twinloop -C <project>`
