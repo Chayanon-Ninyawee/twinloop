@@ -1156,6 +1156,8 @@ class Repl:
             return "done"
 
         was = self.running, self._kind
+        # on_sigint() also stops the goal and the queue this may be the start of
+        going = [(what, what.stopped) for what in (self.goal, self.queue_run) if what is not None]
         try:
             got = await self.busy(LINT_FIRST, wait())
         finally:
@@ -1164,6 +1166,8 @@ class Repl:
             self._interrupt.set()
             return False
         self._sigints = 0  # a Ctrl+C here was for the cleanup: the next one isn't the second
+        for what, stopped in going:
+            what.stopped = stopped
         if got == "done":
             return True
         await self._stop_lint()

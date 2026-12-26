@@ -257,6 +257,21 @@ async def test_your_check_is_not_the_agent_s_to_change(gate, log):
 
 
 @needs_bwrap
+async def test_ctrl_c_for_a_memory_cleanup_in_the_way_does_not_stop_the_goal(gate, proj, log):
+    """The goal's first round waits for it, and the line there offers Ctrl+C: that one is for the cleanup only."""
+    ui, out = make(gate, log, [bash("echo 1 > h.txt")])
+    ui._lint = asyncio.ensure_future(asyncio.sleep(60))
+    t = asyncio.create_task(ui.command(":goal x\ncheck: test -e h.txt"))
+    while ui._kind != "busy":
+        await asyncio.sleep(0.05)
+    assert ui.goal is not None and not ui.engine.history
+    ui.on_sigint()
+    await asyncio.wait_for(t, 30)
+    assert "goal reached" in out.getvalue() and "you stopped it" not in out.getvalue()
+    assert ui._lint.cancelled() and (proj / "h.txt").exists() and not ui.exit_requested
+
+
+@needs_bwrap
 async def test_ctrl_c_in_the_work_in_the_check_and_between(gate, proj, log):
     for script, check in (([bash("echo 1 > h.txt"), Wait(30)], "false"), ([bash("echo 1 > h.txt")], "sleep 30")):
         ui, out = make(gate, log, script)
