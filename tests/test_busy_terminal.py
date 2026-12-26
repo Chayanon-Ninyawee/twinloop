@@ -414,6 +414,33 @@ def test_ctrl_v_takes_the_picture_in_the_clipboard(start, tmp_path, monkeypatch,
     assert "HISTORY" not in t.everything  # nothing was sent by it
 
 
+def test_a_key_without_tab_at_the_question_about_a_drop_says_what_is_missing(start, monkeypatch):
+    """Over SSH a dropped path asks before anything is uploaded. A key alone answers nothing, and it looked
+    as if nothing worked. The command to copy must come in one piece too."""
+    monkeypatch.setenv("SSH_CONNECTION", "100.1.1.1 5000 100.105.45.9 22")
+    t = start("run")
+    t.until("completed")
+    t.pump(0.5)
+    t.send("\x1b[200~/home/nobody/Pictures/Screenshots/Screenshot_1.png\x1b[201~")
+    t.until("Tab, then y upload")
+    t.pump(0.5)
+    t.send("y")
+    assert "press Tab first , then y upload · n no · t keep it as text" in t.screen
+    assert "run this on your own computer" not in t.everything  # it answered nothing
+    t.send("\t")
+    assert "now: y upload" in t.screen and "press Tab first" not in t.screen
+    t.send("y")
+    t.until("run this on your own computer")
+    t.pump(0.5)
+    rows = t.everything.split("\n")
+    at = next(i for i, row in enumerate(rows) if row.startswith("scp -r -- "))
+    command = rows[at]
+    while len(rows[at]) == COLS:  # a full row: the terminal went on in the next one, and copies both as one line
+        at += 1
+        command += rows[at]
+    assert re.search(r"@100\.105\.45\.9:/\S+/upload-[^/\s]+/$", command), command
+
+
 def test_ctrl_c_still_works_as_a_signal(start):
     t = start("slow")
     t.until("Thinking…")

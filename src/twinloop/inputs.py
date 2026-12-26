@@ -335,6 +335,7 @@ CMD_ROWS = 12        # of the command line, before it scrolls
 WATCH = "  Ctrl+O to watch"
 TYPING_PAUSE = 2.0   # an approval doesn't take the keyboard this soon after a key in the task box
 DROP_WAIT = 0.15     # some terminals send several dropped files one by one
+TAB_FIRST = 4.0      # so long the question about a drop says that a key needs Tab before it
 UNLOCKED = 10.0      # Tab at a question about a drop counts for so long
 STRAY_KEYS = 0.3     # keys this soon after it did were meant for the box: ignored, too short to notice
 PASTE_PICTURE = f"{PREFIX}image paste"  # Ctrl+V in the box
@@ -413,6 +414,7 @@ class PromptInput:
         self._drop: Drop | None = None    # not handed over yet
         self._drop_timer: asyncio.TimerHandle | None = None
         self._unlocked_until = 0.0  # Tab was pressed at such a question
+        self._tab_first_until = 0.0  # a key came without it: the question says so for a moment
         self.before_view: Callable[[], None] = lambda: None
         self.runs = Runs()         # its other tabs; while one works, a line under the box says so
         self._viewer: Screen | None = None  # until you go back from it, also while it has to close for a moment
@@ -572,6 +574,8 @@ class PromptInput:
             key, now = event.data, time.monotonic()
             if key in self.drop_keys and now < self._unlocked_until:
                 event.app.exit(result=key)
+            elif now >= self._stray_until:  # else it looks as if nothing worked; saying so answers nothing
+                self._tab_first_until = now + TAB_FIRST
             self._unlocked_until = 0.0  # whatever else you type: Tab again
 
         for key in (Keys.BracketedPaste, "enter", "escape"):
@@ -583,6 +587,7 @@ class PromptInput:
         def _(event):
             if (now := time.monotonic()) >= self._stray_until:
                 self._unlocked_until = now + UNLOCKED
+                self._tab_first_until = 0.0
 
         @dkb.add("c-c", eager=True)
         @dkb.add("c-d", eager=True)
@@ -718,8 +723,13 @@ class PromptInput:
         self._draft = Document(d.text_before_cursor + text + d.text_after_cursor, d.cursor_position + len(text))
 
     def _drop_prompt(self, prompt: str):
-        ready = time.monotonic() < self._unlocked_until
-        return [("bold ansiyellow", " " + (prompt.replace("Tab, then ", "now: ") if ready else prompt))]
+        now = time.monotonic()
+        if now < self._unlocked_until:
+            return [("bold ansiyellow", " " + prompt.replace("Tab, then ", "now: "))]
+        if now < self._tab_first_until and "Tab, then " in prompt:
+            before, after = prompt.split("Tab, then ", 1)
+            return [("bold ansiyellow", " " + before), ("bold reverse ansiyellow", " press Tab first "), ("bold ansiyellow", ", then " + after)]
+        return [("bold ansiyellow", " " + prompt)]
 
     # -- Ctrl+O -------------------------------------------------------------------
 
@@ -995,6 +1005,7 @@ class PromptInput:
                     self._stray_until = now + STRAY_KEYS
             if kind == "drop":
                 self._unlocked_until = 0.0
+                self._tab_first_until = 0.0
                 try:
                     return await self._prompt(self.drops, lambda: self._drop_prompt(prompt), style=_style(approval=True), show_frame=True,
                                               handle_sigint=False, refresh_interval=0.5)
