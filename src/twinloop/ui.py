@@ -35,7 +35,7 @@ from twinloop.render import Renderer, clean, cut, has_control, safe_event, summa
 from twinloop.runs import IDLE, Runs, how_it_ended
 from twinloop.search import Found
 from twinloop.session import run_task
-from twinloop.skills import NEW, for_the_agent, hint
+from twinloop.skills import NEW, SUGGEST, for_the_agent, hint
 from twinloop.transcript import Turn
 
 
@@ -171,6 +171,11 @@ class Repl:
         self._mcp_told: list[tuple[str, int]] = []  # the same for MCP servers
         self._skills_before: list[str] = []       # loaded in the task before, until the agent got the hint
         self._skills_shown: set[tuple[str, str]] = set()  # what _skill_notes() said already
+        self._seqs: list[Any] | None = None       # skill_hints.found(), read once
+        self._seqs_hinted: set[tuple[str, ...]] = set()  # each at most once while twinloop runs
+        self._seq_now: Any = None                 # the one this task got a hint for
+        self._seq_hint = ""                       # its words, until _door_news() sends them
+        self._proposed_for: dict[str, tuple[str, ...]] = {}  # proposal -> the sequence its task was hinted
         self._typing: asyncio.Task | None = None  # the box that stays open while a task runs
         self._queue: list[tuple[str, str]] = []   # (id, text) sent while running, not read by the agent yet
         self.attached: list[Picture] = []         # `:image`: they go with your next message
@@ -410,6 +415,8 @@ class Repl:
             await self.command(line)
         elif cmd == f"{PREFIX}skill" and not parsed[1].strip():
             self.show_skills()
+        elif cmd == f"{PREFIX}skill" and parsed[1].strip() == SUGGEST:
+            self.show_suggestions()
         elif cmd == f"{PREFIX}mcp" and not parsed[1].strip():
             self.show_mcp()
         elif cmd == f"{PREFIX}goal" and self.goal is not None and parsed[1].split()[:1] == ["also"]:
@@ -2028,6 +2035,8 @@ class Repl:
             key = (p.head.name, str(hash(p.files)))
             if key not in self._skills_shown:
                 self._skills_shown.add(key)
+                if self._seq_now is not None:  # proposed in the task that got the hint for it
+                    self._proposed_for[p.head.name] = self._seq_now.steps
                 self.r.line(f"the agent proposes a skill: {p.head.name} · {PREFIX}skill {NEW} shows it, and saves it only with your yes", "yellow")
 
     def show_skills(self) -> None:
@@ -2068,6 +2077,9 @@ class Repl:
         if name == NEW and not text.strip():
             await self._look_at_proposals()
             return
+        if name == SUGGEST and not text.strip():
+            self.show_suggestions()
+            return
         self._skills.look()
         if self._skills.get(name) is None and (s := next((s for s in self._skills.untrusted() if s.name == name), None)):
             await self._trust_skill(s)
@@ -2080,6 +2092,79 @@ class Repl:
         self._carried = self._take_attached()
         send = f"The user starts the skill {name}: load it with the Skill tool first, then follow it."
         await self._run_and_tidy(f"{PREFIX}skill {arg}", send + (f"\n\n{text.strip()}" if text.strip() else ""))
+
+    # -- sequences of commands seen in several tasks (skill_hints.py): words for the agent, a list for you
+
+    def _sequences(self, fresh: bool = False) -> list[Any]:
+        """Those in twinloop's logs, each with why it gets no hint. Never raises: no task waits for this."""
+        from twinloop import skill_hints
+
+        if self._skills is None:
+            return []
+        try:
+            if fresh or self._seqs is None:
+                self._seqs = skill_hints.found(self.log.path.parent, self.gate.project_root)
+            return skill_hints.judged(self._seqs, self.gate.project_root, self._skills.usable())
+        except Exception:  # noqa: BLE001  (logs are data: whatever is in them, the task goes on)
+            return []
+
+    def _sequence_hint(self) -> str:
+        """At most one for a task, and only if the agent may propose a skill. Saves nothing."""
+        from twinloop import skill_hints
+        from twinloop.policy import Verdict
+        from twinloop.skills import TOOL
+
+        self._seq_now = None
+        if self._skills is None or not self._in_box:
+            return ""
+        try:
+            if self.gate.preview(TOOL, {"action": "load", "name": "x"})[0].verdict is Verdict.DENY:
+                return ""
+            seq = next((s for s in self._sequences() if not s.why and s.steps not in self._seqs_hinted), None)
+            if seq is None:
+                return ""
+            text = skill_hints.for_the_agent(seq, TOOL)
+        except Exception:  # noqa: BLE001
+            return ""
+        self._seqs_hinted.add(seq.steps)
+        self._seq_now = seq
+        return text
+
+    def show_suggestions(self) -> None:
+        """`:skill suggest`: what was found, and why one isn't hinted. Only reads."""
+        from twinloop import skill_hints
+
+        if self._skills is None:
+            self.r.warn("there are no skills here: they need the box (you started with --no-box)")
+            return
+        if not self.running:  # while a task runs, the skills it has: nothing is read again under it
+            self._skills.look()
+        found = self._sequences(fresh=True)
+        if not found:
+            self.r.dim(f"no sequence of commands that the agent ran in {skill_hints.MIN_TASKS} or more tasks of this project, by twinloop's logs")
+            return
+        self.r.dim(f"commands the agent ran one after another in {skill_hints.MIN_TASKS} or more tasks here (from twinloop's logs, compared without "
+                   "paths, numbers and quoted text):")
+        for seq in found:
+            self.r.line(f"  in {seq.tasks} tasks" + (f" · no hint: {shown(seq.why)}" if seq.why else
+                        " · hinted already" if seq.steps in self._seqs_hinted else " · the agent gets a hint"), "" if seq.why else "bold")
+            for command in seq.commands[:skill_hints.MAX_STEPS]:
+                self.r.words("    ", shown(command), "")
+        self.r.dim(f"  a hint is only words for the agent, one at the start of a task: it may propose a skill, which {PREFIX}skill {NEW} "
+                   "shows you. Nothing is saved without your yes there")
+
+    def _proposal_answered(self, new: Any, saved: bool) -> None:
+        """Your y or n in `:skill new`: kept outside the repo, so that a no means no hint again."""
+        from twinloop import skill_hints
+
+        try:
+            texts = [text for _, text in new.files]
+            mine = [s.steps for s in self._sequences() if skill_hints.covers(texts, s.steps)]
+            if (steps := self._proposed_for.pop(new.head.name, None)) is not None:
+                mine.append(steps)
+            skill_hints.answered(self.gate.project_root, mine, new.head.name, saved)
+        except Exception:  # noqa: BLE001  (your answer to the proposal stands without it)
+            return
 
     async def _show_pages(self, rows: list[tuple[str, str, str]], stop: str) -> bool:
         """Print (lead, text, style) rows, a screen at a time. True: all of
@@ -2155,12 +2240,14 @@ class Repl:
                     self.r.warn(f"  not saved: {shown(str(exc))}")
                     continue
                 self._skills.answered(name)
+                self._proposal_answered(new, True)
                 self.log.write("skill_saved", {"folder": str(place), "files": [p for p, _ in new.files]})
                 self.r.line(f"  saved in {shown(str(place))}", "green")
                 if old is not None:
                     self.r.dim(f"  the one before is in {shown(str(old))}")
             elif ans == "n":
                 self._skills.answered(name)
+                self._proposal_answered(new, False)
                 self.r.line("  thrown away")
 
     def cmd_show(self, arg: str) -> None:
@@ -2650,6 +2737,9 @@ class Repl:
         if self._skills is not None and self._skills_before:  # only words for the agent (skills.hint)
             news.append(hint(self._skills_before))
             self._skills_before = []
+        if self._seq_hint:  # only words for the agent (skill_hints.for_the_agent)
+            news.append(self._seq_hint)
+            self._seq_hint = ""
         if self._mcp is not None and (servers := self._mcp.state()) != self._mcp_told:
             from twinloop import mcpservers
 
@@ -2751,6 +2841,9 @@ class Repl:
             # A goal is one task: its rounds hear nothing, and what was loaded before it is no longer "the task before".
             loaded = self._skills.take_loaded()
             self._skills_before = loaded if self.goal is None else []
+        if kind in ("task", "goal_round"):
+            self._seq_now = None
+            self._seq_hint = self._sequence_hint() if kind == "task" and self.goal is None else ""  # not in a goal: nobody is there to look
         main = self.runs.main
         main.again({"checkpoint": "saves what matters to memory", "compact": "makes the conversation shorter"}.get(kind, turn.task))
         if kind in ("task", "goal_round") and (note := self._door_news()):

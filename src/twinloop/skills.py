@@ -51,6 +51,7 @@ MAX_LISTED = 24_000      # characters of descriptions in the list the agent gets
 SKIPPED = (".git", "__pycache__", "node_modules", ".venv")  # never part of a skill
 NAME = re.compile(r"(?=.{1,64}\Z)[a-z0-9]+(?:-[a-z0-9]+)*")
 NEW = "new"              # `:skill new`: so no proposal has this name
+SUGGEST = "suggest"      # `:skill suggest` (skill_hints.py), the same
 MAX_NEW_FILES = 20       # of a proposal: you read all of it
 MAX_NEW_CHARS = 40_000
 MAX_NEW_LINE = 1_000
@@ -381,8 +382,8 @@ def _why_not_new(files: Any) -> str | None:
         head = parse(main.encode())
     except ValueError as exc:
         return str(exc)
-    if head.name == NEW:
-        return f"a skill can't be called {NEW}"
+    if head.name in (NEW, SUGGEST):
+        return f"a skill can't be called {head.name}"
     return None if head.body else "SKILL.md has no instructions after the frontmatter"
 
 
