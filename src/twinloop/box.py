@@ -304,7 +304,7 @@ class Box:
                     if not self._put(self.project, self.tree, rel, p, cb, seen):
                         conflicts.append(rel)
                         continue
-                    if seen and p.kind == "file":  # so the next scan needn't read our own copy
+                    if seen and p is not None and p.kind == "file":  # so the next scan needn't read our own copy
                         self.cache["tree"][rel] = [*_sig(os.lstat(self.tree / rel)), p.digest]
                 self._agree(rel, p)
             self._refresh_git()
