@@ -269,7 +269,7 @@ fresh box whose changes are thrown away, and shows how it ends now. A check that
 - The files it reads can mislead it, so read the requirements and the check before you say yes: the goal is built on them.
 
 - **The check** (`check: <command>`, one line) is yours: the agent can't change it or propose another. It runs in the box, so it asks nothing.
-  `:goal` alone takes the text in the input box, where Enter makes the new lines.
+  On the command line Ctrl+J makes the new line (Enter runs it). `:goal` alone takes the text in the input box, where Enter makes the new lines.
 - **Frozen files** (`freeze: tests/ pyproject.toml`) stay your version while the goal runs: twinloop puts them back before each check, removes
   what was added to a frozen folder (packages installed there too), and tells you and the agent. If the check itself changes them, it counts as failed.
 - `:goal continue` goes on with the same check and frozen files. Lines `check:` and `freeze:` below it replace them (`freeze: none` freezes nothing).
@@ -715,7 +715,7 @@ fire off a half-written task.
 |---|---|
 | **INSERT** (where you start) | Type normally. Enter = new line. **Ctrl+S sends.** Esc = normal mode. |
 | **NORMAL** | vim motions and edits (`h j k l w b 0 $ dd x u p` ...). `i`/`a`/`o` back to typing. Enter just moves down. `:` opens the command line. |
-| **Command line** | Shown on its own line under the box. `:w` sends, `:q` quits, `:model`, `:new`, `:diff`, `:review`, `:undo`, `:rewind`, `:access`, `:help`. Tab completes, Esc cancels. |
+| **Command line** | Shown on its own line under the box. `:w` sends, `:q` quits, `:model`, `:new`, `:diff`, `:review`, `:undo`, `:rewind`, `:access`, `:help`. Enter runs it, **Ctrl+J makes a new line** (a goal ends with a line `check:`), and a paste keeps its lines. Tab completes, Esc cancels. |
 
 The status line shows the current mode. Running a command keeps your
 unsent text, so `:model sonnet` in the middle of writing a task is fine.

@@ -271,7 +271,7 @@ STYLE = {
 HINTS = {
     "insert": "Ctrl+S send · Esc normal mode",
     "normal": f":w send · {PREFIX} command · i insert",
-    "command": "Enter run · Tab complete · Esc cancel",
+    "command": "Enter run · Ctrl+J new line · Tab complete · Esc cancel",
 }
 BUSY_HINTS = {
     "insert": "Ctrl+S queue message · Ctrl+C cancel task",
@@ -280,6 +280,7 @@ BUSY_HINTS = {
 }
 CHOOSING = "Tab or ↓ choose · Enter keep it"  # the list of files is open
 MENU_ROWS = 8
+CMD_ROWS = 12        # of the command line, before it scrolls
 WATCH = "  Ctrl+O to watch"
 TYPING_PAUSE = 2.0   # an approval doesn't take the keyboard this soon after a key in the task box
 DROP_WAIT = 0.15     # some terminals send several dropped files one by one
@@ -331,6 +332,7 @@ class PromptInput:
         from prompt_toolkit.key_binding.vi_state import InputMode
         from prompt_toolkit.keys import Keys
         from prompt_toolkit.layout import ConditionalContainer, Window
+        from prompt_toolkit.layout.dimension import Dimension
         from prompt_toolkit.layout.controls import BufferControl, FormattedTextControl
 
         _round_frame_corners()
@@ -370,10 +372,11 @@ class PromptInput:
             completer=SlashCompleter(model_names),
             complete_while_typing=True,
             history=FileHistory(str(path.with_name("command-history"))),
-            multiline=False,
+            multiline=Condition(lambda: "\n" in self.cmd.text),  # then ↑↓ move in it; else they are its history
         )
-        self._cmd_window = Window(BufferControl(self.cmd, lexer=CommandLexer()), height=1,
-                                  dont_extend_height=True)
+        # As tall as its lines: a goal ends with a line `check:` (Ctrl+J, or a paste).
+        self._cmd_window = Window(BufferControl(self.cmd, lexer=CommandLexer()), height=Dimension(min=1, max=CMD_ROWS),
+                                  dont_extend_height=True, wrap_lines=True)
 
         kb = KeyBindings()
         in_cmd = has_focus(self.cmd)
@@ -434,6 +437,11 @@ class PromptInput:
         @kb.add("enter", filter=in_cmd, eager=True)
         def _(event):
             self._run_cmd(event.app)
+
+        @kb.add("c-j", filter=in_cmd, eager=True)
+        def _(event):  # Enter runs it, so a new line has a key of its own
+            self.cmd.complete_state = None
+            self.cmd.newline(copy_margin=False)
 
         @kb.add("escape", filter=in_cmd, eager=True)
         @kb.add("c-c", filter=in_cmd, eager=True)
@@ -826,7 +834,7 @@ class PromptInput:
 
         status = ConditionalContainer(
             Window(FormattedTextControl(self._status), height=1, style="class:status"),
-            filter=~is_done & Condition(lambda: not self._cmd_active),
+            filter=~is_done,
         )
         session.layout.container.children.insert(2, status)
 

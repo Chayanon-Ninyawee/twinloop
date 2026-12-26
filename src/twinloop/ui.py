@@ -913,7 +913,7 @@ class Repl:
             self.r.dim(f"  {PREFIX}model <name> switches ('default' resets) · Ctrl+C cancels a task · Ctrl+D exits")
             if not getattr(self.input, "commands_in_text", True):
                 self.r.dim("  typing: Enter = new line, Ctrl+S = send · Esc = normal mode (vim keys), "
-                           f"{PREFIX} there = command line, i = back to typing · @ = the project's files")
+                           f"{PREFIX} there = command line (Ctrl+J = new line in it), i = back to typing · @ = the project's files")
         else:
             self.r.warn(f"unknown command {cmd}; try {PREFIX}help")
         return True
