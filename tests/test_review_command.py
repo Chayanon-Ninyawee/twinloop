@@ -264,6 +264,26 @@ def test_a_file_that_became_a_link_with_the_same_text_is_a_change(repo, filemode
     assert seen(c)["to_file"] == "--- a/to_file (a link; its text is where it led)\n+++ b/to_file\n@@ -1,1 +1,1 @@\n-../y\n+../y"
 
 
+def test_what_is_left_out_anyway_is_not_read_first(repo, monkeypatch):
+    (repo / "node_modules/x").mkdir(parents=True)
+    (repo / "node_modules/x/big.js").write_text("n\n" * MAX_FILE)
+    (repo / ".venv/lib").mkdir(parents=True)
+    (repo / ".venv/lib/a.py").write_text("v\n")
+    (repo / "data.bin").write_text("d\n" * MAX_FILE)
+    (repo / "new.py").write_text("new\n")
+    (repo / "src/a.py").write_text("x\n" * MAX_FILE)  # git has another version: only reading it tells
+    opened, real = [], os.open
+    monkeypatch.setattr(os, "open", lambda path, *a, **k: opened.append(str(path)) or real(path, *a, **k))
+    c = look(repo)
+    monkeypatch.undo()
+    mine = {os.path.relpath(p, repo) for p in opened if p.startswith(str(repo)) and "/.git/" not in p}
+    assert mine == {"new.py", "src/a.py", "src/b.py"}
+    assert {n: why for why, names in c.left_out.items() for n in names} == {
+        "node_modules/": "installed packages or build output, not in git", ".venv/": "installed packages or build output, not in git",
+        "data.bin": f"bigger than {MAX_FILE >> 10} KB", "src/a.py": f"bigger than {MAX_FILE >> 10} KB"}
+    assert set(seen(c)) == {"new.py"}
+
+
 def test_submodules_and_sparse_checkouts(repo, tmp_path):
     other = tmp_path / "other"
     subprocess.run(["git", "clone", "-q", str(repo), str(other)], check=True)

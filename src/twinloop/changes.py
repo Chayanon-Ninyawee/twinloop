@@ -143,8 +143,9 @@ class _Now:
     sha256: str
 
 
-def _now(root: Path, name: str, sha_len: int) -> _Now | None:
-    """None: it isn't there. OSError: it can't be read, or is no file."""
+def _now(root: Path, name: str, sha_len: int, new: bool = False) -> _Now | None:
+    """None: it isn't there. OSError: it can't be read, or is no file. new:
+    git has no earlier version, so one that is too big isn't read at all."""
     from twinloop.undo import _real_dir_chain_ok
 
     path = root / name
@@ -154,23 +155,26 @@ def _now(root: Path, name: str, sha_len: int) -> _Now | None:
         st = os.lstat(path)
     except (FileNotFoundError, NotADirectoryError):
         return None
-    new = hashlib.sha1 if sha_len == 40 else hashlib.sha256
+    make = hashlib.sha1 if sha_len == 40 else hashlib.sha256
     if stat.S_ISLNK(st.st_mode):
         data = os.fsencode(os.readlink(path))
-        return _Now(LINK, data, new(b"blob %d\0" % len(data) + data).hexdigest(), "")
+        return _Now(LINK, data, make(b"blob %d\0" % len(data) + data).hexdigest(), "")
     if stat.S_ISDIR(st.st_mode):
         return None
     if not stat.S_ISREG(st.st_mode):
         raise OSError("it isn't an ordinary file")
+    mode = "100755" if st.st_mode & 0o100 else "100644"
+    if new and st.st_size > MAX_FILE:
+        return _Now(mode, None, "not read", "")  # nothing to compare its contents with
     with open(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as f:
         size = os.fstat(f.fileno()).st_size
-        git_id, plain, kept = new(b"blob %d\0" % size), hashlib.sha256(), []
+        git_id, plain, kept = make(b"blob %d\0" % size), hashlib.sha256(), []
         while piece := f.read(1 << 20):
             git_id.update(piece)
             plain.update(piece)
             if size <= MAX_FILE:
                 kept.append(piece)
-    return _Now("100755" if st.st_mode & 0o100 else "100644", b"".join(kept) if size <= MAX_FILE else None, git_id.hexdigest(), plain.hexdigest())
+    return _Now(mode, b"".join(kept) if size <= MAX_FILE else None, git_id.hexdigest(), plain.hexdigest())
 
 
 def _lines(data: bytes) -> list[str]:
@@ -232,9 +236,13 @@ def read(root: Path, since: str, hidden: Callable[[list[str]], set[str]]) -> Cha
             c.leave_out("a submodule", name)
             continue
         now: _Now | str | None = None
+        tracked = bool(sha or staged)
+        if not tracked and (why := _not_ours(name, tracked=False)):
+            c.leave_out(*why)  # before it's read: installed packages can be many and big
+            continue
         if name in c.names:
             try:
-                now = _now(root, name, len(sha or (staged[1] if staged else "")) or 40)
+                now = _now(root, name, len(sha or (staged[1] if staged else "")) or 40, new=not tracked)
             except OSError as exc:
                 c.leave_out(f"it can't be read ({exc.strerror or exc})", name)
                 continue
@@ -247,7 +255,7 @@ def read(root: Path, since: str, hidden: Callable[[list[str]], set[str]]) -> Cha
                 if exec_counts:
                     c.leave_out("only its mode changed (whether it can be run as a program)", name)
             continue
-        if why := _not_ours(name, tracked=bool(sha or staged)):
+        if why := _not_ours(name, tracked):
             c.leave_out(*why)
             continue
         todo.append((name, sha, now, mode == LINK))
