@@ -95,6 +95,37 @@ async def test_three_noes_stop_and_keep_the_work(gate, proj, log):
 
 
 @needs_bwrap
+async def test_how_many_noes_is_a_setting(gate, proj, log):
+    ui, out = make(gate, log, [bash("echo 1 > ok")], always_continue=True, max_noes=1)
+    rev = Reviewers(ui, [Say(NO)])
+    await ui.command(":goal x\ncheck: test -e ok")
+    assert "(1 of 1)" in out.getvalue() and "said no 1 times" in out.getvalue() and len(rev.made) == 1 and not (proj / "ok").exists()
+
+
+def test_the_reviewer_s_settings():
+    cfg = G.GoalConfig.parse({"max_noes": 5, "review_steps": 300, "review_minutes": 45}, "t")
+    assert (cfg.max_noes, cfg.review_steps, cfg.review_minutes) == (5, 300, 45)
+    assert (G.GoalConfig().max_noes, G.GoalConfig().review_steps, G.GoalConfig().review_minutes) == (3, 100, 20)
+    for bad in ({"max_noes": 0}, {"review_steps": 4}, {"review_minutes": 0}, {"max_noes": True}, {"review_minutes": 1.5}):
+        with pytest.raises(ValueError):
+            G.GoalConfig.parse(bad, "t")
+
+
+@needs_bwrap
+async def test_the_reviewer_gets_your_steps(proj, tmp_path, monkeypatch):
+    from tests.test_subagents import started
+
+    seen = []
+
+    async def go(ui, made):
+        ui.review_engine()
+        seen.append((made[-1][0].max_steps, made[-1][1]["max_turns"]))
+
+    await started(proj, tmp_path, monkeypatch, "[goal]\nreview_steps = 7\n", then=go)
+    assert seen == [(7, 7)]
+
+
+@needs_bwrap
 @pytest.mark.parametrize("script,runs", [
     ([Say("yes, all good")], 2), ([Say("VERDICT 00000000: MET")], 2), ([Say(YES), Crash()], 2), ([Say(YES), Fail("no login", False)], 2),
     ([Say(YES), Fail()], 4), ([], 2),
@@ -108,8 +139,7 @@ async def test_no_clear_answer_is_never_a_yes(gate, proj, log, script, runs):
 
 @needs_bwrap
 async def test_a_reviewer_that_never_ends(gate, log, monkeypatch):
-    monkeypatch.setattr(reviewer, "SECONDS", 0.3)
-    ui, out = make(gate, log, [Say("a")])
+    ui, out = make(gate, log, [Say("a")], review_minutes=0.005)
     Reviewers(ui, [Wait(60), Say(YES)])
     await asyncio.wait_for(ui.command(":goal x\ncheck: true"), 20)
     assert "it took longer than" in out.getvalue() and "goal not reached" in out.getvalue()

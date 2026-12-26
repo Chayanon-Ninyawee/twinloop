@@ -317,9 +317,7 @@ async def amain(args: argparse.Namespace) -> int:
         repl.lint_engine = make_lint_engine
 
     def make_review_engine():
-        from twinloop import reviewer
-
-        return make_engine(engine_name, gate.for_review(reviewer.STEPS), project, cli_path=cli_path, max_turns=reviewer.STEPS,
+        return make_engine(engine_name, gate.for_review(goals.review_steps), project, cli_path=cli_path, max_turns=goals.review_steps,
                            model=goals.review_model or engine.model)
 
     def make_draft_engine():

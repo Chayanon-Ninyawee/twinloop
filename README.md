@@ -277,7 +277,7 @@ If it fails, the agent gets the output and goes on.
 **The reviewer** is a second model run that starts once the check passes. It sees the goal, the changes, the check's
 output and the project's files, but not the agent's conversation or memory notes. It can only read: no commands, edits, web
 or approvals. If it says the goal isn't met, its reasons go to the agent. It can't make up for a failed check.
-After 3 noes, or if it twice gives no clear answer, the goal stops with the work in the box.
+After 3 noes (`max_noes`), or if it twice gives no clear answer, the goal stops with the work in the box.
 
 **The tester** is off by default (`tester = true` below). Once the check passes and the reviewer agrees, one more model run starts the finished
 app and uses it like a person would. It gets the goal and the project, but not the check, the agent's conversation, its memory notes or
@@ -288,7 +288,7 @@ for commands you allowed in your settings.
 - It reports problems with the steps to repeat them, what it expected, what happened, and a screenshot. They go to the agent as the next round, and
   the agent can look at the screenshots. For an app that it only used on the command line, the exact output takes the screenshot's place.
 - twinloop checks that a report is complete and that its screenshots exist. An incomplete one is sent back once. If there's still no clear
-  answer, a new tester tries, and then the goal stops: no answer is never a yes. It also stops after the tester found problems 3 times.
+  answer, a new tester tries, and then the goal stops: no answer is never a yes. It also stops after the tester found problems 3 times (`max_noes`).
 - The report at the end shows what it tried, with links to the screenshots (kept in `~/.local/state/twinloop/screenshots`, the latest 200).
 - It takes time and tokens: up to 150 steps and 30 minutes each time. It's a model, so it can miss things, or report something you don't mind.
 
@@ -346,6 +346,9 @@ max_rounds = 50             # stop after this many rounds; 0 = no limit
 max_minutes = 0             # stop after this long, waiting included; 0 = no limit
 review = true               # false: no reviewer, the check alone decides
 review_model = ""           # empty: the agent's model
+review_steps = 100          # tool calls of one review; if it runs out, that is no clear answer
+review_minutes = 20         # for one review
+max_noes = 3                # the goal stops after this many noes of the reviewer, or of the tester
 tester = false              # true: after that, a tester uses the finished app
 tester_model = ""           # empty: the agent's model
 queue = "stop"              # when a goal of the queue fails or needs you; "skip": go on with the next one

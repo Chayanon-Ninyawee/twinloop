@@ -26,8 +26,7 @@ from typing import Any
 from twinloop.events import ApprovalNeeded, Done, Event, Text, Usage
 from twinloop.policy_paths import shown
 
-STEPS = 100       # tool calls
-SECONDS = 1200.0  # for one review
+SECONDS = 1200.0  # for one such run, unless the caller says (a review: `review_minutes` under [goal])
 MAX_DIFF = 60_000     # characters of diffs in the prompt; the rest it can read
 MAX_OUTPUT = 6_000    # of the check's output
 MAX_REASONS = 8_000   # of its answer, for the agent
@@ -158,11 +157,11 @@ async def end(eng: Any) -> None:
 
 
 async def run(make_engine: Callable[[], Any], text: str, mark: str, log: Any, on_usage: Callable[[Usage], bool],
-              watch: Callable[[Event], None] = lambda ev: None) -> Review:
+              watch: Callable[[Event], None] = lambda ev: None, seconds: float | None = None) -> Review:
     """One review with a throwaway engine. on_usage: True stops it."""
     eng = make_engine()
     try:
-        said, done, why = await turn(eng, text, log, "goal_review", on_usage, watch)
+        said, done, why = await turn(eng, text, log, "goal_review", on_usage, watch, seconds)
     finally:
         await end(eng)
     if why:

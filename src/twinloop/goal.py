@@ -62,6 +62,9 @@ class GoalConfig:
     max_minutes: int = 0            # the same, waiting included; 0: no limit
     review: bool = True             # a second model looks at the work once the check passes
     review_model: str = ""          # empty: the agent's model
+    review_steps: int = 100         # tool calls of one review; out of them is no clear answer
+    review_minutes: int = 20        # for one review
+    max_noes: int = 3               # from the reviewer, or from the tester: then it's your turn
     queue: str = "stop"             # when a goal of the queue fails (goalqueue.py): "stop", or "skip" to the next one
     tester: bool = False            # after that, another one uses the finished app (tester.py)
     tester_model: str = ""          # empty: the agent's model
@@ -74,7 +77,8 @@ class GoalConfig:
             raise ValueError(f"{source}: [goal] must be a table")
         if unknown := set(data) - set(cls.__dataclass_fields__):
             raise ValueError(f"{source}: unknown goal setting(s): {', '.join(sorted(unknown))}")
-        for name, low in (("rounds", 1), ("max_tokens", 0), ("check_minutes", 1), ("max_rounds", 0), ("max_minutes", 0)):
+        for name, low in (("rounds", 1), ("max_tokens", 0), ("check_minutes", 1), ("max_rounds", 0), ("max_minutes", 0),
+                          ("review_steps", 5), ("review_minutes", 1), ("max_noes", 1)):
             v = data.get(name, low)
             if not isinstance(v, int) or isinstance(v, bool) or v < low:
                 raise ValueError(f"{source}: goal.{name} must be a whole number, at least {low}")
@@ -307,7 +311,6 @@ def about_the_check(changed: dict[str, str], check: str) -> list[str]:
 
 
 RETRY_WAITS = (60, 300, 900)  # seconds, when the service or the connection failed
-MAX_NOES = 3  # from the reviewer, or from the tester: then it's your turn
 MAX_LINKS = 12  # to the tester's pictures, in the report
 
 
@@ -508,10 +511,10 @@ class GoalLoop:
                 return None
             if not review.met:
                 self.noes += 1
-                ui.r.line(f"the reviewer says it isn't met ({self.noes} of {MAX_NOES}):", "yellow")
+                ui.r.line(f"the reviewer says it isn't met ({self.noes} of {self.cfg.max_noes}):", "yellow")
                 ui.r.quote("the reviewer's reasons", review.text or "(it gave none)", 12)
-                if self.noes >= MAX_NOES:
-                    self._end = f"the reviewer said no {MAX_NOES} times"
+                if self.noes >= self.cfg.max_noes:
+                    self._end = f"the reviewer said no {self.cfg.max_noes} times"
                     return None
                 return not_met_prompt(whole(self.goal, self.also), self.check, review.text, ui.take_for_round(), self.frozen)
         if self.told >= len(self.also) and ui.tester_engine is not None and self.cfg.tester:
@@ -529,10 +532,10 @@ class GoalLoop:
         """The tester found problems: what the agent gets, or None and self._end."""
         ui, n = self.ui, len(test.problems) + test.left_out
         self.test_noes += 1
-        ui.r.line(f"the tester found {n} problem{'s' * (n != 1)} ({self.test_noes} of {MAX_NOES}):", "yellow")
+        ui.r.line(f"the tester found {n} problem{'s' * (n != 1)} ({self.test_noes} of {self.cfg.max_noes}):", "yellow")
         ui.r.quote("the tester's problems", tester.describe(test, lambda k: f"picture {k}"), 12)
-        if self.test_noes >= MAX_NOES:
-            self._end = f"the tester found problems {MAX_NOES} times"
+        if self.test_noes >= self.cfg.max_noes:
+            self._end = f"the tester found problems {self.cfg.max_noes} times"
             return None
         names = {k: f"{k}{test.pictures[k - 1].suffix}" for k in sorted({p.picture for p in test.problems if p.picture})}
         try:
@@ -551,7 +554,7 @@ class GoalLoop:
             text = reviewer.prompt(whole(self.goal, self.also), self.check, self.last.output, await ui.gate.goal_work(),
                                    self.frozen, mark)
             with ui.runs.start("reviewer", f"checks the goal: {self.goal}") as run:
-                return await reviewer.run(ui.review_engine, text, mark, ui.log, self.on_usage, run.event)
+                return await reviewer.run(ui.review_engine, text, mark, ui.log, self.on_usage, run.event, self.cfg.review_minutes * 60)
 
         got = await self._clear_answer("reviewer", "review", "the check passed; a reviewer looks at the goal and the project", look,
                                        lambda r: r.met is not None)
