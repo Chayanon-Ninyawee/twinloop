@@ -174,8 +174,19 @@ def _now(root: Path, name: str, sha_len: int) -> _Now | None:
 
 
 def _lines(data: bytes) -> list[str]:
-    rows = data.decode("utf-8", "replace").replace("\r\n", "\n").split("\n")
+    # Bytes that aren't UTF-8 stay apart (\xe9, \xfc): as "?" a change of one into another would show as no change.
+    rows = data.decode("utf-8", "backslashreplace").replace("\r\n", "\n").split("\n")
     return rows[:-1] if rows[-1] == "" else rows
+
+
+def _same_text(before: bytes, after: bytes) -> str:
+    """Why two different files have the same lines."""
+    x, y = before.replace(b"\r\n", b"\n"), after.replace(b"\r\n", b"\n")
+    if x == y:
+        return "only its line endings changed"
+    if x.removesuffix(b"\n") == y.removesuffix(b"\n"):
+        return "only the newline at its end changed"
+    return "it changed in a way that doesn't show as text"
 
 
 def _not_ours(name: str, tracked: bool) -> tuple[str, str] | None:
@@ -276,7 +287,7 @@ def _compare(c: Changes, blobs: dict[str, bytes | None], name: str, sha: str, no
     diff = list(difflib.unified_diff(a, b, f"a/{shown(name)}" if sha else "/dev/null", f"b/{shown(name)}" if now is not None else "/dev/null", lineterm=""))
     if not diff:
         if a or sha and now is not None:
-            c.leave_out("only its line endings changed", name)
+            c.leave_out(_same_text(before, after), name)
             return
         diff = [f"--- {f'a/{shown(name)}' if sha else '/dev/null'}", f"+++ {f'b/{shown(name)}' if now is not None else '/dev/null'}", "@@ -0,0 +0,0 @@ (an empty file)"]
     if isinstance(now, _Now) and now.mode == LINK:

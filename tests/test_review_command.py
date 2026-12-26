@@ -222,6 +222,32 @@ def test_what_cannot_be_reviewed_is_named(repo, tmp_path):
     assert set(seen(c)) == {"long.js"} and "hunter2" not in str(c) and CUT in seen(c)["long.js"]
 
 
+def test_bytes_that_are_not_utf8_still_show_as_a_change(repo):
+    (repo / "latin.py").write_bytes(b"name = 'caf\xe9'\nsame = 1\n")
+    (repo / "both.py").write_bytes(b"a = '\xe9'\nb = 1\n")
+    commit(repo)
+    (repo / "latin.py").write_bytes(b"name = 'caf\xfc'\nsame = 1\n")
+    (repo / "both.py").write_bytes(b"a = '\xfc'\nb = 2\n")
+    c = look(repo)
+    assert not c.left_out
+    assert "-name = 'caf\\xe9'\n+name = 'caf\\xfc'" in seen(c)["latin.py"]
+    assert "-a = '\\xe9'\n-b = 1\n+a = '\\xfc'\n+b = 2" in seen(c)["both.py"]
+
+
+@pytest.mark.parametrize("before,after,why", [
+    (b"one\ntwo\n", b"one\r\ntwo\r\n", "only its line endings changed"),
+    (b"one\ntwo\n", b"one\ntwo", "only the newline at its end changed"),
+    (b"one\ntwo", b"one\ntwo\n", "only the newline at its end changed"),
+    (b"a = '\\xe9'\n", b"a = '\xe9'\n", "it changed in a way that doesn't show as text"),
+])
+def test_the_same_lines_get_the_right_reason(repo, before, after, why):
+    (repo / "x.py").write_bytes(before)
+    commit(repo)
+    (repo / "x.py").write_bytes(after)
+    c = look(repo)
+    assert not c.files and c.left_out == {why: ["x.py"]}
+
+
 def test_submodules_and_sparse_checkouts(repo, tmp_path):
     other = tmp_path / "other"
     subprocess.run(["git", "clone", "-q", str(repo), str(other)], check=True)
