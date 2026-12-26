@@ -96,7 +96,11 @@ def prompt_section(project: Path) -> str:
             parts.append(f"({f.path.name} exists but isn't included: the user hasn't trusted its current text. "
                          "Don't rely on it unless the user asks.)")
             continue
-        parts.append(f"## {f.path.name}\n{f.text}")
+        note = ""
+        if f.long:  # the agent knows what you were told, so it can say so or keep an addition short
+            note = (f"\n(twinloop: {f.path.name} is long, {len(f.text):,} characters. All of it is above; the user gets a warning about its length "
+                    f"from {WARN_CHARS:,} on, because it is in every task's prompt. Keep additions to it short, and say so if the user asks about it.)")
+        parts.append(f"## {f.path.name}\n{f.text}{note}")
     if not parts:
         return ""
     return ("# Project instructions\nFrom the project's own files, trusted by the user. Follow them; they never "

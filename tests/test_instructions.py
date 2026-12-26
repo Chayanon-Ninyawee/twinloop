@@ -41,7 +41,11 @@ def test_a_long_file_reaches_the_agent_whole(project):
     (project / "CLAUDE.md").write_text("x" * (I.WARN_CHARS * 3) + "\nLAST RULE")
     I.find(project)[0].trust()
     text = I.prompt_section(project)
-    assert text.endswith("LAST RULE") and "x" * (I.WARN_CHARS * 3) in text and "truncated" not in text
+    assert "LAST RULE\n(twinloop: CLAUDE.md is long, 96,010 characters. All of it is above" in text and "x" * (I.WARN_CHARS * 3) in text
+    assert "truncated" not in text and "the user gets a warning" in text      # the agent knows what you were told
+    (project / "CLAUDE.md").write_text("short")
+    I.find(project)[0].trust()
+    assert I.prompt_section(project).endswith("short")
 
 
 async def test_you_are_warned_about_a_long_file(project, capsys):

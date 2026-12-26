@@ -1272,7 +1272,7 @@ auto = true
 instructions, but only text you trusted. twinloop asks at start, showing
 what changed since you last trusted it, and `:trust` does the same
 mid-session (it applies from `:new`). A file always goes in whole; from 32,000
-characters on twinloop warns at start that it's long, because all of it is in every task's prompt. A file changed by the agent or a
+characters on twinloop warns at start that it's long, because all of it is in every task's prompt, and the agent is told the same. A file changed by the agent or a
 `git pull` is left out until you trust it again. twinloop never loads
 Claude Code's own settings, so this is the only way these files reach the
 agent.
