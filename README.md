@@ -619,9 +619,25 @@ Documentation and test caches don't count, and files that are back to how they w
 first, and check it's really needed. If it is, the agent runs it again and you're asked. Nothing is ever allowed or
 blocked for good because of the count.
 
+**A command you're asked for again and again.** When a command for your computer could be allowed for good, the question says the
+line for it: `commands = ["..."]` under `[doors]`, which you add with `:config`. No key writes it, and the line is missing when such
+a command can't be allowed: one that starts other programs (`uv run`, `sh -c`, `sudo`), `git`, or one that names the project.
+
 Long commands that would need your approval (several lines, more than 4 chained commands, or commands nested in
 other commands: `$(...)`, `sh -c`, `eval`, `xargs`, `find -exec` ...) are sent back to the agent to split, without asking
 you, so what's left to approve is one short line. `long_commands = "ask"` asks about them as they are.
+
+These numbers are yours:
+
+```toml
+[approvals]                 # ~/.config/twinloop/config.toml only (:config user): a project file can't change these
+nudge_after = 3             # questions in a task before the next is sent back to the agent once; 0: never
+chain = 4                   # a command that chains more than this is sent back to be split
+reading_minutes = 5         # each v in a question gives you at least this long
+max_reading_minutes = 30    # all of them together
+```
+
+None of them allows anything: whatever isn't sent back, asks. A wrong value stops twinloop at the start, with the reason.
 
 **Leaving for a while?** `:away` (also while a task runs) denies whatever needs your approval at once, instead of
 waiting for you each time, and lists it. Everything that runs without asking still does. The status line says `AWAY`

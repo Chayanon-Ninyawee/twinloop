@@ -98,11 +98,11 @@ What must hold:
      waiting requests with the same key (`gate._allow_for_session`), never high-risk ones. One for a command that runs on
      the computer lapses when code it could run changes after the approval was shown (`gate._lapsed`).
    - Red (high) must stay rare: planted code is red only for files that decide what runs (`risk._decides_what_runs`), else
-     medium, and always listed. After `PROMPTS_BEFORE_NUDGE` prompts in a task the next one is sent back once; the count
+     medium, and always listed. After `gate.nudge_after` prompts in a task the next one is sent back once; the count
      never allows or permanently blocks anything.
    - Checking code before a yes (`review.worth_checking()`, details in `docs/architecture.md`, "Rules in full"): a reading
      aid by pattern. Never let it allow anything or lower a risk, never use a model or the agent's words, and always say it
-     can miss things. `v` gives more time (`gate.MAX_READING`; the engine's own limit must be longer). A yes is void if
+     can miss things. `v` gives more time (`gate.max_reading`; the engine's own limit must be longer). A yes is void if
      code the command could run changed after it was shown (`gate._changed_meanwhile`).
    - Approval boxes must never cut text without saying so: the console's `soft_wrap=True` crops panels, tables and code
      blocks, so print those with `soft_wrap=False`, and shorten lines with `render.cut()`.
@@ -207,7 +207,8 @@ What must hold:
      own analysis, never the agent's description) to `ApprovalNeeded`; high risk is never remembered for the session, and
      an analysis error counts as high. Answers are single keys, with no delays or typed words. `shelldata.mask()` must
      prove a word harmless; anything unclear stays visible. Access grants (`risk.ACCESS_PATHS` / `ACCESS_COMMANDS`) are
-     always high + host, named first; never weaken that. Tests: `test_risk.py`; add a case for every new risk pattern.
+     always high + host, named first; never weaken that. `rules.Approvals` (`[approvals]`, user config only) sets how often and
+     how long it asks, never what is allowed. `ApprovalNeeded.line` (`commanddoor.line_for`) is only shown: no key writes it. Tests: `test_risk.py`; add a case for every new risk pattern.
    - Planted code (details in `docs/architecture.md`, "Rules in full"): approvals warn about what the agent changed
      (`undo.changed_since()`); `ApprovalNeeded._diff` is never logged. `githooks.commit_runs_code()` decides if a commit counts; any doubt means it does. Add a case
      to `test_risk.py` for every new wrapper or nesting form (`shellscan.py`).
