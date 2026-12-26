@@ -37,27 +37,28 @@ def test_symlinks_and_folders_are_ignored(project, tmp_path):
     assert "evil" not in I.prompt_section(project)
 
 
-def test_long_files_are_truncated(project):
-    (project / "CLAUDE.md").write_text("x" * (I.MAX_CHARS + 100))
+def test_a_long_file_reaches_the_agent_whole(project):
+    (project / "CLAUDE.md").write_text("x" * (I.WARN_CHARS * 3) + "\nLAST RULE")
     I.find(project)[0].trust()
-    assert "truncated" in I.prompt_section(project) and "Read the rest of CLAUDE.md" in I.prompt_section(project)
+    text = I.prompt_section(project)
+    assert text.endswith("LAST RULE") and "x" * (I.WARN_CHARS * 3) in text and "truncated" not in text
 
 
-async def test_you_are_told_what_doesnt_reach_the_agent(project, capsys):
+async def test_you_are_warned_about_a_long_file(project, capsys):
     from twinloop.cli import trust_instructions
 
-    (project / "AGENTS.md").write_text("x" * I.MAX_CHARS)
-    (project / "CLAUDE.md").write_text("x" * (I.MAX_CHARS + 1))
+    (project / "AGENTS.md").write_text("x" * I.WARN_CHARS)
+    (project / "CLAUDE.md").write_text("x" * (I.WARN_CHARS + 1))
     for _ in range(2):  # trusted or not
         await trust_instructions(project)
         err = capsys.readouterr().err
-        assert "CLAUDE.md is too long" in err and "AGENTS.md is too long" not in err
+        assert "CLAUDE.md is long" in err and "All of it goes to the agent" in err and "AGENTS.md is long" not in err
         I.find(project)[0].trust()
 
 
-def test_our_own_rules_reach_the_agent_whole():
+def test_our_own_rules_are_short_enough_for_no_warning():
     [ours] = [f for f in I.find(Path(__file__).parent.parent) if f.path.name == "CLAUDE.md"]
-    assert not ours.cut
+    assert not ours.long
 
 
 async def test_trust_command(project, log):

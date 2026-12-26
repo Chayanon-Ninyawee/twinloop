@@ -1087,8 +1087,8 @@ class Repl:
         for f in pending:
             diff = f.diff()
             self.r.line(f"{f.path.name}: {len(diff)} diff lines since you last trusted it", "bold")
-            if f.cut:
-                self.r.warn(f"  {f.cut}")
+            if f.long:
+                self.r.warn(f"  {f.long}")
             for line in diff[:60]:
                 self.r.line("  " + cut(line, 200), "green" if line.startswith("+") else "red" if line.startswith("-") else "")
             ans = await self.read_line(f"  y trust {f.path.name} · n not now ", "approval")

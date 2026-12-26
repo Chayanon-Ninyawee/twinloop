@@ -248,8 +248,8 @@ Here twinloop runs from an installed copy, not this code (README).
 Live tests: `TWINLOOP_OUTSIDE=1 uv run pytest -q -m live`. Never
 (re)install twinloop yourself; the user does, after a review.
 CLAUDE.md/AGENTS.md reach the agent only as text the user trusted
-(`instructions.py`); never make that automatic. Keep this file below
-`instructions.MAX_CHARS` characters: the rest is cut.
+(`instructions.py`); never make that automatic. Keep this file short
+(`instructions.WARN_CHARS`: a warning, no limit).
 
 ## Commands
 

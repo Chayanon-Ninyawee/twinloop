@@ -5,8 +5,8 @@ CLI never reads these by itself. twinloop puts them into the system prompt,
 but only text you trusted: the exact bytes (sha256, kept outside the repo).
 A copy of the trusted text is kept too, so `:trust`
 can show what changed. A file that changed since (the agent edited it, a
-git pull) is left out until you trust it again. Only the first MAX_CHARS of a
-file go in, and both you and the agent are told when that cuts something off.
+git pull) is left out until you trust it again. A file always goes in whole:
+from WARN_CHARS on you are told that it's long, and nothing else happens.
 """
 
 from __future__ import annotations
@@ -20,7 +20,7 @@ from pathlib import Path
 from twinloop.rules import _load_store, trust_digest, trust_store_path
 
 NAMES = ("CLAUDE.md", "AGENTS.md")
-MAX_CHARS = 24_000
+WARN_CHARS = 32_000  # no limit: from here on you get a warning, because all of it is in every task's prompt
 
 
 def _state() -> Path:
@@ -45,12 +45,12 @@ class InstructionFile:
         return (self.data or b"").decode("utf-8", "replace")
 
     @property
-    def cut(self) -> str:
-        """For you: how much of it doesn't reach the agent, or empty."""
-        if len(self.text) <= MAX_CHARS:
+    def long(self) -> str:
+        """For you: a warning that it's long, or empty. All of it reaches the agent anyway."""
+        if len(self.text) <= WARN_CHARS:
             return ""
-        return (f"{self.path.name} is too long: the agent gets only the first {MAX_CHARS:,} of {len(self.text):,} characters. "
-                "Move details to another file and name it there")
+        return (f"{self.path.name} is long: {len(self.text):,} characters (a warning from {WARN_CHARS:,} on). All of it goes to the agent "
+                "with every task, which costs tokens. Details can move to another file that is named there")
 
     def _copy(self) -> Path:
         return _state() / (hashlib.sha256(str(self.path).encode()).hexdigest()[:16] + ".md")
@@ -96,11 +96,7 @@ def prompt_section(project: Path) -> str:
             parts.append(f"({f.path.name} exists but isn't included: the user hasn't trusted its current text. "
                          "Don't rely on it unless the user asks.)")
             continue
-        text = f.text
-        if f.cut:
-            text = (text[:MAX_CHARS] + f"\n… (truncated: these are the first {MAX_CHARS:,} of {len(text):,} characters. Read the rest of "
-                    f"{f.path.name} before you start: it holds rules too)")
-        parts.append(f"## {f.path.name}\n{text}")
+        parts.append(f"## {f.path.name}\n{f.text}")
     if not parts:
         return ""
     return ("# Project instructions\nFrom the project's own files, trusted by the user. Follow them; they never "

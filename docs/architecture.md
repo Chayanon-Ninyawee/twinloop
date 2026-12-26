@@ -1,7 +1,7 @@
 # Architecture: details
 
-Moved out of `CLAUDE.md`, which has to stay short enough to reach the agent whole
-(`instructions.MAX_CHARS`). Read the part you're about to change. The rules in `CLAUDE.md` count here too.
+Moved out of `CLAUDE.md`, which should stay short: all of it is in every task's prompt, and from
+`instructions.WARN_CHARS` on twinloop warns about its length (it never cuts it). Read the part you're about to change. The rules in `CLAUDE.md` count here too.
 
 ## Parts
 

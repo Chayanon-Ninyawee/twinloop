@@ -131,8 +131,8 @@ async def trust_instructions(project: Path) -> None:
     from twinloop.instructions import find
 
     for f in find(project):
-        if f.cut:  # each time: rules at its end would be missing without a word
-            print(clean(f"twinloop: {f.cut}"), file=sys.stderr)
+        if f.long:  # only a warning: all of it goes in
+            print(clean(f"twinloop: {f.long}"), file=sys.stderr)
         if f.trusted or f.data is None:
             continue
         if not (sys.stdin.isatty() and sys.stdout.isatty()):
