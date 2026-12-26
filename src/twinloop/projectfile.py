@@ -54,7 +54,8 @@ STRICTER = {"web": ("allow", "docs", "ask", "deny"), "secrets": ("show", "hide")
             "long_commands": ("ask", "split")}
 SETTINGS = (*STRICTER, "approval_timeout", "notify")
 DOORS = {"folders": ("folder", "name"), "tools": ("tool", "name"), "commands": ("command", "command"), "sites": ("site", "host"), "mcp": ("mcp", "name")}
-DOOR_KINDS = ("folder", "tool", "command", "mcp", "site")
+DOOR_KINDS = ("folder", "tool", "command", "mcp", "site", "image", "kvm")
+ONLY_YOURS = ("image", "kvm")  # never in the shared file: an image is a file of yours, and KVM a part of your computer
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,63}")
 
 LEAVES = "what the agent reads goes to Claude's service, and can leave through every other door"
@@ -94,7 +95,9 @@ class Want:
                 "tool": f"use your program {self.what} in the box",
                 "command": f"run exactly this on your computer without asking: {self.what}",
                 "mcp": f"start this MCP server in the box, named {self.what}: {self.how}",
-                "site": f"open pages on {self.what} without asking, in this project"}[self.kind]
+                "site": f"open pages on {self.what} without asking, in this project",
+                "image": f"start virtual machines from your disk image {self.how}, named {self.what}",
+                "kvm": "let every program in the box use /dev/kvm, so virtual machines are fast"}[self.kind]
 
     @property
     def risk(self) -> str:
@@ -112,6 +115,10 @@ class Want:
             case "mcp":
                 return ("it can do what the agent's commands in the box can (no network), and its tools speak to the agent in the server's own words, "
                         "which can try to trick it")
+            case "image":
+                return "the agent can read everything in the image, and start it as often as it likes; the file itself is never changed"
+            case "kvm":
+                return "programs in the box can talk to a part of your computer's kernel: with a bug in it, one could get out of the box"
             case _:
                 return "a page can try to trick the agent: say yes only if the site's owner writes its pages"
 
@@ -154,7 +161,7 @@ def _doors(data: Any, file: str = PROJECT_FILE) -> tuple[Want, ...]:
         return ()
     if not isinstance(data, dict):
         raise RulesError("[doors] must be a table")
-    if unknown := set(data) - {"check", *DOORS}:
+    if unknown := set(data) - {"check", "images", "kvm", *DOORS}:
         raise RulesError(f"unknown door(s): {', '.join(sorted(unknown))}")
     out: list[Want] = []
     for name, (kind, field) in DOORS.items():
@@ -186,6 +193,25 @@ def _doors(data: Any, file: str = PROJECT_FILE) -> tuple[Want, ...]:
             if any((w.kind, w.what) == (kind, what) for w in out):
                 raise RulesError(f"[doors] {name}: {what!r} is there twice")
             out.append(Want(kind, what, how, why, file))
+    if ("images" in data or "kvm" in data) and file != LOCAL_FILE:
+        raise RulesError(f"[doors] images and kvm can't be shared: they are files and a device of your computer. They go into {LOCAL_FILE}")
+    images = data.get("images", [])
+    if not isinstance(images, list):
+        raise RulesError("[doors] images must be a list")
+    for item in images:
+        if not (isinstance(item, dict) and set(item) == {"name", "path"}):
+            raise RulesError('[doors] images: expected { name = ..., path = ... }')
+        name, path = _text(item["name"], "images: name"), _text(item["path"], "images: path")
+        if not path.startswith(("/", "~/")):
+            raise RulesError(f"[doors] images: {path!r} must be a full path, such as ~/vms/debian.qcow2")
+        if any((w.kind, w.what) == ("image", name) for w in out):
+            raise RulesError(f"[doors] images: {name!r} is there twice")
+        out.append(Want("image", name, path, file=file))
+    if "kvm" in data:
+        if not isinstance(data["kvm"], bool):
+            raise RulesError("[doors] kvm must be true or false")
+        if data["kvm"]:
+            out.append(Want("kvm", "kvm", "on", file=file))
     if "check" in data:  # from before every goal had its own: read, so that an old file still counts, and not used
         _text(data["check"], "check")
     if len(out) > MAX_WANTS:

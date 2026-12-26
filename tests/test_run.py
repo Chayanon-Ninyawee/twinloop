@@ -137,9 +137,10 @@ def test_the_agent_has_no_way_to_call_it():
     files = {p.name: p.read_text() for p in Path(twinloop.__file__).parent.rglob("*.py")}
     # projectdoors.py opens what you say yes to at start (.twinloop.toml), and only cli.py runs it.
     # dropping.py asks you about files you dragged into the input box.
-    start = {"tooldoor.add", "folderdoor.open_", "folderdoor.close", "commanddoor.allow", "commanddoor.forget", "mcpdoor.add", "mcpdoor.remove"}
+    start = {"tooldoor.add", "folderdoor.open_", "folderdoor.close", "commanddoor.allow", "commanddoor.forget", "mcpdoor.add", "mcpdoor.remove", "vmdoor.add", "vmdoor.remove",
+             "vmdoor.set_kvm"}
     for name in (".user_command", ".user_packages", ".drop_box", "drop.bring_in", "drop.read_picture", "tooldoor.remove", "projectdoors.Doors", "sites.set_here",
-                 "tooldoor.take_back", "vmdoor.add", "vmdoor.remove", "vmdoor.set_kvm", *start):
+                 "tooldoor.take_back", *start):
         allowed = {"projectdoors.Doors": {"cli.py"}, "sites.set_here": {"projectdoors.py", "gate.py"},
                    "tooldoor.take_back": {"projectdoors.py"},
                    "drop.bring_in": {"dropping.py"}, "drop.read_picture": {"dropping.py"}}.get(name, {"ui.py"} | ({"projectdoors.py"} if name in start else set()))

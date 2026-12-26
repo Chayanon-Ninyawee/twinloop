@@ -190,3 +190,81 @@ async def test_an_editor_that_fails_changes_nothing(edit, gate, monkeypatch):  #
 
 def test_it_is_in_the_help_and_completion():
     assert ":config" in COMMANDS and set(SUBCOMMANDS[":config"]) == {"shared", "user"}
+
+
+# -- images for virtual machines, and KVM: only in your own file -----------------------------------
+
+
+@pytest.fixture
+def image(home):  # noqa: F811
+    file = home / "vms" / "small.img"
+    file.parent.mkdir()
+    file.write_bytes(b"\0" * 510 + b"\x55\xaa" + b"\0" * 512)
+    return file
+
+
+def vms(gate):  # noqa: F811
+    from twinloop import vmdoor
+
+    return [(i.name, i.path, i.format) for i in vmdoor.listed(gate.shop.home, gate.project_root)]
+
+
+async def test_an_image_you_write_is_registered_and_one_you_take_out_is_gone(edit, gate, image):  # noqa: F811
+    seen = await edit("", f'[doors]\nimages = [{{ name = "small", path = "{image}" }}]\n')
+    assert "✓" in seen and vms(gate) == [("small", str(image), "raw")]
+    assert any(m.dst.endswith("/images/small") for m in gate.shop.plan()[0])
+    await edit("", "# none\n")
+    assert vms(gate) == [] and image.exists()
+
+
+async def test_an_image_that_was_in_the_file_already_asks_at_start(start, gate, image):  # noqa: F811
+    text = f'[doors]\nimages = [{{ name = "small", path = "{image}" }}]\n'
+    seen = await start(None, "", local=text)
+    assert "start virtual machines from your disk image" in seen and "the agent can read everything in the image" in seen and vms(gate) == []
+    await start(None, "y", local=text)
+    assert vms(gate) == [("small", str(image), "raw")]
+
+
+@pytest.mark.parametrize("doors_text, why", [
+    ('images = [{ name = "small", path = "vms/small.img" }]', "must be a full path"),
+    ('images = [{ name = "small" }]', "expected { name"),
+    ('images = "small"', "must be a list"),
+    ('kvm = "yes"', "must be true or false"),
+])
+async def test_a_wrong_image_line_is_not_saved(edit, gate, doors_text, why):  # noqa: F811
+    seen = await edit("", f"[doors]\n{doors_text}\n", lines=[""])
+    assert why in seen and "nothing was saved" in seen
+
+
+async def test_what_isnt_an_image_is_not_registered(edit, gate, home):  # noqa: F811
+    (home / "notes.txt").write_text("hello")
+    seen = await edit("", f'[doors]\nimages = [{{ name = "n", path = "{home}/notes.txt" }}]\n')
+    assert "not opened" in seen and "not a disk image" in seen and vms(gate) == []
+
+
+@pytest.mark.parametrize("line", ['images = [{ name = "small", path = "/x/small.img" }]', "kvm = true"])
+async def test_images_and_kvm_cant_be_shared(edit, start, gate, line):  # noqa: F811
+    seen = await edit("shared", f"[doors]\n{line}\n", lines=[""])
+    assert "can't be shared" in seen and not (gate.project_root / PROJECT_FILE).exists()
+    assert "can't be shared" in await start(f"[doors]\n{line}\n")                  # and one that came with the project opens nothing
+
+
+async def test_kvm_is_a_line_of_its_own_with_its_risk(edit, start, gate, monkeypatch):  # noqa: F811
+    from twinloop import vmdoor
+
+    monkeypatch.setattr(vmdoor, "no_kvm", lambda: None)
+    seen = await start(None, "", local="[doors]\nkvm = true\n")
+    assert "with a bug in it, one could get out of the box" in seen and not vmdoor.kvm(gate.project_root)
+    await edit("", "# off\n")
+    await edit("", "[doors]\nkvm = true\n")
+    assert vmdoor.kvm(gate.project_root)
+    await edit("", "[doors]\nkvm = false\n")
+    assert not vmdoor.kvm(gate.project_root)
+
+
+async def test_no_kvm_on_this_computer_says_so(edit, gate, monkeypatch):  # noqa: F811
+    from twinloop import vmdoor
+
+    monkeypatch.setattr(vmdoor, "no_kvm", lambda: "there is no /dev/kvm on this computer")
+    seen = await edit("", "[doors]\nkvm = true\n")
+    assert "not opened" in seen and "there is no /dev/kvm" in seen and not vmdoor.kvm(gate.project_root)

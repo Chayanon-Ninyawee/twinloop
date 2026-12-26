@@ -16,7 +16,7 @@ from pathlib import Path
 from collections.abc import Callable
 from typing import Any
 
-from twinloop import commanddoor, folderdoor, localfile, mcpdoor, projectfile, sites, tooldoor
+from twinloop import commanddoor, folderdoor, localfile, mcpdoor, projectfile, sites, tooldoor, vmdoor
 from twinloop.policy_paths import shown
 from twinloop.projectfile import DOOR_KINDS, FILES, Answer, Want
 from twinloop.render import cut
@@ -231,6 +231,11 @@ class Doors:
             closed = commanddoor.forget(a.opened, self.project)
         elif w.kind == "mcp":
             closed = mcpdoor.remove(w.what, self.project, a.opened)
+        elif w.kind == "image":
+            closed = any(i.name == w.what and i.path == a.opened for i in vmdoor.listed(self.home, self.project)) and vmdoor.remove(w.what, self.project)
+        elif w.kind == "kvm":
+            if closed := vmdoor.kvm(self.project):
+                vmdoor.set_kvm(False, self.project)
         elif w.kind == "site":
             if closed := a.opened in sites.here(self.project):
                 sites.set_here(a.opened, self.project, False)
@@ -327,3 +332,25 @@ class Doors:
             sites.set_here(w.what, self.project, True)
             self._opened(w, w.what)
 
+    async def _image(self, w: Want, asker: Asker) -> None:
+        writable = [b.project for b in self.gate.shop.writable]
+        there = next((i.path for i in vmdoor.listed(self.home, self.project, writable) if i.name == w.what), None)
+        real = os.path.realpath(folderdoor._typed(w.how, self.home))
+        if there == real:
+            return
+        if there is not None:
+            raise ValueError(f"you have another image with this name: {there}")
+        if why := vmdoor.why_not(Path(real), self.home, self.project, writable):
+            raise ValueError(why)
+        vmdoor.look(Path(real))  # ValueError: not an image that can start
+        if await asker.ask(w, f"on this computer: {real}"):
+            self._opened(w, (await asyncio.to_thread(vmdoor.add, w.what, real, self.home, self.project, writable)).path)
+
+    async def _kvm(self, w: Want, asker: Asker) -> None:
+        if vmdoor.kvm(self.project):
+            return
+        if why := vmdoor.no_kvm():
+            raise ValueError(why)
+        if await asker.ask(w):
+            vmdoor.set_kvm(True, self.project)
+            self._opened(w, vmdoor.KVM)

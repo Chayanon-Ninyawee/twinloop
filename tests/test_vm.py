@@ -450,7 +450,8 @@ async def test_a_project_file_sets_nothing_and_asks_for_nothing(proj, tmp_path, 
     assert code == 0 and seen == [VMConfig()] and not vmdoor.kvm(proj)
     for door in ('vm = ["/x.img"]', "kvm = true", 'images = ["/x.img"]'):
         (proj / ".twinloop.toml").write_text(f"[doors]\n{door}\n")
-        assert "unknown door" in load(proj, Rules()).door_error
+        pf = load(proj, Rules())                                                   # the shared file can't ask for one
+        assert ("unknown door" in pf.door_error or "can't be shared" in pf.door_error) and pf.doors == ()
 
 
 # -- KVM ------------------------------------------------------------------------------------------
