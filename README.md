@@ -122,8 +122,11 @@ machine that isn't connected to anything. **Inside it nothing asks**: editing an
 file, deleting, building, testing, scripts, every git command, servers that keep
 running. After each task twinloop brings the work to your project by itself:
 
-- Ordinary files are copied to your project, and `:diff` and `:undo` work as usual. A file you changed too
-  keeps your version.
+- Ordinary files are copied to your project, and `:diff` and `:undo` work as usual.
+- **A file you changed too keeps your version**, and twinloop says so after the task. The agent's version waits in the
+  box: `:waiting` shows the difference between the two, then `y` puts the agent's in place of yours (`:undo` brings yours
+  back), `n` keeps yours and drops the agent's, and Enter leaves both. A `y` counts only if both versions are still the ones
+  you were shown. The agent is told once that you changed the file, and that it can't see your version.
 - New commits come with them, as long as they only add to yours. Rewritten
   history, tags and stashes stay in the box, and so do commits on a branch you have open in
   another worktree or are rebasing. Your git hooks don't run for this, because they could
@@ -132,7 +135,7 @@ running. After each task twinloop brings the work to your project by itself:
   committed since, or any branch while you have staged changes, stays as it is, and it says so.
 - Files that run by themselves (`.envrc`, `.vscode`, `.claude`, git hooks ...),
   files named like secrets, links that lead out of the project, whatever your `deny` and `ask` rules for
-  `Edit(...)` cover, and more than 25 files deleted or emptied **wait**, and so do commits
+  `Edit(...)` cover, and more than 25 files deleted or emptied (`max_deletes` below) **wait**, and so do commits
   holding them. Nothing stops for it: one line says so, and `:waiting` shows
   each change when you want: `y` puts it in the project, `n` drops it, Enter
   leaves it for later. A `y` is for exactly what you saw.
@@ -179,7 +182,17 @@ project, also during a goal or while you're away. It can only choose when, and h
 
 A box that uses more than three quarters of the memory or 2000 processes, or
 leaves less than 2 GB on the disk, is stopped and opened again. This is checked twice a second, so
-a program can go over for a moment.
+a program can go over for a moment. These limits are yours:
+
+```toml
+[box]                       # ~/.config/twinloop/config.toml only: a project file can't change these
+max_deletes = 25            # more files deleted or emptied by one task wait for your yes; 0: every one waits
+memory_percent = 75         # of the computer's memory, 5 to 95
+processes = 2000            # at least 50
+disk_free_mb = 2048         # the box stops when less is left on the disk; at least 100
+```
+
+A wrong value stops twinloop at the start, with the reason.
 
 Everything else is a door out of the box, each with its own risk:
 

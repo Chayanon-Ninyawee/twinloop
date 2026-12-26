@@ -113,7 +113,7 @@ What must hold:
      links): the files they lead to are protected too.
    - `copyback.CopyBack` knows what may not come out by itself: `PROTECTED` names at any depth (keep `sandbox.PROTECTED`
      equal to `policy.PROTECTED_PARTS`), `KEPT_OUT_DIRS`, files that run by themselves, links that lead out. More than
-     `MAX_DELETES` files deleted or emptied wait too.
+     `MAX_DELETES` files deleted or emptied wait too (`[box]` in the user config, `openbox.BoxConfig`: never from a project file).
    - `cli.amain` takes the project's folders out of PATH for twinloop itself; `sandbox.SANDBOX_PATH` keeps the original for
      commands in the box.
    - `abilities.py` (`:access`): every line has example actions, sorted by `gate.preview()`. Never write by hand what asks
@@ -148,7 +148,7 @@ What must hold:
        from there (`homelinks.used_by`). Its names are full paths (`Workshop.whose`), the project's are relative. Undo
        records lie with the folder and carry `by`; `undo._runs_everywhere` joins them to the task. Its installed packages
        are throwaway layers, like the project's.
-     - `bring_out()` holds what runs by itself, with the exact content for the yes; your version wins a conflict; your git
+     - `bring_out()` holds what runs by itself, with the exact content for the yes; your version wins a conflict, and the agent's replaces it only by your yes to both versions shown (`box.Over`); your git
        reads only the box's object files. Commits only move forward. It runs none of your hooks (`box_git.QUIET`): they may
        call a script the agent just changed.
      - Repositories (`box_git.find`, `Box.repos`): a `.git` file is followed only when the other side points back, else a

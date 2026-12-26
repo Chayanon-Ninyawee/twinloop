@@ -267,6 +267,17 @@ form in `CLAUDE.md` still binds, and nothing here loosens it.
 - Auth: twinloop is for personal, single-user use only. Anthropic forbids offering claude.ai login in products for others; the docs don't address the personal
   case. If that changes, switch to API-key auth in the engine only.
 
+## A file both of you changed, and `[box]`
+
+- `Box.bring_out()` never overwrites a file you changed since box and project last agreed (`base`): it is named in `Brought.conflicts`, and if both sides can
+  be read also in `Brought.both`, as a `Held` with the agent's entry and yours. `Repl._answer_held()` (`:waiting`) shows `Box.diff()` (yours to the agent's) for
+  each and asks. `y` sends `Over(theirs, yours)` as the approval: `bring_out()` takes the agent's version only if both entries are still those, with a backup
+  for `:undo`; a plain entry (the yes for a held file) never does. `n` is `Box.discard()`: the box gets your version. Something that can't be read on your
+  side, or a file you saved during the bring-out, stays a plain conflict.
+- `Repl.fill_box()` tells the agent once for each such file (`_both_news`, sent by `_door_news()`): words only.
+- `openbox.BoxConfig` is `[box]` in the user config, parsed by `cli.amain` before the gate is made: `max_deletes` goes to every `Box` the gate makes
+  (`gate._make_box`), the others become `openbox.Limits` for the `Workshop`. Nothing reads these from a project file.
+
 ## Memory
 
 - Plain .md files in `<project>/.twinloop/memory` (or outside, from `[memory]` in the user config only) and the user scope.
@@ -322,6 +333,7 @@ The offline suite runs up to 12 tests at once (`pytest-xdist`; `tests/conftest.p
 | `:open` | `test_folderdoor.py` |
 | `:open ... write` | `test_folder_write.py` |
 | Repositories inside the project | `test_box_repos.py` |
+| `[box]` in the user config (deleted files that wait, memory, processes, disk), and a file both of you changed: the choice in `:waiting` | `test_box_limits.py` |
 | Goals and the reviewer | `test_goal.py`, `test_goal_limits.py`, `test_reviewer.py` |
 | The tester | `test_tester.py` (also with the real Chromium and a real QEMU; fails without them) |
 | Goal drafts | `test_goal_draft.py` |
