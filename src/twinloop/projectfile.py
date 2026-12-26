@@ -54,7 +54,7 @@ STRICTER = {"web": ("allow", "docs", "ask", "deny"), "secrets": ("show", "hide")
             "long_commands": ("ask", "split")}
 SETTINGS = (*STRICTER, "approval_timeout", "notify")
 DOORS = {"folders": ("folder", "name"), "tools": ("tool", "name"), "commands": ("command", "command"), "sites": ("site", "host"), "mcp": ("mcp", "name")}
-DOOR_KINDS = ("folder", "tool", "command", "mcp", "site", "check")
+DOOR_KINDS = ("folder", "tool", "command", "mcp", "site")
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,63}")
 
 LEAVES = "what the agent reads goes to Claude's service, and can leave through every other door"
@@ -84,7 +84,7 @@ class Want:
     @property
     def same(self) -> tuple[str, str]:
         """Two wants with this in common can't both be open."""
-        return (self.kind, "" if self.kind == "check" else self.what)
+        return (self.kind, self.what)
 
     @property
     def title(self) -> str:
@@ -94,8 +94,7 @@ class Want:
                 "tool": f"use your program {self.what} in the box",
                 "command": f"run exactly this on your computer without asking: {self.what}",
                 "mcp": f"start this MCP server in the box, named {self.what}: {self.how}",
-                "site": f"open pages on {self.what} without asking, in this project",
-                "check": f"use this check for goals: {self.what}"}[self.kind]
+                "site": f"open pages on {self.what} without asking, in this project"}[self.kind]
 
     @property
     def risk(self) -> str:
@@ -113,10 +112,8 @@ class Want:
             case "mcp":
                 return ("it can do what the agent's commands in the box can (no network), and its tools speak to the agent in the server's own words, "
                         "which can try to trick it")
-            case "site":
-                return "a page can try to trick the agent: say yes only if the site's owner writes its pages"
             case _:
-                return "it runs only in the box, and decides when a goal is reached: a check that always passes proves nothing"
+                return "a page can try to trick the agent: say yes only if the site's owner writes its pages"
 
 
 @dataclass(frozen=True)
@@ -129,6 +126,7 @@ class ProjectFile:
     stricter: tuple[str, ...] = ()  # the same, to show
     wants: tuple[Want, ...] = ()    # rules that need a yes
     doors: tuple[Want, ...] = ()
+    old_check: bool = False         # it still names a check for goals, from before each goal had its own
 
     def with_yes(self, base: Rules, yes: Iterable[str]) -> Rules:
         """Your rules, made stricter by the file, and looser by what you said
@@ -188,11 +186,8 @@ def _doors(data: Any, file: str = PROJECT_FILE) -> tuple[Want, ...]:
             if any((w.kind, w.what) == (kind, what) for w in out):
                 raise RulesError(f"[doors] {name}: {what!r} is there twice")
             out.append(Want(kind, what, how, why, file))
-    if "check" in data:
-        check = _text(data["check"], "check")
-        if "TWINLOOP_OUTSIDE" in check:
-            raise RulesError("[doors] check only runs in the box")
-        out.append(Want("check", check, file=file))
+    if "check" in data:  # from before every goal had its own: read, so that an old file still counts, and not used
+        _text(data["check"], "check")
     if len(out) > MAX_WANTS:
         raise RulesError(f"[doors] asks for more than {MAX_WANTS} things")
     return tuple(out)
@@ -245,7 +240,8 @@ def load(project: Path, base: Rules, name: str = PROJECT_FILE) -> ProjectFile | 
         doors, door_error = _doors(data.get("doors"), name), ""
     except RulesError as exc:
         doors, door_error = (), str(exc)
-    return ProjectFile(path, "", door_error, rules, strict, shown, wants, doors)
+    old_check = isinstance(data.get("doors"), dict) and "check" in data["doors"]
+    return ProjectFile(path, "", door_error, rules, strict, shown, wants, doors, old_check)
 
 
 # -- your answers -------------------------------------------------------------------

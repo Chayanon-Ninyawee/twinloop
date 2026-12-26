@@ -108,7 +108,7 @@ async def test_a_rule_that_went_and_came_back_asks_again(start, gate):  # noqa: 
     'folders = ["../other"]', 'folders = ["/home"]', 'folders = ["~"]', 'folders = [".ssh"]', 'folders = [{ name = "x", access = "all" }]',
     'folders = [{ name = "x", path = "/etc" }]', 'folders = ["x", "x"]', 'folders = [{ name = "x" }, { name = "x", access = "write" }]',
     'folders = "x"', "folders = [3]", 'tools = ["/bin/sh"]', 'tools = ["a b"]', 'tools = ["x\\ny"]', 'commands = ["a\\nb"]', 'commands = [""]',
-    'commands = [{ command = "x", why = "a\\u001b[2Jb" }]', 'check = "TWINLOOP_OUTSIDE=1 rm x"', "check = 1", 'other = ["x"]',
+    'commands = [{ command = "x", why = "a\\u001b[2Jb" }]', "check = 1", 'other = ["x"]',
     "sites = [" + ", ".join(f'"a{i}.org"' for i in range(21)) + "]", f'commands = ["{"x" * 501}"]',
 ])
 def test_a_wrong_door_opens_none_of_them(project, doors):
@@ -142,7 +142,6 @@ def test_a_broken_answer_file_is_no_yes(tmp_path, text):
 
 pytestmark = needs_bwrap
 ALL = f"""[doors]
-check = "true"
 folders = [{{ name = "lib", why = "shared types" }}]
 tools = ["greet"]
 commands = ["greet a"]
@@ -150,19 +149,19 @@ sites = ["{HOST}"]
 """
 
 
-@pytest.mark.parametrize("answers, terminal", [(["", "", "", "", ""], True), (["q"], True), (["n"] * 5, True), (["yess"] + [" "] * 4, True), ([], False)])
+@pytest.mark.parametrize("answers, terminal", [(["", "", "", ""], True), (["q"], True), (["n"] * 4, True), (["yess"] + [" "] * 3, True), ([], False)])
 async def test_nothing_opens_without_a_yes(start, gate, lib, tool, answers, terminal):  # noqa: F811
     seen = await start(ALL, *answers, terminal=terminal)
     assert opened(gate) == [] and yours(gate) == [] and commanddoor.listed(gate.project_root) == [] and gate.rules.sites == ()
-    assert Saved.load(gate.box.dir).check == "" and "✓" not in seen
-    if answers == ["n"] * 5:
+    assert "✓" not in seen
+    if answers == ["n"] * 4:
         await start(ALL)  # a no is remembered
     elif not terminal:
-        assert "5 things .twinloop.toml asks for are not allowed: start twinloop in a terminal" in seen
+        assert "4 things .twinloop.toml asks for are not allowed: start twinloop in a terminal" in seen
 
 
 async def test_a_yes_opens_each_door_and_removing_it_closes_it(start, gate, log, lib, tool):  # noqa: F811
-    seen = await start(ALL, "y", str(lib), "y", "y", "y", "y")
+    seen = await start(ALL, "y", str(lib), "y", "y", "y")
     assert "the project says: shared types" in seen and str(tool) in seen
     assert "ANSWER = 42" in (await read(gate, lib / "src/code.py")).text
     assert "hello from" in (await sh(gate, "greet a"))[2]
@@ -170,12 +169,11 @@ async def test_a_yes_opens_each_door_and_removing_it_closes_it(start, gate, log,
     assert ok and not asked and "1 words: a" in text
     assert gate.rules.sites == (HOST,) and sites.load() == ()  # for this project only
     assert "only in this project" in await typed(gate, log, ":sites")
-    assert Saved.load(gate.box.dir).check == "true"
     assert "y yes" not in await start(ALL)  # asked once
     seen = await start("")
-    assert seen.count("closed, because") == 5
+    assert seen.count("closed, because") == 4
     assert opened(gate) == [] and yours(gate) == [] and commanddoor.listed(gate.project_root) == [] and gate.rules.sites == ()
-    assert Saved.load(gate.box.dir).check == "" and projectfile.answers(gate.project_root) == {}
+    assert projectfile.answers(gate.project_root) == {}
     await gate.fill_box()
     assert (await read(gate, lib / "src/code.py")).error
 
@@ -189,7 +187,7 @@ async def test_enter_takes_the_folder_next_to_the_project(start, gate, home):  #
 
 
 async def test_only_the_changed_one_asks(start, gate, lib, tool):  # noqa: F811
-    await start(ALL, "y", str(lib), "y", "y", "y", "y")
+    await start(ALL, "y", str(lib), "y", "y", "y")
     seen = await start(ALL.replace('"greet a"', '"greet b"'), "n")
     assert "greet b" in seen and commanddoor.listed(gate.project_root) == [] and len(opened(gate)) == 1
 
@@ -239,18 +237,28 @@ async def test_programs_the_box_has_or_the_computer_hasnt_arent_asked_about(star
     assert "no-such-program, which isn't on this computer" in seen and "y yes" not in seen
 
 
+@pytest.mark.parametrize("which", ["shared", "local"])
+async def test_a_check_in_the_file_does_nothing_any_more_and_says_so(start, gate, which):  # noqa: F811
+    """From before every goal had its own check: it asks nothing, sets nothing, and you're told once per start."""
+    text = '[doors]\ncheck = "touch ran; true"\n'
+    seen = await start(*([text] if which == "shared" else [""]), **({"local": text} if which == "local" else {}))
+    assert "check under [doors]" in seen and "does nothing any more" in seen and "y yes" not in seen and "risk:" not in seen
+    assert Saved.load(gate.box.dir) == Saved() and projectfile.answers(gate.project_root) == {}
+    assert not (gate.project_root / "ran").exists() and not (gate.box.tree / "ran").exists()
+    assert "does nothing any more" not in await start("")
+
+
 async def test_your_own_doors_are_left_alone(start, gate, home, lib, tool):  # noqa: F811
     """What you opened yourself doesn't ask, and stays when the project's wish goes."""
     commanddoor.allow("greet a", home, gate.project_root)
     tooldoor.add(str(tool), home, gate.project_root)
     folderdoor.open_(str(lib), home, gate.project_root, True)
     sites.add(HOST)
-    Saved(check="make test").save(gate.box.dir)
     await start(ALL, "y", str(lib))  # where it is, only you know
     assert opened(gate)[0].write  # not turned into one to read
     await start("")
     assert len(opened(gate)) == 1 and yours(gate) == [str(tool)] and commanddoor.listed(gate.project_root) == ["greet a"]
-    assert gate.rules.sites == (HOST,) and Saved.load(gate.box.dir).check == "make test"
+    assert gate.rules.sites == (HOST,)
 
 
 async def test_what_you_closed_stays_closed(start, gate, log, lib):  # noqa: F811
@@ -452,11 +460,11 @@ async def test_the_agent_neither_sees_nor_changes_it(start, gate, proj, lib):  #
 # -- both files -------------------------------------------------------------------------
 
 async def test_yours_counts_instead_of_the_shared_one(start, gate, lib):  # noqa: F811
-    shared = '[doors]\nfolders = ["lib"]\ncheck = "true"\n'
-    seen = await start(shared, "y", str(lib), "y", local='[doors]\ncheck = "make test"\nfolders = [{ name = "lib", access = "write" }]\n')
-    assert opened(gate)[0].write and Saved.load(gate.box.dir).check == "make test" and seen.count("risk:") == 2
-    await start(shared, "y", "", "y")  # yours went: the shared ones are questions of their own
-    assert not opened(gate)[0].write and Saved.load(gate.box.dir).check == "true"
+    shared = '[doors]\nfolders = ["lib"]\n'
+    seen = await start(shared, "y", str(lib), local='[doors]\nfolders = [{ name = "lib", access = "write" }]\n')
+    assert opened(gate)[0].write and seen.count("risk:") == 1
+    await start(shared, "y", "")  # yours went: the shared one is a question of its own
+    assert not opened(gate)[0].write
 
 
 async def test_a_yes_stays_while_one_of_them_still_asks(start, gate):  # noqa: F811
@@ -505,7 +513,7 @@ def test_answers_from_before_there_were_two_files_still_count(tmp_path):
 async def test_access_says_who_asked_for_each_door(start, gate, log, home, lib, tool):  # noqa: F811
     commanddoor.allow("greet a", home, gate.project_root)
     sites.add("docs.mine.org")
-    await start(f'[permissions]\nlong_commands = "ask"\n[doors]\nsites = ["{HOST}"]\ncheck = "true"\n', "y", "y", "y", "n",
+    await start(f'[permissions]\nlong_commands = "ask"\n[doors]\nsites = ["{HOST}"]\ntools = ["greet"]\n', "y", "y", "n", "y",
                 local=f'[doors]\nfolders = ["{lib}"]\n')
     text = await typed(gate, log, ":access")
     lines = [x.strip() for x in text.split("\n")]
@@ -518,7 +526,7 @@ async def test_access_says_who_asked_for_each_door(start, gate, log, home, lib, 
     assert line(f"pages on {HOST}").endswith("· .twinloop.toml asked, you said yes") and line("docs.mine.org").endswith("in every project")
     assert line("long_commands = ask").endswith("asked, you said yes")
     refused = text[text.index("Asked for, and you said no"):]
-    assert "use this check for goals: true · .twinloop.toml" in refused
+    assert "greet" in refused and "· .twinloop.toml" in refused, refused
 
 
 async def test_a_door_you_opened_anew_is_yours(start, gate, log, lib):  # noqa: F811

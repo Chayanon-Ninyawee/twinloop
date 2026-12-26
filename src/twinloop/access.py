@@ -14,7 +14,6 @@ from typing import Any
 from twinloop import commanddoor, folderdoor, mcpdoor, projectfile, sandbox, sites, tooldoor, vmdoor, wall
 from twinloop.abilities import doors, grouped
 from twinloop.browser import missing, pictures
-from twinloop.goal import Saved
 from twinloop.policy import Verdict
 from twinloop.policy_paths import shown
 from twinloop.screen import missing_text
@@ -70,8 +69,6 @@ def who_asked(gate: Any) -> list[Section]:
             lines.append(f"start VMs from {i.name} ({short(i.path, home)}) · you added it")
         if vmdoor.kvm(project):
             lines.append(f"use {vmdoor.KVM} · you opened it")
-        if check := Saved.load(gate.box.dir).check:
-            add("check", check, f"check for goals: {check}", "you set it")
     every = sites.load()
     for host in rules.sites if rules else ():
         if host in every:

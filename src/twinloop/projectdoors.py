@@ -16,7 +16,6 @@ from pathlib import Path
 from typing import Any
 
 from twinloop import commanddoor, folderdoor, localfile, mcpdoor, projectfile, sites, tooldoor
-from twinloop.goal import Saved
 from twinloop.policy_paths import shown
 from twinloop.projectfile import DOOR_KINDS, FILES, Answer, Want
 from twinloop.render import cut
@@ -121,6 +120,9 @@ class Doors:
                 continue
             if pf.door_error:
                 say(f"twinloop: ignoring [doors] in {pf.path}: {pf.door_error}", err=True)
+            if pf.old_check and self.boxed:
+                say(f"twinloop: check under [doors] in {pf.path.name} does nothing any more: every goal has its own check now, as its last "
+                    "line (check: <command>), or from :goal draft")
             broken = broken or bool(pf.error or pf.door_error)  # rules_for said the first
             asked.update({w.same: w for w in pf.doors})
         kinds = DOOR_KINDS if self.boxed else ("site",)  # the others are doors of the box
@@ -175,11 +177,6 @@ class Doors:
         elif w.kind == "site":
             if closed := a.opened in sites.here(self.project):
                 sites.set_here(a.opened, self.project, False)
-        elif w.kind == "check":
-            saved = Saved.load(self.gate.box.dir)
-            if closed := saved.check == a.opened:
-                saved.check = ""
-                saved.save(self.gate.box.dir)
         if closed:
             if self.log:
                 self.log.write("project_door", {"close": w.kind, "what": w.what, "opened": a.opened})
@@ -269,11 +266,3 @@ class Doors:
             sites.set_here(w.what, self.project, True)
             self._opened(w, w.what)
 
-    async def _check(self, w: Want, asker: Asker) -> None:
-        if Saved.load(self.gate.box.dir).check:  # yours counts
-            return
-        if await asker.ask(w):
-            saved = Saved.load(self.gate.box.dir)
-            saved.check = w.what
-            saved.save(self.gate.box.dir)
-            self._opened(w, w.what)
