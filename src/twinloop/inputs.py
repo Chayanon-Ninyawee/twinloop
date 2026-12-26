@@ -70,7 +70,7 @@ COMMANDS = {
     f"{PREFIX}model": "show or switch model",
     f"{PREFIX}new": "start a fresh conversation",
     f"{PREFIX}search": "find earlier conversations of this project: <words> · then read <n> or continue <n>",
-    f"{PREFIX}image": "add a picture to your next message: <file> · paste (from the clipboard) · remove [n|all] · nothing shows them",
+    f"{PREFIX}image": "add a picture to your next message: <file> · paste (from the clipboard; Ctrl+V does that too) · remove [n|all] · nothing shows them",
     f"{PREFIX}drop": "files you dragged in: nothing shows them · <file or folder> · remove [n|all] · stop (waiting for an upload)",
     f"{PREFIX}compact": "save to memory, then compact the context",
     f"{PREFIX}handoff": "write the work in progress to memory (for Claude Code or a later session)",
@@ -337,6 +337,7 @@ TYPING_PAUSE = 2.0   # an approval doesn't take the keyboard this soon after a k
 DROP_WAIT = 0.15     # some terminals send several dropped files one by one
 UNLOCKED = 10.0      # Tab at a question about a drop counts for so long
 STRAY_KEYS = 0.3     # keys this soon after it did were meant for the box: ignored, too short to notice
+PASTE_PICTURE = f"{PREFIX}image paste"  # Ctrl+V in the box
 SEND_COMMANDS = (f"{PREFIX}w", f"{PREFIX}send", f"{PREFIX}wq", f"{PREFIX}x")
 
 
@@ -449,6 +450,10 @@ class PromptInput:
         def _(event):
             self._at_files.typed_at(event.current_buffer.document.text_before_cursor)
             event.current_buffer.insert_text("@")
+
+        @kb.add("c-v", filter=in_task & vi_insert_mode, eager=True)
+        def _(event):  # a picture in the clipboard: the key is yours, and it only stands for the command
+            self._exit(Cmd(PASTE_PICTURE))
 
         @kb.add(Keys.BracketedPaste, filter=in_task)
         def _(event):  # as prompt_toolkit does it, but an "@" in it isn't one you typed
@@ -686,7 +691,7 @@ class PromptInput:
         if self._drop is not None and self._exit(self._drop):
             self._drop = None
 
-    def _exit(self, result: Drop) -> bool:
+    def _exit(self, result: Drop | Cmd) -> bool:
         app = self.tasks.app
         if not app.is_running or app.future is None or app.future.done():
             return False

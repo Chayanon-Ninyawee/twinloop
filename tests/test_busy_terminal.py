@@ -390,6 +390,30 @@ def test_the_words_a_command_knows_are_listed_after_it(start):
     assert ":queue start" in t.screen
 
 
+@pytest.mark.parametrize("busy", [False, True])
+def test_ctrl_v_takes_the_picture_in_the_clipboard(start, tmp_path, monkeypatch, busy):
+    """As typing `:image paste`: attached and shown, and what you were writing stays."""
+    from tests.test_images import png
+
+    folder = tmp_path / "bin"
+    folder.mkdir()
+    (tmp_path / "shot").write_bytes(png())
+    (folder / "wl-paste").write_text(f"#!{sys.executable}\nimport sys\nif '--list-types' in sys.argv:\n    print('image/png')\n"
+                                     f"else:\n    sys.stdout.buffer.write(open({str(tmp_path / 'shot')!r}, 'rb').read())\n")
+    (folder / "wl-paste").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{folder}:{os.environ['PATH']}")
+    monkeypatch.setenv("WAYLAND_DISPLAY", "x")
+    t = start("slow" if busy else "run")
+    t.until("Thinking…" if busy else "completed")
+    t.pump(0.5)
+    t.send("look at ")
+    t.send("\x16")
+    t.until("attached to your next message: clipboard (PNG")
+    t.pump(0.5)
+    assert "look at" in t.screen and "with your message: clipboard" in t.screen
+    assert "HISTORY" not in t.everything  # nothing was sent by it
+
+
 def test_ctrl_c_still_works_as_a_signal(start):
     t = start("slow")
     t.until("Thinking…")

@@ -755,7 +755,7 @@ filter: a part of the name or path, or only some letters of it in the right orde
 | Command | What it does |
 |---|---|
 | `:image <file>` | Adds a picture to your next message. The path can be relative to the project, start with `~/`, or be what your terminal pastes when you drag a file in. |
-| `:image paste` | Takes the picture from the clipboard, with `wl-paste` (package `wl-clipboard`) on Wayland or `xclip` on X11. |
+| `:image paste`, or Ctrl+V while you type | Takes the picture from the clipboard, with `wl-paste` (package `wl-clipboard`) on Wayland or `xclip` on X11. Ctrl+V takes pictures only: text is pasted as your terminal does it (often Ctrl+Shift+V). |
 | `:image` | Lists what is attached. |
 | `:image remove [n\|all]` | Takes one off again, or all. |
 

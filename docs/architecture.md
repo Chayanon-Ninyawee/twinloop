@@ -41,7 +41,8 @@ Moved out of `CLAUDE.md`, which has to stay short enough to reach the agent whol
   a paste never opens it. The path replaces the `@`: the CLI attaches the file of an `@path` itself, past the gate.
   `CLAUDE_CODE_DISABLE_FILE_MENTIONS` turns that off, but only with the box (`test_options_hardened_against_loosening_extras`
   fixes the environment without one).
-- Pictures: the UI asks `engine.takes_pictures` before it reads one, for `:image` and for dropped ones.
+- Pictures: the UI asks `engine.takes_pictures` before it reads one, for `:image` and for dropped ones. Ctrl+V in the box
+  ends the prompt with `Cmd(inputs.PASTE_PICTURE)`: the same path as the typed command, so nothing else reads the clipboard.
 - **Dropped files** (`drop.py`: parsing, looking, copying; `dropping.py`: the questions and `:drop`). The paste handler calls
   `drop.parse()`, which wants the whole paste to be existing paths (over SSH also likely ones that aren't here). `on_drop` gives the mention for files in the
   project; otherwise the box closes with a `Drop`, 0.15 s later because some terminals send files one by one. Whoever reads the box
