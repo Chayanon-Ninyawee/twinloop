@@ -189,6 +189,7 @@ class Repl:
         self._last_done: Done | None = None
         self.goal: Any = None  # goal.GoalLoop while one is worked on
         self.queue_run: Any = None  # goalqueue.Run while the queue runs
+        self._still_held: list[str] = []          # what waited for your yes when the box was last emptied: a reminder, nothing more
         self.last_out: tuple[Any, list[str]] | None = None  # what the latest empty_box() did, None if it couldn't
         self.goal_config = GoalConfig()  # [goal] (set by the CLI)
         self.review_engine = None  # () -> Engine for a goal's reviewer (set by the CLI); None: no review
@@ -1500,6 +1501,8 @@ class Repl:
             self.r.warn(f"the work is still in the box, it couldn't be brought out: {clean(str(exc))}")
             return False
         self.last_out = res, waiting
+        if not kept:
+            self._still_held = [h.path for h in res.held]
         self._show_refused_notes()
         if moved:
             self.r.dim(f"commits: {self._some(moved)}")
@@ -1919,6 +1922,7 @@ class Repl:
         from twinloop.box import Over
 
         yes: dict[str, Any] = {}
+        later: list[str] = []
         for n, h in enumerate([*res.held, *res.both]):
             box, rel = shop.whose(h.path)
             both = n >= len(res.held)  # a conflict: one version or the other
@@ -1937,6 +1941,12 @@ class Repl:
             elif ans == "n":
                 ok = box.discard(rel)
                 self.r.line("  dropped" if ok else "  couldn't drop it", "" if ok else "red")
+                if not ok and not both:
+                    later.append(h.path)
+            elif not both:
+                later.append(h.path)
+        if not kept:
+            self._still_held = later
         if yes:
             await self.empty_box(yes, kept)
             self.show_changes()
@@ -2853,6 +2863,9 @@ class Repl:
         self._kind = "task" if kind == "goal_round" else kind
         self._last_done = None
         await self.fill_box()
+        if kind == "task" and self.goal is None and self._still_held:
+            n = len(self._still_held)  # said once after the task that made them, and easy to scroll past
+            self.r.line(f"still wait{'s' * (n == 1)} for your yes: {self._some(self._still_held)} · {PREFIX}waiting shows {'them' if n != 1 else 'it'}", "yellow")
         if kind in ("task", "goal_round"):
             self._skill_notes()
             await self.start_mcp()

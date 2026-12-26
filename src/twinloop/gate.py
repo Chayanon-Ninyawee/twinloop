@@ -139,7 +139,7 @@ BOX_GUIDANCE = (
     ":open PATH write to change it too, :allow COMMAND for one exact command on their computer without asking). When the "
     "task ends, twinloop copies your changes and commits to the user's project by itself, so don't try to. Files "
     "that run by themselves on the user's computer (.envrc, .vscode, .claude, git hooks ...) and commits holding them wait "
-    "for the user's yes: mention them at the end. New commits only: rewriting commits the user already has isn't taken "
+    "for the user's yes, which they give with :waiting: mention them and that command at the end. New commits only: rewriting commits the user already has isn't taken "
     "over. Files that may hold passwords or keys (.env, *.pem ...) aren't in the box: work from .env.example or the "
     "code. Build output (dist, target, build ...) stays in the box. A server started with & keeps running until the task "
     "ends or the box restarts (installing packages restarts it). Packages install "
