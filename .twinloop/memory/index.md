@@ -1,4 +1,4 @@
-- [[build-and-test]]: test suites and how to run them in parallel, installed copy vs repo, SDK facts (hooks, mid-task messages, thinking, Ctrl+C)
+- [[build-and-test]]: the test suite (1.5 minutes, 12 tests at once), where the time of the 19 goals went, reading twinloop's logs, installed copy vs repo, SDK facts (hooks, mid-task messages, thinking, Ctrl+C)
 - [[current-work]]: the box and the project doors (`.twinloop.toml`, `.twinloop.local.toml`): built and in use; the user's decisions on the box and approvals; gotchas; what still needs the user
 - [[subagents]]: the `Subagents` tool (built): open items, why the main box shuts, a test gotcha
 - [[feature-queue]]: features planned for `:queue`, what the user asked for, open questions
