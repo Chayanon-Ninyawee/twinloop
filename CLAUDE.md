@@ -19,7 +19,7 @@ What must hold:
   back as `INTERRUPT`, not as SIGINT. Enter never sends.
 - **Folded output** (`folds.py`, `viewer.py`: Ctrl+O, `:show`): only for reading. The viewer counts as composing, and no key
   in it answers anything. A model's words in twinloop's own reports go through `render.quote()` (a bar before every screen
-  line).
+  line). `tail.py` must read or `forget()` all that reaches the terminal.
 - **Other runs** (`runs.py`: reviewer, tester, sub-agents, draft, memory cleanup) are tabs, only for watching: nothing decides by
   them. Start one with `with ui.runs.start(name)`.
 - **While a task runs** all output goes through `render._Screen`: never write to stdout another way during a run. Exactly

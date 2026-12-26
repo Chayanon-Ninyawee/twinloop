@@ -35,6 +35,18 @@ Moved out of `CLAUDE.md`, which has to stay short enough to reach the agent whol
   takes from the list.
   `PromptInput.commands_in_text = False`, so the Repl treats typed text as
   a task; `PlainInput` (True) still parses `:commands` from lines.
+- Room for the command line and its list (`tail.py`, `PromptInput._before_render`): at the bottom of the screen there are no rows
+  for them, and a terminal that scrolls for them can't scroll back, which left empty rows under the box. So the box moves up
+  over the output instead: before a render, `_lift_wanted()` works out how many rows are missing (`Tail.below` is the
+  terminal's own answer about where the box begins, counted down with every row printed since; not known means none are
+  free), the box is erased, the cursor goes up by that many rows, and prompt_toolkit draws from there. When the list closes,
+  the prompt ends or output comes (`print_above`), `_back()` writes the covered rows again from `Tail`, which reads everything
+  that goes to the terminal (`render._Screen.write`, and the box's own echo lines through `_print`) and counts rows as the
+  terminal does. Output that comes while the list is open is under it until it closes. `Tail` forgets everything at what it
+  can't follow (a code that moves the cursor, a tab, another width, a wide character near the edge, the editor, Ctrl+L), and
+  with too few rows known nothing moves: the list opens as it used to, with the empty rows afterwards. A line the terminal
+  broke is written back unbroken, so it still copies whole. Nothing decides by what `Tail` holds. Tests: `test_tail.py`,
+  `test_list_room.py`.
 - `@` (`mentions.py`): `Files` lists the project with `git ls-files` (its own call: no fsmonitor, no fetching, for a folder without
   a repository an empty one elsewhere, so `.gitignore` still counts), in a daemon thread, anew at each typed `@`. Secret files go by
   `secretfiles.py`, as for the box, and names through `shown()`. `FileCompleter` opens only for an `@` the user typed (`_at`), so
@@ -213,6 +225,7 @@ The offline suite runs up to 12 tests at once (`pytest-xdist`; `tests/conftest.p
 | Bugs in your changes (`:review`) | `test_review_command.py` |
 | Other runs (tabs) | `test_runs.py` |
 | Typing while a task runs | `test_busy_input.py`, `test_busy_terminal.py` |
+| Room for the command line and its list at the bottom of the screen | `test_tail.py`, `test_list_room.py` |
 | `@` in the input box | `test_mentions.py` |
 | Pictures in messages (`:image`) | `test_images.py` |
 | Files dragged into the input box, `:drop`, uploads over SSH | `test_drop.py` (`scp` itself isn't run) |
