@@ -33,13 +33,13 @@ LONG_CHARS = 600
 SPLIT_PIECES = 4
 
 
-def too_long(cmd: str) -> str | None:
+def too_long(cmd: str, pieces_allowed: int = SPLIT_PIECES) -> str | None:
     """Why this command is too long to approve at a glance, or None."""
     body = cmd.strip()
     if "\n" in body:
         return "it has several lines"
     pieces, _ = scan(body)
-    if len(pieces) > SPLIT_PIECES:
+    if len(pieces) > pieces_allowed:
         return f"it chains {len(pieces)} commands"
     inner = nested_commands(mask(body))
     if inner:

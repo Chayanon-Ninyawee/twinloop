@@ -174,6 +174,43 @@ class Rule:
 
 
 @dataclass(frozen=True)
+class Approvals:
+    """[approvals] in the user config: how often and how long twinloop asks.
+    A project file can't set any of it. None of these allows anything: a
+    question that isn't sent back, or waits longer, still needs your answer."""
+
+    nudge_after: int = 3            # questions in a task before the next is sent back to the agent once; 0: never
+    chain: int = 4                  # a command that chains more than this is sent back to be split
+    reading_minutes: int = 5        # each v in a question gives you at least this long
+    max_reading_minutes: int = 30   # and all of them together at most this
+
+    @classmethod
+    def parse(cls, data: Any, source: str) -> "Approvals":
+        if data is None:
+            return cls()
+        if not isinstance(data, dict):
+            raise RulesError(f"{source}: [approvals] must be a table")
+        if unknown := set(data) - set(cls.__dataclass_fields__):
+            raise RulesError(f"{source}: unknown approvals setting(s): {', '.join(sorted(unknown))}")
+        for name, low, high in (("nudge_after", 0, 1000), ("chain", 1, 100), ("reading_minutes", 1, 120), ("max_reading_minutes", 1, 600)):
+            v = data.get(name, low)
+            if not isinstance(v, int) or isinstance(v, bool) or not low <= v <= high:
+                raise RulesError(f"{source}: approvals.{name} must be a whole number, {low} to {high}")
+        out = cls(**data)
+        if out.max_reading_minutes < out.reading_minutes:
+            raise RulesError(f"{source}: approvals.max_reading_minutes must be at least reading_minutes ({out.reading_minutes})")
+        return out
+
+    @property
+    def reading(self) -> float:
+        return self.reading_minutes * 60.0
+
+    @property
+    def max_reading(self) -> float:
+        return self.max_reading_minutes * 60.0
+
+
+@dataclass(frozen=True)
 class Rules:
     web: str = "docs"
     approval_timeout: float = 120.0

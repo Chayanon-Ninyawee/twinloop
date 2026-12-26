@@ -54,7 +54,7 @@ from twinloop.engines._stream import stream
 from twinloop.engines.base import ModelInfo
 from twinloop.events import (Done, Error, Event, MessageRead, MessageUnread, Text, TextDelta, ThinkingDelta, ToolRequest, ToolResult,
                              Usage)
-from twinloop.gate import MAX_READING, Emit, PermissionGate
+from twinloop.gate import Emit, PermissionGate
 from twinloop.pictures import Picture
 from twinloop.policy_paths import shown
 
@@ -348,7 +348,7 @@ class ClaudeSDKEngine:
             cli_path=self.cli_path,
             # one call can wait for two answers: "keep going?", then its own,
             # and longer while you read the changes. Too late still blocks.
-            hook_timeout=2 * self.gate.approval_timeout + MAX_READING + 30,
+            hook_timeout=2 * self.gate.approval_timeout + self.gate.max_reading + 30,
             compact_window=self.compact_window,
             web=self.gate.box is None or self.gate.offers("WebFetch"),
             no_notes=self.gate.reviewing,

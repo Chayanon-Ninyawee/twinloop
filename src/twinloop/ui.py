@@ -2166,12 +2166,13 @@ class Repl:
     def _user_rules(user: Path) -> Any:
         """Your own rules, read again. RulesError, ValueError: a mistake in the file."""
         from twinloop.openbox import BoxConfig
-        from twinloop.rules import Rules, load_toml, parse_rules
+        from twinloop.rules import Approvals, Rules, load_toml, parse_rules
 
         if not user.exists():
             return Rules()
         data = load_toml(user)
         BoxConfig.parse(data.get("box"), str(user))
+        Approvals.parse(data.get("approvals"), str(user))
         return parse_rules(data.get("permissions"), str(user))
 
     @property

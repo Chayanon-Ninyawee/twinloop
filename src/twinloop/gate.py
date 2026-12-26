@@ -81,6 +81,7 @@ NO_BUBBLEWRAP = "bubblewrap (bwrap), which the box is made with, can't run here"
 
 # After this many approval prompts in one task, the next one is sent back
 # once. It never blocks an action for good: what's still needed asks.
+# The default; yours is `nudge_after` under [approvals] (rules.Approvals).
 PROMPTS_BEFORE_NUDGE = 3
 NUDGE = (
     "Not run yet, and the user was not asked: this task has asked for approval {n} times since the last "
@@ -89,7 +90,8 @@ NUDGE = (
 )
 
 # Each `v` in an approval gives you this long to read, up to MAX_READING in
-# all. No answer still denies. Engines must wait at least that long.
+# all. No answer still denies. Engines must wait at least that long
+# (gate.max_reading). The defaults; yours are under [approvals].
 READING = 300.0
 MAX_READING = 1800.0
 
@@ -225,10 +227,12 @@ class PermissionGate:
         sandbox_available: Callable[[], bool] | None = None,
         box: bool = False,
         box_config: Any = None,
+        approvals: Any = None,
     ):
         from twinloop.openbox import BoxConfig
 
         self.project_root = project_root.resolve()
+        self.approvals = approvals  # rules.Approvals: from the user config only; None: the defaults above
         self.box_config = box_config or BoxConfig()  # openbox.BoxConfig: your limits, from the user config only
         # box.Box: the agent works on a private copy of the project, and
         # workshop.Workshop runs its tools there (boxed.py judges them).
@@ -1001,6 +1005,37 @@ class PermissionGate:
         for tool_id in list(self._edits):
             self.finished(tool_id)
 
+    def _line_to_offer(self, tool: str, tool_input: dict[str, Any], box: bool) -> str | None:
+        """For a command that asks to run on your computer: the line in your
+        settings that would end the question, if such a command can be
+        allowed at all. Any doubt: none."""
+        from twinloop.policy import OUTSIDE_PREFIX
+
+        command = tool_input.get("command")
+        if tool != "Bash" or box or self.box is None or self.shop is None or not isinstance(command, str):
+            return None
+        if not command.strip().startswith(OUTSIDE_PREFIX + " "):
+            return None
+        try:
+            from twinloop import commanddoor
+
+            return commanddoor.line_for(command, self.shop.home, self.project_root, [b.project for b in self.shop.writable])
+        except Exception:
+            return None
+
+    @property
+    def nudge_after(self) -> int:
+        return self.approvals.nudge_after if self.approvals else PROMPTS_BEFORE_NUDGE
+
+    @property
+    def reading(self) -> float:
+        return self.approvals.reading if self.approvals else READING
+
+    @property
+    def max_reading(self) -> float:
+        """Engines must wait at least this long, on top of the timeout."""
+        return self.approvals.max_reading if self.approvals else MAX_READING
+
     def _long_commands(self) -> str:
         return getattr(self.rules, "long_commands", "split") if self.rules is not None else "split"
 
@@ -1383,11 +1418,11 @@ class PermissionGate:
         if tool == "Bash" and self._long_commands() == "split":
             from twinloop.risk import too_long
 
-            why_long = too_long(str(tool_input.get("command", "")))
+            why_long = too_long(str(tool_input.get("command", "")), *([self.approvals.chain] if self.approvals else []))
             if why_long:
                 return GateResult(False, SPLIT_MESSAGE.format(why=why_long))
         if self.rules is not None and not self.away:
-            if self._asked >= PROMPTS_BEFORE_NUDGE:
+            if (after := self.nudge_after) and self._asked >= after:
                 asked, self._asked = self._asked, 0
                 return GateResult(False, NUDGE.format(n=asked))
             self._asked += 1
@@ -1435,14 +1470,15 @@ class PermissionGate:
         if key is not None:
             self._keys[tool_id] = key
         site = self._site_to_offer(tool, tool_input, decision)
+        line = self._line_to_offer(tool, tool_input, box) if push is None and not changes and risk.level != "high" else None
         if tool == "WebFetch":
             self._fetches[tool_id] = dict(tool_input)
         loop = asyncio.get_running_loop()
         clock = asyncio.timeout(None)
 
         def more_time() -> float:
-            until = min(max(clock.when() or 0, loop.time() + READING),
-                        asked_at + self.approval_timeout + MAX_READING)
+            until = min(max(clock.when() or 0, loop.time() + self.reading),
+                        asked_at + self.approval_timeout + self.max_reading)
             if clock.when() is not None and not clock.expired():
                 clock.reschedule(until)
             return max(0.0, until - loop.time())
@@ -1456,7 +1492,7 @@ class PermissionGate:
                                           timeout=self.approval_timeout, risk=risk.level, notes=risk.ranked(),
                                           long=risk.long, can_sandbox=can_sandbox, sandboxed=box,
                                           about=push.about if push is not None else [], changes=changes, _diff=diff, _checks=checks, _more_time=more_time,
-                                          _future=fut, site=site,
+                                          _future=fut, site=site, line=line,
                                           _on_site=(lambda: self.trust_site(site)) if site else None))
                 asked_at = loop.time()
                 clock.reschedule(asked_at + self.approval_timeout)
