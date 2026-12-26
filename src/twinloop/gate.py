@@ -333,6 +333,14 @@ class PermissionGate:
         async with self.on_box, self.shop.shut():
             return await _to_the_end(self._fill)
 
+    async def waits(self) -> Any:
+        """What waits in the box for the user's yes, without bringing
+        anything out: for the reminder at the start. None: no box."""
+        if self.box is None:
+            return None
+        async with self.on_box, self.shop.shut():
+            return await _to_the_end(self.shop.waits)
+
     async def close_box(self) -> None:
         """End every program in it. The next call opens it again."""
         async with self.on_box, self.shop.shut():

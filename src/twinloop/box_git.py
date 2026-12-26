@@ -259,6 +259,9 @@ def _waiting_file(root: Path, new: str, objects: Path, why_held: Callable[[str],
     return None
 
 
+HOLDS = "a commit holds {}, which waits for your yes"
+
+
 def bring_commits(repo: Repo, box_git: Path, base: dict[str, str], base_head: str | None,
                   why_held: Callable[[str], str | None], record: dict | None = None,
                   have: Callable[[str, str], bool] = lambda rel, commit: False) -> tuple[list[str], list[str]]:
@@ -301,7 +304,7 @@ def bring_commits(repo: Repo, box_git: Path, base: dict[str, str], base_head: st
                 waiting.append(f"{short}: it rewrites commits you already have")
                 continue
             if file := _waiting_file(root, new, objects, why_held, have):
-                waiting.append(f"{short}: a commit holds {file}, which waits for your yes")
+                waiting.append(f"{short}: {HOLDS.format(file)}")
                 continue
             known = git(root, "for-each-ref", "--format=^%(objectname)")
             pack = git(root, "pack-objects", "--revs", "--stdout", "-q", data=f"{new}\n".encode() + known, objects=objects)

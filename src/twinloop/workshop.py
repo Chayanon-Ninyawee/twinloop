@@ -291,6 +291,21 @@ class Workshop:
             waiting += [f"{at}: {x}" for x in waits]
         return res, moved, waiting
 
+    def waits(self) -> Brought:
+        """What bring_out() would hold now, by name (see whose). It moves
+        nothing. Only while shut."""
+        res = self.copy.waits()
+        for box in self.writable:
+            at = box.project
+            try:
+                got = box.waits()
+            except (OSError, ValueError):
+                continue  # bring_out() says what is wrong with it
+            res.held += [replace(h, path=str(at / h.path)) for h in got.held]
+            res.both += [replace(h, path=str(at / h.path)) for h in got.both]
+            res.conflicts += [str(at / x) for x in got.conflicts]
+        return res
+
     def changed(self) -> dict[str, str]:
         """What the agent changed and didn't come out, by name (see whose)."""
         return {**self.copy.changed(), **{str(b.project / rel): how for b in self.writable for rel, how in b.changed().items()}}

@@ -70,6 +70,7 @@ class Held:
     why: str
     entry: Entry | None  # None: the agent deleted it
     yours: Entry | None = None  # for a conflict (Brought.both): what the project had; None: you deleted it
+    batch: bool = False  # held only for being one of many deleted or emptied files: one answer can be for all of them
 
 
 @dataclass(frozen=True)
@@ -573,40 +574,67 @@ class Box:
             backup = Backup(self.project, self.state, command, session, task=task, yours=committed_tops(self.project),
                             reviewed=answering, by=self.by)
             cb = CopyBack(self.tree, self.project, started_ns=started, **self.kept)
-            todo: list[tuple[str, Entry | None]] = []
-            for rel in sorted({*self.base, *mine}):
-                t, b, p = mine.get(rel), self.base.get(rel), theirs.get(rel)
-                if t == b:
-                    continue
-                yes = approved.get(rel)
-                over = isinstance(yes, Over)
-                ok = rel in approved and (yes.theirs if over else yes) == t
-                why = None if ok else self._why_held(cb, rel, t, secret)
-                if why:  # before comparing: "the same as yours" would tell the agent what a secret is
-                    res.held.append(Held(rel, why, t))
-                elif t == p:
-                    self._agree(rel, t)
-                elif p != b or (p is None and _real_dir_chain_ok(self.project, str(Path(rel).parent))  # not through a link
-                                and os.path.lexists(self.project / rel) and not os.path.isdir(self.project / rel)):
-                    if ok and over and p != b and yes.yours == p:  # you saw both and chose the agent's; yours is backed up for :undo
-                        todo.append((rel, t))
-                        continue
-                    res.conflicts.append(rel)
-                    if p != b:
-                        res.both.append(Held(rel, BOTH, t, p))
-                elif not answering or ok:  # answering about held files moves nothing else
-                    todo.append((rel, t))
-            gone = [(r, t) for r, t in todo if r not in approved
-                    and (t is None or (t.digest == EMPTY and t.kind == "file" and r in self.base))]
-            if len(gone) > self.max_deletes:
-                res.held += [Held(r, f"one of {len(gone)} files it deleted or emptied", t) for r, t in gone]
-                todo = [x for x in todo if x not in gone]
+            todo, same = self._sort(res, cb, mine, theirs, secret, approved, answering)
+            for rel, t in same:
+                self._agree(rel, t)
             try:
                 for rel, entry in sorted(todo, key=lambda x: x[1] is not None):  # deletions first
                     self._bring(cb, backup, rel, entry, res)
             finally:
                 backup.finish()
                 self._save()
+        return res
+
+    def _sort(self, res: Brought, cb: CopyBack, mine: dict[str, Entry], theirs: dict[str, Entry], secret: set[str],
+              approved: dict, answering: bool) -> tuple[list[tuple[str, Entry | None]], list[tuple[str, Entry | None]]]:
+        """Which changes wait and why (into res), which may go out, and which
+        are yours already. It changes nothing: bring_out() and waits() must
+        never disagree about what is held."""
+        todo: list[tuple[str, Entry | None]] = []
+        same: list[tuple[str, Entry | None]] = []
+        for rel in sorted({*self.base, *mine}):
+            t, b, p = mine.get(rel), self.base.get(rel), theirs.get(rel)
+            if t == b:
+                continue
+            yes = approved.get(rel)
+            over = isinstance(yes, Over)
+            ok = rel in approved and (yes.theirs if over else yes) == t
+            why = None if ok else self._why_held(cb, rel, t, secret)
+            if why:  # before comparing: "the same as yours" would tell the agent what a secret is
+                res.held.append(Held(rel, why, t))
+            elif t == p:
+                same.append((rel, t))
+            elif p != b or (p is None and _real_dir_chain_ok(self.project, str(Path(rel).parent))  # not through a link
+                            and os.path.lexists(self.project / rel) and not os.path.isdir(self.project / rel)):
+                if ok and over and p != b and yes.yours == p:  # you saw both and chose the agent's; yours is backed up for :undo
+                    todo.append((rel, t))
+                    continue
+                res.conflicts.append(rel)
+                if p != b:
+                    res.both.append(Held(rel, BOTH, t, p))
+            elif not answering or ok:  # answering about held files moves nothing else
+                todo.append((rel, t))
+        gone = [(r, t) for r, t in todo if r not in approved
+                and (t is None or (t.digest == EMPTY and t.kind == "file" and r in self.base))]
+        if len(gone) > self.max_deletes:
+            res.held += [Held(r, f"one of {len(gone)} files it deleted or emptied", t, batch=True) for r, t in gone]
+            todo = [x for x in todo if x not in gone]
+        return todo, same
+
+    def waits(self) -> Brought:
+        """What bring_out() would hold now (held, both, conflicts), without
+        moving or noting anything. Only while shut."""
+        res = Brought()
+        if not self.tree.is_dir():
+            return res
+        with locked(self.tree, self.state), locked(self.project, self.state):
+            cache = {side: dict(seen) for side, seen in self.cache.items()}
+            try:
+                secret = self._not_for_the_agent()
+                mine, theirs = self._scan("tree"), self._scan("project")
+                self._sort(res, CopyBack(self.tree, self.project, started_ns=time.time_ns(), **self.kept), mine, theirs, secret, {}, False)
+            finally:
+                self.cache = cache
         return res
 
     def _bring(self, cb: CopyBack, backup: Backup, rel: str, entry: Entry | None, res: Brought) -> None:

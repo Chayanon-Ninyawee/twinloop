@@ -53,6 +53,8 @@ def _short_time(seconds: float) -> str:
 
 
 PAGE_LINES = 150  # of the changes, for each `v` in an approval
+WAITING_LINES = 200  # of one change in `:waiting`, before `v` shows the rest
+MANY_SHOWN = 30  # names of deleted files in `:waiting`, before `v` shows the rest
 DiffRow = tuple[str, str]  # (text, style)
 
 
@@ -189,6 +191,9 @@ class Repl:
         self._last_done: Done | None = None
         self.goal: Any = None  # goal.GoalLoop while one is worked on
         self.queue_run: Any = None  # goalqueue.Run while the queue runs
+        self._no_news: list[str] = []             # files you said no to that the agent's commits hold, until the agent heard
+        self._still_both: list[str] = []          # the same for files both of you changed
+        self._still_commits: list[str] = []       # and for commits that couldn't come out, with why
         self._still_held: list[str] = []          # what waited for your yes when the box was last emptied: a reminder, nothing more
         self.last_out: tuple[Any, list[str]] | None = None  # what the latest empty_box() did, None if it couldn't
         self.goal_config = GoalConfig()  # [goal] (set by the CLI)
@@ -815,6 +820,25 @@ class Repl:
             return f"{self.engine.model or 'default'} (could not list models)"
         return describe_model(self.engine.model, self._models)
 
+    @property
+    def waits(self) -> int:
+        """How many things wait for you in the box, as far as twinloop saw: only for the status line."""
+        return len(self._still_held) + len(self._still_both) + len(self._still_commits)
+
+    async def look_for_waiting(self) -> None:
+        """At start: what waited when you left still does. Only a look
+        (gate.waits): nothing comes out, and nothing is asked."""
+        if not self._in_box or self._saved_goal().goal:  # a stopped goal's work has its own lines
+            return
+        try:
+            res = await self.gate.waits()
+        except (OSError, ValueError):
+            return  # the first task says what is wrong with the box
+        self._still_held, self._still_both = [h.path for h in res.held], [h.path for h in res.both]
+        if n := len(res.held) + len(res.both):
+            self.r.line(f"from before: {n} change{'s' * (n != 1)} wait{'s' * (n == 1)} for you: {self._some([h.path for h in [*res.held, *res.both]])} · "
+                        f"{PREFIX}waiting shows {'them' if n != 1 else 'it'}", "yellow")
+
     def toolbar(self) -> str:
         n = self.context_tasks
         ctx = "new conversation" if n == 0 else f"{n} task{'s' if n != 1 else ''} in context"
@@ -824,6 +848,8 @@ class Repl:
         if pct is not None:
             ctx += f" · context {pct}% used"
         away = f"AWAY ({PREFIX}away off) · " if self._is_away else ""
+        if n := self.waits:
+            away = f"{n} wait{'s' * (n == 1)} in the box ({PREFIX}waiting) · {away}"
         if self._in_box:
             from twinloop.access import one_line
 
@@ -1467,6 +1493,7 @@ class Repl:
                         f"{PREFIX}waiting shows the difference, and you choose")
             self._both_news = [b for b in both if b not in self._both_told]  # the agent hears of each once
         self._both_told = set(both)
+        self._still_both = list(both)
         if behind := self.gate.shop.git_behind():
             where = self._some([b for b in behind if b])
             self.r.dim(f"your new commits{f' ({where})' if where else ''} aren't in the box: the agent has commits of its own that "
@@ -1502,7 +1529,7 @@ class Repl:
             return False
         self.last_out = res, waiting
         if not kept:
-            self._still_held = [h.path for h in res.held]
+            self._still_held, self._still_both, self._still_commits = [h.path for h in res.held], [h.path for h in res.both], list(waiting)
         self._show_refused_notes()
         if moved:
             self.r.dim(f"commits: {self._some(moved)}")
@@ -1914,7 +1941,7 @@ class Repl:
         if not kept:
             self._note_work()
         try:
-            res, _, _ = await (self.gate.empty_box(kept=kept) if kept else self.gate.empty_box())
+            res, _, commits = await (self.gate.empty_box(kept=kept) if kept else self.gate.empty_box())
             shop = self.gate.kept_shop(kept) if kept else self.gate.shop
         except (OSError, ValueError) as exc:
             self.r.warn(f"couldn't look into the box: {clean(str(exc))}")
@@ -1923,34 +1950,102 @@ class Repl:
 
         yes: dict[str, Any] = {}
         later: list[str] = []
-        for n, h in enumerate([*res.held, *res.both]):
+        dropped: list[str] = []
+
+        def drop(h: Any, both: bool = False, say: bool = True) -> bool:
             box, rel = shop.whose(h.path)
-            both = n >= len(res.held)  # a conflict: one version or the other
+            ok = box.discard(rel)
+            if say or not ok:
+                self.r.line("  dropped" if ok else f"  couldn't drop {shown(h.path)}", "" if ok else "red")
+            if ok:
+                dropped.append(h.path)
+            elif not both:
+                later.append(h.path)
+            return ok
+
+        many = [h for h in res.held if h.batch]
+        if len(many) > 1 and await self._answer_many(many, yes, later, drop):
+            many = []  # one by one
+        elif len(many) < 2:
+            many = []
+        one = [h for h in res.held if h not in many]
+        for n, h in enumerate([*one, *res.both]):
+            box, rel = shop.whose(h.path)
+            both = n >= len(one)  # a conflict: one version or the other
             lines = box.diff(dataclasses.replace(h, path=rel))
             files = [(h.path, lines)]
             checks = worth_checking(files)
             self.r.line(f"{shown(h.path)}: {clean(h.why)}", "bold")
-            self._print_diff(files, 200, checks)
+            self._print_diff(files, WAITING_LINES, checks)
             self.r.worth_checking(checks)
             where = "the project" if box is shop.copy else "that folder"
-            ask = (f"  y the agent's version replaces yours ({PREFIX}undo brings yours back) · n keep yours and drop the agent's · Enter decide later "
-                   if both else f"  y put it in {where} · n drop it · Enter decide later ")
+            more = len(lines) > WAITING_LINES
+            ask = (f"  y the agent's version replaces yours ({PREFIX}undo brings yours back) · n keep yours and drop the agent's · "
+                   if both else f"  y put it in {where} · n drop it · ") + ("v all of it · " if more else "") + "Enter decide later "
             ans = (await self.read_line(ask, "approval") or "").strip().lower()
+            if ans == "v" and more:  # once: the question after it is the same, for the same content
+                self._print_diff(files, len(lines), checks)
+                self.r.worth_checking(checks)
+                ans = (await self.read_line(ask.replace("v all of it · ", ""), "approval") or "").strip().lower()
             if ans == "y":
                 yes[h.path] = Over(h.entry, h.yours) if both else h.entry
             elif ans == "n":
-                ok = box.discard(rel)
-                self.r.line("  dropped" if ok else "  couldn't drop it", "" if ok else "red")
-                if not ok and not both:
-                    later.append(h.path)
+                drop(h, both)
             elif not both:
                 later.append(h.path)
         if not kept:
             self._still_held = later
-        if yes:
+        if yes or dropped:  # also after a no: a commit that only waited for that file can come out now
             await self.empty_box(yes, kept)
-            self.show_changes()
-        return bool(res.held or res.both)
+            if yes:
+                self.show_changes()
+            commits = self.last_out[1] if self.last_out else commits
+        else:
+            for why in commits:
+                self.r.warn(f"commits still in the box: {shown(why)}")
+        self._commits_without(dropped, commits)
+        return bool(res.held or res.both or commits)
+
+    async def _answer_many(self, many: list[Any], yes: dict[str, Any], later: list[str], drop: Callable[..., bool]) -> bool:
+        """The files held only because the agent deleted or emptied so many
+        at once: one answer for all of them. True: you want them one by one."""
+        names = [f"{shown(h.path)} ({'deleted' if h.entry is None else 'emptied'})" for h in many]
+        self.r.line(f"{len(many)} files the agent deleted or emptied wait together, because that is more than your limit "
+                    f"(max_deletes under [box]):", "bold")
+        for name in names[:MANY_SHOWN]:
+            self.r.line(f"  {name}", "red")
+        more = len(names) > MANY_SHOWN
+        if more:
+            self.r.dim(f"  ... {len(names) - MANY_SHOWN} more")
+        ask = (f"  y all {len(many)} go to the project ({PREFIX}undo brings them back) · n drop all: the box gets yours back · o one by one · "
+               + ("v all the names · " if more else "") + "Enter decide later ")
+        ans = (await self.read_line(ask, "approval") or "").strip().lower()
+        if ans == "v" and more:
+            for name in names[MANY_SHOWN:]:
+                self.r.line(f"  {name}", "red")
+            ans = (await self.read_line(ask.replace("v all the names · ", ""), "approval") or "").strip().lower()
+        if ans == "o":
+            return True
+        if ans == "y":
+            yes.update({h.path: h.entry for h in many})
+        elif ans == "n":
+            n = sum(drop(h, say=False) for h in many)
+            self.r.line(f"  dropped {n} of {len(many)}", "" if n == len(many) else "red")
+        else:
+            later += [h.path for h in many]
+        return False
+
+    def _commits_without(self, dropped: list[str], commits: list[str]) -> None:
+        """You said no to a file that the agent's commits hold: they can never
+        come out as they are. Said to you, and to the agent with its next task."""
+        from twinloop.box_git import HOLDS
+
+        stuck = [d for d in dropped if any(HOLDS.format(d) in why for why in commits)]
+        if not stuck:
+            return
+        self.r.line(f"  you said no to {self._some(stuck)}, but the agent's commits still hold {'it' if len(stuck) == 1 else 'them'}: those commits stay in "
+                    "the box until the agent commits again without. It is told so with your next task.", "yellow")
+        self._no_news += [d for d in stuck if d not in self._no_news]
 
     def _note_work(self, notes: list[str] | None = None) -> None:
         """What `:rewind` needs to know of the latest task, in the log too:
@@ -2767,6 +2862,12 @@ class Repl:
                         + ". The project has the user's version; the box still has yours, and you can't see theirs. The user decides which one "
                         "stays. Until then don't build on your version of these files more than the task needs, and say so in your answer.]")
             self._both_news = []
+        if self._no_news:
+            news.append("[twinloop: the user said no to these files, and they are back to the user's version in the box: "
+                        + ", ".join(shown(n) for n in self._no_news[:20]) + ". Your commits that hold them can't reach the user's "
+                        "repository as they are. If the task allows, make those commits again without these files (new commits of "
+                        "yours may be rewritten); else say so in your answer.]")
+            self._no_news = []
         if self._seq_hint:  # only words for the agent (skill_hints.for_the_agent)
             news.append(self._seq_hint)
             self._seq_hint = ""
@@ -2866,6 +2967,9 @@ class Repl:
         if kind == "task" and self.goal is None and self._still_held:
             n = len(self._still_held)  # said once after the task that made them, and easy to scroll past
             self.r.line(f"still wait{'s' * (n == 1)} for your yes: {self._some(self._still_held)} · {PREFIX}waiting shows {'them' if n != 1 else 'it'}", "yellow")
+        if kind == "task" and self.goal is None and self._still_commits:
+            n = len(self._still_commits)
+            self.r.line(f"{n} branch{'es' * (n != 1)} with commits of the agent's still wait{'s' * (n == 1)} in the box · {PREFIX}waiting says why", "yellow")
         if kind in ("task", "goal_round"):
             self._skill_notes()
             await self.start_mcp()
@@ -2989,6 +3093,7 @@ class Repl:
             goalqueue.at_start(self)
             self.tell_old_check()
             self._skill_notes(after=True)
+            await self.look_for_waiting()
         self._mail_problems()
         while not self.exit_requested:
             for note in self._notes:
