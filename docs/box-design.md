@@ -244,6 +244,8 @@ See "Mails" in `architecture.md`.
 - **Proposals.** `propose` only keeps the files outside the box (`proposed-skills.json`), and refuses characters that can't be seen, very long lines, runs of empty lines
   and what looks like a key. After the task one line says so: no question, because a key typed for something else could answer it. `:skill new` shows all of it, a
   screen at a time; only after the last part is there a `y`. `save()` writes exactly what was shown, and moves the old version aside (`replaced-skills`).
+  For a name that exists it first shows what changes against the skill the agent loads. After a task with a loaded skill the agent gets a hint to propose a new
+  version if the skill was wrong (`skills.hint`, only words). Both are in `docs/architecture.md`, "Skills".
 
 ## The browser
 

@@ -199,6 +199,20 @@ Moved out of `CLAUDE.md`, which has to stay short enough to reach the agent whol
 - `Waiting` is one approval: its timer starts when it's shown, anew at each `v`, and an answer takes back a mail that isn't out yet.
 - A failure is one line (`Repl.mail_failed()`), kept for later while a question is on the screen.
 
+## Skills: the hint after a task, and the diff in `:skill new`
+
+The rest is in `docs/box-design.md`, "Skills".
+
+- **The hint.** `Skills.run` notes each loaded skill in `in_task`. When `run_one` starts a `"task"`, it takes that list (`take_loaded()`), and `_door_news()` puts
+  `skills.hint(names)` in front of the message, with the other news: the skills loaded in the task before, once, with no turn of its own. A goal's first round is a
+  `"task"` with `ui.goal` set: the list is taken and dropped there, the `"goal_round"`s don't take it, so the first message after the goal names all that the goal
+  loaded. `new_conversation()` empties it; a compaction or checkpoint leaves it for the next message. The hint is only words: it asks for a new version if an instruction
+  was wrong, out of date or missing, and keeps the limit of one proposal for a task. A proposal goes the same way as any other.
+- **The diff.** `_look_at_proposals()` asks `Skills.named(name)` for the skill the agent loads under that name (the one `find()` lets win; if none is usable, the first
+  whose files can be read, and the line says it isn't used) and shows `Proposal.against()` before the whole text: lines and files added and removed (`compare()`, which
+  also draws the diff for `:trust`). Other skills with the name are named with their folder, and that the diff isn't against them. All of it is in the rows that must be
+  read to the end before there is a `y`, and `save()` is unchanged.
+
 ## Memory
 
 - Plain .md files in `<project>/.twinloop/memory` (or outside, from `[memory]` in the user config only) and the user scope.
@@ -262,7 +276,7 @@ The offline suite runs up to 12 tests at once (`pytest-xdist`; `tests/conftest.p
 | Sub-agents | `test_subagents.py` |
 | Questions of the agent | `test_questions.py` |
 | The agent's task list, `:todo` | `test_todo.py` |
-| Skills, `:skill`: the format, trust, no rights, proposals | `test_skills.py` |
+| Skills, `:skill`: the format, trust, no rights, proposals, the hint after a task, the diff in `:skill new` | `test_skills.py` |
 | The browser | `test_browser.py` (the real Chromium; fails without it) |
 | The screen | `test_screen.py` (a real sway, Xwayland, foot and zenity; fails without them) |
 | Virtual machines, `:vm` | `test_vm.py` (a real QEMU with a tiny system from `tests/tiny_vm`, made with gcc; fails without them) |

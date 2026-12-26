@@ -931,6 +931,13 @@ The agent sees only the names and descriptions, and loads the whole text when a 
   It can still give the agent bad advice, so read a project's skill before you trust it.
 - **The agent can propose one** after a task. twinloop tells you in one line. `:skill new` shows all of it, then `y` saves it for all your projects and `p` for this one.
   Until then nothing is saved. If it replaces one, the old version is kept in `~/.local/state/twinloop/replaced-skills/`.
+- **A skill that was wrong can get better.** After a task in which the agent loaded a skill, twinloop puts a hint in front of your next message in the same
+  conversation: if the agent had to work around an instruction that was wrong, out of date or missing, it should propose a new version. The hint names only the skills
+  of that task, comes once, and costs no extra turn. A `:goal` counts as one task: its rounds get no hint, the first message after it does. It's only text for the agent:
+  nothing is saved or allowed by it, and there is still at most one proposal for a task.
+- **`:skill new` shows what a new version changes.** If the proposal has the name of a skill there is, you first see the lines added and removed and the files added
+  and removed, against the one the agent loads, and then the whole new text. If the name exists both in your folder and in the project, it says where the other one is,
+  and that the diff isn't against it. A proposal with a new name is shown as before.
 - Links in a skill, or a name that isn't its folder's, make it unusable. Files that may hold passwords or keys are left out.
 - `deny = ["Skill"]` under `[permissions]` turns them off for the agent. They need the box.
 
