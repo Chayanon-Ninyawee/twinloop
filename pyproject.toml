@@ -11,6 +11,7 @@ dependencies = [
     "claude-agent-sdk>=0.2.202",
     "prompt-toolkit>=3.0.53",
     "rich>=15.0.0",
+    "tomlkit>=0.15.3",
 ]
 
 [build-system]

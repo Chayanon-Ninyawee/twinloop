@@ -647,8 +647,7 @@ class Repl:
         elif choice == "site":
             try:
                 ev.approve_site()
-                self.r.line(f"  ✓ allowed, and {ev.site} is trusted from now on ({PREFIX}sites remove {ev.site} undoes it)",
-                            "green")
+                self.r.line(f"  ✓ allowed, and {ev.site} is trusted in this project from now on{self._site_to_config(ev.site)}", "green")
             except OSError as exc:
                 ev.approve()
                 self.r.warn(f"  allowed once; couldn't save the site: {exc}")
@@ -2151,6 +2150,20 @@ class Repl:
         await self.fill_box()
         self.r.line(f"  {name} is saved" + (f": {len(new)} new line{'s' * (len(new) != 1)} of yours count{'s' * (len(new) == 1)} now" if new else "")
                     + f" · {PREFIX}access shows what the agent can reach", "green")
+
+    def _site_to_config(self, host: str) -> str:
+        """Your yes to a site at a question becomes a line in your own file for
+        this project, as if you had written it with `:config`. What to say."""
+        from twinloop import configfile, projectfile
+        from twinloop.rules import LOCAL_FILE
+
+        project = self.gate.project_root
+        try:
+            configfile.add(project, "sites", host)
+        except (OSError, ValueError) as exc:
+            return f" · it couldn't be written into {LOCAL_FILE} ({clean(str(exc))}), so only twinloop knows it"
+        projectfile.answer(project, projectfile.Want("site", host, file=LOCAL_FILE).key, projectfile.Answer(True, host, LOCAL_FILE))
+        return f" · it's a line in {LOCAL_FILE} now ({PREFIX}config)"
 
     @staticmethod
     def _user_rules(user: Path) -> Any:

@@ -114,3 +114,53 @@ async def edit_in_place(path: Path) -> None:
     done = await asyncio.to_thread(subprocess.run, [*editor(), str(path)], cwd=Path.home())
     if done.returncode:
         raise OSError(f"{editor()[0]} ended with an error")
+
+
+# -- lines twinloop writes for you -----------------------------------------------------------------
+
+def with_item(text: str, key: str, item: str | bool | dict[str, str]) -> str:
+    """The file's text with one more entry under [doors]: `key` is a list
+    (folders, tools, commands, sites, mcp, images) or `kvm`. Your comments and
+    layout stay. ValueError: the file can't be read as it is."""
+    import tomlkit
+    from tomlkit.exceptions import TOMLKitError
+
+    try:
+        doc = tomlkit.parse(text)
+        doors = doc.get("doors")
+        if doors is None:
+            doors = doc["doors"] = tomlkit.table()
+        if isinstance(item, bool):
+            doors[key] = item
+            return tomlkit.dumps(doc)
+        have = doors.get(key)
+        if have is None:
+            have = doors[key] = tomlkit.array()
+        if isinstance(item, dict):
+            row = tomlkit.inline_table()
+            row.update(item)
+            item = row
+        if not any(x == item for x in have):
+            have.append(item)
+        return tomlkit.dumps(doc)
+    except (TOMLKitError, AttributeError, TypeError, ValueError) as exc:
+        raise ValueError(str(exc) or type(exc).__name__) from None
+
+
+def add(project: Path, key: str, item: str | bool | dict[str, str]) -> bool:
+    """Write one entry into your own file for this project. False: it was
+    there. OSError, ValueError: not written, and the file is as it was."""
+    from twinloop import projectfile
+    from twinloop.rules import Rules
+
+    old = read(project, LOCAL_FILE)
+    text = "" if old is None else old.decode("utf-8")
+    new = with_item(text, key, item)
+    if new == text:
+        return False
+    pf = projectfile.parsed(new.encode("utf-8"), project / LOCAL_FILE, Rules(), LOCAL_FILE)
+    if pf.error or pf.door_error:
+        raise ValueError(pf.error or pf.door_error)
+    write(project, LOCAL_FILE, new.encode("utf-8"))
+    localfile.keep_out_of_git(project)
+    return True

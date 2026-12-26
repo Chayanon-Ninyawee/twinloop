@@ -124,7 +124,24 @@ async def test_trusting_from_the_prompt_lasts(project, log):
     eng, g, out = await _chat(project, log, ["go", "t", "n"], script)
     assert f"t always trust {HOST}" in out and out.count("needs approval") == 2 and "could carry" in out
     assert [s.input["url"] for s in eng.executed] == [PAGE, f"https://{HOST}/other"]
-    assert sites.load() == (HOST,)
+    assert sites.here(project) == (HOST,) and sites.load() == ()                 # in this project, not everywhere
+    assert (project / ".twinloop.local.toml").read_text() == f'[doors]\nsites = ["{HOST}"]\n' and "it's a line in .twinloop.local.toml now" in out
+    from twinloop import projectfile
+
+    assert [(w.kind, w.what, a.yes, a.file) for w, a in projectfile.answered(project)] == [("site", HOST, True, ".twinloop.local.toml")]
+
+
+async def test_the_line_goes_into_your_file_and_your_comments_stay(project, log):
+    (project / ".twinloop.local.toml").write_text('# mine\n[doors]\nsites = ["a.example.org"]  # the first\ntools = ["rg"]\n')
+    await _chat(project, log, ["go", "t"], [fetch(PAGE)])
+    assert (project / ".twinloop.local.toml").read_text() == f'# mine\n[doors]\nsites = ["a.example.org", "{HOST}"]  # the first\ntools = ["rg"]\n'
+
+
+async def test_a_file_that_cant_be_read_is_left_alone_and_the_site_is_still_trusted(project, log):
+    (project / ".twinloop.local.toml").write_text("[doors\n")
+    eng, g, out = await _chat(project, log, ["go", "t"], [fetch(PAGE)])
+    assert "couldn't be written into .twinloop.local.toml" in out and (project / ".twinloop.local.toml").read_text() == "[doors\n"
+    assert len(eng.executed) == 1 and sites.here(project) == (HOST,)
 
 
 async def test_not_offered_where_strangers_post(project, log):
@@ -140,7 +157,7 @@ async def test_if_the_list_cannot_be_saved_it_is_allowed_once(project, log, monk
     def broken(*_a):
         raise OSError("disk full")
 
-    monkeypatch.setattr(sites, "_save", broken)
+    monkeypatch.setattr(sites, "set_here", broken)
     eng, g, out = await _chat(project, log, ["go", "t"], [fetch(PAGE)])
     assert "allowed once" in out and len(eng.executed) == 1 and g.rules.sites == ()
 

@@ -1100,18 +1100,13 @@ class PermissionGate:
         return host if host and host not in self.rules.sites and sites.why_not(host) is None else None
 
     def trust_site(self, host: str, trusted: bool = True) -> None:
-        """You trust this site for good, or no longer. Waiting fetches that
-        this allows are answered too."""
+        """You trust this site in this project for good, or no longer. Waiting
+        fetches that this allows are answered too."""
         from twinloop import sites
 
         if self.rules is None:
             return
-        if trusted:
-            sites.add(host)
-        else:
-            sites.remove(host)
-            if host in sites.here(self.project_root):
-                sites.set_here(host, self.project_root, False)
+        sites.set_here(host, self.project_root, trusted)  # for this project: ui.py writes the line into your own file for it
         self.rules = dataclasses.replace(self.rules, sites=sites.for_project(self.project_root))
         self.session_allowed.discard(f"WebFetch:{host}")
         if self.log:

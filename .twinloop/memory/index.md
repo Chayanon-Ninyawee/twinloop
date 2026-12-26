@@ -16,3 +16,4 @@
 - [[notify]]: mails while away, `:notify` (built): not tried with a real mail program, decisions the user hasn't confirmed
 - [[review-command]]: the `:review` command (built): not tried with a real model, decisions the user hasn't confirmed, a git gotcha
 - [[drop]]: files dragged into the input box, `:drop`, uploads over SSH (built): not tried with a real file manager or `scp`, decisions the user hasn't confirmed
+- [[feature-review]]: going through all 41 features with the user one at a time: where we are, what was changed and decided
