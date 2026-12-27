@@ -372,6 +372,8 @@ async def test_one_mail_for_each_wait_in_fixed_words(gate, proj, log, clock, pos
     assert f"  Goal: Make it\n  Waiting until: {reset_time(T + 7260, T)}\n  It goes on by itself then.\n" in body(first)
     assert "When the limit resets isn't known, so it's tried again then." in body(second)
     for raw in (p.read_bytes() for p in post.files):
+        # Not the id and the date, which twinloop makes itself: their digits are chance, and were "429" now and then.
+        raw = b"\n".join(line for line in raw.split(b"\n") if not line.startswith((b"Message-ID:", b"Date:")))
         assert b"AGENTWORDS" not in raw and b"SECONDLINE" not in raw and b"429" not in raw
     assert [r["events"] for r in records(log, "mail")] == [["limit"], ["limit"]]
 
