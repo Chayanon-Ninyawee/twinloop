@@ -431,7 +431,7 @@ class Repl:
                 asyncio.get_running_loop().create_task(self.engine.cancel())
         elif cmd == f"{PREFIX}exit":
             self.r.warn(f"a task is running: Ctrl+C cancels it, {PREFIX}q! cancels it and quits")
-        elif cmd in [f"{PREFIX}{c}" for c in ("help", "access", "model", "diff", "away", "approvals", "show", "image", "drop", "todo")]:
+        elif cmd in [f"{PREFIX}{c}" for c in ("help", "access", "model", "diff", "away", "approvals", "usage", "show", "image", "drop", "todo")]:
             await self.command(line)
         elif cmd == f"{PREFIX}skill" and not parsed[1].strip():
             self.show_skills()
@@ -920,6 +920,8 @@ class Repl:
             await self.cmd_mcp(arg.strip())
         elif cmd == f"{PREFIX}approvals":
             self.cmd_approvals(arg.strip())
+        elif cmd == f"{PREFIX}usage":
+            await self.cmd_usage(arg.strip())
         elif cmd == f"{PREFIX}away":
             self.cmd_away(arg.strip())
         elif cmd == f"{PREFIX}notify":
@@ -1679,12 +1681,13 @@ class Repl:
             self.r.warn(f"{PREFIX}goal {word}: no goal has the number {shown(number)} · {PREFIX}goal shows the list")
         return item
 
-    async def _new_goal(self, goal: str, check: str, freeze: list[str]) -> None:
+    async def _new_goal(self, goal: str, check: str, freeze: list[str], draft: int = 0) -> None:
         """A goal you typed, or said yes to. It starts if nothing runs and
-        nothing is before it; else it waits its turn."""
+        nothing is before it; else it waits its turn. draft: the new tokens
+        its draft took, for the log."""
         busy = self.running or self.goal is not None or self.queue_run is not None
         before = self._saved_goal().goal or any(i.state == goalqueue.WAITING for i in goalqueue.load(self.gate.box.dir))
-        item = goalqueue.put(self, goal, check, freeze, starts=not busy and not before)
+        item = goalqueue.put(self, goal, check, freeze, starts=not busy and not before, draft=draft)
         if not busy and not before:
             await goalqueue.start(self, here=item)
 
@@ -1729,12 +1732,13 @@ class Repl:
         await self.fill_box()
         if self._saved_goal().goal:
             self.r.dim("the work of the goal that stopped is still in the box, so the draft sees it. A new goal waits until that one is continued, brought out or dropped.")
-        accepted = await Drafting(self, idea).run()
+        drafting = Drafting(self, idea)
+        accepted = await drafting.run()
         self._last_done = None  # unread messages go back to the box
         if accepted is None:
             self.r.dim("  nothing was saved or started")
         else:
-            await self._new_goal(accepted.text(), accepted.check, accepted.freeze)
+            await self._new_goal(accepted.text(), accepted.check, accepted.freeze, drafting.tokens)
 
     def freezable(self, raw: str) -> str | None:
         """The name of a file or folder in the project that the agent sees, or None."""
@@ -2678,6 +2682,21 @@ class Repl:
         yes = sum(p.answer.startswith("allowed") for p in past)
         self.r.dim(f"  latest {len(past)}: {yes} allowed, {len(past) - yes} not"
                    + ("" if arg or len(past) < 20 else f" · {PREFIX}approvals all shows more"))
+
+    async def cmd_usage(self, arg: str) -> None:
+        """Where the tokens and the time went, from the logs (usage.py). Only shows; saves nothing."""
+        from twinloop import usage
+
+        if self.gate is None:
+            self.r.warn("no permission gate attached")
+            return
+        if arg not in ("", "all"):
+            self.r.warn(f"usage: {PREFIX}usage [all]")
+            return
+        ids = [t.id for t in self.turns]
+        report = await asyncio.to_thread(usage.read, self.log.path.parent, self.gate.project_root, ids)  # logs can be big
+        for text, style in usage.lines(report, arg == "all", command=f"{PREFIX}usage"):
+            self.r.line(text, style)
 
     async def show_access(self) -> None:
         """Everything the agent can reach, from the list that builds the box."""

@@ -80,6 +80,7 @@ COMMANDS = {
     f"{PREFIX}config": "your editor on twinloop's settings (folders, programs, commands, sites, MCP servers, VM images, rules): for this project, yours alone · shared (the project's file, for everyone) · user (all your projects)",
     f"{PREFIX}mcp": "what the MCP servers in the box offer now, and why one can't be used",
     f"{PREFIX}approvals": "what asked for your approval before, and your answers (all: more)",
+    f"{PREFIX}usage": "where the tokens and the time went, from twinloop's logs: this conversation, the latest goals, the last days (all: every goal and day)",
     f"{PREFIX}waiting": "changes that wait for your yes before they reach the project",
     f"{PREFIX}goal": "work until its check passes: <goal>, with a last line check: <command> (and freeze: <files>); it waits its turn if something is before it · nothing shows the list · draft <idea> · continue [n] [your answer] · also <more> · out [n] · drop [n] · aside · move <n> <to> · remove <n>",
     f"{PREFIX}away": "deny what needs approval at once and list it for later (off: you're back)",
@@ -136,6 +137,7 @@ SUBCOMMANDS: dict[str, dict[str, str]] = {
     f"{PREFIX}drop": {"remove": "[n|all]", "stop": "stop waiting for an upload"},
     f"{PREFIX}drop remove": {"all": ""},
     f"{PREFIX}approvals": {"all": "more of them"},
+    f"{PREFIX}usage": {"all": "every goal and day there are logs for"},
     f"{PREFIX}goal": {
         "draft": "<idea>: the agent writes the goal and its check, you say yes",
         "continue": "[your answer]: go on with the stopped goal, then with those that wait · <n> [your answer]: with work that was set aside",
