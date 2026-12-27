@@ -62,13 +62,15 @@ Moved out of `CLAUDE.md`, which should stay short: all of it is in every task's 
   a paste never opens it. The path replaces the `@`: the CLI attaches the file of an `@path` itself, past the gate.
   `CLAUDE_CODE_DISABLE_FILE_MENTIONS` turns that off, but only with the box (`test_options_hardened_against_loosening_extras`
   fixes the environment without one).
-- Pictures: the UI asks `engine.takes_pictures` before it reads one, for `:image` and for dropped ones. Ctrl+V in the box
-  ends the prompt with `Cmd(inputs.PASTE_PICTURE)`: the same path as the typed command, so nothing else reads the clipboard.
+- Ctrl+V in the box ends the prompt with `Drop(clipboard=True)`, which goes the way of every drop to `Dropping.handle()` and from there to
+  `Dropping.paste()`: the only caller of `pictures.from_clipboard()`. It checks the picture (`pictures.check()`), writes it with `drop.put_in()`
+  as `paste-<n>.<kind>` among the copies and puts its path into the unsent text (`PromptInput.insert()`). No question is asked. Without a
+  box there is no folder for copies, so it only says that it needs the box, and the clipboard isn't read.
 - **Dropped files** (`drop.py`: parsing, looking, copying; `dropping.py`: the questions and `:drop`). The paste handler calls
   `drop.parse()`, which wants the whole paste to be existing paths (over SSH also likely ones that aren't here). `on_drop` gives the mention for files in the
   project; otherwise the box closes with a `Drop`, 0.15 s later because some terminals send files one by one. Whoever reads the box
-  (`Repl.loop()`, `_type_along()`) gives it to `Dropping.handle()`. `look()` opens only folders; `bring_in()` and `read_picture()` read, and only
-  `Dropping._take()` calls them, after the yes. They walk by file descriptor with `O_NOFOLLOW` and check that the top is the same inode as when you were asked.
+  (`Repl.loop()`, `_type_along()`) gives it to `Dropping.handle()`. `look()` opens only folders; `bring_in()` reads, and only
+  `Dropping._take()` calls it, after the yes; then the copy's path goes into the unsent text (`_put_copy()`). It walks by file descriptor with `O_NOFOLLOW` and checks that the top is the same inode as when you were asked.
 - Questions about a drop use `read(kind="drop")`: eager bindings swallow every key and paste, and an answer counts only after Tab. If the box has to close
   for an approval or because the task ended, `again()` puts the `Drop` back, and the next box asks again. After Tab, `composing()` is true,
   so an approval can't take over between Tab and the answer.
@@ -104,7 +106,7 @@ Moved out of `CLAUDE.md`, which should stay short: all of it is in every task's 
   prompt_toolkit removes our Ctrl+C handler. Ctrl+C in the task box ends the prompt (`INTERRUPT`, and `Repl.on_sigint(asked=True)` exits) only if
   `has_unsent()` is false or it is the second within `EXIT_AGAIN`; the first only sets `_exit_until`, which the status line shows and
   any other key clears (`_key_done`). While a task runs it always ends the prompt: there it cancels. With plain input the signal
-  itself reaches `on_sigint()`, which asks in the same way for what the Repl knows of (attached pictures and files, the queue). Ctrl+O closes the box and `read()` shows `viewer.Viewer` in its place. Output printed
+  itself reaches `on_sigint()`, which asks in the same way for what the Repl knows of (attached files, the queue). Ctrl+O closes the box and `read()` shows `viewer.Viewer` in its place. Output printed
   meanwhile waits in `_late`. If the read is cancelled (the task ended, a question comes), the next one opens the viewer again
   where you were, unless you left with Tab to answer. The Repl owns the queue of unread
   messages; the engine only reports `message_read`. Unread at `Done`:
@@ -142,7 +144,7 @@ Moved out of `CLAUDE.md`, which should stay short: all of it is in every task's 
   `claude_sdk.conversation_gone()` reads only those two fields (no `Error` event is sent). The fake engine has `gone`, a set of ids.
   - `Repl.run_one` doesn't show that `Done`. It calls `engine.reset()` at once, before `run_task` writes its `turn_end`: that record then has
     no conversation id, so the try belongs to no conversation and the message is in the logs' conversations once. Then a `lost` record
-    (`conversation_id`, `keep`: the ids of `ui.turns`, as a `rewind` record has them) and `run_task` again with the same task, pictures,
+    (`conversation_id`, `keep`: the ids of `ui.turns`, as a `rewind` record has them) and `run_task` again with the same task,
     task-list note and door news, and the record in front: `rewind.rebuilt(turns, LOST_FILES, lost=True)`, the same text as after a rewind
     with another first sentence, and the same limits (`MOST_TEXT`, `MOST_OUTPUT`).
   - `before_next` is set as after a rewind, with a third part `True`: if the second try fails, the next task carries the record again, now with
@@ -185,11 +187,18 @@ Moved out of `CLAUDE.md`, which should stay short: all of it is in every task's 
   defaults live in `config.py`, in `[engines.<name>] model = ...`.
   Each `task` log record has `requested_model`. Each `done` event has `model`,
   the concrete model that ran.
-- **Pictures** (`pictures.py`): `:image` attaches a checked `Picture` (bytes in memory) in the Repl. `run()` and `add_message()` get
-  `pictures` only when there are some. `takes_pictures` says if the engine can: the UI asks that, never the engine's name. The Repl
-  keeps those of queued messages by message id, so events carry only text. `_carried` holds those of what `run_one()` sends next;
-  `take_queued()` attaches them again if nothing was sent. Logs hold `Picture.about()`, in the `task` record or in a `pictures`
-  record before the `message_read`. A conversation's pictures are kept by the engine (`resume`).
+- **Pictures** (`pictures.py`) are files like any other: no engine gets a picture with a message, `run()` and `add_message()` take only
+  text, and nothing of a picture is in the Repl's memory or in a log. A message names them by their paths (in the project, or a copy at
+  `drop.INSIDE`: dragged in, `:drop`, or Ctrl+V).
+  - `Repl._picture_note()` finds them with `pictures.named()`: words that end like a picture and that are files (`pictures.is_file()`,
+    which only looks if they are there). The first such message of a conversation goes out with `pictures.NOTE` in front (look at
+    them with Read), in `run_one()` and in `send_while_running()`. `_pictures_told` is reset by `:new`, a compaction and a rewind, and when
+    the message that carried the note was never read (`_noted`, `MessageUnread`, `empty_queue()`). You see your message as you wrote it.
+  - Read in the box (`box_helper.read()`) takes a file for a picture by its name, and `box_helper.picture()` then goes by its bytes:
+    over `MAX_IMAGE` bytes or `MAX_SIDE` pixels, damaged, cut off or of another kind is an error with the reason, and nothing is sent to
+    the model. A picture the service refuses would come along in every later request of the conversation. `pictures.check()` is the same
+    function, for the clipboard. With `--no-box` the engine's own Read shows pictures, and twinloop checks nothing.
+  - `:image` is in `ui.GONE`, which says what to use now.
 - **Events** (`events.py`): `text`, `tool_request`, `tool_result`,
   `approval_needed`, `usage`, `done`, `error`, plus `text_delta` (reply text
   as it is generated, display only: not logged, not in transcripts; the full
@@ -308,7 +317,7 @@ For after a reinstall: twinloop ends as `:exit` ends it, and the new copy takes 
   the project as a full path, and what you set; never the task, `-c` or `--resume`).
 - **The plan.** `Repl.command` calls `restart.command(ui, arg)`, the only way in. It refuses (`refused()`) while an approval or a question of the agent
   waits (`Repl._asked`, set around `ask()` and `question()`; `_answering` for twinloop's own), while a goal, the goals or a task run, and while something
-  for your next message would be lost: text in the box (`PromptInput.draft()`), queued messages, pictures, dragged files, the output of `:run!`.
+  for your next message would be lost: text in the box (`PromptInput.draft()`), queued messages, dragged files, the output of `:run!`.
   `_busy_command` says the same reason while a task runs. Then the program: `why_not_program()` refuses a path in the project or in a folder opened to
   change (`folders()`, also through a link), and whatever `commanddoor._why_not_program` refuses (another owner, a folder others can write, a script
   started by the agent's program). Then `_try()` runs `<program> --help` with `ENV`: only if that ends with 0 within `TRY_SECONDS` is there a `Plan`
@@ -502,7 +511,7 @@ The offline suite runs up to 12 tests at once (`pytest-xdist`; `tests/conftest.p
 | Ctrl+C at the prompt (an empty box exits at once; text, attached files or a message that came back: the first press only says how to exit, the second exits, another key or 3 seconds start over; Ctrl+D, `:q`, `:q!`, the command line and a running task as before; plain input) | `test_ctrl_c.py` |
 | Room for the command line and its list at the bottom of the screen; the box stays in the last rows | `test_tail.py`, `test_list_room.py` |
 | `@` in the input box | `test_mentions.py` |
-| Pictures in messages (`:image`) | `test_images.py` |
+| Pictures as files: from the project, from elsewhere and from the clipboard (Ctrl+V), several named in one message, the note to the agent, Read on a good one and on those the model can't take, `:image` typed now, `--no-box` | `test_picture_files.py` |
 | Files dragged into the input box, `:drop`, uploads over SSH | `test_drop.py` (`scp` itself isn't run) |
 | Reading with git | `test_git_reading.py` |
 | The home folder with `--no-box` | `test_no_box_home.py` |
@@ -570,7 +579,7 @@ The offline suite runs up to 12 tests at once (`pytest-xdist`; `tests/conftest.p
      Implement `model`, `set_model()` and `list_models()`. Listing must not
      spend usage. Keep the conversation history across `run()` calls, and
      clear it in `reset()`. Release resources in `close()`.
-     Set `takes_pictures`. If True, `run()` and `add_message()` get `pictures` to show the model, and the conversation keeps them.
+     A picture is a file the task names: an engine gets only text, and its Read tool shows the picture to the model.
   4. Register the engine in `make_engine()` and `ENGINES`. Users set its
      model with `[engines.<name>] model = ...`.
   5. Add a factory with a scripted backend to
