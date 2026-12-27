@@ -101,7 +101,10 @@ Moved out of `CLAUDE.md`, which should stay short: all of it is in every task's 
   `_take_keyboard()`: exactly one prompt owns the keyboard, and while the user
   is `composing()` only Tab hands it over, so typed text can't approve
   anything. Never weaken that. Every prompt passes `handle_sigint=False`, or
-  prompt_toolkit removes our Ctrl+C handler. Ctrl+O closes the box and `read()` shows `viewer.Viewer` in its place. Output printed
+  prompt_toolkit removes our Ctrl+C handler. Ctrl+C in the task box ends the prompt (`INTERRUPT`, and `Repl.on_sigint(asked=True)` exits) only if
+  `has_unsent()` is false or it is the second within `EXIT_AGAIN`; the first only sets `_exit_until`, which the status line shows and
+  any other key clears (`_key_done`). While a task runs it always ends the prompt: there it cancels. With plain input the signal
+  itself reaches `on_sigint()`, which asks in the same way for what the Repl knows of (attached pictures and files, the queue). Ctrl+O closes the box and `read()` shows `viewer.Viewer` in its place. Output printed
   meanwhile waits in `_late`. If the read is cancelled (the task ended, a question comes), the next one opens the viewer again
   where you were, unless you left with Tab to answer. The Repl owns the queue of unread
   messages; the engine only reports `message_read`. Unread at `Done`:
@@ -476,6 +479,7 @@ The offline suite runs up to 12 tests at once (`pytest-xdist`; `tests/conftest.p
 | Bugs in your changes (`:review`) | `test_review_command.py` |
 | Other runs (tabs) | `test_runs.py` |
 | Typing while a task runs | `test_busy_input.py`, `test_busy_terminal.py` |
+| Ctrl+C at the prompt (an empty box exits at once; text, attached files or a message that came back: the first press only says how to exit, the second exits, another key or 3 seconds start over; Ctrl+D, `:q`, `:q!`, the command line and a running task as before; plain input) | `test_ctrl_c.py` |
 | Room for the command line and its list at the bottom of the screen; the box stays in the last rows | `test_tail.py`, `test_list_room.py` |
 | `@` in the input box | `test_mentions.py` |
 | Pictures in messages (`:image`) | `test_images.py` |

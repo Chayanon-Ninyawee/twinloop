@@ -931,7 +931,8 @@ Typed text is always a task, even if it starts with `:`. Commands only come
 from the command line.
 
 Up-arrow history is saved to `~/.local/state/twinloop/history` (commands
-to `command-history` next to it). Ctrl+C or Ctrl+D at the prompt exits.
+to `command-history` next to it). Ctrl+D at the prompt exits, and so does Ctrl+C,
+which asks for a second press when something in the box isn't sent yet (see "While a task runs").
 Approvals are single keys (see above) and aren't saved to history. When
 stdin is a pipe or a file, twinloop reads plain lines instead, and there a
 line starting with `:` is a command.
@@ -1084,8 +1085,21 @@ If an approval comes meanwhile, that screen says so; only Tab goes to it.
   box or you've just pressed a key, the box says so and Tab hands over the
   keyboard. Your text is still there afterwards.
 
-Ctrl+C during a task cancels it. A second Ctrl+C force-quits. Ctrl+C or
-Ctrl+D at the prompt exits.
+Ctrl+C during a task cancels it. A second Ctrl+C force-quits.
+
+Ctrl+C at the prompt exits at once only when nothing would be lost: the box is empty and nothing is attached.
+
+- **With something unsent, the first Ctrl+C only says how to exit.** That is text in the box, attached pictures or files, files you
+  dragged in and weren't asked about yet, or a message that waited for the agent and came back into the box. The line under the box
+  then reads `not sent yet · Ctrl+C again exits without it · any other key goes on`.
+- **A second Ctrl+C within 3 seconds exits**, as before: nothing is sent, and unsent text isn't saved anywhere.
+- **Any other key starts over**, and does what it always does. After 3 seconds the line goes away, and the next Ctrl+C is the first again.
+- So a second Ctrl+C that comes a moment after a cancelled task has ended no longer ends twinloop with your message in the box.
+  With an empty box it still does.
+- **Unchanged:** Ctrl+D exits with an empty box and doesn't with text in it, `:q` and `:q!` exit without asking, and Ctrl+C on
+  the command line only closes it.
+- **Plain input (a pipe or a file):** the text of a line doesn't count there, since twinloop gets a line only after Enter. Attached
+  pictures and files count: the first Ctrl+C prints the same line, a second within 3 seconds exits, and a line you enter starts over.
 
 If `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` or `CLAUDE_CODE_OAUTH_TOKEN`
 is set, twinloop warns and stops.
