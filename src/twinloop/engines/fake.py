@@ -52,6 +52,8 @@ class Fail:
     """The run ends with an error of the service."""
     message: str = "overloaded"
     temporary: bool = True
+    limit: bool = False              # the usage limit was hit
+    resets_at: float | None = None   # and resets then
 
 
 Step = Say | Think | UseTool | Wait | Crash | Fail
@@ -162,8 +164,8 @@ class FakeEngine:
                         pass
                 case Crash(message):
                     raise RuntimeError(message)
-                case Fail(message, temporary):
-                    await emit(Done("error", message, temporary=temporary))
+                case Fail(message, temporary, limit, resets_at):
+                    await emit(Done("error", message, temporary=temporary and not limit, limit=limit, resets_at=resets_at))
                     return
                 case UseTool(name, inp, result):
                     tid = f"fake_{next(self._ids)}"

@@ -30,7 +30,7 @@ from twinloop import look, todo
 from twinloop.browser import SAVED
 from twinloop.engines.base import ModelInfo
 from twinloop.events import (ApprovalNeeded, Done, Error, Event, MessageRead, QuestionAsked, Text as TextEv, ToolRequest, ToolResult,
-                             Usage)
+                             Usage, reset_time)
 from twinloop.folds import Fold, Folds
 from twinloop.policy_paths import shown as shown_name
 from twinloop.review import HIDDEN as HIDES_TEXT
@@ -790,6 +790,9 @@ class Renderer:
         if bits:
             t.append("  " + " · ".join(bits), style="dim")
         self.console.print(t)
+        if ev.limit:
+            when = f"it resets at {reset_time(ev.resets_at)}" if ev.resets_at else "when it resets isn't known"
+            self.console.print(Text(f"  the usage limit of your plan was hit: {when}", style="yellow"))
 
     # -- transcript (continuing an earlier conversation) --------------------------
 

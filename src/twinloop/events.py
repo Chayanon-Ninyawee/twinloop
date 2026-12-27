@@ -170,6 +170,8 @@ class Done:
     detail: str = ""
     model: str | None = None  # concrete model that actually ran, if the engine knows
     temporary: bool = False  # with "error": the service or the connection failed, so trying again later can help
+    limit: bool = False      # with "error": the usage limit of your plan was hit. Only from the engine's own data, never from text
+    resets_at: float | None = None  # with limit: when it resets (seconds since 1970), if the engine knows
 
 
 @dataclass(frozen=True)
@@ -246,6 +248,16 @@ class Error:
 
 Event = (Text | TextDelta | ThinkingDelta | ToolRequest | ToolResult | ApprovalNeeded | QuestionAsked | MessageRead
          | MessageUnread | Usage | Done | Error)
+
+
+def reset_time(at: float, now: float | None = None) -> str:
+    """A time for you to read, in your own time zone: 14:05, or with the day
+    if it isn't today."""
+    import time
+
+    then, today = time.localtime(at), time.localtime(time.time() if now is None else now)
+    clock = time.strftime("%H:%M", then)
+    return clock if (then.tm_year, then.tm_yday) == (today.tm_year, today.tm_yday) else f"{time.strftime('%Y-%m-%d', then)} {clock}"
 
 
 def event_to_dict(ev: Event) -> dict[str, Any]:

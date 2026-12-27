@@ -37,6 +37,7 @@ from claude_agent_sdk import (
     HookMatcher,
     PermissionResultAllow,
     PermissionResultDeny,
+    RateLimitEvent,
     ResultMessage,
     StreamEvent,
     SystemMessage,
@@ -162,6 +163,24 @@ TEMPORARY_TEXT = re.compile(
 LASTING = frozenset({"authentication_failed", "billing_error", "rate_limit", "invalid_request"})
 
 
+def limit_reset(info: Any) -> float | None:
+    """When the limit the CLI reported as hit resets, if it says so. `info`:
+    the SDK's RateLimitInfo of the latest RateLimitEvent, or None."""
+    at = getattr(info, "resets_at", None)
+    if getattr(info, "status", None) != "rejected" or isinstance(at, bool) or not isinstance(at, (int, float)) or at <= 0:
+        return None
+    return float(at)
+
+
+def hit_limit(msg: ResultMessage, last_error: str | None, info: Any) -> bool:
+    """The run ended at the usage limit: the reply failed on it
+    (AssistantMessage.error), or the API refused (429) while the CLI's
+    latest RateLimitEvent says "rejected". Never from text."""
+    if not msg.is_error or msg.subtype != "success" or msg.stop_reason == "refusal":
+        return False
+    return last_error == "rate_limit" or (msg.api_error_status == 429 and getattr(info, "status", None) == "rejected")
+
+
 def is_temporary(msg: ResultMessage, last_error: str | None) -> bool:
     if not msg.is_error or msg.subtype != "success" or msg.stop_reason == "refusal" or last_error in LASTING:
         return False
@@ -233,6 +252,7 @@ class ClaudeSDKEngine:
         self._cancelled = False
         self._interrupted = False
         self._last_error: str | None = None  # what the latest reply failed on, in this run
+        self._rate: Any = None  # the CLI's latest RateLimitInfo: it reports changes only, so it's kept between runs
         # Long-lived conversation: one client, owned by one background task.
         self._session: asyncio.Task | None = None
         self._requests: asyncio.Queue | None = None
@@ -676,6 +696,8 @@ class ClaudeSDKEngine:
                         self._announced.add(block.id)
                         await emit(ToolRequest(block.id, self._tool_name(block.name), dict(block.input or {})))
                     self._streamed_flag(block.id).set()
+        elif isinstance(msg, RateLimitEvent):
+            self._rate = msg.rate_limit_info
         elif isinstance(msg, UserMessage) and isinstance(msg.content, list):
             for block in msg.content:
                 if isinstance(block, ToolResultBlock):
@@ -739,6 +761,7 @@ class ClaudeSDKEngine:
         if msg.subtype == "error_max_turns":
             return Done("max_turns", detail)
         if msg.is_error:
+            limit = hit_limit(msg, self._last_error, self._rate)
             return Done("error", f"{msg.subtype}: {msg.result or msg.errors or ''} {detail}".strip(),
-                        temporary=is_temporary(msg, self._last_error))
+                        temporary=is_temporary(msg, self._last_error), limit=limit, resets_at=limit_reset(self._rate) if limit else None)
         return Done("completed", detail)
