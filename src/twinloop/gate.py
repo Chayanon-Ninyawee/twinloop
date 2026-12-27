@@ -330,6 +330,19 @@ class PermissionGate:
                     show_secrets=getattr(self.rules, "secrets", "hide") == "show", place=folderdoor.place(self.box.dir, f))
                 for f in found], notes
 
+    @property
+    def rules(self) -> Any:
+        return self._rules
+
+    @rules.setter
+    def rules(self, rules: Any) -> None:
+        """Your secret_files and not_secret count wherever a name is judged,
+        not only where the rules are at hand (secretfiles.use)."""
+        from twinloop import secretfiles
+
+        self._rules = rules
+        secretfiles.use_rules(rules)
+
     async def fill_box(self) -> list[str]:
         """Before a task: take in what you changed. Returns the files both of
         you changed (the box keeps the agent's version)."""

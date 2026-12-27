@@ -15,6 +15,10 @@ Sources (merged, project after user):
                              #   steps; "ask": ask about it as it is
     secrets = "hide"         # "hide": .env, *.pem ... never go into the box (with --no-box
                              #   reading them asks); "show": they are files like any other
+    secret_files = ["*.token"]  # more names kept out like .env: file names or patterns
+                             #   (* ? [..]), compared without case, never paths
+    not_secret = ["dev.key"]    # names taken off twinloop's own list (secretfiles.py): such
+                             #   a file goes into the box. What secret_files names stays out
     installs = "sandbox"     # "sandbox": packages from PyPI and npm are downloaded for the
                              #   box without asking (installs.py); "ask": asks each time
     allow = ["WebFetch(docs.python.org)"]
@@ -50,6 +54,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
+MAX_SECRET_NAMES = 100  # in secret_files, and in not_secret
 PROJECT_FILE = ".twinloop.toml"
 LOCAL_FILE = ".twinloop.local.toml"  # the same, for you alone (localfile.py)
 # web = "docs": pages here are fetched without asking. Exact hosts, and only
@@ -257,6 +262,8 @@ class Rules:
     long_commands: str = "split"
     secrets: str = "hide"
     installs: str = "sandbox"
+    secret_files: tuple[str, ...] = ()  # more names that are secret, and names that are not: see secretfiles.use()
+    not_secret: tuple[str, ...] = ()
     # Memory folders (set by the CLI from [memory], never from a project file):
     # .md writes there need no approval when memory_auto (memory.write_problem).
     memory: tuple[str, ...] = ()
@@ -279,6 +286,8 @@ class Rules:
         return Rules(
             web=other.web, approval_timeout=other.approval_timeout, notify=other.notify,
             long_commands=other.long_commands, secrets=other.secrets, installs=other.installs,
+            secret_files=tuple(dict.fromkeys(self.secret_files + other.secret_files)),
+            not_secret=tuple(dict.fromkeys(self.not_secret + other.not_secret)),
             memory=self.memory, memory_auto=self.memory_auto, sites=self.sites,
             allow=self.allow + other.allow, deny=self.deny + other.deny, ask=self.ask + other.ask,
             sources=self.sources + other.sources, unused=self.unused + other.unused,
@@ -288,7 +297,7 @@ class Rules:
         """Every setting, for the log."""
         out = [f"{name} = {getattr(self, name)}" for name in ("web", "secrets", "installs", "long_commands",
                                                              "approval_timeout", "notify")]
-        for name in ("allow", "ask", "deny"):
+        for name in ("secret_files", "not_secret", "allow", "ask", "deny"):
             for r in getattr(self, name):
                 out.append(f"{name}: {r}")
         return out
@@ -302,7 +311,8 @@ def parse_rules(data: Any, source: str, base: Rules | None = None) -> Rules:
                      secrets=base.secrets, installs=base.installs, sources=(source,))
     if not isinstance(data, dict):
         raise RulesError(f"{source}: [permissions] must be a table")
-    unknown = set(data) - {"web", "approval_timeout", "notify", "long_commands", "secrets", "installs", "allow", "deny", "ask", *OLD_SETTINGS}
+    unknown = set(data) - {"web", "approval_timeout", "notify", "long_commands", "secrets", "secret_files", "not_secret", "installs", "allow", "deny",
+                           "ask", *OLD_SETTINGS}
     if unknown:
         raise RulesError(f"{source}: unknown permission setting(s): {', '.join(sorted(unknown))}")
     web = data.get("web", base.web)
@@ -337,11 +347,22 @@ def parse_rules(data: Any, source: str, base: Rules | None = None) -> Rules:
                 raise UnknownTool(unknown_tool(text, r.tool, source, key))
         return found
 
+    def names(key: str) -> tuple[str, ...]:
+        items = data.get(key, [])
+        if not isinstance(items, list) or len(items) > MAX_SECRET_NAMES:
+            raise RulesError(f"{source}: {key} must be a list of at most {MAX_SECRET_NAMES} file names")
+        for x in items:
+            if not isinstance(x, str) or not x.strip() or len(x) > 100 or not x.isprintable():
+                raise RulesError(f"{source}: {key}: {x!r} must be a file name or a pattern for one, such as \"*.token\"")
+            if "/" in x or x.strip() in (".", ".."):
+                raise RulesError(f"{source}: {key}: {x!r} must be a file name without folders (it counts in every folder), such as \"*.token\"")
+        return tuple(dict.fromkeys(x.strip().casefold() for x in items))
+
     allow = rules("allow")
     unused = [f"{name} = {data[name]!r}" for name in OLD_SETTINGS if name in data]
     unused += [f"allow: {r}" for r in allow if r.tool == "Bash" or r.tool in EDIT_FAMILY]
     return Rules(web=web, approval_timeout=float(timeout), notify=notify, long_commands=long_commands, secrets=secrets,
-                 installs=installs, allow=allow, deny=rules("deny"), ask=rules("ask"), sources=(source,),
+                 installs=installs, secret_files=names("secret_files"), not_secret=names("not_secret"), allow=allow, deny=rules("deny"), ask=rules("ask"), sources=(source,),
                  unused=(f"{source}: {', '.join(unused)}",) if unused else ())
 
 

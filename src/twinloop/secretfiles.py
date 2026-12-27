@@ -4,6 +4,12 @@ What a tool shows goes to the model. So these never go into the box
 (box.py), and with --no-box reading one needs your yes and searches don't
 cover them. `secrets = "show"` turns it off.
 
+The list is NAMES and SUFFIXES below, changed by two settings of yours
+(rules.py): `secret_files` adds names or patterns, `not_secret` takes names
+off the list here. use() sets both for the whole program, so every place
+that asks is_secret_name() goes by the same list; the gate calls it whenever
+its rules are set (gate.PermissionGate.rules).
+
 Goes by name, so a secret in config.py is not noticed. Files committed to
 git are left alone when searching and in the box: git's history shows them
 anyway, and with the file gone `git diff` would print all of it.
@@ -11,6 +17,7 @@ anyway, and with the file gone `git diff` would print all of it.
 
 from __future__ import annotations
 
+import fnmatch
 import os
 import re
 import stat
@@ -32,6 +39,7 @@ TEMPLATES = {"example", "sample", "template", "dist", "defaults", "schema"}
 SYSTEM_PRIVATE = ("/proc", "/run", "/var", "/root", "/sys")
 # More than this and the list no longer fits a command line.
 MAX_FILES = 300
+SHOWN = 3  # names in the line at start
 MAX_LOOKED = 100_000  # files and folders to look through before one search
 # ripgrep types that can't match any of the names above.
 SAFE_TYPES = {"py", "python", "js", "ts", "rust", "go", "java", "c", "cpp", "css", "html", "md", "markdown", "ruby",
@@ -78,9 +86,33 @@ def git_passwords(root: Path, top: Path | None = None) -> list[str]:
     return sorted(out)
 
 
+# Yours (use()): patterns for file names, in small letters.
+_more: tuple[str, ...] = ()
+_less: tuple[str, ...] = ()
+
+
+def use(secret_files: Any = (), not_secret: Any = ()) -> None:
+    """Your `secret_files` and `not_secret` count from now on, everywhere."""
+    global _more, _less
+    _more = tuple(str(p).casefold() for p in secret_files or ())
+    _less = tuple(str(p).casefold() for p in not_secret or ())
+
+
+def use_rules(rules: Any) -> None:
+    use(getattr(rules, "secret_files", ()), getattr(rules, "not_secret", ()))
+
+
+def _named(low: str, patterns: tuple[str, ...]) -> bool:
+    return any(fnmatch.fnmatchcase(low, p) for p in patterns)
+
+
 def is_secret_name(name: str) -> bool:
+    """Your secret_files first: a name there is secret whatever else says.
+    Then twinloop's own list, without templates and without your not_secret."""
     low = name.casefold()
-    if TEMPLATES & set(re.split(r"[._-]", low)):
+    if _named(low, _more):
+        return True
+    if TEMPLATES & set(re.split(r"[._-]", low)) or _named(low, _less):
         return False
     return low in NAMES or low.startswith((".env.", ".env-", ".env_")) or low.endswith(SUFFIXES)
 
@@ -148,17 +180,35 @@ def hidden_files(root: Path, top: Path | None = None) -> list[str]:
     root = root.resolve()
     found = _walk(root, top or root)
     if len(found) > MAX_FILES:
-        raise ValueError(f"more than {MAX_FILES} files here look like secrets (.env, *.pem ...); "
-                         'set secrets = "show" in [permissions] if they aren\'t')
+        raise ValueError(f"more than {MAX_FILES} files here look like secrets (.env, *.pem ...{''.join(', ' + p for p in _more[:3])}); "
+                         'in [permissions], name those that aren\'t in not_secret, or set secrets = "show"'
+                         + (", and look at your secret_files" if _more else ""))
     if not found:
         return []
     tracked = _git_lists(root, "--literal-pathspecs", "ls-files", "-z", "--", *found)
     return [f for f in found if f not in tracked]
 
 
+def in_git(root: Path) -> list[str]:
+    """Files with a secret name that are committed to git: the agent can read
+    them, in the box and in git's history. For you, at start and in `:access`."""
+    root = root.resolve()
+    found = _walk(root, root)[:MAX_FILES]
+    if not found:
+        return []
+    tracked = _git_lists(root, "--literal-pathspecs", "ls-files", "-z", "--", *found)
+    return [f for f in found if f in tracked]
+
+
+def in_git_line(files: list[str], where: str = "") -> str:
+    """One line for those, cut to a few names."""
+    more = f" and {len(files) - SHOWN} more" if len(files) > SHOWN else ""
+    return f"in git{where}, so the agent can read {'it' if len(files) == 1 else 'them'}: {', '.join(files[:SHOWN])}{more}"
+
+
 def _cannot_match(tool_input: dict[str, Any], files: list[str]) -> bool:
     """The search is limited to a file type that none of these have."""
-    if tool_input.get("type") in SAFE_TYPES and not tool_input.get("glob"):  # with both, ripgrep goes by the glob
+    if tool_input.get("type") in SAFE_TYPES and not tool_input.get("glob") and not _more:  # with both, ripgrep goes by the glob
         return True
     m = re.fullmatch(r"(?:\*\*/)?\*\.(?:(\w+)|\{(\w+(?:,\w+)*)\})", str(tool_input.get("glob") or ""))
     if not m:
@@ -181,7 +231,8 @@ def _too_big(top: Path) -> bool:
 def why_not_search(tool_input: dict[str, Any], raw: str, root: Path) -> str | None:
     """For the agent: why this Grep over a folder doesn't run, or None."""
     top = resolve_path(raw, root)
-    if not top.is_dir() or (tool_input.get("type") in SAFE_TYPES and not tool_input.get("glob")):
+    # A name of yours (secret_files) can be of any type.
+    if not top.is_dir() or (tool_input.get("type") in SAFE_TYPES and not tool_input.get("glob") and not _more):
         return None
     advice = "Search a folder without them, or limit it to a file type (type: \"py\" or glob: \"*.py\")."
     if in_private_place(top, root, holds=True):
