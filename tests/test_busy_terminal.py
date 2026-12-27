@@ -394,9 +394,9 @@ def test_the_words_a_command_knows_are_listed_after_it(start):
 
 
 @pytest.mark.parametrize("busy", [False, True])
-def test_ctrl_v_takes_the_picture_in_the_clipboard(start, tmp_path, monkeypatch, busy):
-    """As typing `:image paste`: attached and shown, and what you were writing stays."""
-    from tests.test_images import png
+def test_ctrl_v_makes_a_file_of_the_picture_in_the_clipboard(start, tmp_path, monkeypatch, busy):
+    """Its path is put where the cursor is, what you were writing stays, and nothing is asked."""
+    from tests.test_picture_files import png
 
     folder = tmp_path / "bin"
     folder.mkdir()
@@ -406,15 +406,23 @@ def test_ctrl_v_takes_the_picture_in_the_clipboard(start, tmp_path, monkeypatch,
     (folder / "wl-paste").chmod(0o755)
     monkeypatch.setenv("PATH", f"{folder}:{os.environ['PATH']}")
     monkeypatch.setenv("WAYLAND_DISPLAY", "x")
+    boxed = APP.replace('box=sys.argv[2] in ("goal", "run", "review")', "box=True")  # the file is one of the dropped files, which the box has
+    assert boxed != APP
+    (tmp_path / "app.py").write_text(boxed)
     t = start("slow" if busy else "run")
     t.until("Thinking…" if busy else "completed")
     t.pump(0.5)
-    t.send("look at ")
+    t.send("look at  please" + "\x1b[D" * 7)
     t.send("\x16")
-    t.until("attached to your next message: clipboard (PNG")
+    t.until("the picture from the clipboard is a file now")
     t.pump(0.5)
-    assert "look at" in t.screen and "with your message: clipboard" in t.screen
-    assert "HISTORY" not in t.everything  # nothing was sent by it
+    assert "look at /run/twinloop/dropped/paste-1.png please" in t.screen and "files with your message: paste-1.png (PNG, 3×2, 1 KB)" in t.screen
+    assert "HISTORY" not in t.everything and "may the agent" not in t.everything  # nothing was sent by it, and nothing asked
+    if not busy:
+        t.send("\x13")
+        t.until("▣ file: paste-1.png (PNG, 3×2, 1 KB)")
+        t.pump(0.5)
+        assert "files with your message" not in t.screen
 
 
 def test_a_key_without_tab_at_the_question_about_a_drop_says_what_is_missing(start, monkeypatch):

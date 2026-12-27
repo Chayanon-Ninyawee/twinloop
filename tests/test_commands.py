@@ -40,7 +40,7 @@ def completions(text):
 
 @pytest.mark.parametrize("text,expected", [
     (":mo", [":model"]),
-    (":", [":model", ":new", ":search", ":image", ":drop", ":compact", ":handoff", ":access", ":config", ":mcp", ":approvals", ":usage", ":waiting", ":goal", ":away", ":notify", ":trust", ":run", ":show", ":todo", ":skill", ":diff", ":review", ":undo", ":rewind", ":memory", ":remember", ":forget", ":help", ":restart", ":exit"]),
+    (":", [":model", ":new", ":search", ":drop", ":compact", ":handoff", ":access", ":config", ":mcp", ":approvals", ":usage", ":waiting", ":goal", ":away", ":notify", ":trust", ":run", ":show", ":todo", ":skill", ":diff", ":review", ":undo", ":rewind", ":memory", ":remember", ":forget", ":help", ":restart", ":exit"]),
     ("/", []),
     ("/mo", []),
     (":)", []),
@@ -63,7 +63,8 @@ def completions(text):
     (":config s", ["shared"]),
     (":memory e", ["edit"]),
     (":review fix a", ["all"]),
-    (":image remove ", ["all"]),
+    (":image ", []),                     # gone: a picture is a file (tests/test_picture_files.py)
+    (":drop r", ["remove"]),
     (":new ", []),                       # a command without any
     (":goals ", []),
     (":goal\nd", []),

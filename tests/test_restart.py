@@ -23,7 +23,6 @@ from twinloop.engines.fake import FakeEngine, Say, UseTool
 from twinloop.gate import PermissionGate
 from twinloop.goal import Saved
 from twinloop.inputs import COMMANDS, PlainInput, PromptInput
-from twinloop.pictures import Picture
 from twinloop.ui import Repl
 
 OPTIONS = ["--max-steps", "50", "--model", "small", "--approval-timeout", "30"]
@@ -163,9 +162,6 @@ async def test_not_while_you_write_a_message(project, log):
     r._queue = [("1", "sent while it ran")]
     await refused(r, out, "the message you're writing would be lost")
     r._queue = []
-    r.attached = [Picture("a.png", "image/png", 1, 1, b"x")]
-    await refused(r, out, "for your next message would be lost")
-    r.attached = []
     r.drops.next = [object()]
     await refused(r, out, "the files you dragged in")
     r.drops.next = []

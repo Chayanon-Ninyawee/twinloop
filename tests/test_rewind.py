@@ -304,9 +304,14 @@ def test_old_text_cant_pass_for_a_heading():
     assert re.search(r"\[(\w{8})\] end", a)[1] != re.search(r"\[(\w{8})\] end", b)[1]
 
 
-async def test_pictures_have_to_be_added_again(w):
-    w.repl.turns = [Turn("look", pictures={"": ["shot.png (1 KB)"]})]
-    assert "add its pictures again" in await w.do(":rewind 1 conversation", "y")
+async def test_a_message_that_names_a_picture_comes_back_as_it_was(w):
+    """A picture is a file the message names: nothing has to be added again, and the agent is told again to look."""
+    (w.project / "shot.png").write_bytes(b"x")
+    await w.task("look at shot.png")
+    assert "names pictures by their paths: shot.png" in w.engine.history[-1]
+    assert "pictures" not in await w.do(":rewind 1 conversation", "y") and w.repl.input.back == ["look at shot.png"]
+    await w.task("look at shot.png again")
+    assert "names pictures by their paths: shot.png" in w.engine.history[-1].split("---")[-1] and w.engine.history[-1].endswith("look at shot.png again")
 
 
 # -- the files -------------------------------------------------------------------------

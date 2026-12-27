@@ -26,7 +26,7 @@ import twinloop
 from tests.test_box import needs_bwrap, private_state, proj  # noqa: F401
 from tests.test_box_gate import gate, read, sh  # noqa: F401
 from tests.test_busy_terminal import APP, Term
-from tests.test_images import png
+from tests.test_picture_files import png
 from tests.test_ui import scripted
 from twinloop import drop, dropping, inputs
 from twinloop.access import sections
@@ -183,8 +183,6 @@ def test_a_link_never_leads_somewhere_else(dl, tmp_path):
             how(path)
             with pytest.raises(DropError):
                 drop.bring_in(item, place, "x", hidden(tmp_path))
-            with pytest.raises(DropError):
-                drop.read_picture(item, 100)
     assert not list(place.iterdir())
 
 
@@ -238,7 +236,7 @@ async def test_the_agent_gets_a_copy_it_cannot_change(gate, log, dl, monkeypatch
     await ui.command(f":drop {dl}/report.pdf")
     assert "report.pdf (1 KB)" in out.getvalue() and "nothing in it was read yet" in out.getvalue() and copies(gate) == ["report.pdf"]
     assert ui.drops.above() == [("▣ files with your message: report.pdf (1 KB)", ":drop remove")]
-    ui._carried = ui._take_attached()
+    ui.drops.sent()
     await ui.run_one("look at it")
     assert "/run/twinloop/dropped/report.pdf (1 KB)" in eng.history[-1] and eng.history[-1].endswith("look at it")
     assert not ui.drops.above() and ui.drops.told == ui.drops.kept
@@ -257,12 +255,11 @@ async def test_the_agent_gets_a_copy_it_cannot_change(gate, log, dl, monkeypatch
 @pytest.mark.parametrize("answer", ["n", "", "x", None])
 async def test_nothing_is_read_without_a_yes(gate, log, dl, monkeypatch, answer):  # noqa: F811
     monkeypatch.setattr(drop, "bring_in", lambda *a: pytest.fail("copied"))
-    monkeypatch.setattr(drop, "read_picture", lambda *a: pytest.fail("read"))
     (dl / "x.png").write_bytes(png())
     ui, _, out = make(gate, log, *([] if answer is None else [answer] * 3))
     for name in ("report.pdf", "photos", "x.png"):
         await ui.command(f":drop {dl}/{name}")
-    assert not copies(gate) and not ui.attached and not ui.drops.kept and out.getvalue().count("nothing was read or attached") == 3
+    assert not copies(gate) and not ui.drops.kept and out.getvalue().count("nothing was read or attached") == 3
 
 
 @needs_bwrap
@@ -278,17 +275,16 @@ async def test_secrets_are_named_and_left_out(gate, log, tree):  # noqa: F811
 
 
 @needs_bwrap
-async def test_a_picture_goes_as_a_picture(gate, log, dl):  # noqa: F811
+async def test_a_picture_is_a_file_like_any_other(gate, log, dl):  # noqa: F811
+    """More in tests/test_picture_files.py."""
     (dl / "x.png").write_bytes(png())
     (dl / "bad.png").write_text("no picture")
-    ui, eng, out = make(gate, log, "y", "y", "y")
+    ui, eng, out = make(gate, log, "y", "y")
     await ui.command(f":drop {dl}/x.png")
-    assert [p.name for p in ui.attached] == ["x.png"] and not copies(gate)
     await ui.command(f":drop {dl}/bad.png")
-    assert len(ui.attached) == 1 and copies(gate) == ["bad.png"] and "not as a picture" in out.getvalue()
-    eng.takes_pictures = False
-    await ui.command(f":drop {dl}/x.png")
-    assert len(ui.attached) == 1 and copies(gate) == ["bad.png", "x.png"]
+    assert copies(gate) == ["bad.png", "x.png"] and "as a picture" not in out.getvalue()
+    assert [k.label for k in ui.drops.next] == ["x.png (1 KB)", "bad.png (1 KB)"]
+    assert f"a copy to read at {drop.INSIDE}/x.png" in out.getvalue() and f"the agent's copy, to name in your message: {drop.INSIDE}/bad.png" in out.getvalue()
 
 
 @needs_bwrap
@@ -329,7 +325,7 @@ async def test_without_the_box_there_is_no_copy(project, log, dl):
     g = PermissionGate(project, log)
     ui = Repl(FakeEngine(g, []), log, PlainInput(scripted(["y"])), out, gate=g)
     await ui.command(f":drop {dl}/report.pdf")
-    assert "--no-box" in out.getvalue() and not ui.drops.kept and not ui.attached
+    assert "--no-box" in out.getvalue() and not ui.drops.kept and ":image" not in out.getvalue()
 
 
 @needs_bwrap
@@ -346,7 +342,7 @@ async def test_a_message_while_a_task_runs_tells_the_agent(gate, log, dl):  # no
     await ui.handle(MessageUnread(*sent[0]))
     assert ui._queue[0][1] == "read this" and ui.drops.news()  # so the next task says it
     await ui.handle(inputs_read(*sent[0]))
-    assert not ui._queue and not ui.drops.news() and "▣ file: report.pdf" in out.getvalue() and drop.INSIDE not in out.getvalue()
+    assert not ui._queue and not ui.drops.news() and "▣ file: report.pdf" in out.getvalue() and "read-only copies" not in out.getvalue()
 
 
 def inputs_read(i, text):
@@ -358,11 +354,11 @@ def inputs_read(i, text):
 def test_only_a_yes_reads():
     """What reads a dropped file is called from one place, after the question."""
     src = Path(twinloop.__file__).parent
-    for name in ("drop.bring_in", "drop.read_picture"):
-        assert [p.name for p in src.rglob("*.py") if name in p.read_text()] == ["dropping.py"], name
+    assert [p.name for p in src.rglob("*.py") if "drop.bring_in" in p.read_text()] == ["dropping.py"]
+    assert not [p.name for p in src.rglob("*.py") if "read_picture" in p.read_text()]  # a picture is copied like any file
     tree = ast.parse((src / "dropping.py").read_text())
     users = {f.name for f in ast.walk(tree) if isinstance(f, ast.AsyncFunctionDef | ast.FunctionDef)
-             for n in ast.walk(f) if isinstance(n, ast.Attribute) and n.attr in ("bring_in", "read_picture")}
+             for n in ast.walk(f) if isinstance(n, ast.Attribute) and n.attr == "bring_in"}
     assert users == {"_take"}
 
 
@@ -687,7 +683,7 @@ def test_in_a_real_terminal(start, dl):
     t.send("y")
     t.until("attached to your next message: report.pdf")
     t.until("files with your message: report.pdf (1 KB)")
-    assert "please read" in t.screen and t.screen.count("╭") == 1
+    assert f"please read {drop.INSIDE}/report.pdf" in t.screen and t.screen.count("╭") == 1  # the copy's path is in the message
     t.send("\x13")
     t.until("▣ file: report.pdf (1 KB)")
     t.pump(1.0)
@@ -703,7 +699,8 @@ def test_in_a_real_terminal(start, dl):
     assert "❯ and" in t.screen and t.screen.count("╭") == 1
     t.send("\x1b")
     t.send(":q\r")
-    t.until("please read'] RAN 1")
+    t.until("'] RAN 1")
+    assert f" you ❯ please read {drop.INSIDE}/report.pdf" in t.everything
 
 
 @needs_bwrap
@@ -808,6 +805,9 @@ def test_an_answer_never_lands_in_an_approval(start, dl):
     t.send("y")  # meant for the drop, and it's the drop's
     t.until("attached to your next message: report.pdf")
     assert "✓ allowed" not in t.everything
+    t.until("Tab to answer it (your text is kept)")  # the copy's path is in the box now, so the approval waits for Tab
+    t.pump(0.4)
+    t.send("\t")
     t.until("n no · e no + why")
     t.pump(0.4)
     t.send("n")

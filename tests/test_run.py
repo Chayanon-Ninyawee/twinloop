@@ -142,16 +142,17 @@ def test_the_agent_has_no_way_to_call_it():
 
     files = {p.name: p.read_text() for p in Path(twinloop.__file__).parent.rglob("*.py")}
     # Doors are lines in your settings files. Only projectdoors.py opens and closes them: at start after your yes (cli.py),
-    # and for what you wrote with `:config` (ui.py). dropping.py asks you about files you dragged into the input box.
+    # and for what you wrote with `:config` (ui.py). dropping.py asks you about files you dragged into the input box,
+    # and makes a file of the clipboard's picture when you press Ctrl+V.
     # projectdoors.command_key writes the line of a command when you press `t` and then `y` at its question (ui.py).
     # `:restart` (restart.py): ui.py makes the plan from what you typed, and cli.py carries it out once everything is closed.
     doors = {"tooldoor.add", "tooldoor.take_back", "tooldoor.without", "folderdoor.open_", "folderdoor.close", "commanddoor.allow", "commanddoor.forget",
              "mcpdoor.add", "mcpdoor.remove", "vmdoor.add", "vmdoor.remove", "vmdoor.set_kvm", "projectfile.set_moved"}
-    for name in (".user_command", ".user_packages", ".drop_box", "drop.bring_in", "drop.read_picture", "projectdoors.Doors", "projectdoors.move",
+    for name in (".user_command", ".user_packages", ".drop_box", "drop.bring_in", "drop.put_in", "projectdoors.Doors", "projectdoors.move",
                  "projectdoors.edited", "projectdoors.command_key", "sites.set_here", "configfile.write", "configfile.add", "restart.command", "restart.go", *doors):
         allowed = {"projectdoors.Doors": {"cli.py"}, "projectdoors.move": {"cli.py"}, "projectdoors.edited": {"ui.py"},
                    "sites.set_here": {"projectdoors.py", "gate.py"}, "configfile.write": {"ui.py"}, "configfile.add": {"projectdoors.py", "ui.py"},
-                   "drop.bring_in": {"dropping.py"}, "drop.read_picture": {"dropping.py"},
+                   "drop.bring_in": {"dropping.py"}, "drop.put_in": {"dropping.py"},
                    "restart.go": {"cli.py"}}.get(name, {"projectdoors.py"} if name in doors else {"ui.py"})
         assert {n for n, text in files.items() if name + "(" in text or name + "," in text} == allowed, name
 

@@ -14,9 +14,10 @@ from pathlib import Path
 import pytest
 
 from tests.test_busy_terminal import APP, Term
-from tests.test_images import png
+from tests.test_picture_files import png
 from tests.test_ui import scripted
-from twinloop import inputs, pictures
+from twinloop import inputs
+from twinloop.dropping import Kept
 from twinloop.engines.fake import FakeEngine, Say
 from twinloop.gate import PermissionGate
 from twinloop.inputs import EXIT_AGAIN, PlainInput
@@ -28,22 +29,28 @@ CTRL_C, CTRL_D, CTRL_S, ESC = "\x03", "\x04", "\x13", "\x1b"
 OURS = APP.replace('SCRIPTS = {', 'SCRIPTS = {\n    "stuck": [Think("Pondering."), Wait(30), Say("never")],').replace(
     '    repl = Repl(eng, log, None, gate=gate)',
     '    repl = Repl(eng, log, None, gate=gate)\n'
-    '    (project / "a.png").write_bytes(bytes.fromhex(sys.argv[3]))\n'
     '    if sys.argv[2] == "stuck":\n'
     '        async def deaf():\n'
     '            pass\n'
     '        eng.cancel = deaf')
-assert OURS.count("stuck") == 2 and "eng.cancel = deaf" in OURS and "a.png" in OURS
+assert OURS.count("stuck") == 2 and "eng.cancel = deaf" in OURS
 
 
 @pytest.fixture
 def start(tmp_path):
     terms = []
     (tmp_path / "app.py").write_text(OURS)
+    # A clipboard with a picture in it, for attach(): Ctrl+V makes a file of it (tests/test_picture_files.py).
+    folder = tmp_path / "bin"
+    folder.mkdir()
+    (tmp_path / "shot").write_bytes(png())
+    (folder / "wl-paste").write_text(f"#!{sys.executable}\nimport sys\nif '--list-types' in sys.argv:\n    print('image/png')\n"
+                                     f"else:\n    sys.stdout.buffer.write(open({str(tmp_path / 'shot')!r}, 'rb').read())\n")
+    (folder / "wl-paste").chmod(0o755)
 
     def go(script="run"):
-        t = Term(["/usr/bin/env", f"PYTHONPATH={Path(__file__).parents[1] / 'src'}", sys.executable, str(tmp_path / "app.py"), str(tmp_path),
-                  script, png().hex()])
+        t = Term(["/usr/bin/env", f"PYTHONPATH={Path(__file__).parents[1] / 'src'}", f"PATH={folder}:{os.environ['PATH']}", "WAYLAND_DISPLAY=x",
+                  sys.executable, str(tmp_path / "app.py"), str(tmp_path), script])
         terms.append(t)
         t.code = None
         t.until("INSERT")
@@ -197,11 +204,14 @@ def test_what_it_says_fits_a_narrow_line():
 
 
 def attach(t):
-    t.send(ESC)
-    t.pump(0.7)
-    t.send(":image a.png\r")
-    t.until("▣ with your message: a.png")
+    """A picture from the clipboard: a file among the dropped files, with its path in the box."""
+    t.send("\x16")
+    t.until("▣ files with your message: paste-1.png")
     t.pump(0.3)
+    assert "/run/twinloop/dropped/paste-1.png" in box(t)
+    t.send("\x7f" * 40)  # without the path the box is empty, and the file is still attached
+    t.pump(0.3)
+    assert "paste-1.png" not in box(t)
 
 
 def test_an_attached_file_with_an_empty_box(start):
@@ -209,7 +219,7 @@ def test_an_attached_file_with_an_empty_box(start):
     attach(t)
     t.send(CTRL_C)
     t.until(HINT)
-    assert still_there(t) and "▣ with your message: a.png" in t.screen
+    assert still_there(t) and "▣ files with your message: paste-1.png" in t.screen
     t.send(CTRL_C)
     assert left_normally(t)
 
@@ -219,8 +229,8 @@ def test_once_it_is_removed_the_box_is_empty_again(start):
     attach(t)
     t.send(ESC)
     t.pump(0.7)
-    t.send(":image remove\r")
-    t.until("removed a.png")
+    t.send(":drop remove\r")
+    t.until("removed paste-1.png")
     t.pump(0.3)
     t.send(CTRL_C)
     assert left_normally(t) and HINT not in t.everything
@@ -351,8 +361,13 @@ def test_a_second_one_during_a_task_still_force_quits(start):
 def plain(project, log, lines=()):
     out = io.StringIO()
     eng = FakeEngine(PermissionGate(project, log), [Say("ok")])
-    (project / "a.png").write_bytes(png())
     return Repl(eng, log, PlainInput(scripted(list(lines))), out, gate=eng.gate), out
+
+
+def attach_plain(r):
+    """As after a drop: a file goes with your next message."""
+    r.drops.kept = [Kept("a.png", "a.png (1 KB)")]
+    r.drops.next = list(r.drops.kept)
 
 
 async def test_plain_input_with_nothing_attached_exits_at_once(project, log):
@@ -361,9 +376,9 @@ async def test_plain_input_with_nothing_attached_exits_at_once(project, log):
     assert r.exit_requested and HINT not in out.getvalue()
 
 
-async def test_plain_input_with_a_picture_attached_asks_once(project, log):
+async def test_plain_input_with_a_file_attached_asks_once(project, log):
     r, out = plain(project, log)
-    await r.command(":image a.png")
+    attach_plain(r)
     r.on_sigint()
     assert not r.exit_requested and not r._interrupt.is_set()
     assert f"^C: {HINT} · anything you enter goes on" in " ".join(out.getvalue().split())
@@ -373,7 +388,7 @@ async def test_plain_input_with_a_picture_attached_asks_once(project, log):
 
 async def test_plain_input_too_late_or_a_line_in_between_starts_over(project, log, monkeypatch):
     r, out = plain(project, log, [":help", "do it"])
-    await r.command(":image a.png")
+    attach_plain(r)
     r.on_sigint()
     assert await r.read_line("", "task") == ":help"  # a line was entered
     r.on_sigint()
@@ -388,8 +403,8 @@ async def test_plain_input_too_late_or_a_line_in_between_starts_over(project, lo
 
 async def test_plain_input_once_it_is_sent_nothing_waits(project, log):
     r, out = plain(project, log, ["do it"])
-    await r.command(":image a.png")
-    assert isinstance(r.attached[0], pictures.Picture)
+    attach_plain(r)
+    assert r.drops.above()
     await r.loop()  # sends it, then the input ends
     r.exit_requested = False
     r.on_sigint()
@@ -401,7 +416,7 @@ async def test_plain_input_during_a_task_it_cancels_as_before(project, log):
 
     r, out = plain(project, log)
     r.engine.script = [Wait(5), Say("never")]
-    await r.command(":image a.png")
+    attach_plain(r)
 
     async def press():
         import asyncio
