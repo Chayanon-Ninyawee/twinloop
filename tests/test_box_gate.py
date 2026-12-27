@@ -228,7 +228,9 @@ async def test_our_tool_server(gate, proj):
 
     from claude_agent_sdk._internal.sdk_mcp_bridge import SdkMcpBridge
 
-    (gate.box.tree / "p.png").write_bytes(b"\x89PNG data")
+    from tests.helpers import PNG
+
+    (gate.box.tree / "p.png").write_bytes(PNG)
     no = Asked()
     bridge = SdkMcpBridge("box", ClaudeSDKEngine(gate, proj).build_options(no).mcp_servers["box"]["instance"])
 
@@ -245,7 +247,7 @@ async def test_our_tool_server(gate, proj):
         r = await call("Bash", command="cat src/a.py; exit 3")
         assert r["isError"] and "x = 1" in r["content"][0]["text"]
         r = await call("Read", file_path="p.png")
-        assert base64.b64decode(r["content"][1]["data"]) == b"\x89PNG data"
+        assert base64.b64decode(r["content"][1]["data"]) == PNG
         r = await call("Bash", command=f"{OUT} touch {proj}/pwned")  # no hook came first: asks now, and the answer is no
         assert r["isError"] and len(no.seen) == 1 and not (proj / "pwned").exists()
     finally:

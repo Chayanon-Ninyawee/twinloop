@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.helpers import running
+from tests.helpers import PNG, running
 import twinloop.box_helper as box_helper
 from twinloop import sandbox, wall
 from twinloop.openbox import Limits, OpenBox
@@ -67,9 +67,12 @@ async def test_file_tools(box, project):
 
 
 async def test_pictures(box, project):
-    (project / "p.png").write_bytes(b"\x89PNG data")
+    (project / "p.png").write_bytes(PNG)
     a = await box.call("Read", {"file_path": "p.png"})
-    assert base64.b64decode(a.image) == b"\x89PNG data" and a.type == "image/png"
+    assert base64.b64decode(a.image) == PNG and a.type == "image/png"
+    (project / "no.png").write_bytes(b"\x89PNG data")  # one the model can't take isn't sent (tests/test_picture_files.py)
+    a = await box.call("Read", {"file_path": "no.png"})
+    assert a.error and not a.image and "isn't a PNG, JPEG, GIF or WebP picture" in a.text
 
 
 async def test_long_output_says_it_was_cut(box, project):

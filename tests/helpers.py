@@ -94,3 +94,7 @@ async def through_the_box(project, *commands, **perms):
     finally:
         await gate.shop.close()
     return "\n".join(said), {h.path for h in res.held}, res
+
+
+# The smallest file Read takes for a picture (1×1; box_helper.picture looks at the start and the end, not at the pixels).
+PNG = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x01\0\0\0\x01\x08\x02\0\0\0\x90wS\xde\0\0\0\0IEND\xaeB`\x82"

@@ -18,6 +18,7 @@ import os
 import resource
 import shutil
 import signal
+import struct
 import subprocess
 import sys
 import tempfile
@@ -30,9 +31,11 @@ MAX_LINE = 2000
 MAX_TEXT = 60_000
 MAX_SHELL = 30_000
 MAX_READ = 50 << 20  # a bigger file isn't loaded at all
-MAX_IMAGE = 3_500_000
+MAX_IMAGE = 3_500_000  # one picture: as base64 under the 5 MB of the strictest service (Amazon Bedrock)
+MAX_SIDE = 8000  # pixels (vision docs, checked 2026-12-25)
 MAX_FILE = 20 << 30  # one file any program in the box may write
 IMAGES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp"}
+KINDS = {"image/png": "PNG", "image/jpeg": "JPEG", "image/gif": "GIF", "image/webp": "WebP"}
 
 
 class ToolError(Exception):
@@ -67,6 +70,79 @@ def load_text(path):
         raise ToolError(f"{path} is not a UTF-8 text file. Use a command such as file, xxd or iconv on it.") from None
 
 
+# -- pictures: what the bytes are, never the name (pictures.py uses this too) ----------
+
+
+def megabytes(n):
+    return f"{n / 1_000_000:.1f} MB" if n >= 1_000_000 else f"{max(1, round(n / 1000))} KB"
+
+
+def _jpeg(data):
+    at = 2
+    while at + 9 <= len(data):
+        if data[at] != 0xFF:
+            return None
+        mark = data[at + 1]
+        if mark == 0xFF:  # padding
+            at += 1
+        elif mark == 0x01 or 0xD0 <= mark <= 0xD8:  # these have no length
+            at += 2
+        elif 0xC0 <= mark <= 0xCF and mark not in (0xC4, 0xC8, 0xCC):
+            height, width = struct.unpack(">HH", data[at + 5:at + 9])
+            return width, height
+        else:
+            at += 2 + int.from_bytes(data[at + 2:at + 4], "big")
+    return None
+
+
+def _webp(data):
+    kind = data[12:16]
+    if len(data) < 30:
+        return None
+    if kind == b"VP8X":
+        return 1 + int.from_bytes(data[24:27], "little"), 1 + int.from_bytes(data[27:30], "little")
+    if kind == b"VP8L":
+        bits = int.from_bytes(data[21:25], "little")
+        return 1 + (bits & 0x3FFF), 1 + (bits >> 14 & 0x3FFF)
+    if kind == b"VP8 ":
+        width, height = struct.unpack("<HH", data[26:30])
+        return width & 0x3FFF, height & 0x3FFF
+    return None
+
+
+def _look(data):
+    """(media type, (width, height), is it all there), or None: no picture we take."""
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        measures = struct.unpack(">II", data[16:24]) if len(data) >= 24 and data[12:16] == b"IHDR" else None
+        return "image/png", measures, b"IEND" in data[-4096:] or b"IEND\xaeB`\x82" in data
+    if data.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg", _jpeg(data), b"\xff\xd9" in data
+    if data.startswith((b"GIF87a", b"GIF89a")):
+        return "image/gif", struct.unpack("<HH", data[6:10]) if len(data) >= 10 else None, b"\x3b" in data[10:]
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp", _webp(data), len(data) >= int.from_bytes(data[4:8], "little") + 8
+    return None
+
+
+def picture(name, data):
+    """(media type, width, height) of a picture the model can take, or
+    ToolError with the reason. A picture the service refuses would come along
+    in every later request of the conversation, so it's never sent."""
+    if not data:
+        raise ToolError(f"{name} is empty")
+    if len(data) > MAX_IMAGE:
+        raise ToolError(f"{name} is larger than {megabytes(MAX_IMAGE)}, the limit for one picture: make it smaller, or save it as JPEG")
+    found = _look(data)
+    if found is None:
+        raise ToolError(f"{name} isn't a PNG, JPEG, GIF or WebP picture")
+    media_type, measures, whole = found
+    if measures is None or 0 in measures or not whole:
+        raise ToolError(f"{name} is a damaged or cut-off {KINDS[media_type]} picture")
+    if max(measures) > MAX_SIDE:
+        raise ToolError(f"{name} is {measures[0]}×{measures[1]} pixels; the limit is {MAX_SIDE} on each side")
+    return media_type, measures[0], measures[1]
+
+
 def pdf(path, pages):
     if not shutil.which("pdftotext"):
         raise ToolError("pdftotext isn't installed on this computer, so PDF files can't be read.")
@@ -84,10 +160,14 @@ def pdf(path, pages):
 def read(file_path, offset=1, limit=MAX_LINES, pages=None):
     kind = Path(file_path).suffix.lower()
     if kind in IMAGES:
-        data = load(file_path)
-        if len(data) > MAX_IMAGE:
-            raise ToolError(f"the picture is too big ({len(data) >> 20} MB). Make a smaller copy first.")
-        return {"text": f"[picture {file_path}]", "image": base64.b64encode(data).decode(), "type": IMAGES[kind]}
+        p = Path(file_path)
+        try:
+            # A file over the limit isn't loaded at all.
+            data = b"x" * (MAX_IMAGE + 1) if p.is_file() and p.stat().st_size > MAX_IMAGE else load(file_path)
+            media_type, _, _ = picture(file_path, data)
+        except ToolError as exc:
+            raise ToolError(f"{exc}. Nothing of it was sent to you.") from None
+        return {"text": f"[picture {file_path}]", "image": base64.b64encode(data).decode(), "type": media_type}
     if kind == ".pdf":
         load(file_path)
         return pdf(file_path, pages)
