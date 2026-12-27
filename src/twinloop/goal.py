@@ -68,6 +68,8 @@ class GoalConfig:
     queue: str = "stop"             # when a goal of the queue fails (goalqueue.py): "stop", or "skip" to the next one
     tester: bool = False            # after that, another one uses the finished app (tester.py)
     tester_model: str = ""          # empty: the agent's model
+    tester_steps: int = 150         # tool calls of one test; at the last one it is told to answer
+    tester_minutes: int = 30        # for one test
 
     @classmethod
     def parse(cls, data: Any, source: str) -> GoalConfig:
@@ -78,7 +80,8 @@ class GoalConfig:
         if unknown := set(data) - set(cls.__dataclass_fields__):
             raise ValueError(f"{source}: unknown goal setting(s): {', '.join(sorted(unknown))}")
         for name, low in (("rounds", 1), ("max_tokens", 0), ("check_minutes", 1), ("max_rounds", 0), ("max_minutes", 0),
-                          ("review_steps", 5), ("review_minutes", 1), ("max_noes", 1)):
+                          ("review_steps", 5), ("review_minutes", 1), ("max_noes", 1),
+                          ("tester_steps", 5), ("tester_minutes", 1)):
             v = data.get(name, low)
             if not isinstance(v, int) or isinstance(v, bool) or v < low:
                 raise ValueError(f"{source}: goal.{name} must be a whole number, at least {low}")
@@ -568,8 +571,9 @@ class GoalLoop:
 
         async def use_it() -> tester.Test:
             with ui.runs.start("tester", f"uses the app: {self.goal}") as run:
-                async with ui.gate.test_box(tester.STEPS, self.cfg.check_minutes * 60) as gate:
-                    return await tester.run(ui.tester_engine, gate, whole(self.goal, self.also), ui.log, self.on_usage, self._run_over, run)
+                async with ui.gate.test_box(self.cfg.tester_steps, self.cfg.check_minutes * 60) as gate:
+                    return await tester.run(ui.tester_engine, gate, whole(self.goal, self.also), ui.log, self.on_usage, self._run_over, run,
+                                            self.cfg.tester_minutes * 60)
 
         got = await self._clear_answer("tester", "test", "a tester uses the app, in a box of its own", use_it, lambda t: t.works is not None)
         if not isinstance(got, str):

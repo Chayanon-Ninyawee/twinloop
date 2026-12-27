@@ -331,7 +331,7 @@ async def amain(args: argparse.Namespace) -> int:
         from twinloop import tester
 
         # Some turns more than its steps: those that answer.
-        return make_engine(engine_name, tgate, project, cli_path=cli_path, max_turns=tester.STEPS + 5, model=goals.tester_model or engine.model)
+        return make_engine(engine_name, tgate, project, cli_path=cli_path, max_turns=goals.tester_steps + 5, model=goals.tester_model or engine.model)
 
     repl.tester_engine = make_tester_engine
     repl.review_engine, repl.draft_engine = make_review_engine, make_draft_engine

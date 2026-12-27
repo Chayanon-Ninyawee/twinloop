@@ -30,9 +30,8 @@ from typing import Any
 from twinloop import reviewer
 from twinloop.events import Usage
 
-STEPS = 150        # tool calls
 FIX_STEPS = 20     # more, to complete a report that can't be used
-SECONDS = 1800.0   # for one test
+SECONDS = 1800.0   # for one test, unless the caller says (`tester_minutes` under [goal]; its steps: `tester_steps`)
 MAX_PROBLEMS = 10  # more are left out, and that is said
 MAX_PART = 1_500   # characters of one part of the report
 MAX_TRIED = 40
@@ -201,7 +200,7 @@ def fix_prompt(why: str) -> str:
 
 
 async def run(make_engine: Callable[[Any], Any], gate: Any, goal: str, log: Any, on_usage: Callable[[Usage], bool], next_turn: Callable[[], None],
-              tab: Any) -> Test:
+              tab: Any, seconds: float | None = None) -> Test:
     """One test with a throwaway engine, in the box of `gate` (gate.for_test).
     on_usage: True stops it. next_turn: the engine counts its tokens anew
     from here. tab: the runs.Run to show it in."""
@@ -210,7 +209,7 @@ async def run(make_engine: Callable[[Any], Any], gate: Any, goal: str, log: Any,
     eng = make_engine(gate)
     try:
         for again in (False, True):
-            said, done, why = await reviewer.turn(eng, text, log, "goal_test", on_usage, tab.event, SECONDS)
+            said, done, why = await reviewer.turn(eng, text, log, "goal_test", on_usage, tab.event, SECONDS if seconds is None else seconds)
             if why:
                 return Test(None, pictures=tuple(gate.pictures), why=why, temporary=bool(done and done.temporary))
             got = replace(report(said, mark, len(gate.pictures), bool(gate.used_app), gate.saw_app), pictures=tuple(gate.pictures))

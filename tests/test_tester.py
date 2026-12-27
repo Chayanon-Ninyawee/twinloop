@@ -229,16 +229,13 @@ async def test_an_incomplete_report_can_be_completed_once(painted, log):
 
 @needs_bwrap
 async def test_the_time_limit_the_step_limit_and_ctrl_c(gate, log, monkeypatch):
-    monkeypatch.setattr(tester, "SECONDS", 0.3)
-    ui, out = make(gate, log, [Say("a")], tester=True)
+    ui, out = make(gate, log, [Say("a")], tester=True, tester_minutes=0.005)
     Testers(ui, [[Wait(60), WORKS]])
     await reach(ui)
     assert "it took longer than" in out.getvalue() and "goal not reached" in out.getvalue()
 
     # At its last step it is told to answer, and can.
-    monkeypatch.setattr(tester, "SECONDS", 30)
-    monkeypatch.setattr(tester, "STEPS", 2)
-    ui, out = make(gate, log, [Say("a")], tester=True)
+    ui, out = make(gate, log, [Say("a")], tester=True, tester_steps=2)
     Testers(ui, [[bash("true"), bash("true"), bash("echo late > late"), WORKS]])
     await reach(ui)
     assert "goal reached" in out.getvalue() and "no more testing: you have used all of your 2 steps" in outputs(log)
@@ -418,7 +415,9 @@ async def test_the_box_cannot_forge_a_picture(gate):
 def test_config():
     assert GoalConfig().tester is False and GoalConfig().tester_model == ""
     assert GoalConfig.parse({"tester": True, "tester_model": "m"}, "t") == GoalConfig(tester=True, tester_model="m")
-    for bad in ({"tester": 1}, {"tester": "yes"}, {"tester_model": 3}):
+    cfg = GoalConfig.parse({"tester_steps": 300, "tester_minutes": 60}, "t")
+    assert (cfg.tester_steps, cfg.tester_minutes, GoalConfig().tester_steps, GoalConfig().tester_minutes) == (300, 60, 150, 30)
+    for bad in ({"tester": 1}, {"tester": "yes"}, {"tester_model": 3}, {"tester_steps": 4}, {"tester_minutes": 0}, {"tester_steps": True}):
         with pytest.raises(ValueError, match="tester"):
             GoalConfig.parse(bad, "t")
 
@@ -430,7 +429,9 @@ async def test_the_cli_makes_it_and_no_project_file_can(proj, tmp_path, monkeypa
         ui.tester_engine(ui.gate)
 
     code, ui, made = await started(proj, tmp_path, monkeypatch, "[goal]\ntester = true\n", "--model", "small", then=go)
-    assert code == 0 and ui.goal_config.tester and made[-1][1]["model"] == "large" and made[-1][1]["max_turns"] > tester.STEPS
+    assert code == 0 and ui.goal_config.tester and made[-1][1]["model"] == "large" and made[-1][1]["max_turns"] > 150
+    code, ui, made = await started(proj, tmp_path, monkeypatch, "[goal]\ntester = true\ntester_steps = 9\n", then=go)
+    assert made[-1][1]["max_turns"] == 14
     code, ui, made = await started(proj, tmp_path, monkeypatch, '[goal]\ntester = true\ntester_model = "cheap"\n', "--model", "small", then=go)
     assert made[-1][1]["model"] == "cheap"
     (proj / ".twinloop.toml").write_text("[goal]\ntester = true\n")
