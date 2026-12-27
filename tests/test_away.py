@@ -117,7 +117,7 @@ async def test_step_limit_stops_at_once_while_away(project, log):
 
 
 async def test_away_in_the_ui(project, log):
-    eng, g, out = await chat(project, log, [":away", ":away on", "go", ":away off", ":away off", ":away x"],
+    eng, g, out = await chat(project, log, [":away", ":away", "go", ":away off", ":away off", ":away on"],
                              [push(), push(), push("git push\x1b[2K origin")])
     assert not eng.executed and "needs approval" not in out and "\x1b[2K" not in out
     assert "already away" in out and "2 actions needed your approval" in out
@@ -131,7 +131,9 @@ async def test_the_status_line_says_you_are_away(project, log):
     assert "AWAY" not in r.toolbar()
     r.cmd_away("")
     assert "AWAY" in r.toolbar()
-    r.cmd_away("")
+    r.cmd_away("")  # no toggle: typed twice, you are still away
+    assert "AWAY" in r.toolbar()
+    r.cmd_away("off")
     assert "AWAY" not in r.toolbar()
 
 

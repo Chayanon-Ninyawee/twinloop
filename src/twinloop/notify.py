@@ -3,7 +3,7 @@
     [notify]
     email = "me@example.com"
     command = "msmtp"        # gets the address as its last word, and the mail on stdin
-    events = ["passed", "failed", "needs_you", "queue", "approval"]
+    events = ["passed", "failed", "needs_you", "goals", "approval"]
     approval_minutes = 1     # how long an approval waits before you get a mail
 
 - Off without an address. cli.py reads the settings from your config only.
@@ -38,7 +38,7 @@ from typing import Any
 from twinloop.commanddoor import _reaches, _why_not_program
 from twinloop.policy_paths import shown
 
-EVENTS = ("passed", "failed", "needs_you", "queue", "approval")
+EVENTS = ("passed", "failed", "needs_you", "goals", "approval")
 ADDRESS = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._%+'-]{0,63}@[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)*")
 GATHER = 20.0         # seconds an event waits for others
 SECONDS = 60.0        # for the mail program
@@ -73,6 +73,8 @@ class NotifyConfig:
         except ValueError:
             raise ValueError(f"{source}: notify.command must be a program and its options on one line, such as msmtp") from None
         events = data.get("events", list(EVENTS))
+        if isinstance(events, list) and "queue" in events:
+            raise ValueError(f'{source}: notify.events: "queue" is called "goals" now (all goals have ended)')
         if not isinstance(events, list) or any(e not in EVENTS for e in events):
             raise ValueError(f"{source}: notify.events must be a list of {', '.join(EVENTS)}")
         minutes = data.get("approval_minutes", cls.approval_minutes)
@@ -287,7 +289,7 @@ class Mailer:
                   for k, (i, state) in enumerate(zip(items, states), 1)][:MAX_GOALS]
         if n > MAX_GOALS:
             lines.append(f"(+{n - MAX_GOALS} more)")
-        self.add(Note("queue", "the goals ended", lines))
+        self.add(Note("goals", "the goals ended", lines))
 
     def approval(self, timeout: float | None) -> Waiting:
         return Waiting(self, timeout)

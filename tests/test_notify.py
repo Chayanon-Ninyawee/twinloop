@@ -103,6 +103,9 @@ def test_off_by_default():
 
 
 def test_settings():
+    assert "goals" in NotifyConfig().events
+    with pytest.raises(ValueError, match='called "goals" now'):
+        NotifyConfig.parse({"events": ["queue"]}, "t")
     cfg = NotifyConfig.parse({"email": "a.b+c@mail.example.com", "command": "msmtp -a work", "events": ["failed"], "approval_minutes": 5}, "t")
     assert cfg == NotifyConfig("a.b+c@mail.example.com", "msmtp -a work", ("failed",), 5)
     assert NotifyConfig.parse({"email": ME}, "t") == NotifyConfig(ME, "msmtp", EVENTS, 1)

@@ -2624,9 +2624,9 @@ class Repl:
         was missed has to ask again."""
         if self.gate is None:
             self.r.warn("no permission gate attached")
-        elif arg not in ("", "on", "off"):
-            self.r.warn(f"usage: {PREFIX}away [on | off]")
-        elif arg == "off" or (arg == "" and self._is_away):
+        elif arg not in ("", "off"):
+            self.r.warn(f"usage: {PREFIX}away · {PREFIX}away off when you're back")
+        elif arg == "off":
             if not self._is_away:
                 self.r.dim("you weren't away")
                 return

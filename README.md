@@ -416,7 +416,7 @@ It's off until you put this into your own config (a project's file can't turn it
 [notify]                    # ~/.config/twinloop/config.toml only
 email = "me@example.com"    # one address; without it, no mails
 command = "msmtp"           # your mail program, options too: "msmtp -a work"
-events = ["passed", "failed", "needs_you", "queue", "approval"]   # leave out what you don't want
+events = ["passed", "failed", "needs_you", "goals", "approval"]   # leave out what you don't want
 approval_minutes = 1        # how long an approval waits before you get a mail
 ```
 

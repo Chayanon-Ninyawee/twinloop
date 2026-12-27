@@ -129,7 +129,6 @@ def known_command(text: str) -> str | None:
 # What can follow a command, for the list while you type: the words before the
 # one being typed, then each word that fits there and what it does. Only a help
 # for typing: the commands themselves decide what a word means.
-_ON_OFF = {"on": "", "off": ""}
 SUBCOMMANDS: dict[str, dict[str, str]] = {
     f"{PREFIX}search": {"read": "<n>: read a result", "continue": "<n>: go on with that conversation"},
     f"{PREFIX}image": {"paste": "from the clipboard", "remove": "[n|all]"},
@@ -147,7 +146,7 @@ SUBCOMMANDS: dict[str, dict[str, str]] = {
         "move": "<n> <to>: another place in the list",
         "remove": "<n>: take a goal that waits off the list",
     },
-    f"{PREFIX}away": _ON_OFF,
+    f"{PREFIX}away": {"off": "you're back: approvals ask again, and what was denied is listed"},
     f"{PREFIX}notify": {"test": "send a mail now"},
     f"{PREFIX}skill": {"new": "look at what the agent proposes", "suggest": "commands the agent ran in several tasks, which could become a skill"},
     f"{PREFIX}review": {"fix": "<n ...|all>: have findings fixed"},
