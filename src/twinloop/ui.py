@@ -573,7 +573,7 @@ class Repl:
         answer, with the box open. Ctrl+C stops the question, not the side conversation."""
         await btw.ask(self, arg)  # only here and in _busy_command(), with what you typed: the agent has no way to it
         if self.side is not None and self.side.busy and not self.running:
-            if await self.busy("your side question is being answered · Ctrl+C stops it", btw.wait(self)) is None:
+            if await self.busy("your side question", btw.wait(self)) is None:
                 self.r.warn(f"{btw.NAME} · stopped: no answer to that question · the side conversation is kept")
 
     def _subagent_tokens(self, n: int) -> None:

@@ -136,7 +136,7 @@ def side_tokens(log):
 
 async def test_a_question_during_a_task_that_goes_on_undisturbed(w):
     w.side_script = [Wait(0.3), Say(ANSWER)]
-    task = w.start("build it", Say("one"), UseTool("Read", {"file_path": "src/a.py"}, result="x = 1"), Wait(1.0), Say("two"))
+    task = w.start("build it", Say("one"), UseTool("Read", {"file_path": "src/a.py"}, result="x = 1"), Wait(2.5), Say("two"))
     await w.working("one")
     await until(lambda: w.gate.steps == 1)
     run, steps, events = w.gate.task_ns, w.gate.steps, len(w.repl.turns[0].events)
@@ -156,7 +156,7 @@ async def test_a_question_during_a_task_that_goes_on_undisturbed(w):
 
 
 async def test_the_task_can_end_before_the_answer_is_there(w):
-    w.side_script = [Wait(0.6), Say(ANSWER)]
+    w.side_script = [Wait(1.5), Say(ANSWER)]
     task = w.start("quick", Say("one"), Wait(0.1))
     await w.working("one")
     await w.during(":btw and then?")
@@ -788,7 +788,7 @@ async def test_its_tokens_count_toward_a_goals_max_tokens(gate, proj, log):  # n
     log.write("start", {"project": str(proj.resolve())})
 
     async def goal(max_tokens, ask):
-        ui, out = goal_ui(gate, log, [bash("touch ok"), Wait(1.0), Say("made it")], max_tokens=max_tokens)
+        ui, out = goal_ui(gate, log, [bash("touch ok"), Wait(1.5), Say("made it")], max_tokens=max_tokens)
         ui.btw_engine = side_factory(gate, [Say(ANSWER)])
         (proj / "ok").unlink(missing_ok=True)
         task = asyncio.create_task(ui.command(":goal make it ok\ncheck: test -e ok"))

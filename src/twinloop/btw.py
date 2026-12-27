@@ -215,6 +215,7 @@ async def _answer(ui: Any, side: Side, question: str, send: str, now: dict[str, 
         side.run.over("error")
     finally:
         side.asking = ""
+        side.run.__exit__()  # how long it took, and nothing in its tab still "runs"
     if done is not None and done.reason == "completed" and said:
         side.seen, side.answered = now, side.answered + 1
     while ui._answering:  # a question of twinloop's is on the screen: nothing prints next to it
