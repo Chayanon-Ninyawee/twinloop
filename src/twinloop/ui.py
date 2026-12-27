@@ -1346,7 +1346,8 @@ class Repl:
             self.r.dim("nothing to compact yet")
             return
         if self.before_next is not None:
-            self.r.dim("nothing to compact: after the rewind the conversation starts anew with your next message")
+            why = "the engine's conversation is new" if self.before_next[2:] else "after the rewind the conversation starts anew"
+            self.r.dim(f"nothing to compact: {why} with your next message")
             return
         if not await self._wait_lint():
             return
