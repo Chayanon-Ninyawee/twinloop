@@ -320,6 +320,7 @@ def about_the_check(changed: dict[str, str], check: str) -> list[str]:
 # -- the loop ----------------------------------------------------------------------
 
 
+WHO = ("agent", "reviewer", "tester", "subagents")  # whose tokens a goal counts (its draft comes before it: draft.py)
 RETRY_WAITS = (60, 300, 900)  # seconds, when the service or the connection failed
 LIMIT_MARGIN = 60             # seconds after the usage limit resets, before going on
 LIMIT_TRIES = (300, 900, 1800, 3600)  # seconds, when nobody says when it resets; the last one again and again
@@ -355,6 +356,8 @@ class GoalLoop:
         self.test_noes = 0
         self._doubted = False              # it said "impossible" once, and was told to try again
         self._spent = self._now = 0        # tokens: finished runs, and the running one
+        self.split = dict.fromkeys(WHO, 0)  # the finished runs' tokens by who used them, for the log (`:usage`)
+        self._who = "agent"                # whose run it is now
         self._over = ""                    # which of your limits is used up
         self._started = clock()
         self.stopped = False               # Ctrl+C, set by the Repl
@@ -381,6 +384,7 @@ class GoalLoop:
     def add_tokens(self, n: int) -> bool:
         """New tokens of the agent's sub-agents, as they are used. True: as above."""
         self._spent += n
+        self.split["subagents"] += n
         return not self._over and bool(self._used_up())
 
     def _used_up(self) -> str:
@@ -394,6 +398,7 @@ class GoalLoop:
 
     def _run_over(self) -> None:
         """An engine's run ended: its tokens are counted."""
+        self.split[self._who] += self._now
         self._spent, self._now = self.tokens, 0
 
     @property
@@ -432,7 +437,7 @@ class GoalLoop:
         if subs is not None:
             subs.on_limit = self._sub_limit
         self.ui.log.write("goal", {"goal": self.goal, "also": self.also, "check": self.check, "frozen": self.frozen,
-                                   "again": again})
+                                   "again": again, "id": self.queued})
         try:
             why = await self._rounds(again)
         except Exception:
@@ -448,7 +453,9 @@ class GoalLoop:
             if self.queued:
                 goalqueue.ended(self, why)
             self._save(why)
-            self.ui.log.write("goal_end", {"reached": not why, "why": why, "rounds": self.round, "tokens": self.tokens})
+            # "split": who used the tokens, as the limits counted them (usage.py reads it; logs from before have none).
+            split = {**self.split, self._who: self.split[self._who] + self._now}
+            self.ui.log.write("goal_end", {"reached": not why, "why": why, "rounds": self.round, "tokens": self.tokens, "split": split})
         await self._report(why, clock() - self._started)
         return not why
 
@@ -583,6 +590,7 @@ class GoalLoop:
             mark = reviewer.new_mark()
             text = reviewer.prompt(whole(self.goal, self.also), self.check, self.last.output, await ui.gate.goal_work(),
                                    self.frozen, mark)
+            self._who = "reviewer"
             with ui.runs.start("reviewer", f"checks the goal: {self.goal}") as run:
                 return await reviewer.run(ui.review_engine, text, mark, ui.log, self.on_usage, run.event, self.cfg.review_minutes * 60)
 
@@ -597,6 +605,7 @@ class GoalLoop:
         ui = self.ui
 
         async def use_it() -> tester.Test:
+            self._who = "tester"
             with ui.runs.start("tester", f"uses the app: {self.goal}") as run:
                 async with ui.gate.test_box(self.cfg.tester_steps, self.cfg.check_minutes * 60) as gate:
                     return await tester.run(ui.tester_engine, gate, whole(self.goal, self.also), ui.log, self.on_usage, self._run_over, run,
@@ -621,6 +630,7 @@ class GoalLoop:
                 return f"the {what} couldn't run: {exc}"
             finally:
                 self._run_over()
+                self._who = "agent"
             if got is None or self._halted:
                 return "you stopped it"
             if clear(got):

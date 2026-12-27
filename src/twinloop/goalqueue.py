@@ -177,9 +177,10 @@ async def its_own(ui: Any, text: str, fill: bool = True) -> tuple[str, str, list
     return goal, check, freeze or []
 
 
-def put(ui: Any, goal: str, check: str, freeze: list[str], starts: bool = False) -> Item:
+def put(ui: Any, goal: str, check: str, freeze: list[str], starts: bool = False, draft: int = 0) -> Item:
     """A goal with its check goes to the end of the list. Only for what you
-    typed, or said yes to. starts: it's worked on right away, so nothing is said."""
+    typed, or said yes to. starts: it's worked on right away, so nothing is said.
+    draft: the new tokens its draft took (0: you typed it); only the log keeps them, for `:usage`."""
     r, folder = ui.r, ui.gate.box.dir
     items = load(folder)
     if not any(i.state in (WAITING, RUNNING) or i.id == ui._saved_goal().queued for i in items):  # those before are all over
@@ -187,7 +188,7 @@ def put(ui: Any, goal: str, check: str, freeze: list[str], starts: bool = False)
     item = Item(str(time.time_ns()), goal, check, list(freeze))
     items.append(item)
     save(folder, items)
-    ui.log.write("queue_add", {"id": item.id, "goal": goal, "check": check, "frozen": item.freeze})
+    ui.log.write("queue_add", {"id": item.id, "goal": goal, "check": check, "frozen": item.freeze, "draft": draft})
     if starts:
         return item
     r.line(f"  it waits its turn, as {len(items)}: {_short(goal)}", "green")

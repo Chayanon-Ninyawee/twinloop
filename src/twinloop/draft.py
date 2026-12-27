@@ -166,6 +166,7 @@ class Drafting:
         self._fresh = False              # the engine just wrote it: you may have been typing
         self.missing: list[str] = []     # what it wanted to freeze and isn't there
         self._spent = self._now = 0      # tokens, as in goal.GoalLoop
+        self.tokens = 0                  # all of them, once it's over
 
     async def run(self) -> Draft | None:
         """The draft you said yes to, or None. The caller makes it a goal,
@@ -175,10 +176,11 @@ class Drafting:
             accepted = await self._until_answered()
         finally:
             await self._close()
+        self.tokens = self._spent + self._now  # the goal's place in the list keeps them, for `:usage`
         ui.log.write("goal_draft_end", {"accepted": accepted is not None, "draft": asdict(accepted) if accepted else None,
-                                        "tokens": self._spent + self._now})
-        if self._spent + self._now:
-            ui.r.dim(f"  the draft took {self._spent + self._now:,} new tokens")
+                                        "tokens": self.tokens})
+        if self.tokens:
+            ui.r.dim(f"  the draft took {self.tokens:,} new tokens")
         return accepted
 
     async def _until_answered(self) -> Draft | None:
