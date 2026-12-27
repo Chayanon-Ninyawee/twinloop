@@ -1079,7 +1079,7 @@ The box stays open, so you can type to the agent without stopping it:
 - If the task finishes first, your queued messages become the next task. If
   you cancel it or it fails, they go back into the box instead.
 - `:help`, `:access`, `:model` (from the next task), `:diff`, `:away`,
-  `:approvals`, `:usage`, `:drop`, `:todo` and `:notify` work meanwhile, and so do dragging files in and Ctrl+V.
+  `:approvals`, `:usage`, `:drop`, `:todo`, `:notify` and `:btw` (a side question, below) work meanwhile, and so do dragging files in and Ctrl+V.
   `:q!` cancels the task and quits. Other commands wait until it's done.
 
 The same action several times in a row is one line with a count, such as
@@ -1102,7 +1102,7 @@ The top of that screen always says where you are, also while you scroll:
 
 An agent is `running`, `done`, `stopped` or `failed` (with the reason). The selected line has a bar as wide as the screen and a `>` at the left.
 
-**Sub-agents, a goal's reviewer, tester and draft, and memory cleanup have tabs there.** They run beside the main conversation, and while one works, a line under
+**Sub-agents, a goal's reviewer, tester and draft, memory cleanup and your side questions (`:btw`) have tabs there.** They run beside the main conversation, and while one works, a line under
 the box shows its steps and time. Ctrl+O then opens its tab, which follows what it reads, thinks and says; `←` and `→` switch tabs.
 It's only for watching: what you type still goes to the main agent. twinloop keeps the latest 10 runs, and never drops one that still works.
 
@@ -1130,6 +1130,45 @@ Ctrl+C at the prompt exits at once only when nothing would be lost: the box is e
 
 If `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` or `CLAUDE_CODE_OAUTH_TOKEN`
 is set, twinloop warns and stops.
+
+### A side question while the agent works (`:btw`)
+
+```
+:btw why did it change the lexer first?
+btw · asked on the side; the agent isn't told, and the answer comes here · Ctrl+O shows it being written
+btw · side answer, not from the agent's task · you asked: why did it change the lexer first?
+  │ The parser's tests failed on tokens the lexer didn't produce, so it started there.
+  the agent didn't see this · :btw <question> goes on in this side conversation · :btw new <question> starts a fresh one
+```
+
+| Command | What it does |
+|---|---|
+| `:btw <question>` | Asks on the side, while a task or a goal runs or between tasks. A further one goes on in the same side conversation. |
+| `:btw new <question>` | The same in a fresh side conversation: the earlier questions and answers are not in it. |
+| `:btw` | Says whether there is a side conversation, and what is being answered. |
+
+- **The task goes on as if you hadn't asked.** Another engine answers, next to the agent's. Nothing of the question or the answer enters
+  the main conversation, and the agent isn't told. To tell the agent something, send it a message.
+- **It sees the conversation as it is at that moment**: the record of its tasks from twinloop's own log, with the same size limits as
+  after `:rewind` (about 200,000 characters; old outputs go first, your messages last). A further question brings what the agent has done since.
+- **It has no tools at all.** It answers from that record: it can't read files, run commands, search the web, ask you or approve anything.
+  So it knows what the agent read and did, not what else is in your files.
+- **Every line of the answer has a bar in front**, under a line that says it's a side answer, so it can't pass for the agent's reply.
+  The side conversation has a tab on the Ctrl+O screen (`btw`), with all questions and answers.
+- **One question at a time.** A second one while the first is being answered is refused, and says so. Between two tasks twinloop waits
+  for the answer; Ctrl+C there stops that question, and the side conversation is kept.
+- **It ends** with `:new`, when you continue another conversation or rewind this one, and when twinloop ends. It is never continued later.
+- **Its tokens count**: toward a goal's `max_tokens` while that goal runs, and in `:usage` (a goal's line there names them as
+  "side questions"). Questions and answers are in twinloop's log, as records of the type `btw`.
+- **The model** is the one the main agent uses at that moment, unless you set another in `~/.config/twinloop/config.toml`
+  (a project file can't):
+
+  ```toml
+  [btw]
+  model = "haiku"
+  ```
+
+It works with every engine and with `--no-box`.
 
 ### The task list (`:todo`)
 
@@ -1630,7 +1669,8 @@ days (the last 7):
 | `:usage all` | Every goal and every day there are logs for. |
 
 - For a goal: its first line, whether its check passed or why it stopped, its rounds and minutes, its new tokens, and who used them:
-  the agent, the reviewer, the tester, sub-agents, and the draft it came from (which ran before the goal, so it isn't in the goal's tokens).
+  the agent, the reviewer, the tester, sub-agents, your side questions (`:btw`, named only if you asked some while it ran), and the
+  draft it came from (which ran before the goal, so it isn't in the goal's tokens).
 - For a day: tasks that were no goals, goals, the minutes of those that ended, and the new tokens of everything that ran,
   also compactions and memory cleanup. New tokens are what your limits count: cached ones that were only read aren't among them.
 - It is counted from twinloop's own logs of this project and nothing else: no model, no program, nothing of an engine's own files.
