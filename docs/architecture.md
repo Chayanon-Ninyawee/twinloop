@@ -377,6 +377,27 @@ form in `CLAUDE.md` still binds, and nothing here loosens it.
 - `:config user` edits the user config in place; it's parsed to name a mistake, and applies from the next start.
 - The old commands are in `ui.GONE` and only say where the line goes.
 
+## Which names are secret (`secretfiles.py`, `secret_files`, `not_secret`)
+
+- `is_secret_name()` is the one place that judges a name, and everything asks it: the box (`box.py`, also `:review` through
+  `Box.hides` and what waits through `_why_held`), `@` (`mentions.py`), dropped files (`drop.Hidden`), opened folders and programs
+  (`tooldoor.py`), skills, pushes and the risk notes, and `policy.py` with `--no-box`. Most of those have no rules at hand, so the
+  two settings aren't passed along: `secretfiles.use()` sets them for the whole program (`_more`, `_less`), and
+  `PermissionGate.rules` is a property whose setter calls it. So they follow every place that sets the gate's rules (the start,
+  `:config`), and a gate made from another (`_for_reading` for sub-agents and reviewers, `for_notes`) carries the same lists.
+  A test that sets them must take them back (`secretfiles.use()`), as `test_secret_names.py` does for each test.
+- Order in `is_secret_name()`: your `secret_files` (secret, whatever else says), then templates and your `not_secret` (not
+  secret), then `NAMES` and `SUFFIXES`. Entries are `fnmatch` patterns on the file name in small letters; `parse_rules` refuses a `/`.
+- `Rules.merged` adds both lists up. In a project file (`projectfile._split`) `secret_files` is in the strict part and shown as
+  "stricter"; each name of `not_secret` that isn't yours already is a `Want` of the kind `not_secret` (`RULE_KINDS`), asked and
+  remembered like a looser setting, and `with_yes` adds only the names you said yes to.
+- `why_not_search` and `_cannot_match` let a search of a "safe" file type through only while `secret_files` is empty: a name
+  of yours can end in `.py`.
+- In git: `hidden_files()` leaves out what `git ls-files` knows, so those files are in the box. `in_git()` is the other half of
+  the same walk; `Box.in_git()` takes off what `secrets = "show"` and your deny rules for reading settle. `access.secrets_in_git`
+  makes the line (`in_git_line`, `SHOWN` names and a count) for the project and each opened folder; `cli.amain` prints it after
+  the box is filled, and `access.sections` lists every name.
+
 ## Rule names, and the file of a rule (`rules.py`)
 
 A rule for a tool nobody knows never matches, so `deny = ["Bsh(git push*)"]` or `bash(...)` would look like a rule and do nothing.
@@ -458,6 +479,7 @@ The offline suite runs up to 12 tests at once (`pytest-xdist`; `tests/conftest.p
 | Folders to read (`folders`) | `test_folderdoor.py` |
 | Folders to change (`access = "write"`) | `test_folder_write.py` |
 | `:config`: what you wrote counts and nothing else, a broken file, links, the user config, images and KVM only in your own file, `t` writes the site, the one-time move, the old commands | `test_config.py` (`tests/config_help.py` writes a file as you would) |
+| `secret_files` and `not_secret`: an added name is kept out and a removed one goes in, names and patterns, what a project file may add and what it asks for, each place the list holds (the box, `@`, dropped files, `:review`, sub-agents, reading and searching with `--no-box`), the line at start with one, many and no secret-looking file in git, and `:access` | `test_secret_names.py` |
 | Rules for a tool twinloop doesn't know (a misspelt name, the wrong case, each kind of known name, MCP names by form, the message, the stop at start for each of the three files), and the file of each rule in `:access` | `test_rule_names.py` |
 | Repositories inside the project | `test_box_repos.py` |
 | `[box]` in the user config (deleted files that wait, memory, processes, disk), and a file both of you changed: the choice in `:waiting` | `test_box_limits.py` |

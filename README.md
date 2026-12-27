@@ -546,8 +546,41 @@ has to ask to run them on your computer. With `--no-box`, reading one asks, and 
 
 A password or token in a git config (`https://me:TOKEN@host/...`) is `***` in the box, submodules included.
 
-It goes by name, so a password in `config.py` isn't noticed. Files already committed to git aren't
-kept back, because git's history shows them anyway. `secrets = "show"` turns all of this off.
+It goes by name, so a password in `config.py` isn't noticed. `secrets = "show"` turns all of this off.
+
+Which names are secret is yours to say, with two settings under `[permissions]`. Both are empty by default, so twinloop's own
+list counts as it is:
+
+```toml
+[permissions]
+secret_files = ["*.token", "prod.yaml"]   # default []: more names that are kept out, like .env
+not_secret   = ["dev.key", ".envrc"]      # default []: names taken off twinloop's own list, so such a file goes in
+```
+
+- An entry is a file name or a pattern for one (`*`, `?`, `[abc]`), compared without regard to capitals, and it counts in every
+  folder. A path (`conf/prod.yaml`) is refused: write the name, or use a `deny = ["Read(conf/prod.yaml)"]` rule for one file.
+  At most 100 entries each.
+- `secret_files` wins: a name there is secret also when `not_secret` or a template word (`example.token`) says otherwise.
+- `not_secret` takes names off twinloop's own list only (`.env`, `*.pem` ...). Passwords in a git config stay `***`.
+- A project's file may add `secret_files` without asking, and twinloop says so at start ("makes twinloop stricter"). Each name
+  in a project file's `not_secret` is a question to you first, with its own yes or no, as `secrets = "show"` from a project file is.
+  In your own config nothing asks.
+- They count wherever the list counts: the box (also folders and programs you opened for it), `@` in the input box, dropped
+  files, `:review`, sub-agents, what waits in `:waiting`, and reading and searching with `--no-box`. With a name of your own in
+  `secret_files`, a `--no-box` search limited to a file type (`type: "py"`) is checked like any other, because your name can be of any type.
+- A change counts from the next task, when the box is filled again.
+
+**Files committed to git aren't kept back**, whatever their name: git's history shows them anyway, and the agent has git. So that
+this isn't silent, twinloop names them at start, cut to three names:
+
+```
+twinloop: in git, so the agent can read them: .env, conf/server.pem, keys/a.key and 4 more
+```
+
+`:access` lists all of them under what the agent reads in the box. To keep such a file from the agent, take it out of git
+(`git rm --cached .env`, and remember that old commits still hold it) or add a `deny = ["Read(.env)"]` rule, which keeps the
+file itself out of the box. There is no line when there is no such file, with `secrets = "show"`, or with `--no-box`, where
+reading a secret-looking file asks also when it is in git.
 
 ### Undo
 
@@ -734,6 +767,8 @@ You can put rules in your own config, `~/.config/twinloop/config.toml`, and/or i
 [permissions]
 web   = "docs"             # "docs" = known documentation sites don't ask | "ask" | "allow" | "deny"
 secrets = "hide"           # "hide" = .env, *.pem ... stay out of the box, and ask with --no-box | "show"
+secret_files = []          # more file names or patterns that are secret, such as "*.token" (see "Passwords and keys")
+not_secret = []            # names taken off twinloop's own list of secret files, such as "dev.key"
 installs = "sandbox"       # "sandbox" = PyPI and npm packages, for the box only, don't ask | "ask"
 long_commands = "split"    # | "ask"
 approval_timeout = 120     # seconds; then deny and carry on
@@ -762,7 +797,7 @@ deny  = ["Bash(git push*)", "Read(private/**)"]
   notice a misspelt server or tool name there (`mcp_bd_query`): `:mcp` shows the real names. `Mcp_db`, `mcp_DB` and `mcp__db__query` are refused.
 - When rules disagree, `deny` beats `ask`, and `ask` beats `allow`.
 - `allow` rules are about reading and the web. In the box nothing else asks, and with `--no-box` every change and command does.
-- Project lists are added to yours, and a project's stricter value (`web`, ...) replaces yours.
+- Project lists are added to yours (`secret_files` too; each name in a project's `not_secret` asks you first), and a project's stricter value (`web`, ...) replaces yours.
 - `edits`, `shell` and `sandbox` are from before the box and do nothing. twinloop says so at start if you have them.
 
 Rules are read at startup, and again when you close a project file in `:config`. Every action allowed without asking is logged with the reason.
