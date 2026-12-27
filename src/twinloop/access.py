@@ -87,6 +87,15 @@ def who_asked(gate: Any) -> list[Section]:
                                                 ("Asked for, and you said no", no)) if found]
 
 
+def rules_from(gate: Any) -> list[Section]:
+    """Every allow, ask and deny rule that counts now, with the settings file
+    it's written in."""
+    from twinloop.rules import rule_files
+
+    found = rule_files(gate.rules, gate.project_root) if gate.rules is not None else []
+    return [("Your rules, and the file each comes from", [f"{kind:<6} {rule} · {file or 'not from a file'}" for kind, rule, file in found])] if found else []
+
+
 def sections(gate: Any, mounts: list[Mount], preview: Callable) -> list[Section]:
     """What to show, as (title, lines). Lines can hold names from files:
     clean them to print."""
@@ -171,6 +180,7 @@ def sections(gate: Any, mounts: list[Mount], preview: Callable) -> list[Section]
             out.append((title, found[verdict]))
 
     out += who_asked(gate)
+    out += rules_from(gate)
 
     left = []
     secret = shop.copy.kept_back()
