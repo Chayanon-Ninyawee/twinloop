@@ -107,8 +107,11 @@ def test_web_settings_and_domains(root):
 
 
 def test_unknown_tool_rule(root):
-    assert v("mcp__x__y", {}, root, R(allow=["mcp__x__y"])).verdict is Verdict.ASK  # nobody knows what it does
-    assert v("mcp__x__y", {}, root, R(deny=["mcp__x__y"])).verdict is Verdict.DENY
+    """A file can't hold such a rule any more (tests/test_rule_names.py). What the policy does with one is as it was."""
+    with pytest.raises(RulesError):
+        R(allow=["mcp__x__y"])
+    assert v("mcp__x__y", {}, root, Rules(allow=(Rule("mcp__x__y"),))).verdict is Verdict.ASK  # nobody knows what it does
+    assert v("mcp__x__y", {}, root, Rules(deny=(Rule("mcp__x__y"),))).verdict is Verdict.DENY
 
 
 def test_credentials_still_denied_with_allow_everything(root):
