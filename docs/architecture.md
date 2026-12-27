@@ -135,6 +135,25 @@ Moved out of `CLAUDE.md`, which should stay short: all of it is in every task's 
   reads engine storage such as `~/.claude`. The SDK engine passes
   `resume=conversation_id` whenever it opens a client, so context also
   survives a CLI crash. Only `reset()` (`:new`) clears it.
+- **A conversation the engine no longer has** (`Done.lost`, `Repl._engine_lost_it`). `resume(id)` can't know whether the engine still has
+  the conversation, and twinloop never looks into `~/.claude`. So the first task says it: it ends with `Done("error", lost=True)` and the
+  engine took nothing of it. The Claude CLI ends at its start with a result that has `startup_failure_reason: resume_target_not_found`
+  and the error `No conversation found with session ID: …`; the SDK raises that as a `ResultError` when the client opens, and
+  `claude_sdk.conversation_gone()` reads only those two fields (no `Error` event is sent). The fake engine has `gone`, a set of ids.
+  - `Repl.run_one` doesn't show that `Done`. It calls `engine.reset()` at once, before `run_task` writes its `turn_end`: that record then has
+    no conversation id, so the try belongs to no conversation and the message is in the logs' conversations once. Then a `lost` record
+    (`conversation_id`, `keep`: the ids of `ui.turns`, as a `rewind` record has them) and `run_task` again with the same task, pictures,
+    task-list note and door news, and the record in front: `rewind.rebuilt(turns, LOST_FILES, lost=True)`, the same text as after a rewind
+    with another first sentence, and the same limits (`MOST_TEXT`, `MOST_OUTPUT`).
+  - `before_next` is set as after a rewind, with a third part `True`: if the second try fails, the next task carries the record again, now with
+    the failed task in it (`_earlier()`), and it is dropped once a task ended without an error. A goal's next round (`goal_round`) has its own task in the record.
+  - Only once per task and only when nothing is waiting in `before_next`: a new conversation that is "lost" is an ordinary error. Nothing else
+    is reset: not the task list, the dragged files, the box or the goals, unlike `new_conversation()`.
+  - `load_turns()` treats `lost` like a `rewind` record with `keep`, so `-c` and `:search` show the new conversation with the earlier tasks.
+    No turns in the logs: one line says so, nothing is put in front, and the task runs in the new conversation.
+- **Which conversation** (`transcript.named()`): the latest `Turn.at` (the time of its `turn_end` record, or now for a task of this run) and the
+  first message in one line, at most 80 characters of it. `Repl.flush_transcript()` prints it under the printed conversation (`-c`, `--resume`,
+  `:search continue`), and `restart.line()` has it, because the new copy prints no conversation. The rule above the conversation keeps the id.
 - **Searching** (`search.py`, `:search`): `ended_tasks()` in `transcript.py` gives the finished tasks of one log, for `load_turns()` and
   the search. The first record says which project a log is about, so others aren't read, and tool output is skipped before it's parsed.
   `to_read()` makes a `Run` of a conversation, which the Repl shows in a `viewer.Screen` of its own (`PromptInput.view()`), without this
@@ -476,6 +495,7 @@ The offline suite runs up to 12 tests at once (`pytest-xdist`; `tests/conftest.p
 | Your messages, the viewer's header, the selection | `test_look.py` (colors and attributes of the drawn cells) |
 | Earlier conversations (`:search`) | `test_search.py` |
 | Going back to a message (`:rewind`) | `test_rewind.py` |
+| Continuing a conversation the engine no longer has: `-c`, `--resume`, `:search continue`, a restart, `:goal continue`; the record and its limits, the message once, nothing in the logs, what the Claude CLI reports; the line at start that names a conversation | `test_continue_lost.py` |
 | Bugs in your changes (`:review`) | `test_review_command.py` |
 | Other runs (tabs) | `test_runs.py` |
 | Typing while a task runs | `test_busy_input.py`, `test_busy_terminal.py` |
