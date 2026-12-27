@@ -72,6 +72,7 @@ COMMANDS = {
     f"{PREFIX}model": "show or switch model",
     f"{PREFIX}new": "start a fresh conversation",
     f"{PREFIX}search": "find earlier conversations of this project: <words> · then read <n> or continue <n>",
+    f"{PREFIX}btw": "a side question while the agent works: <question>, answered from the record of the conversation, without tools; the agent isn't told · new <question>: in a fresh side conversation",
     f"{PREFIX}drop": "files and pictures you dragged in, or pasted with Ctrl+V: nothing shows them · <file or folder> · remove [n|all] · stop (waiting for an upload)",
     f"{PREFIX}compact": "save to memory, then compact the context",
     f"{PREFIX}handoff": "write the work in progress to memory (for Claude Code or a later session)",
@@ -132,6 +133,7 @@ def known_command(text: str) -> str | None:
 # for typing: the commands themselves decide what a word means.
 SUBCOMMANDS: dict[str, dict[str, str]] = {
     f"{PREFIX}search": {"read": "<n>: read a result", "continue": "<n>: go on with that conversation"},
+    f"{PREFIX}btw": {"new": "<question>: in a fresh side conversation"},
     f"{PREFIX}drop": {"remove": "[n|all]", "stop": "stop waiting for an upload"},
     f"{PREFIX}drop remove": {"all": ""},
     f"{PREFIX}approvals": {"all": "more of them"},

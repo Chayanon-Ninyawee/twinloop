@@ -146,10 +146,12 @@ def test_the_agent_has_no_way_to_call_it():
     # and makes a file of the clipboard's picture when you press Ctrl+V.
     # projectdoors.command_key writes the line of a command when you press `t` and then `y` at its question (ui.py).
     # `:restart` (restart.py): ui.py makes the plan from what you typed, and cli.py carries it out once everything is closed.
+    # `:btw` (btw.py): a side question starts an engine and spends tokens, so only what you typed starts one (ui.py).
     doors = {"tooldoor.add", "tooldoor.take_back", "tooldoor.without", "folderdoor.open_", "folderdoor.close", "commanddoor.allow", "commanddoor.forget",
              "mcpdoor.add", "mcpdoor.remove", "vmdoor.add", "vmdoor.remove", "vmdoor.set_kvm", "projectfile.set_moved"}
     for name in (".user_command", ".user_packages", ".drop_box", "drop.bring_in", "drop.put_in", "projectdoors.Doors", "projectdoors.move",
-                 "projectdoors.edited", "projectdoors.command_key", "sites.set_here", "configfile.write", "configfile.add", "restart.command", "restart.go", *doors):
+                 "projectdoors.edited", "projectdoors.command_key", "sites.set_here", "configfile.write", "configfile.add", "restart.command", "restart.go",
+                 "btw.ask", *doors):
         allowed = {"projectdoors.Doors": {"cli.py"}, "projectdoors.move": {"cli.py"}, "projectdoors.edited": {"ui.py"},
                    "sites.set_here": {"projectdoors.py", "gate.py"}, "configfile.write": {"ui.py"}, "configfile.add": {"projectdoors.py", "ui.py"},
                    "drop.bring_in": {"dropping.py"}, "drop.put_in": {"dropping.py"},

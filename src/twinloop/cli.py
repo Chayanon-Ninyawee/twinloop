@@ -301,6 +301,7 @@ async def amain(args: argparse.Namespace) -> int:
     else:
         repl = Repl(engine, log, PlainInput(await _make_readline()), gate=gate, memory=memory)
     repl.context, repl.goal_config, repl.search_limits, repl.skill_config = context, goals, mine.search, mine.skills
+    repl.btw_model = mine.btw.model  # [btw]: for side questions; empty: the main agent's model
     repl.notify_after = float(approvals.notify_seconds)  # yours, under [approvals]
     repl.started = tuple(restart.options(args))
 
@@ -337,6 +338,11 @@ async def amain(args: argparse.Namespace) -> int:
         # Some turns more than its steps: those that answer.
         return make_engine(engine_name, tgate, project, cli_path=cli_path, max_turns=goals.tester_steps + 5, model=goals.tester_model or engine.model)
 
+    def make_btw_engine():
+        # No box and no tools: with --no-box too. One turn answers; nothing in it can need a second.
+        return make_engine(engine_name, gate.for_side(), project, cli_path=cli_path, max_turns=2, model=mine.btw.model or engine.model)
+
+    repl.btw_engine = make_btw_engine
     repl.tester_engine = make_tester_engine
     repl.review_engine, repl.draft_engine = make_review_engine, make_draft_engine
     loop = asyncio.get_running_loop()
@@ -378,6 +384,7 @@ async def amain(args: argparse.Namespace) -> int:
     finally:
         loop.remove_signal_handler(signal.SIGINT)
         try:
+            await repl.end_side("twinloop ends")
             await engine.cancel()
             await gate.end_subagents()
             await engine.close()

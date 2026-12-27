@@ -5,6 +5,7 @@
     [search]      results, lines, line_chars                   (SearchConfig here)
     [subagents]   minutes, answer_chars, next to the others    (subagents.py)
     [skills]      hints, hint_after_tasks                      (SkillsConfig here)
+    [btw]         model                                        (BtwConfig here)
 
 Each has the default it had as a fixed number, so nothing changes without a
 line of yours. Only that file is read for them: a project's files have no
@@ -102,15 +103,39 @@ class SkillsConfig:
 
 
 @dataclass(frozen=True)
+class BtwConfig:
+    """[btw] in the user config. A project file can't set any of it. It's
+    here because only ui.py may use btw.py (the agent has no way to it): the
+    Repl reads it (`btw_model`)."""
+
+    model: str = ""   # for side questions (`:btw`); empty: the model the main agent uses
+
+    @classmethod
+    def parse(cls, data: Any, source: str) -> BtwConfig:
+        if data is None:
+            return cls()
+        if not isinstance(data, dict):
+            raise ValueError(f"{source}: [btw] must be a table")
+        if unknown := set(data) - {"model"}:
+            raise ValueError(f"{source}: unknown btw setting(s): {', '.join(sorted(unknown))} (there is: model)")
+        model = data.get("model", "")
+        if not isinstance(model, str):
+            raise ValueError(f"{source}: [btw] model = {str(model).lower() if isinstance(model, bool) else str(model)[:60]}: it must be a model name "
+                             'in quotes (default "": the model the main agent uses)')
+        return cls(model.strip())
+
+
+@dataclass(frozen=True)
 class Limits:
     undo: Any
     drop: Any
     search: SearchConfig
     skills: SkillsConfig = SkillsConfig()
+    btw: BtwConfig = BtwConfig()
 
     def use(self) -> None:
-        """[undo] and [drop] count from now on. [search] and [skills] are for
-        the Repl (`search_limits`, `skill_config`)."""
+        """[undo] and [drop] count from now on. [search], [skills] and [btw]
+        are for the Repl (`search_limits`, `skill_config`, `btw_model`)."""
         from twinloop import drop, undo
 
         undo.use(self.undo)
@@ -118,9 +143,10 @@ class Limits:
 
 
 def load(settings: dict[str, Any], source: str) -> Limits:
-    """[undo], [drop], [search] and [skills] of your config. ValueError: a wrong value."""
+    """[undo], [drop], [search], [skills] and [btw] of your config. ValueError: a wrong value."""
     from twinloop.drop import DropConfig
     from twinloop.undo import UndoConfig
 
     return Limits(UndoConfig.parse(settings.get("undo"), source), DropConfig.parse(settings.get("drop"), source),
-                  SearchConfig.parse(settings.get("search"), source), SkillsConfig.parse(settings.get("skills"), source))
+                  SearchConfig.parse(settings.get("search"), source), SkillsConfig.parse(settings.get("skills"), source),
+                  BtwConfig.parse(settings.get("btw"), source))

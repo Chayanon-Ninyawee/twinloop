@@ -20,7 +20,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, TextIO
 
-from twinloop import aside, codereview, drop, goalqueue, pictures, restart, rewind
+from twinloop import aside, btw, codereview, drop, goalqueue, pictures, restart, rewind
 from twinloop.drop import Drop
 from twinloop.dropping import Dropping
 from twinloop.engines.base import Engine, ModelInfo, describe_model
@@ -230,6 +230,9 @@ class Repl:
             # Not on the live line of twinloop's own steps, such as a check or a compaction.
             self.r.step = lambda: todo.step() if self._kind == "task" else ""
         self.draft_engine = None  # () -> Engine for `:goal draft` (set by the CLI)
+        self.btw_engine = None  # () -> Engine for side questions, one that has no tools (set by the CLI); None: `:btw` can't be used
+        self.btw_model = ""     # [btw] model (set by the CLI); empty: the model the main agent uses
+        self.side: Any = None   # btw.Side: the side conversation, from your first `:btw` until it ends
 
     # -- input -------------------------------------------------------------------
 
@@ -395,6 +398,8 @@ class Repl:
             self.r.warn(f"a task is running: Ctrl+C cancels it, {PREFIX}q! cancels it and quits")
         elif cmd in [f"{PREFIX}{c}" for c in ("help", "access", "model", "diff", "away", "approvals", "usage", "show", "image", "drop", "todo")]:
             await self.command(line)
+        elif cmd == f"{PREFIX}btw":  # next to the task: it goes on as if nothing was asked
+            await btw.ask(self, parsed[1].strip())
         elif cmd == f"{PREFIX}skill" and not parsed[1].strip():
             self.show_skills()
         elif cmd == f"{PREFIX}skill" and parsed[1].strip() == SUGGEST:
@@ -553,6 +558,23 @@ class Repl:
             case Done():
                 self.r.stop_activity()
                 self.r.done(ev)
+
+    def side_tokens(self, n: int) -> None:
+        """New tokens of a side question (btw.py): they count for the goal that runs, like any others."""
+        if self.goal is not None and self.goal.add_tokens(n, "btw"):
+            asyncio.get_running_loop().create_task(self.engine.cancel())
+
+    async def end_side(self, why: str) -> bool:
+        """The side conversation ends, if there is one: True then."""
+        return await btw.end(self, why)
+
+    async def cmd_btw(self, arg: str) -> None:
+        """`:btw` between two tasks: nothing else runs, so this waits for the
+        answer, with the box open. Ctrl+C stops the question, not the side conversation."""
+        await btw.ask(self, arg)  # only here and in _busy_command(), with what you typed: the agent has no way to it
+        if self.side is not None and self.side.busy and not self.running:
+            if await self.busy("your side question is being answered · Ctrl+C stops it", btw.wait(self)) is None:
+                self.r.warn(f"{btw.NAME} · stopped: no answer to that question · the side conversation is kept")
 
     def _subagent_tokens(self, n: int) -> None:
         """They count for the goal, not for the size of this conversation."""
@@ -908,6 +930,8 @@ class Repl:
             self.r.line("new conversation: previous context cleared", "bold")
         elif cmd == f"{PREFIX}search":
             await self.cmd_search(arg.strip())
+        elif cmd == f"{PREFIX}btw":
+            await self.cmd_btw(arg.strip())
         elif cmd == f"{PREFIX}drop":
             await self.drops.command(arg.strip())
         elif cmd == f"{PREFIX}compact":
@@ -972,6 +996,8 @@ class Repl:
         return True
 
     async def new_conversation(self, keep_drops: bool = False) -> None:
+        if await self.end_side("the main conversation is another one now"):  # it was about the conversation that is left here
+            self._notes.append(f"the side conversation ended with the conversation it was about · {btw.COMMAND} <question> starts one about this one")
         await self.engine.reset()
         if not keep_drops:
             await self.drops.clear()
