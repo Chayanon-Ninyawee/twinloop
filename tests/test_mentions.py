@@ -336,7 +336,7 @@ async def test_a_slow_list_does_not_hold_up_typing_or_leaving(box, monkeypatch):
         begin = time.monotonic()
         box[1].send_text("@al")
         await until(lambda: buf.text == "@al", 1)
-        box[1].send_text("\x03")
+        box[1].send_text("\x03\x03")  # two: with text in the box the first only says how to exit (test_ctrl_c.py)
         assert await t is INTERRUPT and time.monotonic() - begin < 1
 
 
