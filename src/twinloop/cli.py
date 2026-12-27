@@ -213,7 +213,7 @@ async def amain(args: argparse.Namespace) -> int:
         memory, rules = await load_memory(project, rules)
         rules = dataclasses.replace(rules, sites=sites.for_project(project))
     except (RulesError, ValueError) as exc:
-        print(f"twinloop: {exc}", file=sys.stderr)
+        print(clean(f"twinloop: {exc}"), file=sys.stderr)  # it can quote a rule from a project's file
         log.close()
         return 2
     for text in rules.unused:

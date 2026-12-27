@@ -46,7 +46,7 @@ from pathlib import Path
 from typing import Any
 
 from twinloop import localfile
-from twinloop.rules import EDIT_FAMILY, LOCAL_FILE, PROJECT_FILE, Rules, RulesError, parse_rules
+from twinloop.rules import EDIT_FAMILY, LOCAL_FILE, PROJECT_FILE, Rules, RulesError, UnknownTool, parse_rules
 
 FILES = (PROJECT_FILE, LOCAL_FILE)
 MAX_WANTS = 20  # of doors, and of rules: more questions than that nobody reads
@@ -137,6 +137,7 @@ class ProjectFile:
     doors: tuple[Want, ...] = ()
     old_check: bool = False         # it still names a check for goals, from before each goal had its own
     without: tuple[str, ...] | None = None  # your own file: programs twinloop finds by itself and you don't want in the box
+    stops: bool = False             # the error is a rule for a tool nobody knows: twinloop doesn't start with it (rules.UnknownTool)
 
     def with_yes(self, base: Rules, yes: Iterable[str]) -> Rules:
         """Your rules, made stricter by the file, and looser by what you said
@@ -273,6 +274,8 @@ def parsed(raw: bytes, path: Path, base: Rules, name: str = PROJECT_FILE) -> Pro
             raise RulesError("it's too big")
         data = tomllib.loads(raw.decode("utf-8"))
         rules, strict, shown, wants = _split(data.get("permissions"), str(path), base, name)
+    except UnknownTool as exc:
+        return ProjectFile(path, error=str(exc), stops=True)
     except (UnicodeDecodeError, tomllib.TOMLDecodeError, RecursionError, RulesError) as exc:
         return ProjectFile(path, error=str(exc) or type(exc).__name__)
     try:

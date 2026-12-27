@@ -28,6 +28,9 @@ Rule syntax: `Tool` (the whole tool) or `Tool(pattern)`:
                     Write, MultiEdit and NotebookEdit
   WebFetch(domain)  that host or any subdomain
   mcp_x_y           one tool of the MCP server x; mcp_x: all of them; mcp: all servers
+A rule whose tool isn't a known name (KNOWN_TOOLS, or the form of an MCP name),
+compared exactly, is an UnknownTool error: it would never match, and nobody
+would notice. At start that stops twinloop, in whichever file the rule is.
 Precedence: deny > ask > allow. Allow rules are about reading and the web:
 in the box nothing else asks, and with --no-box every change and command
 does. What a project file makes stricter counts at once; each looser rule
@@ -36,6 +39,7 @@ in it needs the user's yes (projectfile.py).
 
 from __future__ import annotations
 
+import difflib
 import fnmatch
 import json
 import os
@@ -61,6 +65,18 @@ DOC_SITES = frozenset({
 EDIT_FAMILY = ("Edit", "Write", "MultiEdit", "NotebookEdit")
 # Settings from before the box. They do nothing now, and you're told so.
 OLD_SETTINGS = ("edits", "shell", "sandbox")
+# The names a rule can be for, exactly as written here. The same lists as in the
+# code that offers the tools (tests/test_rule_names.py compares them).
+OWN_TOOLS = ("Read", "Write", "Edit", "Glob", "Grep", "Bash",  # workshop.TOOLS
+             "Browser", "Screen", "VM", "Question", "Todo", "Skill", "Subagents")
+ENGINE_TOOLS = ("Read", "Glob", "Grep", "Write", "Edit", "NotebookEdit", "Bash", "WebFetch", "WebSearch",  # engines/claude_sdk.TOOLS
+                "MultiEdit")  # an edit tool of older versions, which Edit covers too
+KNOWN_TOOLS = tuple(dict.fromkeys((*OWN_TOOLS, *ENGINE_TOOLS)))
+# An MCP name is known by its form alone: which servers there are changes with
+# every project, and a rule can be written before its server. A server's name
+# has small letters, digits and hyphens (mcpdoor.NAME), so mcp_Db can't be one.
+MCP_FORM = re.compile(r"mcp(?:_[a-z0-9](?:[a-z0-9-]{0,18}[a-z0-9])?(?:_[\w-]+)?)?")
+MCP_FORMS = "mcp (all MCP servers), mcp_<server> or mcp_<server>_<tool>, the server in small letters, digits and hyphens"
 _RULE = re.compile(r"^([A-Za-z_][\w-]*)(?:\((.*)\))?$", re.S)
 
 
@@ -90,20 +106,41 @@ class RulesError(ValueError):
     pass
 
 
+class UnknownTool(RulesError):
+    """A rule for a tool twinloop doesn't know. Such a rule never matches,
+    so it isn't left out with a warning like other mistakes in a project
+    file: twinloop doesn't start until it's corrected."""
+
+
+def known_tool(name: str) -> bool:
+    """Exactly, capitals included. An MCP name only needs the right form."""
+    return name in KNOWN_TOOLS or MCP_FORM.fullmatch(name) is not None
+
+
+def unknown_tool(text: str, tool: str, source: str, key: str) -> str:
+    """What to tell you: which rule, in which file, and the names there are."""
+    close = [k for k in KNOWN_TOOLS if k.lower() == tool.lower()] or ["mcp" + tool[3:]] * (tool[:3].lower() == "mcp" and MCP_FORM.fullmatch("mcp" + tool[3:]) is not None)
+    close = close or difflib.get_close_matches(tool, KNOWN_TOOLS, 1, 0.5)
+    return (f"{source}: the {key} rule {text!r} names a tool twinloop doesn't know: {tool!r}"
+            + (f" (did you mean {close[0]}?)" if close else "")
+            + f". It would never match. Names count exactly, capitals too. Known: {', '.join(KNOWN_TOOLS)}; for MCP tools {MCP_FORMS}")
+
+
 @dataclass(frozen=True)
 class Rule:
     tool: str
     pattern: str | None = None  # None = the whole tool
+    source: str = field(default="", compare=False)  # the file it's written in, to show you (:access)
 
     @classmethod
-    def parse(cls, text: str) -> "Rule":
+    def parse(cls, text: str, source: str = "") -> "Rule":
         m = _RULE.match(text.strip()) if isinstance(text, str) else None
         if not m:
             raise RulesError(f"bad rule {text!r}; expected Tool or Tool(pattern)")
         tool, pattern = m.group(1), m.group(2)
         if pattern is not None and not pattern.strip():
             raise RulesError(f"empty pattern in {text!r}; use just {tool!r} for the whole tool")
-        return cls(tool, pattern.strip() if pattern else None)
+        return cls(tool, pattern.strip() if pattern else None, source)
 
     def __str__(self) -> str:
         return self.tool if self.pattern is None else f"{self.tool}({self.pattern})"
@@ -292,9 +329,13 @@ def parse_rules(data: Any, source: str, base: Rules | None = None) -> Rules:
         if not isinstance(items, list):
             raise RulesError(f"{source}: {key} must be a list of rules")
         try:
-            return tuple(Rule.parse(x) for x in items)
+            found = tuple(Rule.parse(x, source) for x in items)
         except RulesError as exc:
             raise RulesError(f"{source}: {exc}") from None
+        for r, text in zip(found, items):
+            if not known_tool(r.tool):
+                raise UnknownTool(unknown_tool(text, r.tool, source, key))
+        return found
 
     allow = rules("allow")
     unused = [f"{name} = {data[name]!r}" for name in OLD_SETTINGS if name in data]
@@ -341,16 +382,30 @@ def _home(p: Path | str) -> str:
     return "~" + s[len(home):] if s == home or s.startswith(home + "/") else s
 
 
+def file_of(source: str, project: Path) -> str:
+    """The settings file a rule is written in, as you know it."""
+    if not source:
+        return ""
+    p = Path(source)
+    if p == project / PROJECT_FILE:
+        return f"{PROJECT_FILE} (shared)"
+    if p == project / LOCAL_FILE:
+        return f"{LOCAL_FILE} (only yours)"
+    return f"{_home(p)} (all your projects)" if p.is_absolute() else source
+
+
+def rule_files(rules: Rules, project: Path) -> list[tuple[str, str, str]]:
+    """(allow, ask or deny; the rule; the file it comes from) for every rule that counts now."""
+    return [(kind, str(r), file_of(getattr(r, "source", ""), project)) for kind in ("allow", "ask", "deny") for r in getattr(rules, kind, ())]
+
+
 def overview(rules: Rules, project: Path) -> list[tuple[str, str]]:
     """Your own rules and where they come from (for :access without a box,
     under the list of what asks and what doesn't: abilities.py)."""
     rows = [("project", _home(project))]
     if rules.sites and rules.web == "docs":
         rows.append(("trusted sites", ", ".join(rules.sites)))
-    for name, label in (("allow", "rule: allow"), ("ask", "rule: ask"), ("deny", "rule: deny")):
-        items = getattr(rules, name)
-        if items:
-            rows.append((label, ", ".join(map(str, items))))
+    rows += [(f"rule: {kind}", f"{rule} · {file}" if file else rule) for kind, rule, file in rule_files(rules, project)]
     rows.append(("rules from", ", ".join(_home(s) for s in rules.sources) or "built-in defaults only"))
     return rows
 

@@ -20,7 +20,7 @@ from twinloop import commanddoor, configfile, folderdoor, localfile, mcpdoor, pr
 from twinloop.policy_paths import shown
 from twinloop.projectfile import DOOR_KINDS, FILES, Answer, Want
 from twinloop.render import cut
-from twinloop.rules import DOC_SITES, LOCAL_FILE, Rules
+from twinloop.rules import DOC_SITES, LOCAL_FILE, Rules, UnknownTool
 
 
 def in_terminal() -> bool:
@@ -156,6 +156,8 @@ async def rules_for(project: Path, base: Rules, asker: Asker | None = None) -> R
         pf = projectfile.load(project, rules, name)
         if pf is None:
             continue
+        if pf.stops:  # a rule that never matches: leaving the file out would hide that the rule does nothing
+            raise UnknownTool(pf.error)
         if pf.error:
             say(f"twinloop: ignoring {pf.path}: {pf.error}", err=True)
             broken = True
