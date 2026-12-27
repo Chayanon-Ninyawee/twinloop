@@ -212,6 +212,7 @@ class Repl:
         self._still_held: list[str] = []          # what waited for your yes when the box was last emptied: a reminder, nothing more
         self.last_out: tuple[Any, list[str]] | None = None  # what the latest empty_box() did, None if it couldn't
         self.goal_config = GoalConfig()  # [goal] (set by the CLI)
+        self.search_limits: Any = None  # [search] (set by the CLI; limits.SearchConfig)
         self.review_engine = None  # () -> Engine for a goal's reviewer (set by the CLI); None: no review
         self.tester_engine = None  # (gate) -> Engine for a goal's tester, the same; used only with [goal] tester = true
         if (subagents := getattr(gate, "subagents", None)) is not None:
@@ -1028,6 +1029,8 @@ class Repl:
         if self.gate is None:
             self.r.warn("no permission gate attached")
             return
+        if self.search_limits is not None:
+            search.use(self.search_limits)
         if picked := re.fullmatch(r"(read|continue)\s+([0-9]{1,4})", arg):
             n = int(picked[2])
             if not 1 <= n <= len(self._found):
@@ -1062,7 +1065,7 @@ class Repl:
                 if text != f.first:
                     self.r.words(f"      {who:<5} ", text)
         if n > len(self._found):
-            self.r.dim(f"  {n - len(self._found)} more: add a word to find less")
+            self.r.dim(f"  {n - len(self._found)} more: add a word to find less (the first {search.MOST} are listed: results under [search] in your own settings)")
         self.r.dim(f"  {PREFIX}search read <n> opens one · {PREFIX}search continue <n> goes on with it")
 
     async def _read_found(self, f: Found) -> None:
@@ -2267,14 +2270,18 @@ class Repl:
     @staticmethod
     def _user_rules(user: Path) -> Any:
         """Your own rules, read again. RulesError, ValueError: a mistake in the file."""
+        from twinloop import limits
         from twinloop.openbox import BoxConfig
         from twinloop.rules import Approvals, Rules, load_toml, parse_rules
+        from twinloop.subagents import SubagentConfig
 
         if not user.exists():
             return Rules()
         data = load_toml(user)
         BoxConfig.parse(data.get("box"), str(user))
         Approvals.parse(data.get("approvals"), str(user))
+        limits.load(data, str(user))  # checked only: they count from the next start
+        SubagentConfig.parse(data.get("subagents"), str(user))
         return parse_rules(data.get("permissions"), str(user))
 
     @property

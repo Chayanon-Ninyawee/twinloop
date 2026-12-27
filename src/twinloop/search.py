@@ -26,6 +26,8 @@ from twinloop.policy_paths import shown
 from twinloop.runs import EARLIER, Run
 from twinloop.transcript import Turn, _log_files, _records, ended_tasks
 
+# These three are the values in use: yours from [search] in your own config
+# (limits.SearchConfig, set by use() before each search), or these.
 MOST = 10          # conversations listed
 MOST_LINES = 3     # matching lines of each
 MOST_CHARS = 160   # of a line
@@ -86,6 +88,13 @@ def _parts(turn: Turn) -> Iterator[tuple[str, str]]:
                 yield "agent", "\n".join(map(str, [ev.question, *ev.choices]))
             case ToolRequest() if isinstance(ev.input, dict):
                 yield "tool", f"{ev.name} {summarize_input(ev.name, ev.input, 2000)}"
+
+
+def use(cfg: Any) -> None:
+    """Your limits (limits.SearchConfig) count from now on. ui.py calls this
+    before each search: nothing else may import this module."""
+    global MOST, MOST_LINES, MOST_CHARS
+    MOST, MOST_LINES, MOST_CHARS = cfg.results, cfg.lines, cfg.line_chars
 
 
 def _one_line(text: str, at: int = 0) -> str:

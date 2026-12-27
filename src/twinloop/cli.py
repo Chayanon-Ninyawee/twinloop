@@ -11,7 +11,7 @@ import stat
 import sys
 from pathlib import Path
 
-from twinloop import access, projectdoors, restart, rewind, sandbox, sites
+from twinloop import access, limits as own_limits, projectdoors, restart, rewind, sandbox, sites
 from twinloop.auth import AuthError, preflight
 from twinloop.config import ConfigError, config_path, load_config
 from twinloop.engines import ENGINES, make_engine
@@ -227,6 +227,8 @@ async def amain(args: argparse.Namespace) -> int:
     try:
         own = load_toml(config_path()) if config_path().exists() else {}
         limits = BoxConfig.parse(own.get("box"), str(config_path()))
+        mine = own_limits.load(own, str(config_path()))
+        mine.use()  # [undo], [drop], [search]: before anything is backed up, dropped or searched
         approvals = Approvals.parse(own.get("approvals"), str(config_path()))
     except (RulesError, ValueError) as exc:
         print(f"twinloop: {exc}", file=sys.stderr)
@@ -298,7 +300,7 @@ async def amain(args: argparse.Namespace) -> int:
         repl.input = PromptInput(model_names=repl.model_choices, toolbar=repl.toolbar)
     else:
         repl = Repl(engine, log, PlainInput(await _make_readline()), gate=gate, memory=memory)
-    repl.context, repl.goal_config = context, goals
+    repl.context, repl.goal_config, repl.search_limits = context, goals, mine.search
     repl.notify_after = float(approvals.notify_seconds)  # yours, under [approvals]
     repl.started = tuple(restart.options(args))
 
