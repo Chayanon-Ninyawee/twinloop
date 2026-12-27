@@ -410,6 +410,10 @@ form in `CLAUDE.md` still binds, and nothing here loosens it.
 - `[search]`: only `ui.py` may import `search.py` (`test_search.py::test_the_agent_has_no_access`), so `SearchConfig` is in
   `limits.py`, the CLI hands it to the Repl (`search_limits`) and `cmd_search` calls `search.use()` before each search.
 - `[subagents]`: `minutes` and `answer_chars` are fields of `SubagentConfig` and read from `self.cfg`, like its other limits.
+- `[skills]`: `SkillsConfig` (`limits.py`; `hints`, a switch, checked there, and `hint_after_tasks` through `numbers()`). The CLI hands it
+  to the Repl (`skill_config`), which is the only reader: with `hints` off `run_one` keeps no loaded skills for `skills.hint` and
+  `_sequence_hint()` returns nothing (and marks no sequence as hinted); `hint_after_tasks` goes to `skill_hints.found(..., tasks)`, whose
+  default is still `MIN_TASKS`. `show_suggestions()` lists the same either way and says that hints are off.
 - Only `config_path()` is read for these. A project file with such a table changes nothing and stops nothing: `projectfile.py`
   reads `[permissions]` and `[doors]` only. `:config user` checks them when you close the file (`Repl._user_rules`); they count
   from the next start.
@@ -513,6 +517,7 @@ The offline suite runs up to 12 tests at once (`pytest-xdist`; `tests/conftest.p
 | Skills, `:skill`: the format, trust, no rights, proposals, the hint after a task, the diff in `:skill new` | `test_skills.py` |
 | `:usage`: a goal's numbers and who used its tokens (also from a real goal with a reviewer, a tester, sub-agents and a draft), days, this conversation, another project's logs, old logs without the new records, hostile log text, damaged lines, that it only reads twinloop's logs and writes nothing | `test_usage.py` |
 | `:restart`: each refusal (a real task, a real approval), the exact program, options and environment (execve is replaced), a program the agent can change or that changed hands, a copy that can't start, the conversation through `cli.amain` with and without a box, after a rewind, the box and the goals on disk | `test_restart.py` |
+| `[skills]` in the user config: `hints` (both hints with the switch on and off, skills still listed and loaded), `hint_after_tasks` (what is found and hinted), `:skill suggest` with hints off, a wrong value (the message, the stop at start, `:config user`), and that neither project file sets them | `test_skill_settings.py` |
 | Hints from commands that come again, `:skill suggest`: 3 tasks, one project, the comparison, one hint, covered or refused, hostile log text, no rights, only twinloop's logs | `test_skill_hints.py` |
 | The browser | `test_browser.py` (the real Chromium; fails without it) |
 | The screen | `test_screen.py` (a real sway, Xwayland, foot and zenity; fails without them) |

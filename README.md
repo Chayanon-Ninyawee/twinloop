@@ -1140,7 +1140,7 @@ The agent sees only the names and descriptions, and loads the whole text when a 
 | `:skill` | lists them, and says why one isn't used |
 | `:skill <name> [what to do]` | starts one |
 | `:skill new` | shows what the agent proposes, and saves it if you say yes |
-| `:skill suggest` | shows which commands the agent ran one after another in 3 or more tasks, and why one gets no hint |
+| `:skill suggest` | shows which commands the agent ran one after another in 3 or more tasks (`hint_after_tasks`, below), and why one gets no hint |
 | `:trust` | shows new and changed skills of the project, to trust them |
 
 - **A project's skills count only after you trusted them**, with exactly these files. If one changes (a `git pull`, the agent), it's left out until you trust it again.
@@ -1157,12 +1157,23 @@ The agent sees only the names and descriptions, and loads the whole text when a 
   and removed, against the one the agent loads, and then the whole new text. If the name exists both in your folder and in the project, it says where the other one is,
   and that the diff isn't against it. A proposal with a new name is shown as before.
 - **Commands the agent runs again and again can become a skill.** twinloop looks in its own logs of this project, without a model: if the agent ran the same
-  Bash commands one after another in at least 3 tasks, it gets one hint in front of a task, with the commands and the number of tasks, and may propose a skill.
+  Bash commands one after another in at least 3 tasks (`hint_after_tasks`, below), it gets one hint in front of a task, with the commands and the number of tasks, and may propose a skill.
   Commands count as the same without paths, numbers and quoted text; repeats in one task count once, and other projects never. A sequence
   needs at least two steps that do more than read or search (`ls`, `cat`, `grep`, `sed`, `find`, `git status`, `git diff` ... don't count). `:skill suggest` shows you what was
   found. The hint is only text: it saves and allows nothing, and a skill is still saved only by your yes in `:skill new`. There is none for a sequence a usable
   skill already names, none again after your `n` to a proposal for it (kept in `~/.local/state/twinloop/skill-hints.json`; Enter is no answer), none in a `:goal`,
   and each sequence is hinted at most once while twinloop runs. Whether a skill covers a sequence is judged by the commands in its text, so it's a guess.
+- **The hints are yours to switch off and tune**:
+
+  ```toml
+  [skills]                    # ~/.config/twinloop/config.toml only: a project file can't change these
+  hints = true                # false: the agent gets neither hint (after a task with a loaded skill, and for commands that come again)
+  hint_after_tasks = 3        # in how many tasks the same commands must come one after another, 2 to 1,000
+  ```
+
+  With `hints = false` skills work as before, and `:skill suggest` still shows what was found and says that hints are off.
+  `hint_after_tasks` also decides what `:skill suggest` lists. A wrong value (not `true` or `false`, not a whole number, below or above
+  what is allowed, an unknown name) stops twinloop at the start and says which line and what is allowed. Both count from the next start.
 - Links in a skill, or a name that isn't its folder's, make it unusable. Files that may hold passwords or keys are left out.
 - `deny = ["Skill"]` under `[permissions]` turns them off for the agent. They need the box.
 
