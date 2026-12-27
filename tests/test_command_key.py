@@ -354,3 +354,94 @@ async def test_twinloop_stops_at_start_with_a_wrong_value(proj, tmp_path, monkey
     monkeypatch.setenv("PATH", os.environ["PATH"])
     code, r, _ = await started(proj, tmp_path, monkeypatch, "[approvals]\nnotify_seconds = -5\n")
     assert code == 2 and r is None and "approvals.notify_seconds must be a whole number, 0 to 3600" in capsys.readouterr().err
+
+
+# -- in a real terminal, with the input box ---------------------------------------------------------
+
+APP = '''
+import asyncio, os, signal, sys
+from pathlib import Path
+from twinloop.engines.fake import FakeEngine, Say, UseTool, Wait
+from twinloop.gate import PermissionGate
+from twinloop.inputs import PromptInput
+from twinloop.log import EventLog
+from twinloop.rules import parse_rules
+from twinloop.ui import Repl
+
+tmp = Path(sys.argv[1]).resolve()
+GREET = "TWINLOOP_OUTSIDE=1 greet a"
+
+async def main():
+    project = tmp / "proj"
+    log = EventLog(tmp / "logs")
+    gate = PermissionGate(project, log, approval_timeout=30, rules=parse_rules(None, "t"), box=True)
+    await gate.fill_box()
+    gate.shop.home = tmp
+    eng = FakeEngine(gate, [Wait(0.5), UseTool("Bash", {"command": GREET}), Wait(0.5), UseTool("Bash", {"command": GREET}), Say("All finished.")])
+    repl = Repl(eng, log, None, gate=gate)
+    repl.input = PromptInput(model_names=repl.model_choices, toolbar=repl.toolbar, history_file=tmp / "history")
+    asyncio.get_running_loop().add_signal_handler(signal.SIGINT, repl.on_sigint)
+    await repl.loop()
+    await gate.shop.close()
+    print("RAN", len(eng.executed))
+
+asyncio.run(main())
+'''
+
+
+@pytest.fixture
+def terminal(proj, tool, tmp_path, monkeypatch):  # noqa: F811
+    import signal
+    import sys
+    from pathlib import Path
+
+    from tests.test_busy_terminal import Term
+
+    (tmp_path / "app.py").write_text(APP)
+    monkeypatch.setenv("PYTHONPATH", str(Path(__file__).parents[1] / "src"))
+    t = Term([sys.executable, str(tmp_path / "app.py"), str(tmp_path)])
+    yield t
+    try:
+        os.kill(t.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    os.waitpid(t.pid, 0)
+    os.close(t.fd)
+
+
+@needs_bwrap
+def test_in_the_input_box_one_key_and_then_one_more(terminal, proj):  # noqa: F811
+    t = terminal
+    t.until("INSERT")
+    t.send("do it\x13")
+    t.until("t always allow exactly this")
+    t.pump(0.6)
+    t.send("t")
+    t.until("y write this line and run the command")
+    assert not (proj / LOCAL_FILE).exists()
+    t.pump(1.2)                                                                   # a key pressed at once is taken for a slip of the finger
+    t.send("y")
+    t.until("✓ allowed, and exactly this runs without asking from now on: greet a")
+    t.until("All finished.")
+    assert (proj / LOCAL_FILE).read_text() == '[doors]\ncommands = ["greet a"]\n'
+    assert t.everything.count("Bash needs approval") == 1                         # the second one didn't ask
+    t.send("\x1b:q\r")
+    t.until("RAN 2")
+
+
+@needs_bwrap
+def test_in_the_input_box_another_key_writes_nothing(terminal, proj):  # noqa: F811
+    t = terminal
+    t.until("INSERT")
+    t.send("do it\x13")
+    t.until("t always allow exactly this")
+    t.pump(0.6)
+    t.send("t")
+    t.until("y write this line and run the command")
+    t.pump(1.2)
+    t.send("n")
+    t.until("nothing was written")
+    t.pump(1.2)
+    t.send("n")
+    t.until("✗ denied")
+    assert not (proj / LOCAL_FILE).exists()
