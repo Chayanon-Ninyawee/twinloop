@@ -39,7 +39,7 @@ from twinloop import box_git, secretfiles
 from twinloop.copyback import GITDIR_MARKERS, MAX_BYTES, MAX_DELETES, CopyBack
 from twinloop.policy_paths import shown
 from twinloop.rules import Rule
-from twinloop.undo import Backup, _copy, _real_dir_chain_ok, committed_tops, locked, project_dir, rebuildable
+from twinloop.undo import Backup, _copy, _real_dir_chain_ok, committed_tops, limits_text, locked, project_dir, rebuildable
 
 # Installed packages: big, and never the agent's work. Commands see yours
 # through a throwaway layer (tool_folders).
@@ -653,7 +653,7 @@ class Box:
             for parent in reversed(Path(rel).parents[:-1]):  # so :undo removes or restores folders too
                 backup.save(str(parent))
             if not backup.save(rel, keep_all=True):
-                res.failed.append(f"{rel} (too big to back up for :undo)")
+                res.failed.append(f"{rel} (too big to back up for :undo: {limits_text()})")
                 return
             if self._put(self.tree, self.project, rel, entry):
                 self._agree(rel, entry)

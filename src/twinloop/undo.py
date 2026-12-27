@@ -34,9 +34,12 @@ import tempfile
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from twinloop.policy_paths import shown
 
+# The four limits here are the values in use: yours from [undo] in your own
+# config (UndoConfig, set by use() at start), or these.
 KEEP_DAYS = 7          # older runs are pruned (never the current session's)
 MAX_RUNS = 200
 # Build output and caches at the TOP of the project are rebuilt, not backed
@@ -45,6 +48,41 @@ NOT_KEPT = {"build", "dist", "target", "out", "__pycache__", ".pytest_cache", ".
             "htmlcov", ".next", ".parcel-cache", ".turbo", ".eggs", "_build", "coverage", ".coverage"}
 MAX_BACKUP_BYTES = 2 << 30      # per run (real disk use)
 PROJECT_CAP = 8 << 30           # all runs of a project
+
+
+@dataclass(frozen=True)
+class UndoConfig:
+    """[undo] in the user config. A project file can't set any of it."""
+
+    keep_days: int = 7        # backups older than this are dropped, never those of the session you're in
+    keep_runs: int = 200      # how many of the older ones are kept
+    run_gib: float = 2        # the old versions one task or command may take; what goes over is not kept, and said
+    project_gib: float = 8    # the same for all of a project together
+
+    @classmethod
+    def parse(cls, data: Any, source: str) -> UndoConfig:
+        from twinloop.limits import Number, numbers
+
+        cfg = cls(**numbers("undo", data, source, (Number("keep_days", 7, 1, 3650), Number("keep_runs", 200, 1, 100_000),
+                                                   Number("run_gib", 2, 0.01, 1024, False), Number("project_gib", 8, 0.01, 8192, False))))
+        if cfg.project_gib < cfg.run_gib:
+            raise ValueError(f"{source}: [undo] project_gib = {cfg.project_gib:g}: it must be at least run_gib ({cfg.run_gib:g}), "
+                             "which is the part of it one task may take")
+        return cfg
+
+
+def limits_text() -> str:
+    """The two sizes in use, for a message about a file that went over one."""
+    from twinloop.limits import gib
+
+    return f"more than {gib(MAX_BACKUP_BYTES)} for one task or {gib(PROJECT_CAP)} for the project: run_gib and project_gib under [undo]"
+
+
+def use(cfg: UndoConfig) -> None:
+    """Your limits count from now on (limits.py)."""
+    global KEEP_DAYS, MAX_RUNS, MAX_BACKUP_BYTES, PROJECT_CAP
+    KEEP_DAYS, MAX_RUNS = cfg.keep_days, cfg.keep_runs
+    MAX_BACKUP_BYTES, PROJECT_CAP = int(cfg.run_gib * (1 << 30)), int(cfg.project_gib * (1 << 30))
 
 
 def rebuildable(rel: str) -> bool:
@@ -264,7 +302,7 @@ class EditBackup:
                 if os.path.isdir(root / rel):
                     raise ValueError(f"{rel} is a folder")
                 if not self.backup.save(rel, keep_all=True):
-                    raise ValueError(f"{rel} is too big to back up")
+                    raise ValueError(f"{rel} is too big to back up ({limits_text()})")
                 if self.backup.entries[-1].get("before") == "other":
                     raise ValueError(f"{rel} isn't a regular file")
             self.before = {e["path"]: _stamp(root / e["path"]) for e in self.backup.entries}

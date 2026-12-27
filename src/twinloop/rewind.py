@@ -725,7 +725,7 @@ async def _again(ui: Any) -> None:
         files = await asyncio.to_thread(plan, root, [rec["files"]], None, True)
         _show_plan(ui, files)
         if files.empty:
-            r.warn("  no file will change: " + ("all of them were changed since" if files.left else "what was kept is gone (after 7 days)"))
+            r.warn("  no file will change: " + ("all of them were changed since" if files.left else f"what was kept is gone (after {undo.KEEP_DAYS} day{'s' * (undo.KEEP_DAYS != 1)}: keep_days under [undo])"))
             if not talk:
                 return
         elif files.left:
