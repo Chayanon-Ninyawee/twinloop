@@ -23,11 +23,11 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import secrets
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 
-from twinloop.events import ApprovalNeeded, Done, Event, Text, Usage
+from twinloop.events import ApprovalNeeded, Done, Event, Text, Usage, reset_time
 from twinloop.openbox import Answer
 from twinloop.runs import Run, Runs
 
@@ -116,6 +116,8 @@ class Subagents:
         self.runs = Runs()  # the Repl puts its own here, for the tabs
         self.on_tokens: Callable[[int], None] = lambda n: None  # new tokens, as they are used
         self.spent = 0  # new tokens of all of them so far
+        # In a goal: your plan's usage limit was hit (and resets then, if known). It waits; True: try that sub-agent again.
+        self.on_limit: Callable[[float | None], Awaitable[bool]] | None = None
         self._live: set[object] = set()  # a place for each that runs, over all calls
         self._jobs: set[asyncio.Task] = set()
         self._ending: set[asyncio.Task] = set()  # cancelled once: a second time would break off the cleanup
@@ -302,8 +304,33 @@ class Subagents:
         from twinloop.session import run_task
 
         gate = self.gate.for_subagent(self.cfg, shop, run.name)
+        used = 0
+        while True:
+            said, why, done, used = await self._try(task, gate, run, used)
+            if done is None or why or not done.limit:
+                break
+            if self.on_limit is None:
+                why = "it stopped at the usage limit of your plan" + (f" (it resets at {reset_time(done.resets_at)})" if done.resets_at else "")
+                break
+            run.how = "waits for the usage limit"
+            if not await self.on_limit(done.resets_at):
+                why = "it stopped at the usage limit of your plan, and the goal doesn't wait for it any longer"
+                break
+            run.how = ""
+        if done is not None and not why:
+            why = {"completed": "" if said.strip() else "it gave no answer",
+                   "step_limit": f"it reached its limit of {self.cfg.steps} steps",
+                   "max_turns": f"it reached its limit of {self.cfg.steps} steps",
+                   "cancelled": "it was stopped"}.get(done.reason, f"it stopped with an error{': ' + done.detail[:500] if done.detail else ''}")
+        return said, why if done is not None or why else "it stopped without a result", gate.used_up
+
+    async def _try(self, task: str, gate: Any, run: Run, used: int) -> tuple[str, str, Done | None, int]:
+        """One engine on the task: (what it said last, why that's no answer,
+        how it ended, its new tokens so far)."""
+        from twinloop.session import run_task
+
         eng = self.make(gate)
-        said, why, used = "", "", 0
+        said, why = "", ""
         done: Done | None = None
         clock = asyncio.timeout(SECONDS)
         try:
@@ -332,12 +359,7 @@ class Subagents:
             why, run.how = f"it took longer than {SECONDS / 60:g} minutes", "took too long"
         finally:
             await _close(eng)
-        if done is not None and not why:
-            why = {"completed": "" if said.strip() else "it gave no answer",
-                   "step_limit": f"it reached its limit of {self.cfg.steps} steps",
-                   "max_turns": f"it reached its limit of {self.cfg.steps} steps",
-                   "cancelled": "it was stopped"}.get(done.reason, f"it stopped with an error{': ' + done.detail[:500] if done.detail else ''}")
-        return said, why if done is not None or why else "it stopped without a result", gate.used_up
+        return said, why, done, used
 
 
 async def _close(eng: Any) -> None:

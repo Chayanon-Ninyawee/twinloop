@@ -3,7 +3,7 @@
     [notify]
     email = "me@example.com"
     command = "msmtp"        # gets the address as its last word, and the mail on stdin
-    events = ["passed", "failed", "needs_you", "goals", "approval"]
+    events = ["passed", "failed", "needs_you", "goals", "approval", "limit"]
     approval_minutes = 1     # how long an approval waits before you get a mail
 
 - Off without an address. cli.py reads the settings from your config only.
@@ -38,7 +38,7 @@ from typing import Any
 from twinloop.commanddoor import _reaches, _why_not_program
 from twinloop.policy_paths import shown
 
-EVENTS = ("passed", "failed", "needs_you", "goals", "approval")
+EVENTS = ("passed", "failed", "needs_you", "goals", "approval", "limit")
 ADDRESS = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._%+'-]{0,63}@[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)*")
 GATHER = 20.0         # seconds an event waits for others
 SECONDS = 60.0        # for the mail program
@@ -91,7 +91,8 @@ REASONS = re.compile(
     r"the agent needs you|the agent says it's impossible|the agent stopped with an error"
     r"|\d+ rounds? without progress|your limit of [\d,]+ (?:new tokens|minutes|rounds) is used up"
     r"|the (?:check|review|test) couldn't run|the (?:reviewer|tester) gave no answer"
-    r"|the reviewer said no \d+ times|the tester found problems \d+ times")
+    r"|the reviewer said no \d+ times|the tester found problems \d+ times"
+    r"|the usage limit of your plan was hit|the usage limit of your plan didn't reset in time")
 
 
 def reason(why: str) -> str:
@@ -290,6 +291,15 @@ class Mailer:
         if n > MAX_GOALS:
             lines.append(f"(+{n - MAX_GOALS} more)")
         self.add(Note("goals", "the goals ended", lines))
+
+    def limit(self, goal: str, until: str, known: bool) -> None:
+        """A goal waits for your plan's usage limit. until: a time of day,
+        made by twinloop (events.reset_time)."""
+        if not re.fullmatch(r"[\d: -]{5,16}", until):
+            until = "see twinloop"
+        self.add(Note("limit", "waiting for the usage limit", [
+            f"Goal: {first_line(goal)}", f"Waiting until: {until}",
+            "It goes on by itself then." if known else "When the limit resets isn't known, so it's tried again then."]))
 
     def approval(self, timeout: float | None) -> Waiting:
         return Waiting(self, timeout)

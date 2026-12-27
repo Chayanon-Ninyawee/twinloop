@@ -38,6 +38,8 @@ class Review:
     text: str = ""    # what it said, without the verdict
     why: str = ""
     temporary: bool = False  # the service failed: trying again later can help
+    limit: bool = False      # the usage limit was hit: no answer, and never a no
+    resets_at: float | None = None
 
     @property
     def summary(self) -> str:
@@ -165,7 +167,8 @@ async def run(make_engine: Callable[[], Any], text: str, mark: str, log: Any, on
     finally:
         await end(eng)
     if why:
-        return Review(None, why=why, temporary=bool(done and done.temporary))
+        return Review(None, why=why, temporary=bool(done and done.temporary), limit=bool(done and done.limit),
+                      resets_at=done.resets_at if done else None)
     met = verdict(said, mark)
     if met is None:
         return Review(None, said, "its answer had no clear verdict")

@@ -868,7 +868,7 @@ class Repl:
         elif self.gate is not None:  # always there, so you never forget
             away = f"NO BOX: real computer · {away}"
         if self.goal is not None:
-            away = f"GOAL round {self.goal.round} · {away}"
+            away = f"GOAL round {self.goal.round}{' ' + self.goal.waits if self.goal.waits else ''} · {away}"
         if self.queue_run is not None and self.queue_run.at:
             away = f"GOAL {self.queue_run.at} · {away}"
         return f"{away}{self.engine.name} · {self.model_label()} · {ctx}"

@@ -43,7 +43,7 @@ from pathlib import Path
 from typing import Any
 
 from twinloop import reviewer, tester
-from twinloop.events import Done, Text, Usage
+from twinloop.events import Done, Text, Usage, reset_time
 from twinloop.policy_paths import shown
 from twinloop.workshop import TESTED
 
@@ -70,6 +70,7 @@ class GoalConfig:
     tester_model: str = ""          # empty: the agent's model
     tester_steps: int = 150         # tool calls of one test; at the last one it is told to answer
     tester_minutes: int = 30        # for one test
+    limit_wait_hours: float = 6     # the longest a goal waits in all for your plan's usage limit to reset; 0: it stops instead
     draft_steps: int = 60           # tool calls for one answer of :goal draft (draft.py)
     draft_minutes: int = 20         # for one such answer
 
@@ -87,6 +88,9 @@ class GoalConfig:
             v = data.get(name, low)
             if not isinstance(v, int) or isinstance(v, bool) or v < low:
                 raise ValueError(f"{source}: goal.{name} must be a whole number, at least {low}")
+        hours = data.get("limit_wait_hours", 0)
+        if not isinstance(hours, (int, float)) or isinstance(hours, bool) or not 0 <= hours <= 24 * 365:
+            raise ValueError(f"{source}: goal.limit_wait_hours must be a number of hours, 0 or more")
         for name in ("always_continue", "review", "tester"):
             if not isinstance(data.get(name, False), bool):
                 raise ValueError(f"{source}: goal.{name} must be true or false")
@@ -212,8 +216,9 @@ def added_prompt(goal: str, added: list[str], said: str = "", frozen: list[str] 
                       + "\nDo it. If it's done already, just say so.", *_go_on(goal, said, frozen)])
 
 
-def cut_off_prompt(send: str, said: str = "") -> str:
-    return ("twinloop: your last turn was cut off, because the service or the connection failed. Part of the work may be done already, so "
+def cut_off_prompt(send: str, said: str = "", limit: bool = False) -> str:
+    why = "the usage limit of the user's plan was hit; twinloop waited until it was reset" if limit else "the service or the connection failed"
+    return (f"twinloop: your last turn was cut off, because {why}. Part of the work may be done already, so "
             "look first. This is what you were asked:\n\n" + send + (f"\n\nThe user says: {said}" if said else ""))
 
 
@@ -316,6 +321,15 @@ def about_the_check(changed: dict[str, str], check: str) -> list[str]:
 
 
 RETRY_WAITS = (60, 300, 900)  # seconds, when the service or the connection failed
+LIMIT_MARGIN = 60             # seconds after the usage limit resets, before going on
+LIMIT_TRIES = (300, 900, 1800, 3600)  # seconds, when nobody says when it resets; the last one again and again
+LIMIT_HIT = "the usage limit of your plan was hit"
+LIMIT_LATE = "the usage limit of your plan didn't reset in time"
+
+# The clocks, as names of this module so that a test can turn them.
+clock = time.monotonic  # for what took how long, and `max_minutes`
+now = time.time         # the time of day, as the engine tells when a limit resets
+sleep = asyncio.sleep
 MAX_LINKS = 12  # to the tester's pictures, in the report
 
 
@@ -342,12 +356,16 @@ class GoalLoop:
         self._doubted = False              # it said "impossible" once, and was told to try again
         self._spent = self._now = 0        # tokens: finished runs, and the running one
         self._over = ""                    # which of your limits is used up
-        self._started = time.monotonic()
+        self._started = clock()
         self.stopped = False               # Ctrl+C, set by the Repl
         self.conclusion = ""               # the agent's latest, and of which round
         self._concluded = 0
         self.queued = ""                   # its id in the queue, if it's from there
         self.hints = True                  # say what you can do with unfinished work (the queue does that itself)
+        self.waits = ""                    # for the status line: it waits for the usage limit, and until when
+        self._limit_waited = 0.0           # seconds, in all
+        self._limit_tries = 0              # waits in a row without knowing when it resets
+        self._sub_wait: asyncio.Future[str] | None = None  # the wait its sub-agents share
 
     # -- limits: the Repl reports every Usage event here
 
@@ -370,7 +388,7 @@ class GoalLoop:
         cfg = self.cfg
         if not self._over and cfg.max_tokens and self.tokens >= cfg.max_tokens:
             self._over = f"your limit of {cfg.max_tokens:,} new tokens is used up"
-        if not self._over and cfg.max_minutes and time.monotonic() - self._started >= cfg.max_minutes * 60:
+        if not self._over and cfg.max_minutes and clock() - self._started >= cfg.max_minutes * 60:
             self._over = f"your limit of {cfg.max_minutes:,} minutes is used up"
         return self._over
 
@@ -401,7 +419,7 @@ class GoalLoop:
     async def run(self, again: bool = False) -> bool:
         """Until the goal is reached (True) or it stops. again: go on with a
         goal that stopped, so first see how things are."""
-        self._started = time.monotonic()
+        self._started = clock()
         from twinloop import goalqueue
 
         gate, why = self.ui.gate, "it was interrupted"
@@ -410,21 +428,28 @@ class GoalLoop:
             goalqueue.began(self)
         gate.begin_goal()
         self.ui.goal = self
+        subs = getattr(gate, "subagents", None)
+        if subs is not None:
+            subs.on_limit = self._sub_limit
         self.ui.log.write("goal", {"goal": self.goal, "also": self.also, "check": self.check, "frozen": self.frozen,
                                    "again": again})
         try:
             why = await self._rounds(again)
         except Exception:
-            self.ui.mail.goal(goalqueue.FAILED, self.goal, why, time.monotonic() - self._started, self.tokens)
+            self.ui.mail.goal(goalqueue.FAILED, self.goal, why, clock() - self._started, self.tokens)
             raise
         finally:
             self.ui.goal = None
+            if subs is not None:
+                subs.on_limit = None
+            if self._sub_wait is not None:
+                self._sub_wait.cancel()
             gate.end_goal()
             if self.queued:
                 goalqueue.ended(self, why)
             self._save(why)
             self.ui.log.write("goal_end", {"reached": not why, "why": why, "rounds": self.round, "tokens": self.tokens})
-        await self._report(why, time.monotonic() - self._started)
+        await self._report(why, clock() - self._started)
         return not why
 
     def _save(self, why: str) -> None:
@@ -602,6 +627,11 @@ class GoalLoop:
                 return got
             if why := self._used_up():
                 return why
+            if got.limit:  # no answer, and never a no: the same again once the limit is reset
+                if why := await self._limit(got.resets_at):
+                    return why
+                continue
+            self._limit_tries = 0
             if got.temporary and failed < len(RETRY_WAITS):
                 if not await self._wait(failed, got.why):
                     return "you stopped it"
@@ -624,6 +654,58 @@ class GoalLoop:
 
         return bool(await self.ui.busy("a pause before trying again", pause())) and not self._halted
 
+    def _limit_plan(self, resets_at: float | None) -> tuple[float, bool, str]:
+        """The usage limit of your plan was hit. (seconds to wait, whether
+        the engine said when it resets, why the goal stops instead)."""
+        cap, at = self.cfg.limit_wait_hours * 3600, now()
+        known = resets_at is not None and resets_at > at
+        when = f"it resets at {reset_time(resets_at, at)}" if known and resets_at is not None else "nobody says when it resets"
+        if not cap:
+            return 0, known, f"{LIMIT_HIT} ({when}; limit_wait_hours is 0, so the goal doesn't wait)"
+        left = cap - self._limit_waited
+        wait = resets_at - at + LIMIT_MARGIN if known and resets_at is not None else float(LIMIT_TRIES[min(self._limit_tries, len(LIMIT_TRIES) - 1)])
+        if left <= 0 or (known and wait > left):
+            return 0, known, (f"{LIMIT_LATE} ({when}; this goal has waited {self._limit_waited / 3600:.1f} of the "
+                              f"{self.cfg.limit_wait_hours:g} hours it may, limit_wait_hours)")
+        return min(wait, left), known, ""
+
+    async def _limit(self, resets_at: float | None, busy: bool = True) -> str:
+        """Wait until the usage limit is reset. Nothing is sent to the model
+        meanwhile. Why the goal stops, or empty: go on. busy: nothing else
+        runs, so this shows the wait and takes Ctrl+C itself."""
+        ui = self.ui
+        wait, known, why = self._limit_plan(resets_at)
+        if why:
+            return why
+        if not known:
+            self._limit_tries += 1
+        start = now()
+        until = reset_time(start + wait, start)
+        self.waits = f"waits for the usage limit until {until}"
+        ui.r.warn(f"{LIMIT_HIT}: waiting until {until}" + ("" if known else " (nobody says when it resets, so it's tried again then)")
+                  + f", then the goal goes on by itself · {self._limit_waited / 3600:.1f} of {self.cfg.limit_wait_hours:g} hours waited so far "
+                    "(limit_wait_hours) · Ctrl+C stops the goal")
+        ui.log.write("goal_limit_wait", {"seconds": round(wait), "known": known, "waited": round(self._limit_waited)})
+        ui.mail.limit(self.goal, until, known)
+
+        async def pause() -> bool:
+            await sleep(wait)
+            return True
+
+        try:
+            went = await ui.busy(f"the goal {self.waits}", pause()) if busy else await pause()
+        finally:
+            self._limit_waited += max(0.0, now() - start)
+            self.waits = ""
+        return "" if went and not self._halted else "you stopped it"
+
+    async def _sub_limit(self, resets_at: float | None) -> bool:
+        """A sub-agent hit the limit while the agent works: all of them wait
+        the same wait. True: try it again."""
+        if self._sub_wait is None or self._sub_wait.done():
+            self._sub_wait = asyncio.ensure_future(self._limit(resets_at, busy=False))
+        return not await asyncio.shield(self._sub_wait)
+
     async def _work(self, send: str) -> str:
         """The agent's part of a round. Why the goal stops here, or empty."""
         ui = self.ui
@@ -631,18 +713,28 @@ class GoalLoop:
         first = self.round == 1
         before = 0 if first or not ui.turns else len(ui.turns[-1].events)
         self.told, self.gave_up = len(self.also), None
-        text = send
-        for n in range(len(RETRY_WAITS) + 1):
-            new = first and n == 0
+        text, failed, new, limit = send, 0, first, False
+        while True:
             done: Done | None = await ui.run_one(self.goal if new else f"round {self.round}", "task" if new else "goal_round", send=text)
             self._run_over()
-            if self._over or self._halted or done is None or done.reason != "error" or not done.temporary or n == len(RETRY_WAITS):
+            new = False
+            if self._over or self._halted or done is None or done.reason != "error":
                 break
-            if not await self._wait(n, done.detail):
-                return "you stopped it"
+            if limit := done.limit:  # the same round goes on once the limit is reset
+                if why := await self._limit(done.resets_at):
+                    return why
+            elif done.temporary and failed < len(RETRY_WAITS):
+                self._limit_tries = 0
+                if not await self._wait(failed, done.detail):
+                    return "you stopped it"
+                failed += 1
+            else:
+                break
             if self._used_up():
                 break
-            text = cut_off_prompt(send, ui.take_for_round())
+            text = cut_off_prompt(send, ui.take_for_round(), limit)
+        if done is not None and not (done.reason == "error" and done.limit):
+            self._limit_tries = 0
         if self._over:
             return self._over
         if done is None or done.reason in ("cancelled", "error") or ui.exit_requested:
