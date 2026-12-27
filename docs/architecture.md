@@ -277,6 +277,31 @@ Without a model, only from twinloop's own logs, and it writes nothing.
 - **Log text is data.** A goal's first line and its `why` are cut (`MAX_LINE`, `MAX_WHY`) and go through `policy_paths.shown()`, on one line. Text inside a
   record can't pass for a record: JSON escapes its quotes and line ends.
 
+## Restarting (`restart.py`, `:restart`)
+
+For after a reinstall: twinloop ends as `:exit` ends it, and the new copy takes this process's place in the same conversation. Nothing is installed.
+
+- **At start.** `cli.main()` calls `restart.at_start(sys.argv[0])` first: `PROGRAM` is the full path twinloop was started as (a bare name is looked up in
+  `PATH` this once), `ENV` the environment then (`amain` changes `PATH` later). `amain` gives the `Repl` its options as words (`restart.options(args)`:
+  the project as a full path, and what you set; never the task, `-c` or `--resume`).
+- **The plan.** `Repl.command` calls `restart.command(ui, arg)`, the only way in. It refuses (`refused()`) while an approval or a question of the agent
+  waits (`Repl._asked`, set around `ask()` and `question()`; `_answering` for twinloop's own), while a goal, the goals or a task run, and while something
+  for your next message would be lost: text in the box (`PromptInput.draft()`), queued messages, pictures, dragged files, the output of `:run!`.
+  `_busy_command` says the same reason while a task runs. Then the program: `why_not_program()` refuses a path in the project or in a folder opened to
+  change (`folders()`, also through a link), and whatever `commanddoor._why_not_program` refuses (another owner, a folder others can write, a script
+  started by the agent's program). Then `_try()` runs `<program> --help` with `ENV`: only if that ends with 0 within `TRY_SECONDS` is there a `Plan`
+  (program, options, environment with `TWINLOOP_RESTARTED=1`, the folders). Until then nothing is closed, so a copy that can't start leaves this one as it was.
+- **Which conversation.** `--resume=<engine.conversation_id>`. Nothing said yet: no option, a new one as before. After a `:rewind` with no message since,
+  the conversation has no id: `--continue`, but only if `Repl.rewound_here()` says `-c` would find exactly this rewind (`rewind.unsent`), else it's refused.
+- **Carrying it out.** `command()` returns True, `Repl.command` returns False, and the loop ends as after `:exit`: `amain`'s `finally` sends the mails,
+  shuts the box and closes the log. Then `cli.main()` calls `restart.go()`, which looks at the program once more and calls `os.execve`: same process id,
+  same terminal. If it comes back (the program changed hands, or `execve` failed), `main()` says why, puts `ENV` back (`as_at_start()`) and runs `amain`
+  again with the plan's options: the old copy goes on in the conversation. Without a plan `go()` does nothing, which is why the agent can't use it.
+- **The new copy.** `at_start()` takes `TWINLOOP_RESTARTED` out of the environment (`CAME_BACK`). `amain` then sets `Repl.restarted` (`restart.line()`) and
+  drops the pending transcript: `loop()` prints one line in place of the conversation, which is on the screen already. An older copy without this ignores the mark.
+- **What stays** is what is on disk, as after `:exit`: the stopped goal (`goal.json`), the list (`queue.json`), the box's files and what waits in them.
+  `:model`, `:away` and dragged files don't. With `--no-box` it's the same, without those.
+
 ## Rules in full
 
 `CLAUDE.md` has room only for what must hold. These are the full texts of rules that are shorter there, as they stood before they were shortened; the short
@@ -420,6 +445,7 @@ The offline suite runs up to 12 tests at once (`pytest-xdist`; `tests/conftest.p
 | The agent's task list, `:todo` | `test_todo.py` |
 | Skills, `:skill`: the format, trust, no rights, proposals, the hint after a task, the diff in `:skill new` | `test_skills.py` |
 | `:usage`: a goal's numbers and who used its tokens (also from a real goal with a reviewer, a tester, sub-agents and a draft), days, this conversation, another project's logs, old logs without the new records, hostile log text, damaged lines, that it only reads twinloop's logs and writes nothing | `test_usage.py` |
+| `:restart`: each refusal (a real task, a real approval), the exact program, options and environment (execve is replaced), a program the agent can change or that changed hands, a copy that can't start, the conversation through `cli.amain` with and without a box, after a rewind, the box and the goals on disk | `test_restart.py` |
 | Hints from commands that come again, `:skill suggest`: 3 tasks, one project, the comparison, one hint, covered or refused, hostile log text, no rights, only twinloop's logs | `test_skill_hints.py` |
 | The browser | `test_browser.py` (the real Chromium; fails without it) |
 | The screen | `test_screen.py` (a real sway, Xwayland, foot and zenity; fails without them) |

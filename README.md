@@ -833,7 +833,7 @@ fire off a half-written task.
 |---|---|
 | **INSERT** (where you start) | Type normally. Enter = new line. **Ctrl+S sends.** Esc = normal mode. |
 | **NORMAL** | vim motions and edits (`h j k l w b 0 $ dd x u p` ...). `i`/`a`/`o` back to typing. Enter just moves down. `:` opens the command line. |
-| **Command line** | Shown on its own line under the box. `:w` sends, `:q` quits, `:model`, `:new`, `:diff`, `:review`, `:undo`, `:rewind`, `:access`, `:help`. Enter runs it, **Ctrl+J makes a new line** (a goal ends with a line `check:`), and a paste keeps its lines. Tab completes, Esc cancels. |
+| **Command line** | Shown on its own line under the box. `:w` sends, `:q` quits, `:restart` starts twinloop again in this conversation, `:model`, `:new`, `:diff`, `:review`, `:undo`, `:rewind`, `:access`, `:help`. Enter runs it, **Ctrl+J makes a new line** (a goal ends with a line `check:`), and a paste keeps its lines. Tab completes, Esc cancels. |
 
 The status line shows the current mode. Running a command keeps your
 unsent text, so `:model sonnet` in the middle of writing a task is fine.
@@ -1415,7 +1415,7 @@ twinloop -C ~/git/twinloop
 ```
 
 - Changes the agent makes take effect when you reinstall (same command)
-  and restart. Do that yourself after reviewing; if the agent tries, it
+  and restart (`:restart`, below). Do that yourself after reviewing; if the agent tries, it
   asks (network, outside the project).
 - The agent runs the test suite in the box, without asking.
 - The live tests need your login and the network, so they ask:
@@ -1484,6 +1484,31 @@ days (the last 7):
   It saves nothing, and works while a task runs. Delete the logs, and it has nothing to show.
 - "not recorded" means the logs don't hold that number, and twinloop doesn't guess: who used a goal's tokens and what its draft
   took is only logged since `:usage` exists, and a goal that was cut off (twinloop was closed) has no end in the log.
+
+### Restarting after a reinstall (`:restart`)
+
+```
+:restart
+restarting /home/you/.local/bin/twinloop …
+bye
+twinloop · engine: claude · model: default
+twinloop was restarted · it goes on with conversation 3f6c2a9e-51d0-4c1b-9a7e-0d2b8f4e6a11 (12 tasks)
+```
+
+| Command | What it does |
+|---|---|
+| `:restart` | Ends twinloop as `:exit` does, starts it again with the same options, and goes on with this conversation. |
+
+- It installs and updates nothing: reinstall first, in another terminal.
+- Mails that wait go out, the log is closed, the box is shut and the terminal is put back, as with `:exit`. A stopped goal, the list of goals,
+  what waits in `:waiting` and the box's contents are the same afterwards. It works with `--no-box` too.
+  What `:exit` loses is lost here as well: a model set with `:model`, `:away`, files you dragged in.
+- It's refused, with the reason, while a task or a goal runs, while an approval or a question waits, and while you are writing a message
+  that would be lost (text in the box, pictures or files for it, the output of `:run!`).
+- The program is the one twinloop was started as, by the full path it had then: `PATH` is never searched again. It isn't started if it or its
+  folder is one the agent can change. The agent has no way to restart twinloop.
+- The new copy is tried first (`--help`). If it can't start, the old one says why and keeps running, with nothing closed.
+- The options are the ones from the command line. A task given there isn't run again, and `-c` or `--resume` become this conversation.
 
 ## Tests
 

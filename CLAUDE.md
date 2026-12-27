@@ -35,6 +35,7 @@ What must hold:
 - **Pictures, dropped files** (`pictures.py`, `drop.py`): read only for the user's `:image` (Ctrl+V types it), or a yes in
   `Dropping._take()`. Typing or a paste never answers that. Logs never hold a picture.
 - **Models**: listing them must spend no usage. **Events**: `events.LIVE_ONLY` ones are shown and never logged.
+- **`:restart`** (`restart.py`): only `ui.py` plans it, from what the user typed, and only `cli.main()` carries it out. The program is the path from start, never `PATH` again, never one the agent can change. Nothing is closed before the new copy's `--help` worked.
 - **Engines**: `claude_sdk.py` is the ONLY module that imports `claude_agent_sdk`. `make_engine()` is the only place that
   knows engine names.
 - **Memory** (`memory.py`): repo memory changed outside twinloop is left out of the prompt until trusted, and untrusted
