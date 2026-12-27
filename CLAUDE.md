@@ -165,6 +165,8 @@ What must hold:
        only lets it read, in a read-only box. A goal's check and frozen files are only what the user typed or said yes to in a
        draft: none, no goal. `Box.put_back` restores frozen files before the check. Until then only notes leave (`gate.notes_leave`), and commands for outside are listed, not asked. All rounds
        share one task id (`gate.goal`). The report always names changed tests.
+     - Usage limit (`Done.limit`, `resets_at`): only from the engine's own fields, never from text. A goal waits for it (`limit_wait_hours`) and
+       asks no model meanwhile. It's never a no, a round or a missing answer. Tests: `test_limit_wait.py`.
      - Tester (`tester.py`): off by default, only after check and reviewer, and only holds work back; no clear answer is never a yes.
        It hears only the goal: no notes, git or check. Its box throws all changes away (`Workshop.for_tester`); `gate.for_test`
        allows nothing outside it.

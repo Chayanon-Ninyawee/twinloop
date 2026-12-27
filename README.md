@@ -319,7 +319,13 @@ fresh box whose changes are thrown away, and shows how it ends now. A check that
   before: fewer failures, or other ones.
 - It also stops when the agent says it needs you (answer with `:goal continue <your answer>`), or says twice that the goal
   is impossible. The check still runs first.
-- When the service or the connection fails, it waits 1, 5 and then 15 minutes and tries again. Login problems, usage limits and other errors stop it at once.
+- When the service or the connection fails, it waits 1, 5 and then 15 minutes and tries again. Login problems and other errors stop it at once.
+- **When the usage limit of your plan is hit, it waits until the limit resets and then goes on** with the same round. Claude Code says when that is;
+  if it doesn't, twinloop tries again after 5, 15, 30 and then every 60 minutes. Nothing is sent to the model while it waits. The status line says
+  `waits for the usage limit until 14:05`, Ctrl+C stops the goal as always, and the work stays in the box. The same holds for the reviewer, the tester
+  and sub-agents: they are tried again, and the limit never counts as a no or as "no answer". A goal waits `limit_wait_hours` in all (6 by default), and
+  stops if the limit resets later than that; with 0 it stops at once, as it used to. The wait is no round, but `max_minutes` counts it.
+  A task that isn't a goal doesn't wait: it ends, and says when the limit resets.
 - Then the work **stays in the box**: `:goal continue`, `:goal out` (bring it to your project
   anyway) or `:goal drop`. It's still there after a restart. An ordinary task also brings it out.
 - The report ends with **the agent's own conclusion**: what works now, how to try it, and what is missing. The agent writes it, so
@@ -356,6 +362,7 @@ tester_steps = 150          # tool calls of one test; at the last one it is told
 tester_minutes = 30         # for one test
 draft_steps = 60            # tool calls for one answer of :goal draft
 draft_minutes = 20          # for one such answer
+limit_wait_hours = 6        # the longest a goal waits, in all, for your plan's usage limit to reset; 0: it stops instead
 queue = "stop"              # when a goal fails or needs you and others wait; "skip": go on with the next one
 ```
 
@@ -416,7 +423,7 @@ It's off until you put this into your own config (a project's file can't turn it
 [notify]                    # ~/.config/twinloop/config.toml only
 email = "me@example.com"    # one address; without it, no mails
 command = "msmtp"           # your mail program, options too: "msmtp -a work"
-events = ["passed", "failed", "needs_you", "goals", "approval"]   # leave out what you don't want
+events = ["passed", "failed", "needs_you", "goals", "approval", "limit"]   # leave out what you don't want
 approval_minutes = 1        # how long an approval waits before you get a mail
 ```
 
@@ -428,6 +435,7 @@ Then restart twinloop and type `:notify test`, which sends one now. `:notify` sh
 - twinloop starts it itself, on your computer and not in the box, without a shell and without your terminal, so it can't ask you for a password.
   It isn't started if it, or a file its options name, is in a folder the agent can change.
 - **What a mail says**: the project's name, the first line of the goal, the result, the time and the new tokens. When several goals ended (the event `goals`), that line and result for each goal.
+  When a goal waits for your plan's usage limit (the event `limit`): the goal's first line and until when it waits, one mail for each wait.
   No code, no file contents and nothing the agent wrote: if it needs you, the mail says so, and the question is in twinloop.
 - **Approvals** are denied after `approval_timeout` (2 minutes by default). To have time to come back, raise both, for example
   `approval_timeout = 1800` under `[permissions]` and `approval_minutes = 5`. twinloop warns you if an approval would be denied before the mail.

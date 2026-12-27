@@ -186,6 +186,23 @@ Moved out of `CLAUDE.md`, which should stay short: all of it is in every task's 
   window size (token counting is not billed). The UI answers `approval_needed` with
   `ev.approve()` or `ev.deny()`, and `question` with `ev.answer(Reply(...))`, which can't approve anything (`questions.py`).
 
+## The usage limit (`Done.limit`, `goal.py`)
+
+- **What says so.** `Done.limit` and `Done.resets_at` (seconds since 1970) are the engine's. The SDK engine sets them in `_done_for()` from the SDK's own
+  fields only: `hit_limit()` wants a failed result whose reply failed on `rate_limit` (`AssistantMessage.error`), or a 429 while the CLI's latest
+  `RateLimitEvent` says `rejected`; `limit_reset()` takes `resets_at` of that event. The CLI reports changes only, so the latest `RateLimitInfo` is kept
+  between runs. No text is read for either, also not the error text. `goal.py` and the UI only read the two fields.
+- **The wait.** `GoalLoop._limit()` is called where a run ended at the limit: in `_work()` (the agent; the round goes on with `cut_off_prompt(limit=True)`)
+  and in `_clear_answer()` (reviewer and tester, whose `Review`/`Test` carry both fields; it comes before "once more" and before the retries for a failed
+  service, so it uses up neither). `_limit_plan()` decides: until `resets_at + LIMIT_MARGIN` if that is still ahead, else the next of `LIMIT_TRIES`; never
+  past `limit_wait_hours` in all (`_limit_waited`), and a reset known to come later stops the goal at once (`LIMIT_LATE`; with 0 hours `LIMIT_HIT`).
+  It sleeps in `ui.busy()`, so Ctrl+C works and nothing runs: no model is asked whether the limit is over.
+- **Sub-agents.** `Subagents.on_limit` is set by the goal while it runs (`_sub_limit`). `_work()` there tries a sub-agent again when it returns True. All
+  sub-agents share one wait (`_sub_wait`), which the goal cancels when it ends. Without a goal there is no hook, and the answer says the limit was hit.
+- **Shown.** `GoalLoop.waits` is in the status line, `Renderer.done()` adds the line for an ordinary task, `Mailer.limit()` sends the event `limit` (a time
+  made by `events.reset_time()`, or "see twinloop"). The log gets `goal_limit_wait`.
+- **Clocks.** `goal.now`, `goal.sleep` and `goal.clock` are names of the module, so `test_limit_wait.py` turns them.
+
 ## Mails (`notify.py`, `:notify`)
 
 - `NotifyConfig` is `[notify]` of the user config, read by `cli.py` only. `Repl.mail` is a `Mailer`, off unless `cli.py` sets one. `GoalLoop._report()`,
@@ -372,6 +389,7 @@ The offline suite runs up to 12 tests at once (`pytest-xdist`; `tests/conftest.p
 | Goals and the reviewer | `test_goal.py`, `test_goal_limits.py`, `test_reviewer.py` |
 | The tester | `test_tester.py` (also with the real Chromium and a real QEMU; fails without them) |
 | Goal drafts | `test_goal_draft.py` |
+| A goal waits for the usage limit (agent, reviewer, tester, sub-agents; the setting, Ctrl+C, the mail, what the SDK engine reads) | `test_limit_wait.py` |
 | The list of goals (`:goal` starts or waits, `continue`, `aside`, `move`, `remove`; `:queue` is gone) | `test_goal_queue.py` |
 | Mails, `:notify` | `test_notify.py` (with a fake mail program) |
 | Sub-agents | `test_subagents.py` |
