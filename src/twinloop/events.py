@@ -81,7 +81,9 @@ class ApprovalNeeded:
     # requests for the same thing that are already waiting are answered too.
     _on_remember: Callable[[], None] | None = field(default=None, repr=False)
     # The line in your settings that would let this command run without
-    # asking (commanddoor.line_for), or None. Only shown: no key writes it.
+    # asking (commanddoor.line_for), or None: not offered. Your `t` and a
+    # confirming key write it (ui.py, projectdoors.command_key); the gate and
+    # the agent can't.
     line: str | None = None
     # The site approve_site() would trust for good, or None: not offered.
     site: str | None = None

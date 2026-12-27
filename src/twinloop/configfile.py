@@ -50,7 +50,7 @@ TEMPLATES = {
                   + _DOORS.replace('{ path = "~/Downloads" }, { path = "~/git/other", access = "write" }', '{ name = "library", access = "read" }'),
     USER: "# For all your projects. It applies from the next start of twinloop.\n"
           "#\n# [permissions]\n# web = \"docs\"\n# deny = [\"Read(~/private/**)\"]\n#\n"
-          "# [approvals]\n# nudge_after = 3            # questions in a task before the next goes back to the agent once; 0: never\n# chain = 4                  # a command that chains more is sent back to be split\n# reading_minutes = 5        # each v in a question gives you this long\n# max_reading_minutes = 30\n#\n"
+          "# [approvals]\n# nudge_after = 3            # questions in a task before the next goes back to the agent once; 0: never\n# chain = 4                  # a command that chains more is sent back to be split\n# reading_minutes = 5        # each v in a question gives you this long\n# max_reading_minutes = 30\n# notify_seconds = 10        # a question waits this long before the desktop notification; 0: at once\n#\n"
           "# [memory]\n# lint_steps = 120          # tool calls one memory cleanup may make\n#\n"
           "# [box]\n# max_deletes = 25\n# memory_percent = 75\n# processes = 2000\n# disk_free_mb = 2048\n# run_lines = 5000\n",
 }

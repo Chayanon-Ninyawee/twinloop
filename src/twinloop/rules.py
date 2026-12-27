@@ -183,6 +183,7 @@ class Approvals:
     chain: int = 4                  # a command that chains more than this is sent back to be split
     reading_minutes: int = 5        # each v in a question gives you at least this long
     max_reading_minutes: int = 30   # and all of them together at most this
+    notify_seconds: int = 10        # a question waits this long before the desktop notification (the bell rings at once); 0: at once
 
     @classmethod
     def parse(cls, data: Any, source: str) -> "Approvals":
@@ -192,7 +193,8 @@ class Approvals:
             raise RulesError(f"{source}: [approvals] must be a table")
         if unknown := set(data) - set(cls.__dataclass_fields__):
             raise RulesError(f"{source}: unknown approvals setting(s): {', '.join(sorted(unknown))}")
-        for name, low, high in (("nudge_after", 0, 1000), ("chain", 1, 100), ("reading_minutes", 1, 120), ("max_reading_minutes", 1, 600)):
+        for name, low, high in (("nudge_after", 0, 1000), ("chain", 1, 100), ("reading_minutes", 1, 120), ("max_reading_minutes", 1, 600),
+                                ("notify_seconds", 0, 3600)):
             v = data.get(name, low)
             if not isinstance(v, int) or isinstance(v, bool) or not low <= v <= high:
                 raise RulesError(f"{source}: approvals.{name} must be a whole number, {low} to {high}")

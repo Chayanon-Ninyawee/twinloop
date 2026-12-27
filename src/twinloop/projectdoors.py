@@ -125,6 +125,28 @@ async def edited(project: Path, gate: Any, log: Any, base: Rules, name: str, bef
     return sorted(new)
 
 
+async def command_key(project: Path, gate: Any, log: Any, raw: str) -> tuple[str, str]:
+    """You pressed `t` at the question for this command and confirmed its
+    line. It's written under [doors] in your own file for this project and
+    counts like one you wrote there with `:config`. Only ui.py calls this,
+    with the command of the question you answered. Returns (the command as
+    allowed, its program). OSError, ValueError: why not. Nothing is allowed
+    then, and a line that couldn't be allowed isn't written."""
+    if gate.box is None or gate.shop is None:
+        raise ValueError("commands on your computer are allowed only with the box")
+    home, writable = gate.shop.home, [b.project for b in gate.shop.writable]
+    command = commanddoor.plain(raw)
+    if commanddoor.line_for(command, home, project, writable) is None:  # checked again: it can have changed since the question
+        raise ValueError("this command can't be allowed")
+    w = Want("command", command, file=LOCAL_FILE)
+    await asyncio.to_thread(configfile.add, project, "commands", command)
+    done, program = await asyncio.to_thread(commanddoor.allow, command, home, project, writable)
+    projectfile.answer(project, w.key, Answer(True, done, LOCAL_FILE))
+    if log:
+        log.write("project_door", {"open": w.kind, "what": w.what, "how": w.how, "opened": done, "file": w.file, "by": "key"})
+    return done, program.real
+
+
 async def rules_for(project: Path, base: Rules, asker: Asker | None = None) -> Rules:
     """Your rules, refined by the project's file and then by your own for this
     project: what is stricter counts at once, each looser rule needs your yes."""

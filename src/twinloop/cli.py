@@ -297,6 +297,7 @@ async def amain(args: argparse.Namespace) -> int:
     else:
         repl = Repl(engine, log, PlainInput(await _make_readline()), gate=gate, memory=memory)
     repl.context, repl.goal_config = context, goals
+    repl.notify_after = float(approvals.notify_seconds)  # yours, under [approvals]
     repl.started = tuple(restart.options(args))
 
     def agents_folders() -> list[Path]:

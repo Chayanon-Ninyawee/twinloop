@@ -638,8 +638,15 @@ class Repl:
                 if choice == "session" and not ev.can_remember:
                     self.r.warn("  'this session' isn't offered for this one; y allows it once")
                     continue
+                if choice == "site" and ev.site is None and ev.line is not None:
+                    left = ev.reading()  # a lasting grant: time to read the line
+                    waiting.again()
+                    if await self._confirm_line(ev):
+                        choice = "line"
+                        break
+                    continue
                 if choice == "site" and ev.site is None:
-                    self.r.warn("  trusting for good is only offered for web sites where strangers can't post")
+                    self.r.warn("  t is only offered for web sites where strangers can't post, and for a command that can be allowed as it is")
                     continue
                 break
             else:
@@ -674,6 +681,10 @@ class Repl:
             ev.approve(sandbox=True)
             self._record_approval(ev.id, True)
             self.r.line("  ✓ allowed in the box, not on your computer (no network there)", "green")
+        elif choice == "line" and not (ev._future is not None and ev._future.done()):  # still open: a question that is over writes nothing
+            self.r.line("  ✓ allowed" + await self._line_to_config(ev), "green")
+            ev.approve()
+            self._record_approval(ev.id, True)
         else:
             ev.deny(reason)
             self._record_approval(ev.id, False)
@@ -693,6 +704,8 @@ class Repl:
             keys.append("a this session")
         if ev.site:
             keys.append(f"t always trust {ev.site}")
+        elif ev.line:
+            keys.append("t always allow exactly this")
         keys += ["n no", "e no + why"]
         if ev.changes:
             keys.append(f"v next part ({at + 1} of {pages})" if at else "v view changes")
@@ -2206,6 +2219,36 @@ class Repl:
         await self.fill_box()
         self.r.line(f"  {name} is saved" + (f": {len(new)} new line{'s' * (len(new) != 1)} of yours count{'s' * (len(new) == 1)} now" if new else "")
                     + f" · {PREFIX}access shows what the agent can reach", "green")
+
+    async def _confirm_line(self, ev: ApprovalNeeded) -> bool:
+        """After `t` at a command on your computer: the exact line and its file,
+        and one more key. It's a grant that lasts, so one key isn't enough.
+        Nothing is written here."""
+        from twinloop.rules import LOCAL_FILE
+
+        self.r.line(f"  this line would be written under [doors] in {shown(str(self.gate.project_root / LOCAL_FILE))}:", "bold")
+        self.r.line(f"    {shown(ev.line or '')}", "bold yellow")
+        self.r.dim("  then exactly this command runs on your computer without asking, in this project, until you take the line out")
+        got = await self.read_line("y write this line and run the command · any other key writes nothing  ", "approval", abort=ev._future)
+        if (got or "").strip().lower() in ("y", "yes"):
+            return True
+        if got is not None:
+            self.r.dim("  nothing was written · the question is still open")
+        return False
+
+    async def _line_to_config(self, ev: ApprovalNeeded) -> str:
+        """Your `t` and then `y` at the question for a command: its line goes into
+        your own file for this project and counts like one you wrote with
+        `:config` (projectdoors.command_key). What to say after "allowed"."""
+        from twinloop import projectdoors
+        from twinloop.rules import LOCAL_FILE
+
+        try:
+            done, program = await projectdoors.command_key(self.gate.project_root, self.gate, self.log, str(ev.input.get("command", "")))
+        except (OSError, ValueError) as exc:
+            return f" once · its line couldn't be written into {LOCAL_FILE} ({clean(str(exc))}), so it asks again next time"
+        return (f", and exactly this runs without asking from now on: {shown(done)} · it's a line in {LOCAL_FILE} now ({PREFIX}config)"
+                f" · program: {shown(program)}, and it asks again if that file changes")
 
     def _site_to_config(self, host: str) -> str:
         """Your yes to a site at a question becomes a line in your own file for
