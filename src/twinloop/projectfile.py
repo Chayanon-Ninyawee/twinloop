@@ -15,7 +15,8 @@
 Anyone who can change the repository can write this file, so nothing in it
 opens a door by being there (a line you wrote with `:config` is your yes:
 projectdoors.edited):
-- rules that only make things stricter count at once;
+- rules that only make things stricter count at once (more names in
+  `secret_files` too; each name in `not_secret` is a question);
 - everything else is a Want: a question for you, one at a time. Your answer is
   kept outside every project and is for exactly those words. A changed one is
   a new question, and one that is gone from the file is closed again;
@@ -56,6 +57,7 @@ STRICTER = {"web": ("allow", "docs", "ask", "deny"), "secrets": ("show", "hide")
             "long_commands": ("ask", "split")}
 SETTINGS = (*STRICTER, "approval_timeout", "notify")
 DOORS = {"folders": ("folder", "name"), "tools": ("tool", "name"), "commands": ("command", "command"), "sites": ("site", "host"), "mcp": ("mcp", "name")}
+RULE_KINDS = ("setting", "allow", "not_secret")  # what [permissions] can ask for
 DOOR_KINDS = ("folder", "tool", "command", "mcp", "site", "image", "kvm")
 ONLY_YOURS = ("image", "kvm")  # never in the shared file: an image is a file of yours, and KVM a part of your computer
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,63}")
@@ -74,7 +76,7 @@ SETTING_RISKS = {
 class Want:
     """One thing the project asks you for."""
 
-    kind: str       # "setting", "allow", or one of DOOR_KINDS
+    kind: str       # "setting", "allow", "not_secret", or one of DOOR_KINDS
     what: str       # the setting's name, the rule, folder name, program, command, site, MCP server
     how: str = ""   # the setting's value; "read" or "write" for a folder; the command of an MCP server
     why: str = ""   # the file's own words, never part of what your answer is for
@@ -93,6 +95,7 @@ class Want:
     def title(self) -> str:
         return {"setting": f"the setting {self.what} = {self.how}",
                 "allow": f"the rule: always allow {self.what}",
+                "not_secret": f"files named {self.what} are no longer secret and go into the box (not_secret)",
                 "folder": f"{'read and change' if self.how == 'write' else 'read'} your folder \"{self.what}\"",
                 "tool": f"use your program {self.what} in the box",
                 "command": f"run exactly this on your computer without asking: {self.what}",
@@ -108,6 +111,8 @@ class Want:
                 return SETTING_RISKS.get((self.what, self.how), "changes how and when twinloop asks you")
             case "allow":
                 return "whatever matches doesn't ask any more"
+            case "not_secret":
+                return f"that name is on twinloop's list of files that usually hold passwords or keys: {LEAVES}"
             case "folder":
                 return LEAVES + ("; whatever else uses that folder then runs the agent's code" if self.how == "write" else "")
             case "tool":
@@ -149,6 +154,8 @@ class ProjectFile:
                 continue
             if w.kind == "setting":
                 out = dataclasses.replace(out, **{w.what: getattr(self.rules, w.what)})
+            elif w.kind == "not_secret":
+                out = dataclasses.replace(out, not_secret=(*out.not_secret, w.what))
             else:
                 out = dataclasses.replace(out, allow=(*out.allow, *(r for r in self.rules.allow if str(r) == w.what)))
         return base.merged(out)
@@ -228,7 +235,7 @@ def _doors(data: Any, file: str = PROJECT_FILE) -> tuple[Want, ...]:
 def _split(data: Any, source: str, base: Rules, file: str = PROJECT_FILE) -> tuple[Rules, Rules, tuple[str, ...], tuple[Want, ...]]:
     """(all of it, the stricter part, that part to show, what needs a yes)."""
     full = parse_rules(data, source, base)
-    strict, shown, wants = dataclasses.replace(full, allow=()), [], []
+    strict, shown, wants = dataclasses.replace(full, allow=(), not_secret=()), [], []
     for name in SETTINGS:
         now, new = getattr(base, name), getattr(full, name)
         if new == now:
@@ -239,7 +246,9 @@ def _split(data: Any, source: str, base: Rules, file: str = PROJECT_FILE) -> tup
         else:
             wants.append(Want("setting", name, str(new), file=file))
             strict = dataclasses.replace(strict, **{name: now})
-    shown += [f"{name}: {r}" for name in ("deny", "ask") for r in getattr(full, name)]
+    shown += [f"{name}: {r}" for name in ("secret_files", "deny", "ask") for r in getattr(full, name)]
+    # More secret names only keep files back. A name taken off the list lets files in, like secrets = "show" for those.
+    wants += [Want("not_secret", n, file=file) for n in full.not_secret if n not in base.not_secret]
     # Allow rules for commands and edits do nothing (Rules.unused says so): not worth a question.
     wants += [Want("allow", r, file=file) for r in dict.fromkeys(str(r) for r in full.allow if r.tool != "Bash" and r.tool not in EDIT_FAMILY)
               if r not in {str(b) for b in base.allow}]
@@ -399,7 +408,7 @@ def answered(project: Path) -> list[tuple[Want, Answer]]:
             kind, what, how = json.loads(key)
         except (ValueError, TypeError):
             continue
-        if kind in ("setting", "allow", *DOOR_KINDS):
+        if kind in (*RULE_KINDS, *DOOR_KINDS):
             out.append((Want(kind, str(what), str(how), file=a.file), a))
     return out
 

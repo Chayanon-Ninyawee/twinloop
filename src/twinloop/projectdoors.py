@@ -178,7 +178,7 @@ async def rules_for(project: Path, base: Rules, asker: Asker | None = None) -> R
         rules = pf.with_yes(rules, yes)
     asker.done()
     if not broken:  # a typing mistake shouldn't throw your answers away
-        for w, _ in projectfile.gone(project, wants, ("setting", "allow")):
+        for w, _ in projectfile.gone(project, wants, projectfile.RULE_KINDS):
             projectfile.answer(project, w.key, None)
     return rules
 
