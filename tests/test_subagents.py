@@ -391,12 +391,11 @@ async def test_a_long_answer_is_cut_and_says_so(gate):
 
 @needs_bwrap
 async def test_one_that_fails_does_not_take_the_others_along(gate, log, monkeypatch):
-    monkeypatch.setattr(subagents, "SECONDS", 1.5)
     look = UseTool("Glob", {"pattern": "*"})
     ui, out = make(gate, log, [ask("crash", "service", "steps", "tokens", "time", "silent", "good"), Say("went on")])
     kids = Kids(gate, {"crash": [Crash("boom")], "service": [Fail("no login", False)], "steps": [Say("so far")] + [look] * 40 + [Say("never")],
                        "tokens": [Say("a"), Say("b" * 8000), look, Say("never")], "time": [Say("early"), Wait(60)], "silent": []},
-                at_once=7, steps=2, max_tokens=2500)
+                at_once=7, steps=2, max_tokens=2500, minutes=1.5 / 60)
     ui = Repl(ui.engine, log, PlainInput(scripted([])), out, gate=gate)
     done = await ui.run_one("x")
     res = next(e for e in ui.turns[0].events if isinstance(e, ToolResult))

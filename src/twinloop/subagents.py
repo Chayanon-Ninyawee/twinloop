@@ -28,15 +28,16 @@ from dataclasses import dataclass
 from typing import Any
 
 from twinloop.events import ApprovalNeeded, Done, Event, Text, Usage, reset_time
+from twinloop.limits import Number, numbers
 from twinloop.openbox import Answer
 from twinloop.runs import Run, Runs
 
 TOOL = "Subagents"
 MOST_AT_ONCE = 10      # what the setting can be raised to: more answers don't fit in one result
-MAX_ANSWER = 8_000     # characters of one answer, with the note that it was cut
+MAX_ANSWER = 8_000     # characters of one answer, with the note that it was cut, unless you say (`answer_chars`)
 MAX_TASK = 20_000      # characters of one task
 ANSWER_AT = 0.7        # of its tokens: from here on it gets no more tools, only the chance to answer
-SECONDS = 1200.0       # for one sub-agent
+SECONDS = 1200.0       # for one sub-agent, unless you say (`minutes`)
 CUT = "\n[twinloop cut this answer here: it was longer than {most:,} characters]"
 
 
@@ -48,6 +49,8 @@ class SubagentConfig:
     steps: int = 40         # tool calls of each
     max_tokens: int = 100_000  # new tokens of each (cached ones don't count)
     model: str = ""         # empty: the main agent's model
+    minutes: float = SECONDS / 60     # each ends after that long
+    answer_chars: int = MAX_ANSWER    # a longer answer is cut, and says so
 
     @classmethod
     def parse(cls, data: Any, source: str) -> SubagentConfig:
@@ -64,7 +67,10 @@ class SubagentConfig:
                                  + (f"{low} to {high}" if high is not None else f"at least {low}"))
         if not isinstance(data.get("model", ""), str):
             raise ValueError(f"{source}: subagents.model must be a model name")
-        return cls(**data)
+        ours = ("minutes", "answer_chars")
+        more = numbers("subagents", {k: v for k, v in data.items() if k in ours}, source,
+                       (Number("minutes", SECONDS / 60, 1, 1440, False), Number("answer_chars", MAX_ANSWER, 500, 1_000_000)))
+        return cls(**{**data, **more})
 
 
 class RunLog:
@@ -141,7 +147,7 @@ class Subagents:
             "sub-agents of its own. It knows nothing but the task you write: not this conversation, your notes or the project's instructions. "
             "So put everything it needs into the task: what to find out and why, where to look, the project rules that matter for it, and "
             f"what the answer should contain. Each has {self.cfg.steps} tool calls and {self.cfg.max_tokens:,} new tokens for all it reads and "
-            f"writes, so give it no more than about {int(self.cfg.max_tokens * ANSWER_AT * 2):,} characters of files to read, or name the parts that matter. It answers with at most {MAX_ANSWER:,} characters. "
+            f"writes, so give it no more than about {int(self.cfg.max_tokens * ANSWER_AT * 2):,} characters of files to read, or name the parts that matter. It answers with at most {self.cfg.answer_chars:,} characters. "
             "You go on when all have ended. If one fails you're told why, and still get the others. Their answers can be wrong: check what "
             "matters. Your box closes while they work, so programs you left running in it with & end."
         )
@@ -296,7 +302,7 @@ class Subagents:
                 except Exception as exc:
                     said, why = "", f"twinloop error: {exc!r}"[:500]
                     run.event(Done("error", why))
-                return cut(said.strip()), why, early
+                return cut(said.strip(), self.cfg.answer_chars), why, early
         finally:
             self._live.discard(place)
 
@@ -332,7 +338,7 @@ class Subagents:
         eng = self.make(gate)
         said, why = "", ""
         done: Done | None = None
-        clock = asyncio.timeout(SECONDS)
+        clock = asyncio.timeout(self.cfg.minutes * 60)
         try:
             async with clock, contextlib.aclosing(run_task(eng, task, gate.log, kind="subagent")) as events:
                 async for ev in events:
@@ -356,7 +362,7 @@ class Subagents:
         except TimeoutError:
             if not clock.expired():
                 raise
-            why, run.how = f"it took longer than {SECONDS / 60:g} minutes", "took too long"
+            why, run.how = f"it took longer than {self.cfg.minutes:.3g} minute{'s' * (self.cfg.minutes != 1)}", "took too long"
         finally:
             await _close(eng)
         return said, why, done, used

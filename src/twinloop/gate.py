@@ -766,9 +766,9 @@ class PermissionGate:
         """The same for a sub-agent (subagents.py), in the read-only box that
         those running now share. It gets no prompt sections: no notes and no
         project instructions."""
-        from twinloop.subagents import MAX_ANSWER, RunLog
+        from twinloop.subagents import RunLog
 
-        guidance = SUBAGENT_GUIDANCE.replace("{steps}", str(cfg.steps)).replace("{most}", f"{MAX_ANSWER:,}")
+        guidance = SUBAGENT_GUIDANCE.replace("{steps}", str(cfg.steps)).replace("{most}", f"{cfg.answer_chars:,}")
         guidance = guidance.replace("{tokens}", f"{cfg.max_tokens:,}")
         gate = self._for_reading(cfg.steps, guidance, shop)
         gate.log = RunLog(self.log, name)
