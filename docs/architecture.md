@@ -398,6 +398,22 @@ form in `CLAUDE.md` still binds, and nothing here loosens it.
   makes the line (`in_git_line`, `SHOWN` names and a count) for the project and each opened folder; `cli.amain` prints it after
   the box is filled, and `access.sections` lists every name.
 
+## Limits that are settings (`limits.py`)
+
+- `limits.numbers()` checks one table of the user config against `Number(name, default, low, high, whole)` and makes the one
+  message for a wrong value: file, `[table] name = what was written`, what is allowed, the default. `UndoConfig` (`undo.py`),
+  `DropConfig` (`drop.py`), `SearchConfig` (`limits.py`) and the two new fields of `SubagentConfig` go through it.
+- Where the value lives: `undo.py` and `drop.py` are called from many places without any config at hand, so their module names
+  (`undo.KEEP_DAYS`, `MAX_RUNS`, `MAX_BACKUP_BYTES`, `PROJECT_CAP`; `drop.MAX_FILES`, `MAX_SIZE`) are the values in use and
+  `use(cfg)` sets them, once, in `cli.amain` (`limits.load(own, ...).use()`) before the gate is made. Messages read the same
+  names (`undo.limits_text()`, `limits.gib()`), so they show what counts. A test that calls `use()` puts the old values back.
+- `[search]`: only `ui.py` may import `search.py` (`test_search.py::test_the_agent_has_no_access`), so `SearchConfig` is in
+  `limits.py`, the CLI hands it to the Repl (`search_limits`) and `cmd_search` calls `search.use()` before each search.
+- `[subagents]`: `minutes` and `answer_chars` are fields of `SubagentConfig` and read from `self.cfg`, like its other limits.
+- Only `config_path()` is read for these. A project file with such a table changes nothing and stops nothing: `projectfile.py`
+  reads `[permissions]` and `[doors]` only. `:config user` checks them when you close the file (`Repl._user_rules`); they count
+  from the next start.
+
 ## Rule names, and the file of a rule (`rules.py`)
 
 A rule for a tool nobody knows never matches, so `deny = ["Bsh(git push*)"]` or `bash(...)` would look like a rule and do nothing.
@@ -480,6 +496,7 @@ The offline suite runs up to 12 tests at once (`pytest-xdist`; `tests/conftest.p
 | Folders to change (`access = "write"`) | `test_folder_write.py` |
 | `:config`: what you wrote counts and nothing else, a broken file, links, the user config, images and KVM only in your own file, `t` writes the site, the one-time move, the old commands | `test_config.py` (`tests/config_help.py` writes a file as you would) |
 | `secret_files` and `not_secret`: an added name is kept out and a removed one goes in, names and patterns, what a project file may add and what it asks for, each place the list holds (the box, `@`, dropped files, `:review`, sub-agents, reading and searching with `--no-box`), the line at start with one, many and no secret-looking file in git, and `:access` | `test_secret_names.py` |
+| Limits as settings in the user config (`limits.py`): `[undo]` keep_days, keep_runs, run_gib, project_gib; `[drop]` max_files, max_gib; `[subagents]` minutes, answer_chars; `[search]` results, lines, line_chars. For each: the default, a changed value at work and read at start, a wrong value (the message, the stop at start), and that neither project file sets it | `test_limit_settings.py` |
 | Rules for a tool twinloop doesn't know (a misspelt name, the wrong case, each kind of known name, MCP names by form, the message, the stop at start for each of the three files), and the file of each rule in `:access` | `test_rule_names.py` |
 | Repositories inside the project | `test_box_repos.py` |
 | `[box]` in the user config (deleted files that wait, memory, processes, disk), and a file both of you changed: the choice in `:waiting` | `test_box_limits.py` |

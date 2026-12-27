@@ -62,10 +62,20 @@ so deleting the logs means `-c` has nothing to show.
 
 | Command | What it does |
 |---|---|
-| `:search <words>` | Lists the conversations of this project that have all the words, best first: date of the latest task, your first message, up to 3 matching lines. If none has them all, those with some. `"in quotes"` means exactly these words together. |
+| `:search <words>` | Lists the conversations of this project that have all the words, best first: date of the latest task, your first message, up to 3 matching lines (`lines`, below). If none has them all, those with some. `"in quotes"` means exactly these words together. |
 | `:search read <n>` | Opens result n on the Ctrl+O screen, at the best match, with the tools' outputs folded. `q` goes back. Changes nothing. |
 | `:search continue <n>` | Goes on with that conversation, as `--resume` does. The one you were in is kept, and `:search` finds it. |
 
+- How much is listed is yours to say:
+
+  ```toml
+  [search]                    # ~/.config/twinloop/config.toml only: a project file can't change these
+  results = 10                # conversations listed, 1 to 1,000; when there are more, the list says how many
+  lines = 3                   # matching lines shown of each, 1 to 100
+  line_chars = 160            # characters of such a line, 20 to 10,000; a longer one is cut around the word, with …
+  ```
+
+  A wrong value (not a number, below or above what is allowed) stops twinloop at the start and says which line and what is allowed.
 - It searches your messages, the agent's replies and questions, and the commands and paths its tools got, but not the tools' output.
   Upper and lower case are the same, and part of a word counts too. Your own words, whole words and words in the same line rank higher.
 - It lists 10, and leaves out the conversation you're in and tasks that never ended (a crash).
@@ -586,6 +596,18 @@ reading a secret-looking file asks also when it is in git.
 
 Before the work comes out of the box, and before each edit with `--no-box`, twinloop keeps the old versions (outside the
 project, sparse, up to 8 GiB per project; those of your current session are never dropped, older ones after 7 days).
+
+```toml
+[undo]                      # ~/.config/twinloop/config.toml only: a project file can't change these
+keep_days = 7               # older backups are dropped, 1 to 3,650; never those of the session you're in
+keep_runs = 200             # how many older ones are kept at most, 1 to 100,000 (one per task, command or edit)
+run_gib = 2                 # the old versions one of them may take, in GiB, 0.01 to 1,024
+project_gib = 8             # all of a project together, in GiB, 0.01 to 8,192, and at least run_gib
+```
+
+A file whose old version doesn't fit isn't changed without one: its change stays in the box and twinloop says so, with the two
+sizes in use. A wrong value (not a number, below or above what is allowed) stops twinloop at the start and says which line and what is allowed.
+
 `:undo` puts back everything the last task changed, commits from the box included; run it again to go one task further back.
 Files you changed since are left alone. Not covered:
 - commands you approved to run on your computer (use git for those);
@@ -969,10 +991,19 @@ if all of it is paths that exist. Any other text stays text, also with a path in
   `:new` or when twinloop ends. The original never changes.
 - **Left out, and named:** files that may hold passwords (`.env`, `*.pem` ...), what your rules don't let the agent read, links, git data and
   installed packages in a folder. If you drop a link itself, twinloop says where it leads and doesn't follow it.
-- **Not possible:** your home folder, `~/.config`, `~/.ssh` and the like, a folder that contains the project, and more than 20,000 files or 2 GB.
+- **Not possible:** your home folder, `~/.config`, `~/.ssh` and the like, a folder that contains the project, and more than 20,000 files or 2 GiB
+  (`max_files` and `max_gib`, below; the message names the values in use).
 - **A picture** goes along as a picture, as with `:image`. If it's too large for that, it's attached as a file.
 - **Answering:** press Tab, then the key (`y`, `n`). Without Tab no key counts, so what you type or paste can't answer. `t` keeps the path as plain text.
 - With `--no-box` there is no copy: the path goes into your message, and reading the file asks you.
+
+```toml
+[drop]                      # ~/.config/twinloop/config.toml only: a project file can't change these
+max_files = 20000           # files in one drop, 1 to 1,000,000
+max_gib = 2                 # the size of one drop, in GiB, 0.01 to 1,024
+```
+
+A wrong value (not a number, below or above what is allowed) stops twinloop at the start and says which line and what is allowed. The limits for a picture are the model's and stay fixed.
 
 A line above the box shows what goes with your next message.
 
@@ -1158,14 +1189,16 @@ at_once = 4                 # how many may run at the same time, 0 to 10; 0: the
 steps = 40                  # tool calls for each
 max_tokens = 100000         # new tokens for each, cached ones not counted
 model = ""                  # empty: the model the main agent uses at that moment
+minutes = 20                # each ends after that long, 1 to 1,440; what it found so far is not lost
+answer_chars = 8000         # a longer answer is cut and says so, 500 to 1,000,000
 ```
 
 At 70% of its tokens, or after its last step, a helper gets no more tools and is told to answer with what it has; the agent is told that parts may be missing.
 By default that's enough for about 140 KB of files each, so big reviews need small parts or a higher limit.
 
-If the agent asks for more than `at_once`, none of them starts, and it's told to combine the work into fewer. Each also ends after 20 minutes, and an
-answer longer than 8,000 characters is cut and says so. The token limit is checked each time the engine reports its use, so
-one can go a little over it. A wrong value stops twinloop at the start, with the reason.
+If the agent asks for more than `at_once`, none of them starts, and it's told to combine the work into fewer. Each also ends after `minutes` (20), and an
+answer longer than `answer_chars` (8,000) is cut and says so; the agent and each sub-agent are told the number in use. The token limit is checked each time the engine reports its use, so
+one can go a little over it. A wrong value stops twinloop at the start, with the line and what is allowed.
 
 ### Looking for bugs in your changes (`:review`)
 
