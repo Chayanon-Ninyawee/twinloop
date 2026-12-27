@@ -34,6 +34,7 @@ What must hold:
   (they start programs), names what wasn't reviewed, never says code is bug-free.
 - **Pictures, dropped files** (`pictures.py`, `drop.py`): a picture is a file a message names; Read shows it. Only Ctrl+V reads
   the clipboard (`Dropping.paste()`), only a yes copies a file (`_take()`). Typing or a paste never answers. Logs never hold one.
+- **`:btw`** (`btw.py`): only `ui.py` starts it, from what the user typed. Its engine has no tools (`gate.for_side()`), gets the record from twinloop's logs (`record.py`), and nothing of it reaches the main conversation or the agent.
 - **Models**: listing them must spend no usage. **Events**: `events.LIVE_ONLY` ones are shown and never logged.
 - **`:restart`** (`restart.py`): only `ui.py` plans it, from what the user typed, and only `cli.main()` carries it out. The program is the path from start, never `PATH` again, never one the agent can change. Nothing is closed before the new copy's `--help` worked.
 - **Engines**: `claude_sdk.py` is the ONLY module that imports `claude_agent_sdk`. `make_engine()` is the only place that

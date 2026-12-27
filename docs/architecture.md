@@ -7,7 +7,7 @@ Moved out of `CLAUDE.md`, which should stay short: all of it is in every task's 
 
 - **UI**: `ui.Repl` holds the loop and commands. `inputs.py` has `PromptInput` (prompt_toolkit, for terminals) and
   `PlainInput` (pipes and tests). The viewer (Ctrl+O) runs inside `PromptInput.read()` in place of the box.
-- **Other runs** (`runs.py`) report their events to a `Run`, a tab in the viewer.
+- **Other runs** (`runs.py`) report their events to a `Run`, a tab in the viewer. A side conversation (`btw.py`) has one for all its questions.
 - **Shared, outside engines**: the step limit is a checkpoint, and a yes gives as many steps again.
 
 ## The input box
@@ -162,7 +162,7 @@ Moved out of `CLAUDE.md`, which should stay short: all of it is in every task's 
   session's tabs. `Repl.adopt()` continues one, for `:search continue` and for `-c`/`--resume`. Links in the log folder are never followed.
 - **Rewinding** (`rewind.py`, `:rewind`): `points()` are the user's messages in `ui.turns`. Each `task` record has a `turn` id, and a
   `turn_work` record says which undo records (task ids), commands on the computer (`gate.on_computer`) and notes belong to it.
-  - Conversation: `Repl.new_conversation()`, then a `rewind` log record with the turns that are kept. `rebuilt()` makes a text of them, and
+  - Conversation: `Repl.new_conversation()`, then a `rewind` log record with the turns that are kept. `rebuilt()` makes a text of them (`record.body()`), and
     `run_one` puts it in front of the next task, again if that ends in an error. Its headings carry a random mark, so that old text
     can't pass for one. `load_turns()` follows the record, so `-c` and `:search` show the kept turns too; `unsent()` is for quitting before that task.
   - Files: `take_back()` undoes the tasks' records, newest first, inside one new undo record marked `rewind`, which `:undo` and `:diff` pass
@@ -294,19 +294,57 @@ Without a model, only from twinloop's own logs, and it writes nothing.
   that are none (`_int()`) are skipped. `Repl.cmd_usage` runs it in a thread, since logs can be big, and is the only caller; it is one of the commands that work
   while a task runs (`_busy_command`).
 - **Runs.** Every record with `requested_model` starts a run (`task`, `goal_round`, `goal_review`, `goal_test`, `goal_draft`, `compact`, `checkpoint`,
-  `memory_lint`), and a `subagent` record whose `data` has it starts that sub-agent's. A `usage` event is the run's total so far (`events.Usage`, `new`: without
+  `memory_lint`), and a `subagent` or `btw` record whose `data` has it starts that sub-agent's or side question's. A `usage` event is the run's total so far (`events.Usage`, `new`: without
   cached tokens that were only read), so only what it adds is counted, for the day of the run's start and for the latest task (not a draft or memory cleanup).
 - **Days.** Tasks are `task` records outside a goal, with the time from there to their `turn_end`; goals are `goal` records, with the time to their `goal_end`.
   Both count for the day they began, in your time zone. No `usage` event that day: tokens "not recorded".
 - **This conversation.** The tasks whose ids are `Turn.id` of `Repl.turns` (an old log without ids: the place in its file, as `transcript._walk` does), with
   all that ran until the next task, and the goals that began with one of them.
 - **Goals.** First line, `why` and `rounds` and `tokens` from `goal_end`, minutes from the two `ts`. Who used the tokens is `goal_end["split"]`, which
-  `GoalLoop` counts as it counts for your limits (`split`, `_who`; `_run_over()` books a finished run, `add_tokens()` the sub-agents'), so its parts add up to
+  `GoalLoop` counts as it counts for your limits (`split`, `_who`; `_run_over()` books a finished run, `add_tokens()` the sub-agents' and, under `btw`, your side questions'), so its parts add up to
   `tokens`. The draft: `Drafting.tokens` goes through `_new_goal()` to `goalqueue.put()`, which logs it as `queue_add["draft"]` (0: you typed the goal), and
   `goal["id"]` names that place in the list; a continued goal (`again`) has draft 0. These three fields exist since `:usage`: without them the split or the
   draft is `None`, shown as "not recorded", never derived from other records and never 0. A goal without `goal_end` has no numbers at all.
 - **Log text is data.** A goal's first line and its `why` are cut (`MAX_LINE`, `MAX_WHY`) and go through `policy_paths.shown()`, on one line. Text inside a
   record can't pass for a record: JSON escapes its quotes and line ends.
+
+## A side question (`btw.py`, `:btw`)
+
+    you: :btw <question> -> btw.ask() -> prompt(): the record, or what was added to it, and the question
+         -> an engine of its own without tools -> show(): the answer with a bar, and its Run (a tab)
+
+- **Next to the task.** `Repl._busy_command` calls `btw.ask()` while a task, a goal or a step of twinloop's own runs: it starts `_answer()` as
+  a task of its own on the event loop and returns. Between two tasks `Repl.cmd_btw` does the same and then waits in `busy()` (the box
+  stays open; Ctrl+C cancels `btw.wait()`, which stops that question and keeps the side conversation). Nothing of the main run is touched:
+  another engine (`Repl.btw_engine`, made by the CLI), another gate, no `add_message()`, no word in `tell_next` or a task. The answer is
+  printed through the same `Renderer` as everything else (so it goes above the box), once no question of twinloop's is on the screen
+  (`Repl._answering`).
+- **The record.** `record.py` holds what `:rewind` built before (`rewind.rebuilt()` now calls `record.body()`): the turns of `Repl.turns`
+  as text, with the limits `MOST_TEXT` and `MOST_OUTPUT`, old outputs left out first and the user's messages last, and a random mark in
+  every heading. `Repl.turns` is what twinloop logged (the running task's turn is in it, with its events so far), so nothing comes from an
+  engine's storage. For the side conversation the speakers are renamed (`btw.WHO`: "the main agent", not "you"), and `state()` adds one
+  sentence on whether the agent is working. `Side.seen` notes how many events of each turn the side conversation was told of; the next
+  question gets only the rest (`record.body(seen=)`, `parts(turn, start)`), or the sentence that nothing was added. `seen` moves only when
+  an answer came, so after a failed question the next one tells it again.
+- **One side conversation.** `Repl.side` is a `btw.Side`: the engine (its own conversation holds the earlier questions and answers),
+  `seen`, its `Run`, and the task that answers (`work`). `refused()`: a question while `work` runs. `:btw new` and
+  `Repl.new_conversation()` (so `:new`, `:search continue`, `:rewind` and its undo) call `btw.end()`, which cancels `work` and closes the
+  engine; `cli.amain` does it at the end (`Repl.end_side`). It is never resumed: `session.run_task(kind="btw")` writes no `turn_end`.
+- **No tools.** `gate.for_side()` makes a gate without a box, with `no_tools`: `offers()` is false for everything, `specs()` is empty,
+  `_judge()` denies every call and `_check()` returns that before the step limit could ask "keep going?". Its prompt is `SIDE_GUIDANCE`
+  alone: no memory notes, no project instructions. The Claude engine passes `no_tools` to `harden()`: `tools=[]`, no MCP server (with and
+  without a box), no notes of Claude Code's, and the hook still refuses whatever is called. Sub-agents can't serve: `Subagents` shuts the
+  agent's box while they run.
+- **The model.** Before each question `set_model(Repl.btw_model or the main engine's model)`: `[btw] model` (`limits.BtwConfig`, user
+  config only), else what `:model` set.
+- **The log.** `btw.SideLog` writes every record as type `btw` (`{"run", "what", "data"}`, like a sub-agent's): the question (`what: "btw"`,
+  with `requested_model` and what the user typed, not the record), its events, the gate's decisions, and `over` when the side conversation
+  ends. `transcript.py` and `approvals.py` read other types, so `-c`, `:search`, `:rewind` and `:approvals` never see it.
+- **Tokens.** `_answer()` hands the new tokens of each `Usage` to `Repl.side_tokens()`, which adds them to a running goal
+  (`GoalLoop.add_tokens(n, "btw")`: its limit, and `split["btw"]`, a key that exists only if there were some). `usage.py` counts `btw`
+  records as it counts a sub-agent's, for the day and for the latest task, and shows a goal's "side questions" when its split has them.
+- **Only the user.** `btw.ask()` is called from `ui.py` alone, with what was typed (`test_run.py::test_the_agent_has_no_way_to_call_it`,
+  `test_btw.py::test_the_agent_cant_start_it`). No tool, gate or prompt names it.
 
 ## Restarting (`restart.py`, `:restart`)
 
@@ -445,6 +483,8 @@ form in `CLAUDE.md` still binds, and nothing here loosens it.
   to the Repl (`skill_config`), which is the only reader: with `hints` off `run_one` keeps no loaded skills for `skills.hint` and
   `_sequence_hint()` returns nothing (and marks no sequence as hinted); `hint_after_tasks` goes to `skill_hints.found(..., tasks)`, whose
   default is still `MIN_TASKS`. `show_suggestions()` lists the same either way and says that hints are off.
+- `[btw]`: `BtwConfig` (`limits.py`; `model`, a name). The CLI uses it for the side engine and hands it to the Repl (`btw_model`), which sets
+  the model before each side question.
 - Only `config_path()` is read for these. A project file with such a table changes nothing and stops nothing: `projectfile.py`
   reads `[permissions]` and `[doors]` only. `:config user` checks them when you close the file (`Repl._user_rules`); they count
   from the next start.
@@ -549,6 +589,7 @@ The offline suite runs up to 12 tests at once (`pytest-xdist`; `tests/conftest.p
 | The agent's task list, `:todo` | `test_todo.py` |
 | Skills, `:skill`: the format, trust, no rights, proposals, the hint after a task, the diff in `:skill new` | `test_skills.py` |
 | `:usage`: a goal's numbers and who used its tokens (also from a real goal with a reviewer, a tester, sub-agents and a draft), days, this conversation, another project's logs, old logs without the new records, hostile log text, damaged lines, that it only reads twinloop's logs and writes nothing | `test_usage.py` |
+| `:btw`: a question during a task that goes on undisturbed (also when the task ends first, and with Ctrl+C), the record it gets and its size limits, three questions in one side conversation, `:btw new`, no tools (the gate, the Claude engine's options, a scripted CLI that tries), nothing in the main conversation or its log records, the refusal, what ends it, the tab, the model and `[btw]`, the tokens in `:usage` and toward a goal's limit | `test_btw.py` |
 | `:restart`: each refusal (a real task, a real approval), the exact program, options and environment (execve is replaced), a program the agent can change or that changed hands, a copy that can't start, the conversation through `cli.amain` with and without a box, after a rewind, the box and the goals on disk | `test_restart.py` |
 | `[skills]` in the user config: `hints` (both hints with the switch on and off, skills still listed and loaded), `hint_after_tasks` (what is found and hinted), `:skill suggest` with hints off, a wrong value (the message, the stop at start, `:config user`), and that neither project file sets them | `test_skill_settings.py` |
 | Hints from commands that come again, `:skill suggest`: 3 tasks, one project, the comparison, one hint, covered or refused, hostile log text, no rights, only twinloop's logs | `test_skill_hints.py` |
