@@ -70,6 +70,7 @@ class FakeEngine:
     name = "fake"
     takes_pictures = True
     model: str | None = None
+    gone: Any = frozenset()  # ids of conversations it "no longer has", as Claude Code deletes old ones
 
     def set_model(self, model: str | None) -> None:
         model = (model or "").strip()
@@ -110,6 +111,14 @@ class FakeEngine:
         pass
 
     def run(self, task: str, pictures: Sequence[Picture] = ()) -> AsyncIterator[Event]:
+        if self.conversation_id in self.gone:  # it gets nothing of the task
+            self.gate.start_run()
+            lost = Done("error", f"No conversation found with session ID: {self.conversation_id}", lost=True)
+
+            async def work(emit) -> None:
+                await emit(lost)
+
+            return stream(work)
         self.history.append(task)
         if pictures:
             self.pictures.append((task, list(pictures)))

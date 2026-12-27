@@ -64,7 +64,10 @@ class Engine(Protocol):
 
     async def resume(self, conversation_id: str) -> None:
         """Continue an earlier conversation (e.g. from a previous twinloop run).
-        The next task carries its context."""
+        The next task carries its context. If the engine doesn't have it any
+        more, that task ends with Done("error", lost=True) and nothing of it
+        was taken: twinloop then goes on in a new conversation (reset()) and
+        sends the task again with the record from its own logs."""
         ...
 
     async def close(self) -> None:

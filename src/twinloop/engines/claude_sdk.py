@@ -172,6 +172,22 @@ def limit_reset(info: Any) -> float | None:
     return float(at)
 
 
+GONE = "resume_target_not_found"  # the CLI's own reason in its result, when --resume names a conversation it doesn't have
+GONE_TEXT = "No conversation found with session ID"  # and what it says, for a CLI that gives no reason
+
+
+def conversation_gone(err: Any) -> bool:
+    """The CLI doesn't have the conversation it was told to continue (it
+    deletes old ones). err: the SDK's error for a CLI that ended, or its
+    result message. Only from what the CLI itself reports at its start,
+    before any model spoke: never from ~/.claude."""
+    data = getattr(err, "data", None)
+    if isinstance(data, dict) and data.get("startup_failure_reason") == GONE:
+        return True
+    errors = getattr(err, "errors", None)
+    return isinstance(errors, (list, tuple)) and any(isinstance(e, str) and e.strip().startswith(GONE_TEXT) for e in errors)
+
+
 def hit_limit(msg: ResultMessage, last_error: str | None, info: Any) -> bool:
     """The run ended at the usage limit: the reply failed on it
     (AssistantMessage.error), or the API refused (429) while the CLI's
@@ -605,7 +621,7 @@ class ClaudeSDKEngine:
         if window and self._last_usage is not None:
             await emit(dataclasses.replace(self._last_usage, context_window=window))
         done = dataclasses.replace(done, model=self.active_model)
-        if done.reason == "error":
+        if done.reason == "error" and not done.lost:
             await emit(Error(done.detail))
         await emit(done)
 
@@ -652,6 +668,10 @@ class ClaudeSDKEngine:
             if exc is not None:
                 raise exc
         except ClaudeSDKError as exc:
+            if self.conversation_id and conversation_gone(exc):  # no Error: twinloop goes on by itself (Repl.run_one)
+                await self._give_back(emit)
+                await emit(Done("error", f"{GONE_TEXT}: {self.conversation_id}", lost=True))
+                return
             await emit(Error(f"Claude SDK error: {exc}"))
             await self._give_back(emit)
             await emit(Done("error", type(exc).__name__))
@@ -760,6 +780,8 @@ class ClaudeSDKEngine:
             return Done("step_limit", detail)
         if msg.subtype == "error_max_turns":
             return Done("max_turns", detail)
+        if msg.is_error and not msg.num_turns and conversation_gone(msg):
+            return Done("error", f"{GONE_TEXT}: {self.conversation_id}", lost=True)
         if msg.is_error:
             limit = hit_limit(msg, self._last_error, self._rate)
             return Done("error", f"{msg.subtype}: {msg.result or msg.errors or ''} {detail}".strip(),

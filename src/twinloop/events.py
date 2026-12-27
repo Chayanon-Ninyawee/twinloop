@@ -174,6 +174,7 @@ class Done:
     temporary: bool = False  # with "error": the service or the connection failed, so trying again later can help
     limit: bool = False      # with "error": the usage limit of your plan was hit. Only from the engine's own data, never from text
     resets_at: float | None = None  # with limit: when it resets (seconds since 1970), if the engine knows
+    lost: bool = False       # with "error": the engine no longer has the conversation it was told to continue, and got nothing of the task
 
 
 @dataclass(frozen=True)
