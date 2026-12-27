@@ -315,11 +315,6 @@ YOU = " you "
 SENT = "❯ "
 
 
-def with_pictures(text: str, labels: list[str] | tuple[str, ...]) -> str:
-    """Your message as it's shown, with a line for each picture."""
-    return "\n".join([text, *(f"▣ picture: {label}" for label in labels)])
-
-
 class Renderer:
     _live = False  # a task runs and its progress is shown
 
@@ -364,11 +359,10 @@ class Renderer:
         self._partial = ""
         self._thinking_over()
 
-    def user_message(self, text: str, pictures: list[str] | tuple[str, ...] = ()) -> None:
+    def user_message(self, text: str) -> None:
         """What you sent: a block as wide as the screen. Nothing else that is
-        printed has a background (look.py). pictures: the labels of those with it."""
+        printed has a background (look.py)."""
         self.flush()
-        text = with_pictures(text, pictures)
         if not self.console.is_terminal:  # a pipe or a file: as you wrote it
             self.console.print(Text(YOU + SENT + clean(text).replace("\n", "\n" + " " * len(YOU + SENT))))
             return
@@ -807,7 +801,7 @@ class Renderer:
             self.dim(f"… {hidden} earlier task{'s' if hidden != 1 else ''}")
         for turn in turns[hidden:]:
             self.line()
-            self.user_message(turn.task, turn.pictures.get("", ()))
+            self.user_message(turn.task)
             last: tuple[Text, int] | None = None  # the latest tool line and how often it came
             for ev in [*turn.events, None]:
                 ev = safe_event(ev) if ev is not None else None  # logs hold untrusted text too
@@ -828,7 +822,7 @@ class Renderer:
                 if isinstance(ev, TextEv):
                     self.text(ev.text)
                 elif isinstance(ev, MessageRead):
-                    self.user_message(ev.text, turn.pictures.get(ev.id, ()) if ev.id else ())
+                    self.user_message(ev.text)
                 elif isinstance(ev, Error):
                     self.error(ev)
                 elif isinstance(ev, Done) and ev.reason != "completed":

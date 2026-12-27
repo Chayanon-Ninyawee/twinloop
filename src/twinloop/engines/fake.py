@@ -6,7 +6,7 @@ from __future__ import annotations
 import asyncio
 import itertools
 import uuid
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -16,7 +16,6 @@ from twinloop.events import Done, Event, MessageRead, Text, TextDelta, ThinkingD
 
 FAKE_CONTEXT_WINDOW = 200_000
 from twinloop.gate import PermissionGate
-from twinloop.pictures import Picture
 
 
 @dataclass
@@ -68,7 +67,6 @@ FAKE_MODELS = [
 
 class FakeEngine:
     name = "fake"
-    takes_pictures = True
     model: str | None = None
     gone: Any = frozenset()  # ids of conversations it "no longer has", as Claude Code deletes old ones
 
@@ -91,12 +89,10 @@ class FakeEngine:
         self.executed: list[UseTool] = []  # tools that actually "ran" (with the input that ran)
         self.sandboxed: list[bool] = []
         self.history: list[str] = []  # tasks in the current conversation
-        self.pictures: list[tuple[str, list[Picture]]] = []  # (task or message, its pictures), once "read"
         self.compactions: list[str] = []  # instructions of each compact()
         self.conversation_id: str | None = None
         self._cancel = asyncio.Event()
         self._inbox: list[tuple[str, str]] = []  # messages sent while running, not read yet
-        self._inbox_pictures: dict[str, list[Picture]] = {}
         self._ids = itertools.count(1)
 
     async def reset(self) -> None:
@@ -110,7 +106,7 @@ class FakeEngine:
     async def close(self) -> None:
         pass
 
-    def run(self, task: str, pictures: Sequence[Picture] = ()) -> AsyncIterator[Event]:
+    def run(self, task: str) -> AsyncIterator[Event]:
         if self.conversation_id in self.gone:  # it gets nothing of the task
             self.gate.start_run()
             lost = Done("error", f"No conversation found with session ID: {self.conversation_id}", lost=True)
@@ -120,18 +116,13 @@ class FakeEngine:
 
             return stream(work)
         self.history.append(task)
-        if pictures:
-            self.pictures.append((task, list(pictures)))
-        self._inbox_pictures = {}
         self.conversation_id = self.conversation_id or f"fake-{uuid.uuid4().hex[:8]}"
         self._cancel = asyncio.Event()
         self._inbox = []
         self.gate.start_run()
         return stream(self._work)
 
-    def add_message(self, msg_id: str, text: str, pictures: Sequence[Picture] = ()) -> None:
-        if pictures:
-            self._inbox_pictures[msg_id] = list(pictures)
+    def add_message(self, msg_id: str, text: str) -> None:
         self._inbox.append((msg_id, text))
 
     def compact(self, instructions: str = "") -> AsyncIterator[Event]:
@@ -202,7 +193,5 @@ class FakeEngine:
                         inbox, self._inbox = self._inbox, []
                         for mid, text in inbox:
                             self.history.append(text)
-                            if mid in self._inbox_pictures:
-                                self.pictures.append((text, self._inbox_pictures.pop(mid)))
                             await emit(MessageRead(mid, text))
         await emit(Done("cancelled" if self._cancel.is_set() else "completed", model=self._resolved()))

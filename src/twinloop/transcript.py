@@ -5,8 +5,7 @@ never read an engine's private storage (e.g. Claude Code's ~/.claude files).
 
 Log records used:
   start     {"project", "engine", ...}           first line of each log file
-  task      {"engine", "task", "pictures", ...}  a task begins ("pictures": what they are, only if it has some)
-  pictures  {"id", "pictures"}                   those of the message with that id, before its message_read event
+  task      {"engine", "task", ...}              a task begins
   goal_round {"engine", "task", ...}             the task goes on (a goal's next round)
   event     {"kind", ...}                        every event of that task
   decision  {"id", "allowed", ...}               gate decisions
@@ -27,7 +26,6 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
-from twinloop import pictures
 from twinloop.events import ApprovalNeeded, Done, Event, MessageRead, event_from_dict
 
 
@@ -38,7 +36,6 @@ class Turn:
     task: str
     events: list[Event] = field(default_factory=list)
     approvals: dict[str, bool] = field(default_factory=dict)  # approval id -> approved?
-    pictures: dict[str, list[str]] = field(default_factory=dict)  # labels by message id; "": those of the task
     id: str = field(default_factory=lambda: uuid.uuid4().hex[:16])
     todo: list[dict[str, str]] = field(default_factory=list)  # the task list when it began
     steps: list[int] = field(default_factory=list)    # ids of its undo records (gate.task_ns)
@@ -63,7 +60,7 @@ class Turn:
                     break
                 seen += 1
             events.append(ev)
-        return replace(self, events=events, approvals=dict(self.approvals), pictures=dict(self.pictures), todo=list(self.todo),
+        return replace(self, events=events, approvals=dict(self.approvals), todo=list(self.todo),
                        steps=list(self.steps), outside=list(self.outside), notes=list(self.notes), cut=self.cut if cut is None else cut)
 
     @property
@@ -140,17 +137,12 @@ def _walk(path: Path, skip: tuple[str, ...] = ()) -> Iterator[tuple[dict[str, An
     current: Turn | None = None
     last: Turn | None = None  # the latest finished one
     decisions: dict[str, bool] = {}
-    sent: dict[str, list[str]] = {}  # labels of the pictures of messages, read or not
     for rec in _records(path, skip):
         typ = rec.get("type")
         if typ == "task":
             count += 1
             # Older logs have no ids: then its place in the log is one.
             current, decisions = Turn(str(rec.get("task", "")), id=str(rec.get("turn") or f"{path.stem}:{count}"), todo=steps), {}
-            if labels := pictures.labels(rec.get("pictures")):
-                current.pictures[""] = labels
-        elif typ == "pictures":
-            sent[str(rec.get("id"))] = pictures.labels(rec.get("pictures"))
         elif typ in ("rewind", "lost", "turn_work", "reset", "resume"):
             if typ in ("reset", "resume"):
                 steps = []
@@ -165,14 +157,10 @@ def _walk(path: Path, skip: tuple[str, ...] = ()) -> Iterator[tuple[dict[str, An
         elif current is None:
             if last is not None and typ == "event" and isinstance(ev := event_from_dict(rec), MessageRead):
                 last.events.append(ev)  # you said it between two rounds of a goal
-                if ev.id in sent:
-                    last.pictures[ev.id] = sent[ev.id]
         elif typ == "event":
             ev = event_from_dict(rec)
             if ev is not None:
                 current.events.append(ev)
-                if isinstance(ev, MessageRead) and ev.id in sent:
-                    current.pictures[ev.id] = sent[ev.id]
         elif typ == "decision" and rec.get("id"):
             decisions[str(rec["id"])] = bool(rec.get("allowed"))
         elif typ == "turn_end":

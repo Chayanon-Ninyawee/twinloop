@@ -3,12 +3,11 @@ implements this protocol and nothing else is visible to the UI."""
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from typing import Protocol, runtime_checkable
 
 from twinloop.events import Event
-from twinloop.pictures import Picture
 
 
 @dataclass(frozen=True)
@@ -27,16 +26,15 @@ class Engine(Protocol):
     name: str
     model: str | None  # requested model id/alias; None = engine default
     conversation_id: str | None  # id of the current conversation, once known
-    takes_pictures: bool  # False: the UI refuses `:image`, and pictures are never passed
 
-    def run(self, task: str, pictures: Sequence[Picture] = ()) -> AsyncIterator[Event]:
+    def run(self, task: str) -> AsyncIterator[Event]:
         """Do one task, streaming events. Must end with exactly one Done
         (possibly preceded by Error). Must route every tool call through the
-        shared PermissionGate before executing it. pictures: the user's, for
-        the model to see with the task; the conversation keeps them."""
+        shared PermissionGate before executing it. A picture is a file the
+        task names: the model looks at it with Read."""
         ...
 
-    def add_message(self, msg_id: str, text: str, pictures: Sequence[Picture] = ()) -> None:
+    def add_message(self, msg_id: str, text: str) -> None:
         """A message the user sent while run() is going. Give it to the model
         at the next point where that interrupts nothing (normally with the
         next tool results), and emit MessageRead(msg_id, text) once the model

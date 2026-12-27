@@ -192,8 +192,6 @@ def put(ui: Any, goal: str, check: str, freeze: list[str], starts: bool = False,
     if starts:
         return item
     r.line(f"  it waits its turn, as {len(items)}: {_short(goal)}", "green")
-    if ui.attached:
-        r.dim("  goals that wait can't keep pictures: yours stay attached, for your next message")
     if ui.drops.kept:
         r.dim("  goals that wait can't keep files you dropped: each starts a new conversation. Copy what they need into the project")
     r.line(f"    check: {shown(check)}")
@@ -565,9 +563,8 @@ class Run:
             ui.r.dim(f"frozen: {ui._some(loop.frozen)}")
             if here:
                 ui.hint_unfrozen(loop.frozen)
-        if here and (with_it := ui._take_attached()):
-            ui._carried += with_it  # its first round gets them; take_queued() has them back if there is none
-            ui.r.dim(f"with your pictures: {', '.join(ui._labels(with_it))}")
+        if here:
+            ui.drops.sent()
         return loop
 
     def _unread(self) -> None:

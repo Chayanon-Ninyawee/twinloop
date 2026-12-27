@@ -72,8 +72,7 @@ COMMANDS = {
     f"{PREFIX}model": "show or switch model",
     f"{PREFIX}new": "start a fresh conversation",
     f"{PREFIX}search": "find earlier conversations of this project: <words> · then read <n> or continue <n>",
-    f"{PREFIX}image": "add a picture to your next message: <file> · paste (from the clipboard; Ctrl+V does that too) · remove [n|all] · nothing shows them",
-    f"{PREFIX}drop": "files you dragged in: nothing shows them · <file or folder> · remove [n|all] · stop (waiting for an upload)",
+    f"{PREFIX}drop": "files and pictures you dragged in, or pasted with Ctrl+V: nothing shows them · <file or folder> · remove [n|all] · stop (waiting for an upload)",
     f"{PREFIX}compact": "save to memory, then compact the context",
     f"{PREFIX}handoff": "write the work in progress to memory (for Claude Code or a later session)",
     f"{PREFIX}access": "what the agent can reach, what asks you, what never happens",
@@ -133,8 +132,6 @@ def known_command(text: str) -> str | None:
 # for typing: the commands themselves decide what a word means.
 SUBCOMMANDS: dict[str, dict[str, str]] = {
     f"{PREFIX}search": {"read": "<n>: read a result", "continue": "<n>: go on with that conversation"},
-    f"{PREFIX}image": {"paste": "from the clipboard", "remove": "[n|all]"},
-    f"{PREFIX}image remove": {"all": ""},
     f"{PREFIX}drop": {"remove": "[n|all]", "stop": "stop waiting for an upload"},
     f"{PREFIX}drop remove": {"all": ""},
     f"{PREFIX}approvals": {"all": "more of them"},
@@ -323,7 +320,6 @@ UNLOCKED = 10.0      # Tab at a question about a drop counts for so long
 EXIT_AGAIN = 3.0     # a second Ctrl+C this soon after the first exits, when something in the box isn't sent yet
 STRAY_KEYS = 0.3     # keys this soon after it did were meant for the box: ignored, too short to notice
 EXIT_HINT = "not sent yet · Ctrl+C again exits without it · any other key goes on"
-PASTE_PICTURE = f"{PREFIX}image paste"  # Ctrl+V in the box
 SEND_COMMANDS = (f"{PREFIX}w", f"{PREFIX}send", f"{PREFIX}wq", f"{PREFIX}x")
 
 
@@ -401,7 +397,6 @@ class PromptInput:
         self.answer_now = False     # Tab was pressed
         self.folds: Folds | None = None  # what Ctrl+O shows
         self.show_message: Callable[[str], None] | None = None  # prints what you sent
-        self.attached: Callable[[], list[str]] = list  # labels of the pictures that go with the next message
         self.on_drop: Callable[[list[str]], str | None] | None = None  # files were dropped: the text for them, or None (you have to be asked)
         self.notes_above: Callable[[], list[tuple[str, str]]] = list  # more such lines: (text, hint)
         self.drop_keys: tuple[str, ...] = ()  # the answers to the question about a drop
@@ -455,8 +450,8 @@ class PromptInput:
             event.current_buffer.insert_text("@")
 
         @kb.add("c-v", filter=in_task & vi_insert_mode, eager=True)
-        def _(event):  # a picture in the clipboard: the key is yours, and it only stands for the command
-            self._exit(Cmd(PASTE_PICTURE))
+        def _(event):  # a picture in the clipboard becomes a file (dropping.py): the key is yours, so nothing is asked
+            self._exit(Drop(clipboard=True))
 
         @kb.add(Keys.BracketedPaste, filter=in_task)
         def _(event):  # as prompt_toolkit does it, but an "@" in it isn't one you typed
@@ -654,8 +649,6 @@ class PromptInput:
         self._add_status_line(self.tasks)
         self._completions_below_box(self.tasks)
         container.children.insert(0, ConditionalContainer(
-            Window(FormattedTextControl(self._attached_text), height=1), filter=~is_done & Condition(lambda: bool(self.attached()))))
-        container.children.insert(0, ConditionalContainer(
             Window(FormattedTextControl(self._notes_text), dont_extend_height=True), filter=~is_done & Condition(lambda: bool(self.notes_above()))))
         container.children.insert(0, ConditionalContainer(  # last: the others count from the box
             Window(FormattedTextControl(self._live_text), dont_extend_height=True),
@@ -715,7 +708,7 @@ class PromptInput:
             self._hand_over()
             return
         if not buf.text.strip():
-            self._message = "write something to go with the picture" if self.attached() else "write something to go with it" if self.notes_above() else "nothing to send"
+            self._message = "write something to go with it" if self.notes_above() else "nothing to send"
             return
         self._at_files.done()
         buf.validate_and_handle()  # saves history, ends the prompt with the text
@@ -820,7 +813,7 @@ class PromptInput:
 
     def has_unsent(self) -> bool:
         """Is there something a Ctrl+C at the prompt would lose?"""
-        return bool(self.tasks.default_buffer.text.strip() or self._drop is not None or self.attached() or self.notes_above() or self.unsent())
+        return bool(self.tasks.default_buffer.text.strip() or self._drop is not None or self.notes_above() or self.unsent())
 
     def composing(self) -> bool:
         """Is the user in the middle of typing? Then a single key could be
@@ -960,25 +953,10 @@ class PromptInput:
         if (state := self.tasks.default_buffer.complete_state) is not None:
             box += min(MENU_ROWS, len(state.completions))
         parts: list[tuple[str, str]] = []
-        for i, row in enumerate(self.live(size.columns, max(4, size.rows - box - 8 - bool(self.runs.active) - bool(self.attached()) - len(self.notes_above())))):
+        for i, row in enumerate(self.live(size.columns, max(4, size.rows - box - 8 - bool(self.runs.active) - len(self.notes_above())))):
             parts += [("", "\n")] if i else []
             parts += [(f"class:live.{kind}" if kind else "", text) for kind, text in row]
         return FormattedText(parts)
-
-    def _attached_text(self):
-        """The line above the box: what goes with your next message."""
-        from prompt_toolkit.utils import get_cwidth
-
-        labels, room = self.attached(), self.tasks.app.output.get_size().columns - 1
-        text = " ▣ with your message: " + " · ".join(f"{n} {label}" if len(labels) > 1 else label for n, label in enumerate(labels, 1))
-        hint = f"  {PREFIX}image remove"
-        if get_cwidth(text + hint) > room and len(labels) > 1:
-            text = f" ▣ {len(labels)} pictures with your message: " + ", ".join(label.rsplit(" (", 1)[0] for label in labels)
-        if get_cwidth(text + hint) > room:
-            while text and get_cwidth(text + "…" + hint) > room:
-                text = text[:-1]
-            text += "…"
-        return [("class:attached", text), ("class:status.hint", hint)]
 
     def _notes_text(self):
         from prompt_toolkit.utils import get_cwidth

@@ -49,16 +49,15 @@ class Point:
     turn: int
     cut: int | None
     text: str
-    pictures: str  # the key of its pictures, in Turn.pictures
 
 
 def points(turns: list[Turn]) -> list[Point]:
     out: list[Point] = []
     for i, turn in enumerate(turns):
-        out.append(Point(i, None, turn.task, ""))
+        out.append(Point(i, None, turn.task))
         unread = {e.id for e in turn.events if isinstance(e, MessageUnread)}
         read = [e for e in turn.events if isinstance(e, MessageRead)]
-        out += [Point(i, n, e.text, e.id) for n, e in enumerate(read) if not (e.id and e.id in unread)]
+        out += [Point(i, n, e.text) for n, e in enumerate(read) if not (e.id and e.id in unread)]
     return out
 
 
@@ -78,14 +77,11 @@ def _parts(turn: Turn) -> list[tuple[int, str, str]]:
     """(needed from which level on, who, text)"""
     from twinloop.render import summarize_input
 
-    def labels(key: str) -> str:
-        return "".join(f"\n[a picture went with it: {x}]" for x in turn.pictures.get(key, []))
-
-    out = [(0, "the user", turn.task + labels(""))]
+    out = [(0, "the user", turn.task)]
     for ev in turn.events:
         match ev:
             case MessageRead():
-                out.append((0, "the user, while you worked", ev.text + labels(ev.id)))
+                out.append((0, "the user, while you worked", ev.text))
             case Text():
                 out.append((1, "you", ev.text))
             case QuestionAsked():
@@ -652,9 +648,7 @@ async def _go(ui: Any, mine: list[Point], n: int, point: Point, how: str) -> Non
 
 async def _start_from(ui: Any, record: dict[str, Any], kept: list[Turn]) -> None:
     """A new conversation that goes on from these tasks."""
-    sent = ui.sent_pictures
     await ui.new_conversation(keep_drops=True)
-    ui.sent_pictures = sent
     ui.log.write("rewind", record)
     ui.turns = kept
     if record.get("mode") == BOTH:
@@ -672,12 +666,6 @@ def _give_back(ui: Any, point: Point, turn: Turn) -> None:
         ui.r.dim("  your message is in the box again" + (" · it was a goal: :goal there starts it" if turn.goal and point.cut is None else ""))
     else:
         ui.r.words("  your message was ", point.text)
-    if labels := turn.pictures.get(point.pictures, []):
-        sent = ui.sent_pictures.get(point.pictures or turn.id)
-        if sent:
-            ui.attach_again(sent)
-        else:
-            ui.r.warn(f"  add its pictures again with :image, the log doesn't keep them: {', '.join(map(shown, labels))}")
 
 
 def _files_note(files: Plan, what: str) -> str:
@@ -758,9 +746,7 @@ async def _again(ui: Any) -> None:
     if talk:
         steps = rec.get("was_todo") or []
         if cid := rec.get("from"):
-            sent = ui.sent_pictures
             await ui.new_conversation(keep_drops=True)
-            ui.sent_pictures = sent
             await ui.adopt(cid, turns, steps)
             ui._pending_transcript = None  # you know it
         else:  # it hadn't begun for the engine: it was itself just rewound

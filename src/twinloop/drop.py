@@ -5,10 +5,11 @@ A terminal gives a program only text: the path, quoted, escaped or as a
 file:// address, as a paste. parse() takes a paste for a drop only if all of
 it is paths, so other text stays text.
 
-look() goes by names, kinds and sizes and opens no file. bring_in() and
-read_picture() read, and only dropping.py calls them, after your yes. Both go
-from folder to folder by file descriptor and never through a link, so what
-you were asked about is what is read (tests/test_drop.py).
+look() goes by names, kinds and sizes and opens no file. bring_in() reads,
+and only dropping.py calls it, after your yes. It goes from folder to folder
+by file descriptor and never through a link, so what you were asked about is
+what is read (tests/test_drop.py). put_in() makes a file of the picture you
+pasted with Ctrl+V.
 
 Over SSH the files are on your computer, where twinloop can't reach. So it
 makes an empty private folder on the server, and you copy them there with scp().
@@ -47,7 +48,6 @@ MAX_SIZE = 2 << 30     # of one drop
 KEEP_FREE = 2 << 30    # on the disk; the box stops below that
 MAX_DEPTH = 60
 LISTED = 200           # files an Item names
-PICTURES = (".png", ".jpg", ".jpeg", ".gif", ".webp")
 
 # Why something isn't in the copy.
 SECRET = "may hold passwords or keys"
@@ -73,6 +73,7 @@ class Drop:
     paths: tuple[str, ...] = ()
     text: str = ""  # as it was pasted
     upload: Any = None
+    clipboard: bool = False  # Ctrl+V: the picture in the clipboard (dropping.py)
 
 
 # -- what a paste says -----------------------------------------------------------------
@@ -380,17 +381,21 @@ def bring_in(item: Item, place: Path, name: str, hidden: Hidden) -> Item:
         sandbox.remove_tree(work)
 
 
-def read_picture(item: Item, most: int) -> bytes:
-    """At most a byte more than `most`."""
+def put_in(place: Path, name: str, data: bytes) -> None:
+    """A new file place/name with this in it. The box sees it only when it's whole."""
     try:
-        parent = os.open(os.path.dirname(item.path), os.O_PATH | os.O_DIRECTORY | os.O_CLOEXEC)
+        if shutil.disk_usage(place).free - len(data) < KEEP_FREE:
+            raise DropError("not enough space on the disk for it")
+        work = Path(tempfile.mkdtemp(dir=place.parent, prefix=f"dropping-{os.getpid()}-"))
         try:
-            with open(_open(parent, item.name, item, 0), "rb") as f:
-                return f.read(most + 1)
+            fd = os.open(work / "it", os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC, 0o600)
+            with open(fd, "wb") as out:
+                out.write(data)
+            os.link(work / "it", place / name)  # never over another file
         finally:
-            os.close(parent)
+            sandbox.remove_tree(work)
     except OSError as exc:
-        raise DropError(f"can't read {shown(item.name)}: {exc.strerror or exc}") from None
+        raise DropError(f"couldn't save it: {exc.strerror or exc}") from None
 
 
 def remove(place: Path, name: str) -> None:

@@ -191,23 +191,21 @@ def search(log_dir: Path, project: Path, words: list[str], current: str | None =
 
 def to_read(found: Found, turns: list[Turn]) -> tuple[Run, Fold]:
     """The conversation for the viewer, and the entry to start at."""
-    from twinloop.render import with_pictures
-
     run = Run(f"conversation of {found.date}", turns[0].task)
     run.folds = Folds(MOST_TO_READ, MOST_ENTRIES)
     first: Fold | None = None
 
-    def you(text: str, labels: list[str]) -> None:
+    def you(text: str) -> None:
         nonlocal first
-        fold = run.folds.add("you", with_pictures(text, labels), note="", expand=True)
+        fold = run.folds.add("you", text, note="", expand=True)
         first = first or fold
 
     with run:
         for turn in turns:
-            you(turn.task, turn.pictures.get("", []))
+            you(turn.task)
             for ev in turn.events:
                 if isinstance(ev, MessageRead):
-                    you(ev.text, turn.pictures.get(ev.id, []))
+                    you(ev.text)
                 elif isinstance(ev, QuestionAsked):
                     run.folds.add("asks", "\n".join([ev.question, *ev.choices]), note="", expand=True)
                 else:

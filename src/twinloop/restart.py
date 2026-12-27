@@ -103,8 +103,6 @@ def refused(ui: Any) -> str:
         return "a command of yours is running: Ctrl+C stops it"
     if ui._queue or str(getattr(ui.input, "draft", lambda: "")()).strip():
         return "the message you're writing would be lost: send it or empty the box first"
-    if ui.attached:
-        return f"the picture{'s' * (len(ui.attached) != 1)} for your next message would be lost: send the message, or :image remove all"
     if ui.drops.next or ui.drops.upload is not None:
         return "the files you dragged in for your next message would be lost: send the message, or :drop remove all"
     if ui._run_given is not None:

@@ -20,7 +20,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, TextIO
 
-from twinloop import aside, codereview, goalqueue, pictures, restart, rewind
+from twinloop import aside, codereview, drop, goalqueue, pictures, restart, rewind
 from twinloop.drop import Drop
 from twinloop.dropping import Dropping
 from twinloop.engines.base import Engine, ModelInfo, describe_model
@@ -32,10 +32,9 @@ from twinloop.limits import SkillsConfig
 from twinloop.log import EventLog
 from twinloop.mentions import Files
 from twinloop.notify import EVENTS, Mailer
-from twinloop.pictures import Picture
 from twinloop.policy_paths import shown
 from twinloop.questions import ANSWERING, read as read_reply
-from twinloop.render import Renderer, clean, cut, has_control, safe_event, summarize_input, with_pictures
+from twinloop.render import Renderer, clean, cut, has_control, safe_event, summarize_input
 from twinloop.runs import IDLE, Runs, how_it_ended
 from twinloop.search import Found
 from twinloop.session import run_task
@@ -63,6 +62,10 @@ GONE = {f"{PREFIX}open": "a folder is a line under [doors] folders", f"{PREFIX}c
         f"{PREFIX}tools": "a program is a line under [doors] tools (without_tools takes one out)",
         f"{PREFIX}allow": "a command for your computer is a line under [doors] commands", f"{PREFIX}sites": "a site is a line under [doors] sites",
         f"{PREFIX}vm": "an image is a line under [doors] images, and KVM is kvm = true"}
+GONE = {cmd: f"{what} in your settings now · {PREFIX}config opens them in your editor · {PREFIX}access shows what is open" for cmd, what in GONE.items()}
+# And other removed commands.
+GONE[f"{PREFIX}image"] = (f"a picture is a file like any other. Name its path in your message, drag it into the box or use {PREFIX}drop <file>; "
+                          f"Ctrl+V saves a picture from the clipboard as a file and puts its path into your message · {PREFIX}drop lists them")
 PAGE_LINES = 150  # of the changes, for each `v` in an approval
 WAITING_LINES = 200  # of one change in `:waiting`, before `v` shows the rest
 MANY_SHOWN = 30  # names of deleted files in `:waiting`, before `v` shows the rest
@@ -185,7 +188,6 @@ class Repl:
         # a rewind, but because the engine no longer has the conversation (_engine_lost_it).
         self.before_next: tuple[Any, ...] | None = None
         self.tell_next = ""  # one thing the agent should know with the next task
-        self.sent_pictures: dict[str, list[Picture]] = {}  # of this conversation, by task or message id, for `:rewind`
         self._steps_noted: set[int] = {gate.task_ns} if gate is not None else set()  # undo ids that belong to a task (_note_work)
         self._folders_told: list[Any] = []  # opened folders the agent knows of in this conversation
         self._commands_told: list[str] = []  # the same for commands you allowed
@@ -203,11 +205,10 @@ class Repl:
         self._proposed_for: dict[str, tuple[str, ...]] = {}  # proposal -> the sequence its task was hinted
         self._typing: asyncio.Task | None = None  # the box that stays open while a task runs
         self._queue: list[tuple[str, str]] = []   # (id, text) sent while running, not read by the agent yet
-        self.attached: list[Picture] = []         # `:image`: they go with your next message
-        self._pictures: dict[str, list[Picture]] = {}  # those of messages sent while running, by id
+        self._pictures_told = False               # the agent heard in this conversation that messages name pictures (_picture_note)
+        self._noted: set[str] = set()             # messages sent while running that carry that note, until they're read
         self.drops = Dropping(self)               # files you drag into the box (dropping.py)
         self._as_typed: dict[str, tuple[str, str, list[Any]]] = {}  # messages sent while running with such files: (text, lines about them, all files then)
-        self._carried: list[Picture] = []         # those of what run_one() gets next
         self._kind = "task"                       # what run_one() is running
         self._last_done: Done | None = None
         self.goal: Any = None  # goal.GoalLoop while one is worked on
@@ -241,10 +242,9 @@ class Repl:
         self._input = value
         if self._hosts_box:  # Ctrl+O works in its box, with or without a task
             value.folds, value.runs, value.before_view = self.r.folds, self.runs, self.r.flush
-            value.show_message = lambda text: self.r.user_message(text + self.drops.lines(), self._labels(self.attached))
+            value.show_message = lambda text: self.r.user_message(text + self.drops.lines())
             value.on_drop = lambda paths: self.drops.at_once(paths)
             value.notes_above = lambda: self.drops.above()
-            value.attached = lambda: self._labels(self.attached)
             value.unsent = lambda: bool(self._queue)
             if self.gate is not None:  # what `@` offers
                 value.files = Files(self.gate.project_root, lambda: getattr(self.gate.rules, "secrets", "hide") == "show")
@@ -327,110 +327,59 @@ class Repl:
         ends before that, take_queued() makes it the next task."""
         msg_id = str(uuid.uuid4())
         self._queue.append((msg_id, text))
-        send = text
+        send, told = text, None
         if note := self.drops.news():  # it can't wait for the next task
-            send = f"{text}\n\n{note}"
-            self._as_typed[msg_id] = text, self.drops.lines(), list(self.drops.kept)
-        if with_it := self._take_attached():
-            self._pictures[msg_id] = self.sent_pictures[msg_id] = with_it
-            self._log_pictures(msg_id, with_it)
+            send, told = f"{text}\n\n{note}", list(self.drops.kept)
+        if self._kind == "task" and (note := self._picture_note(text)):  # otherwise the task it becomes gets it
+            send = f"{note}\n\n{send}"
+            self._noted.add(msg_id)
+        if send != text:
+            self._as_typed[msg_id] = text, self.drops.lines(), told
+        self.drops.sent()
         self._show_queue()
         if self._kind == "task":  # not into twinloop's own checkpoint or compaction
-            self.engine.add_message(msg_id, send, *([with_it] if with_it else []))
+            self.engine.add_message(msg_id, send)
 
     def _show_queue(self) -> None:
-        self.r.queued = [with_pictures(text + self._as_typed.get(i, ("", ""))[1], self._labels(self._pictures.get(i, []))) for i, text in self._queue]
+        self.r.queued = [text + self._as_typed.get(i, ("", ""))[1] for i, text in self._queue]
 
-    def empty_queue(self) -> tuple[str, list[Picture]]:
-        """The messages the agent never read, as one, and their pictures."""
+    def empty_queue(self) -> str:
+        """The messages the agent never read, as one."""
         text = "\n\n".join(t for _, t in self._queue)
-        with_it = [p for i, _ in self._queue for p in self._pictures.pop(i, [])]
+        if any(i in self._noted for i, _ in self._queue):  # nor the note about pictures: the next message that names some has it
+            self._pictures_told = False
+        self._noted.clear()
         self._queue.clear()
         self._show_queue()
-        return text, with_it
+        return text
 
-    # -- pictures (`:image`) -----------------------------------------------------------
+    # -- pictures: files a message names (pictures.py) -----------------------------
 
-    @staticmethod
-    def _labels(them: list[Picture]) -> list[str]:
-        return [p.label for p in them]
-
-    def _log_pictures(self, msg_id: str, them: list[Picture]) -> None:
-        """So a transcript can name them. Before the message is logged."""
-        self.log.write("pictures", {"id": msg_id, "pictures": [p.about() for p in them]})
-
-    def _take_attached(self) -> list[Picture]:
-        them, self.attached = self.attached, []
-        self.drops.sent()
-        return them
-
-    def attach_again(self, them: list[Picture]) -> None:
-        """Pictures of a message that wasn't sent after all."""
-        if them:
-            self.attached = [*them, *self.attached]
-            self.r.dim(f"attached again, for your next message: {', '.join(shown(p.name) for p in them)}")
-
-    async def cmd_image(self, arg: str) -> None:
-        """`:image`. The only place that has a picture read, and only because you typed it."""
-        word, _, rest = arg.partition(" ")
-        if word == "remove" and (not rest.strip() or rest.strip() == "all" or rest.strip().isdecimal()):
-            self._remove_picture(rest.strip())
-            return
-        if not arg:
-            for n, label in enumerate(self._labels(self.attached), 1):
-                self.r.line(f"  {n}  {label}")
-            self.r.dim(f"  {PREFIX}image <file> · {PREFIX}image paste · {PREFIX}image remove [n|all]" if self.attached else
-                       f"no picture is attached. {PREFIX}image <file> adds one to your next message, {PREFIX}image paste takes it from the clipboard")
-            return
-        if not getattr(self.engine, "takes_pictures", False):
-            self.r.warn(f"the engine {self.engine.name} can't take pictures")
-            return
-        link = ""
-        try:
-            if arg == "paste":
-                new = await pictures.from_clipboard()
-            else:
-                new, link = pictures.from_file(arg, self.gate.project_root if self.gate is not None else Path.cwd())
-            pictures.fits(self.attached, new)
-        except pictures.PictureError as exc:
-            self.r.warn(f"not attached: {exc}")
-            return
-        self.attached.append(new)
-        self.r.line(f"  attached to your next message: {new.label}", "green")
-        if link:
-            self.r.warn(f"  that is a link to {shown(link)} · {PREFIX}image remove {len(self.attached)} takes it off")
-
-    def _remove_picture(self, which: str) -> None:
-        n = len(self.attached)
-        if not n:
-            self.r.dim("no picture is attached")
-        elif which == "all":
-            self.attached = []
-            self.r.line("  removed all pictures", "green")
-        elif not which and n > 1:
-            self.r.warn(f"which one? {PREFIX}image remove <1 to {n}>, or all")
-        elif not 1 <= int(which or 1) <= n:
-            self.r.warn(f"there {'is' if n == 1 else 'are'} only {n}")
-        else:
-            self.r.line(f"  removed {shown(self.attached.pop(int(which or 1) - 1).name)}", "green")
+    def _picture_note(self, text: str) -> str:
+        """For the agent, in front of the first message of a conversation
+        that names pictures: look at them with Read. Only names are looked at."""
+        if self._pictures_told:
+            return ""
+        project = self.gate.project_root if self.gate is not None else Path.cwd()
+        found = pictures.named(text, pictures.is_file(project, drop.INSIDE, self.drops._place))
+        if not found:
+            return ""
+        self._pictures_told = True
+        return pictures.note(found)
 
     def take_queued(self) -> str | None:
         """Messages the agent never read, as the next task. After a cancel or
         an error they go back into the box instead: you may want to change them."""
-        unused, self._carried = self._carried, []  # e.g. a goal that ended before its next round
-        self.attach_again(unused)
         if not self._queue:
             return None
-        text, with_it = self.empty_queue()
+        text = self.empty_queue()
         if self._last_done is not None and self._last_done.reason == "completed":
             self.r.line()
-            self.r.user_message(text, self._labels(with_it))
-            self._carried = with_it
+            self.r.user_message(text)
             return text
         if hasattr(self.input, "put_back"):
             self.input.put_back(text)
             self.r.dim("your queued message wasn't sent; it's back in the box")
-        self.attach_again(with_it)
         return None
 
     async def _busy_command(self, line: str) -> None:
@@ -504,7 +453,7 @@ class Repl:
         of a line that is being typed counts only in the box: plain input
         doesn't have it before Enter."""
         has = getattr(self.input, "has_unsent", None)
-        return bool(self.attached or self._queue or self.drops.above() or (has is not None and has()))
+        return bool(self._queue or self.drops.above() or (has is not None and has()))
 
     def on_sigint(self, asked: bool = False) -> None:
         """asked: it comes from the box, which has already asked twice where it had to."""
@@ -579,10 +528,13 @@ class Repl:
                 text, files, told = self._as_typed.get(ev.id, (ev.text, "", None))
                 if told is not None:
                     self.drops.told = told
-                self.r.user_message(text + files, self._labels(self._pictures.get(ev.id, [])))
+                self.r.user_message(text + files)
             case MessageUnread():  # take_queued() decides what happens to it
-                if ev.id in self._as_typed:  # the agent didn't hear of the files after all
+                if self._as_typed.get(ev.id, ("", "", None))[2] is not None:  # the agent didn't hear of the files after all
                     self.drops.told = []
+                if ev.id in self._noted:  # nor that pictures are named
+                    self._noted.discard(ev.id)
+                    self._pictures_told = False
                 self._queue.insert(0, (ev.id, self._as_typed.get(ev.id, (ev.text,))[0]))
                 self._show_queue()
             case ToolRequest():
@@ -956,8 +908,6 @@ class Repl:
             self.r.line("new conversation: previous context cleared", "bold")
         elif cmd == f"{PREFIX}search":
             await self.cmd_search(arg.strip())
-        elif cmd == f"{PREFIX}image":
-            await self.cmd_image(arg.strip())
         elif cmd == f"{PREFIX}drop":
             await self.drops.command(arg.strip())
         elif cmd == f"{PREFIX}compact":
@@ -969,7 +919,7 @@ class Repl:
         elif cmd == f"{PREFIX}access":
             await self.show_access()
         elif cmd in GONE:
-            self.r.warn(f"{cmd} is gone: {GONE[cmd]} in your settings now · {PREFIX}config opens them in your editor · {PREFIX}access shows what is open")
+            self.r.warn(f"{cmd} is gone: {GONE[cmd]}")
         elif cmd == f"{PREFIX}mcp":
             await self.cmd_mcp(arg.strip())
         elif cmd == f"{PREFIX}approvals":
@@ -1030,7 +980,8 @@ class Repl:
         self.turns = []
         self.last_usage = None
         self._pins_next = None
-        self.before_next, self.tell_next, self.sent_pictures = None, "", {}
+        self.before_next, self.tell_next = None, ""
+        self._pictures_told, self._noted = False, set()
         if self._todo is not None:
             self._todo.clear()
         self._skills_told, self._mcp_told = [], []
@@ -1367,7 +1318,7 @@ class Repl:
             self.r.warn("compaction didn't finish; the conversation is unchanged")
             return
         self._folders_told, self._commands_told, self._images_told = [], [], ([], False)  # the summary may have left them out
-        self._skills_told, self._mcp_told, self.drops.told = [], [], []
+        self._skills_told, self._mcp_told, self.drops.told, self._pictures_told = [], [], [], False
         self._pins_next = pins([text for t in self.turns
                                 for text in (t.task, *(e.text for e in t.events if isinstance(e, MessageRead)))])
         if self._todo is not None:
@@ -1784,8 +1735,6 @@ class Repl:
         if self.draft_engine is None:
             self.r.warn("drafts aren't available here")
             return
-        if self.attached:
-            self.r.dim("the draft is made without your pictures: the agent gets them when the goal starts")
         await self.fill_box()
         if self._saved_goal().goal:
             self.r.dim("the work of the goal that stopped is still in the box, so the draft sees it. A new goal waits until that one is continued, brought out or dropped.")
@@ -1925,15 +1874,11 @@ class Repl:
 
     def take_for_round(self) -> str:
         """Messages the agent hasn't read, for a goal's next round."""
-        text, with_it = self.empty_queue()
-        self._carried += with_it
+        text = self.empty_queue()
         if text:
-            self.r.user_message(text, self._labels(with_it))
+            self.r.user_message(text)
             if self.turns:  # yours: kept across a compaction and in the log like any other
-                msg_id = str(uuid.uuid4()) if with_it else ""
-                if with_it:
-                    self._log_pictures(msg_id, with_it)
-                self.turns[-1].events.append(read := MessageRead(msg_id, text))
+                self.turns[-1].events.append(read := MessageRead("", text))
                 self.log.event(read)
         return text
 
@@ -2413,7 +2358,7 @@ class Repl:
             self.r.warn(f"{shown(name)} can't be used: {shown(bad.why)}" if bad else f"no skill {shown(name)} to start · {PREFIX}skill lists them")
             return
         # The agent loads it itself: a skill's text never passes for your words.
-        self._carried = self._take_attached()
+        self.drops.sent()
         send = f"The user starts the skill {name}: load it with the Skill tool first, then follow it."
         await self._run_and_tidy(f"{PREFIX}skill {arg}", send + (f"\n\n{text.strip()}" if text.strip() else ""))
 
@@ -2984,21 +2929,16 @@ class Repl:
             return None
         last: Done | None = None
         turn = Turn(task, todo=list(self._todo.items) if self._todo is not None else [])
-        with_it: list[Picture] = []
-        if kind in ("task", "goal_round"):
-            with_it, self._carried = self._carried, []
-            waiting = {i for i, _ in self._queue}
-            self._pictures = {i: p for i, p in self._pictures.items() if i in waiting}  # the rest was read
         if kind == "goal_round" and self.turns:
             turn = self.turns[-1]
         elif kind == "task":
             self.turns.append(turn)
-            if with_it:
-                self.sent_pictures[turn.id] = with_it
         if kind in ("task", "goal_round") and self._todo is not None and (note := self._todo.note()):
             send = f"{note}\n\n---\n\n{send or task}"
         if kind in ("task", "goal_round") and self._pins_next:
             send, self._pins_next = f"{self._pins_next}\n\n---\n\n{send or task}", None
+        if kind in ("task", "goal_round") and (note := self._picture_note(send or task)):
+            send = f"{note}\n\n{send or task}"
         told, before = self.tell_next, self.before_next
         if kind in ("task", "goal_round") and told:
             send, self.tell_next = f"{told}\n\n---\n\n{send or task}", ""
@@ -3048,7 +2988,7 @@ class Repl:
         try:
             lost = False
             while True:
-                async for ev in run_task(self.engine, task, self.log, send=send, kind=kind, pictures=with_it, turn=turn.id if kind == "task" else ""):
+                async for ev in run_task(self.engine, task, self.log, send=send, kind=kind, turn=turn.id if kind == "task" else ""):
                     if isinstance(ev, Done) and ev.lost and not lost and before is None and kind in ("task", "goal_round"):
                         # The engine got nothing of the task, and forgets the conversation before the log
                         # notes where this try ended: no conversation holds it, so the message is there once.
@@ -3226,7 +3166,7 @@ class Repl:
                 if not await self.command(task):
                     break
                 continue
-            self._carried = self._take_attached()
+            self.drops.sent()
             await self._run_and_tidy(task)
         await self._stop_lint()
         await self.drops.clear()
