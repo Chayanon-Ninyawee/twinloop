@@ -20,10 +20,12 @@ Log records used (see transcript.py):
                          tester, a draft, a compaction, memory cleanup ...)
   event, kind usage      the tokens of the run so far (events.Usage): the last one is what the run took
   subagent               {"run", "what", "data"}: the same for one sub-agent
+  btw                    the same for your side questions (btw.py): they count for the task they were asked in or after
   turn_end               a task ended; with the `ts` of its task record that is how long it took
   goal                   {"goal", "again", "id"}; "id" (its place in the list of goals) since `:usage`
   goal_end               {"reached", "why", "rounds", "tokens", "split"}; "split" (who used the tokens:
-                         agent, reviewer, tester, subagents, as goal.py counted them for your limits) since `:usage`
+                         agent, reviewer, tester, subagents, as goal.py counted them for your limits) since `:usage`;
+                         and "btw" in it, if you asked side questions while it ran
   queue_add              {"id", "draft"}; "draft" (the new tokens of the goal's draft, 0: you typed it) since `:usage`
 """
 
@@ -47,6 +49,7 @@ MAX_READ = 2_000  # of a text from a log that are looked at
 HEAD = 600       # of a log line that say what kind of record it is
 NOT_RECORDED = "not recorded"
 WHO = (("agent", "agent"), ("reviewer", "reviewer"), ("tester", "tester"), ("subagents", "sub-agents"))  # in a log, on the screen
+SOME = (("btw", "side questions"),)  # in a log only if there were any
 MAIN = ("task", "goal_round")
 NO_TASK = ("goal_draft", "memory_lint")  # runs that belong to no task: they come before one, or on their own
 
@@ -75,7 +78,7 @@ class Goal:
     rounds: int | None = None
     seconds: float | None = None
     tokens: int | None = None    # as its limits counted them: without the draft
-    split: dict[str, int] | None = None  # by WHO
+    split: dict[str, int] | None = None  # by WHO, and by SOME where there is something
     draft: int | None = None     # tokens of the draft it came from; 0: none
     task: str = ""               # the id of its task in the conversation
 
@@ -191,8 +194,8 @@ def _file(path: Path, project: str, report: Report, drafts: dict[str, int | None
             run, main = _Run(task.day, task.sum), True
         elif typ == "goal_round":
             run, main = _Run(day_of(when), task.sum if task else None), True
-        elif typ == "subagent":
-            name, data = str(rec.get("run"))[:200], rec.get("data")
+        elif typ in ("subagent", "btw"):
+            name, data = f"{typ} {str(rec.get('run'))[:200]}", rec.get("data")
             if not isinstance(data, dict):
                 continue
             if "requested_model" in data:
@@ -228,7 +231,7 @@ def _file(path: Path, project: str, report: Report, drafts: dict[str, int | None
             goal.rounds, goal.tokens, goal.seconds = _int(rec.get("rounds")), _int(rec.get("tokens")), _between(goal.when, when)
             split = rec.get("split")
             if isinstance(split, dict) and all(_int(split.get(k)) is not None for k, _ in WHO):
-                goal.split = {k: split[k] for k, _ in WHO}
+                goal.split = {k: split[k] for k, _ in WHO} | {k: split[k] for k, _ in SOME if _int(split.get(k))}
             if goal.seconds is not None and (day := day_of(goal.when)) is not None:
                 day.seconds += goal.seconds
             goal = None
@@ -290,7 +293,7 @@ def _goal(goal: Goal) -> list[tuple[str, str]]:
     if goal.split is None:
         split = f"who used them: {NOT_RECORDED}"
     else:
-        split = " · ".join(f"{label} {goal.split[key]:,}" for key, label in WHO)
+        split = " · ".join(f"{label} {goal.split[key]:,}" for key, label in (*WHO, *SOME) if key in goal.split)
     draft = f"draft {NOT_RECORDED}" if goal.draft is None else f"draft {goal.draft:,}" + " (before the goal: not in its tokens)" * bool(goal.draft)
     return [(f"  {when}  {head}", style),
             (f"    {goal.line}" + (" (continued)" if goal.again else ""), ""),

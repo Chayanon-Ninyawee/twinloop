@@ -381,10 +381,12 @@ class GoalLoop:
         self._now = ev.new
         return not self._over and bool(self._used_up())
 
-    def add_tokens(self, n: int) -> bool:
-        """New tokens of the agent's sub-agents, as they are used. True: as above."""
+    def add_tokens(self, n: int, who: str = "subagents") -> bool:
+        """New tokens of the agent's sub-agents, as they are used. True: as
+        above. who "btw": of your side questions while the goal runs (btw.py);
+        the log names them only if there were any."""
         self._spent += n
-        self.split["subagents"] += n
+        self.split[who] = self.split.get(who, 0) + n
         return not self._over and bool(self._used_up())
 
     def _used_up(self) -> str:
