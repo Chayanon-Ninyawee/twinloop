@@ -35,7 +35,7 @@ from twinloop.memory import state_home
 from twinloop.policy_paths import shown
 from twinloop.transcript import _log_files
 
-MIN_TASKS = 3            # a sequence counts from this many different tasks on
+MIN_TASKS = 3            # a sequence counts from this many different tasks on, unless you say (hint_after_tasks under [skills])
 MAX_STEPS = 5            # commands in one sequence
 MAX_SHOWN = 120          # characters of one command, for the agent and the screen
 MAX_FOUND = 20           # sequences listed
@@ -230,9 +230,10 @@ def _recent(log_dir: Path) -> list[Path]:
     return out[::-1]
 
 
-def found(log_dir: Path, project: Path) -> list[Sequence]:
-    """The sequences of commands seen in at least MIN_TASKS tasks of this
-    project, the most seen first. Only reads twinloop's logs."""
+def found(log_dir: Path, project: Path, tasks: int = MIN_TASKS) -> list[Sequence]:
+    """The sequences of commands seen in at least this many tasks of this
+    project (yours from [skills], or MIN_TASKS), the most seen first. Only
+    reads twinloop's logs."""
     name = str(project.resolve())
     seen: dict[tuple[str, ...], set[str]] = {}
     example: dict[tuple[str, ...], tuple[str, ...]] = {}
@@ -249,7 +250,7 @@ def found(log_dir: Path, project: Path) -> list[Sequence]:
                     key = tuple(s for s, _ in part)
                     seen.setdefault(key, set()).add(task)  # a set: repeats in one task count once
                     example[key] = tuple(c for _, c in part)
-    often = {k: len(v) for k, v in seen.items() if len(v) >= MIN_TASKS and sum(bool(cores(s)) for s in k) >= 2}
+    often = {k: len(v) for k, v in seen.items() if len(v) >= tasks and sum(bool(cores(s)) for s in k) >= 2}
     out = [Sequence(k, tuple(_cut(c) for c in example[k][:MAX_STEPS]), n) for k, n in often.items()]
     # A part of a longer one that was seen as often says nothing new.
     out = [s for s in out if not any(len(o.steps) > len(s.steps) and o.tasks >= s.tasks and s.within(o.steps) for o in out)]

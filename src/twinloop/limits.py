@@ -4,6 +4,7 @@
     [drop]        max_files, max_gib                           (drop.py)
     [search]      results, lines, line_chars                   (SearchConfig here)
     [subagents]   minutes, answer_chars, next to the others    (subagents.py)
+    [skills]      hints, hint_after_tasks                      (SkillsConfig here)
 
 Each has the default it had as a fixed number, so nothing changes without a
 line of yours. Only that file is read for them: a project's files have no
@@ -79,14 +80,35 @@ class SearchConfig:
 
 
 @dataclass(frozen=True)
+class SkillsConfig:
+    """[skills] in the user config. A project file can't set any of it. The
+    Repl reads it (`skill_config`): with hints off the agent gets neither the
+    hint after a task with a loaded skill (skills.hint) nor the one for
+    commands that come again (skill_hints.py); `:skill suggest` still lists."""
+
+    hints: bool = True          # both hints for the agent
+    hint_after_tasks: int = 3   # a sequence of commands counts from this many tasks on (skill_hints.MIN_TASKS)
+
+    @classmethod
+    def parse(cls, data: Any, source: str) -> SkillsConfig:
+        got = numbers("skills", data, source, (Number("hint_after_tasks", 3, 2, 1000),), others=("hints",))
+        hints = (data or {}).get("hints", True)
+        if not isinstance(hints, bool):
+            written = f'"{hints}"' if isinstance(hints, str) else str(hints)
+            raise ValueError(f"{source}: [skills] hints = {written[:60]}: it must be true or false (default true)")
+        return cls(hints, **got)
+
+
+@dataclass(frozen=True)
 class Limits:
     undo: Any
     drop: Any
     search: SearchConfig
+    skills: SkillsConfig = SkillsConfig()
 
     def use(self) -> None:
-        """[undo] and [drop] count from now on. [search] is for the Repl
-        (`search_limits`)."""
+        """[undo] and [drop] count from now on. [search] and [skills] are for
+        the Repl (`search_limits`, `skill_config`)."""
         from twinloop import drop, undo
 
         undo.use(self.undo)
@@ -94,9 +116,9 @@ class Limits:
 
 
 def load(settings: dict[str, Any], source: str) -> Limits:
-    """[undo], [drop] and [search] of your config. ValueError: a wrong value."""
+    """[undo], [drop], [search] and [skills] of your config. ValueError: a wrong value."""
     from twinloop.drop import DropConfig
     from twinloop.undo import UndoConfig
 
     return Limits(UndoConfig.parse(settings.get("undo"), source), DropConfig.parse(settings.get("drop"), source),
-                  SearchConfig.parse(settings.get("search"), source))
+                  SearchConfig.parse(settings.get("search"), source), SkillsConfig.parse(settings.get("skills"), source))

@@ -25,6 +25,7 @@ from twinloop.engines.base import Engine, ModelInfo, describe_model
 from twinloop.events import (LIVE_ONLY, ApprovalNeeded, Done, Error, Event, MessageRead, MessageUnread, QuestionAsked, Reply, Text,
                              TextDelta, ThinkingDelta, ToolRequest, ToolResult, Usage)
 from twinloop.goal import GoalConfig, GoalLoop, Saved
+from twinloop.limits import SkillsConfig
 from twinloop.inputs import ALIASES, COMMANDS, INTERRUPT, PREFIX, Cmd, Kind, LineInput, parse_approval, parse_command
 from twinloop.log import EventLog
 from twinloop.mentions import Files
@@ -213,6 +214,7 @@ class Repl:
         self.last_out: tuple[Any, list[str]] | None = None  # what the latest empty_box() did, None if it couldn't
         self.goal_config = GoalConfig()  # [goal] (set by the CLI)
         self.search_limits: Any = None  # [search] (set by the CLI; limits.SearchConfig)
+        self.skill_config = SkillsConfig()  # [skills] (set by the CLI): the hints for the agent, and from how many tasks on
         self.review_engine = None  # () -> Engine for a goal's reviewer (set by the CLI); None: no review
         self.tester_engine = None  # (gate) -> Engine for a goal's tester, the same; used only with [goal] tester = true
         if (subagents := getattr(gate, "subagents", None)) is not None:
@@ -2401,7 +2403,7 @@ class Repl:
             return []
         try:
             if fresh or self._seqs is None:
-                self._seqs = skill_hints.found(self.log.path.parent, self.gate.project_root)
+                self._seqs = skill_hints.found(self.log.path.parent, self.gate.project_root, self.skill_config.hint_after_tasks)
             return skill_hints.judged(self._seqs, self.gate.project_root, self._skills.usable())
         except Exception:  # noqa: BLE001  (logs are data: whatever is in them, the task goes on)
             return []
@@ -2413,7 +2415,7 @@ class Repl:
         from twinloop.skills import TOOL
 
         self._seq_now = None
-        if self._skills is None or not self._in_box:
+        if self._skills is None or not self._in_box or not self.skill_config.hints:
             return ""
         try:
             if self.gate.preview(TOOL, {"action": "load", "name": "x"})[0].verdict is Verdict.DENY:
@@ -2437,17 +2439,24 @@ class Repl:
             return
         if not self.running:  # while a task runs, the skills it has: nothing is read again under it
             self._skills.look()
-        found = self._sequences(fresh=True)
+        found, tasks, on = self._sequences(fresh=True), self.skill_config.hint_after_tasks, self.skill_config.hints
+        off = "hints are off (hints = false under [skills] in your own settings): the agent gets none"
         if not found:
-            self.r.dim(f"no sequence of commands that the agent ran in {skill_hints.MIN_TASKS} or more tasks of this project, by twinloop's logs")
+            self.r.dim(f"no sequence of commands that the agent ran in {tasks} or more tasks of this project, by twinloop's logs")
+            if not on:
+                self.r.dim(f"  {off}")
             return
-        self.r.dim(f"commands the agent ran one after another in {skill_hints.MIN_TASKS} or more tasks here (from twinloop's logs, compared without "
+        self.r.dim(f"commands the agent ran one after another in {tasks} or more tasks here (from twinloop's logs, compared without "
                    "paths, numbers and quoted text):")
         for seq in found:
             self.r.line(f"  in {seq.tasks} tasks" + (f" · no hint: {shown(seq.why)}" if seq.why else
-                        " · hinted already" if seq.steps in self._seqs_hinted else " · the agent gets a hint"), "" if seq.why else "bold")
+                        " · hinted already" if seq.steps in self._seqs_hinted else " · the agent gets a hint" if on else
+                        " · no hint: hints are off"), "" if seq.why or not on else "bold")
             for command in seq.commands[:skill_hints.MAX_STEPS]:
                 self.r.words("    ", shown(command), "")
+        if not on:
+            self.r.line(f"  {off}", "yellow")
+            return
         self.r.dim(f"  a hint is only words for the agent, one at the start of a task: it may propose a skill, which {PREFIX}skill {NEW} "
                    "shows you. Nothing is saved without your yes there")
 
@@ -2998,7 +3007,7 @@ class Repl:
         if kind == "task" and self._skills is not None:
             # A goal is one task: its rounds hear nothing, and what was loaded before it is no longer "the task before".
             loaded = self._skills.take_loaded()
-            self._skills_before = loaded if self.goal is None else []
+            self._skills_before = loaded if self.goal is None and self.skill_config.hints else []
         if kind in ("task", "goal_round"):
             self._seq_now = None
             self._seq_hint = self._sequence_hint() if kind == "task" and self.goal is None else ""  # not in a goal: nobody is there to look
