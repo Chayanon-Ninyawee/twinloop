@@ -30,7 +30,6 @@ from twinloop import reviewer
 from twinloop.events import Usage
 from twinloop.policy_paths import shown
 
-STEPS = 60  # tool calls for one answer
 MOST = {"requirements": 30, "freeze": 50, "questions": 5}
 MAX_ITEM = 1000  # characters: all of it is shown, so it has to stay readable
 
@@ -239,7 +238,8 @@ class Drafting:
 
     async def _turn(self, text: str) -> tuple[str, Any, str]:
         with self.ui.runs.start("draft", f"drafts a goal: {self.idea}") as run:
-            return await reviewer.turn(self.eng, text, self.ui.log, "goal_draft", self._usage, run.event)
+            return await reviewer.turn(self.eng, text, self.ui.log, "goal_draft", self._usage, run.event,
+                                       self.ui.goal_config.draft_minutes * 60)
 
     async def _ask(self, text: str) -> None:
         """A new draft. If that fails, the one before stays."""

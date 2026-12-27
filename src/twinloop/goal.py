@@ -70,6 +70,8 @@ class GoalConfig:
     tester_model: str = ""          # empty: the agent's model
     tester_steps: int = 150         # tool calls of one test; at the last one it is told to answer
     tester_minutes: int = 30        # for one test
+    draft_steps: int = 60           # tool calls for one answer of :goal draft (draft.py)
+    draft_minutes: int = 20         # for one such answer
 
     @classmethod
     def parse(cls, data: Any, source: str) -> GoalConfig:
@@ -81,7 +83,7 @@ class GoalConfig:
             raise ValueError(f"{source}: unknown goal setting(s): {', '.join(sorted(unknown))}")
         for name, low in (("rounds", 1), ("max_tokens", 0), ("check_minutes", 1), ("max_rounds", 0), ("max_minutes", 0),
                           ("review_steps", 5), ("review_minutes", 1), ("max_noes", 1),
-                          ("tester_steps", 5), ("tester_minutes", 1)):
+                          ("tester_steps", 5), ("tester_minutes", 1), ("draft_steps", 5), ("draft_minutes", 1)):
             v = data.get(name, low)
             if not isinstance(v, int) or isinstance(v, bool) or v < low:
                 raise ValueError(f"{source}: goal.{name} must be a whole number, at least {low}")

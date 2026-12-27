@@ -398,7 +398,7 @@ async def test_live_draft(proj, log):
 
     g = PermissionGate(proj, log, approval_timeout=5, rules=parse_rules(None, "t"), box=True)
     ui, out = make(g, log, [Say("never runs")], lines=["a", "the function must be called twice(), not double()", "n"])
-    ui.draft_engine = lambda: ClaudeSDKEngine(g.for_draft(D.STEPS), proj, cli_path=preflight().cli_path, max_turns=D.STEPS)
+    ui.draft_engine = lambda: ClaudeSDKEngine(g.for_draft(60), proj, cli_path=preflight().cli_path, max_turns=60)
     try:
         await ui.command(":goal draft a function double(n) in src/a.py, with a plain python3 test script (no pytest here)")
     finally:
@@ -407,3 +407,27 @@ async def test_live_draft(proj, log):
     text = out.getvalue()
     assert text.count("draft of a goal") == 2 and "twice" in text.rsplit("draft of a goal", 1)[1]
     assert "nothing was saved" in text and not Saved.load(g.box.dir).check and not ui.engine.history
+
+
+@needs_bwrap
+async def test_its_steps_and_minutes_are_settings(gate, log, proj, tmp_path, monkeypatch):
+    import dataclasses
+
+    from tests.test_subagents import started
+
+    cfg = GoalConfig.parse({"draft_steps": 200, "draft_minutes": 45}, "t")
+    assert (cfg.draft_steps, cfg.draft_minutes, GoalConfig().draft_steps, GoalConfig().draft_minutes) == (200, 45, 60, 20)
+    for bad in ({"draft_steps": 4}, {"draft_minutes": 0}, {"draft_steps": True}, {"draft_minutes": 1.5}):
+        with pytest.raises(ValueError, match="draft"):
+            GoalConfig.parse(bad, "t")
+
+    ui, out, dr = drafting(gate, log, [Wait(60), reply()], lines=["y"])
+    ui.goal_config = dataclasses.replace(ui.goal_config, draft_minutes=0.005)
+    await ui.command(":goal draft double things")
+    assert "it took longer than" in out.getvalue() and goalqueue.load(gate.box.dir) == []
+
+    async def go(ui, made):
+        ui.draft_engine()
+
+    code, ui, made = await started(proj, tmp_path, monkeypatch, "[goal]\ndraft_steps = 9\n", then=go)
+    assert code == 0 and made[-1][1]["max_turns"] == 9 and made[-1][0].max_steps == 9

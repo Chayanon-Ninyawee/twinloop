@@ -321,11 +321,9 @@ async def amain(args: argparse.Namespace) -> int:
                            model=goals.review_model or engine.model)
 
     def make_draft_engine():
-        from twinloop import draft
-
-        dgate = gate.for_draft(draft.STEPS)
+        dgate = gate.for_draft(goals.draft_steps)
         dgate.prompt_sections.append(lambda: instructions.prompt_section(project))
-        return make_engine(engine_name, dgate, project, cli_path=cli_path, max_turns=draft.STEPS, model=engine.model)
+        return make_engine(engine_name, dgate, project, cli_path=cli_path, max_turns=goals.draft_steps, model=engine.model)
 
     def make_tester_engine(tgate):
         from twinloop import tester

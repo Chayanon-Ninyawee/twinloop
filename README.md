@@ -354,6 +354,8 @@ tester = false              # true: after that, a tester uses the finished app
 tester_model = ""           # empty: the agent's model
 tester_steps = 150          # tool calls of one test; at the last one it is told to answer
 tester_minutes = 30         # for one test
+draft_steps = 60            # tool calls for one answer of :goal draft
+draft_minutes = 20          # for one such answer
 queue = "stop"              # when a goal fails or needs you and others wait; "skip": go on with the next one
 ```
 
