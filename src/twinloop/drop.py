@@ -34,11 +34,14 @@ from urllib.parse import unquote_to_bytes
 
 from twinloop import sandbox, secretfiles, tooldoor
 from twinloop.box import ENV_DIRS, FICLONE
+from twinloop.limits import Number, gib, numbers
 from twinloop.policy_paths import shown
 
 INSIDE = "/run/twinloop/dropped"  # where the copies are in the box
 MOST = 50              # paths in one drop; more is a list you pasted
 MAX_TEXT = 50_000
+# These two are the values in use: yours from [drop] in your own config
+# (DropConfig, set by use() at start), or these.
 MAX_FILES = 20_000
 MAX_SIZE = 2 << 30     # of one drop
 KEEP_FREE = 2 << 30    # on the disk; the box stops below that
@@ -286,7 +289,8 @@ def _walk(parent: int, name: str, rel: str, item: Item, hidden: Hidden, take: Ca
             raise
         item.leave(OTHER, rel)
     if item.files > MAX_FILES or item.seen > MAX_FILES * 5 or item.size > MAX_SIZE:
-        raise DropError(f"{shown(item.name)} holds more than {MAX_FILES:,} files or {MAX_SIZE >> 30} GiB. {'Drop a part of it, or name it under [doors] folders in your settings (:config)' if item.folder else 'It is too large'}")
+        raise DropError(f"{shown(item.name)} holds more than {MAX_FILES:,} files or {gib(MAX_SIZE)} (max_files and max_gib under [drop] in your "
+                        f"own settings). {'Drop a part of it, or name it under [doors] folders in your settings (:config)' if item.folder else 'It is too large'}")
 
 
 def _go(item: Item, hidden: Hidden, take: Callable[..., int] | None = None, to: Path | None = None) -> Item:
@@ -341,7 +345,7 @@ def _take(parent: int, name: str, to: Path, item: Item, depth: int) -> int:
                 while more := src.read(1 << 20):
                     done += len(more)
                     if item.size + done > MAX_SIZE:  # it grows while it's read
-                        raise DropError(f"{shown(item.name)} holds more than {MAX_SIZE >> 30} GiB") from None
+                        raise DropError(f"{shown(item.name)} holds more than {gib(MAX_SIZE)} (max_gib under [drop] in your own settings)") from None
                     out.write(more)
                 out.flush()  # or the size below misses what is still in the buffer
             return os.fstat(out.fileno()).st_size
@@ -458,6 +462,25 @@ _SAFE = re.compile(r"[A-Za-z0-9/._-]+")
 def _upload_places() -> list[tuple[Path, str]]:
     """Where an upload folder can be, and how its name starts there."""
     return [(sandbox.state_dir(), "upload-"), (Path("/var/tmp"), "twinloop-upload-"), (Path("/tmp"), "twinloop-upload-")]
+
+
+@dataclass(frozen=True)
+class DropConfig:
+    """[drop] in the user config. A project file can't set any of it. The
+    limits for pictures aren't here: those are the model's."""
+
+    max_files: int = 20_000   # in one drop
+    max_gib: float = 2        # the size of one drop
+
+    @classmethod
+    def parse(cls, data: Any, source: str) -> DropConfig:
+        return cls(**numbers("drop", data, source, (Number("max_files", 20_000, 1, 1_000_000), Number("max_gib", 2, 0.01, 1024, False))))
+
+
+def use(cfg: DropConfig) -> None:
+    """Your limits count from now on (limits.py)."""
+    global MAX_FILES, MAX_SIZE
+    MAX_FILES, MAX_SIZE = cfg.max_files, int(cfg.max_gib * (1 << 30))
 
 
 def remove_old_uploads() -> None:
