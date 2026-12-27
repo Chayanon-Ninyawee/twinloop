@@ -320,7 +320,9 @@ TYPING_PAUSE = 2.0   # an approval doesn't take the keyboard this soon after a k
 DROP_WAIT = 0.15     # some terminals send several dropped files one by one
 TAB_FIRST = 4.0      # so long the question about a drop says that a key needs Tab before it
 UNLOCKED = 10.0      # Tab at a question about a drop counts for so long
+EXIT_AGAIN = 3.0     # a second Ctrl+C this soon after the first exits, when something in the box isn't sent yet
 STRAY_KEYS = 0.3     # keys this soon after it did were meant for the box: ignored, too short to notice
+EXIT_HINT = "not sent yet · Ctrl+C again exits without it · any other key goes on"
 PASTE_PICTURE = f"{PREFIX}image paste"  # Ctrl+V in the box
 SEND_COMMANDS = (f"{PREFIX}w", f"{PREFIX}send", f"{PREFIX}wq", f"{PREFIX}x")
 
@@ -340,6 +342,12 @@ class PromptInput:
     approval comes, the UI asks composing(): typed text must never answer it,
     so while you're typing it sets `waiting` and only Tab (`answer_now`)
     hands over the keyboard. Unsent text survives all of this.
+
+    Ctrl+C with nothing to lose ends the prompt (INTERRUPT). With unsent
+    text, attached files or a message that waits, the first one only says
+    so on the status line, and a second within EXIT_AGAIN ends it; any other
+    key starts over. While a task runs it always ends the prompt at once:
+    there it cancels the task.
 
     `@` lists the project's files under the box, with none selected: Enter
     stays a newline until you choose one, and then only closes the list.
@@ -382,6 +390,9 @@ class PromptInput:
         self._cmd_active = False
         self._busy = False          # a task runs while this box is open
         self._last_key = 0.0
+        self._exit_until = 0.0      # Ctrl+C was pressed with something unsent: until then the next one exits
+        self._exit_asked = False    # by the key that is being handled now
+        self.unsent: Callable[[], bool] = lambda: False  # more that would be lost (set by the UI): messages that wait
         self._stray_until = 0.0
         self.live: Callable[[int, int], list] | None = None  # (width, height) -> render.LiveRow list
         self.waiting = False        # an approval waits for Tab
@@ -496,6 +507,12 @@ class PromptInput:
         def _(event):
             self._close_cmd(event.app)
 
+        @kb.add("c-c", filter=in_task & Condition(lambda: not self._busy and time.monotonic() >= self._exit_until and self.has_unsent()), eager=True)
+        def _(event):  # the first one, with something to lose: only say how to exit. Else prompt_toolkit's own ends the prompt
+            self._exit_until = time.monotonic() + EXIT_AGAIN
+            self._exit_asked = True
+            asyncio.get_running_loop().call_later(EXIT_AGAIN + 0.05, event.app.invalidate)  # the line goes away by itself
+
         @kb.add("backspace", filter=in_cmd & Condition(lambda: self.cmd.text == PREFIX), eager=True)
         def _(event):  # vim: backspace over the ":" leaves the command line
             self._close_cmd(event.app)
@@ -528,6 +545,7 @@ class PromptInput:
         self.tasks.app.ttimeoutlen = 0.05
         self.tasks.app.timeoutlen = 0.4
         self.tasks.app.key_processor.before_key_press += self._key_pressed
+        self.tasks.app.key_processor.after_key_press += self._key_done
         self.tasks.app.before_render += self._before_render
         self.tasks.app.after_render += self._after_render
         renderer = self.tasks.app.renderer
@@ -794,6 +812,16 @@ class PromptInput:
     def _key_pressed(self, _processor) -> None:
         self._last_key = time.monotonic()
 
+    def _key_done(self, _processor) -> None:
+        """Any key but the Ctrl+C that asked starts over: the next Ctrl+C is the first again."""
+        if not self._exit_asked:
+            self._exit_until = 0.0
+        self._exit_asked = False
+
+    def has_unsent(self) -> bool:
+        """Is there something a Ctrl+C at the prompt would lose?"""
+        return bool(self.tasks.default_buffer.text.strip() or self._drop is not None or self.attached() or self.notes_above() or self.unsent())
+
     def composing(self) -> bool:
         """Is the user in the middle of typing? Then a single key could be
         part of a word, not an answer."""
@@ -1054,6 +1082,8 @@ class PromptInput:
             return FormattedText([("class:status.asked", " ? the agent asks you something above · Tab to answer it (your text is kept)")])
         if self.waiting:
             return FormattedText([("class:status.waiting", " ▲ approval waiting above · Tab to answer it (your text is kept)")])
+        if time.monotonic() < self._exit_until:
+            return FormattedText([("class:status.waiting", " ▲ " + EXIT_HINT)])
         mode = self._mode()
         badge = f" {mode.upper()} "
         typing_at = mode == "insert" and self.files is not None and self._at_files.mention(self.tasks.default_buffer.document.text_before_cursor)
@@ -1190,6 +1220,7 @@ class PromptInput:
             self._draft, self._draft_mode, self._draft_cmd = Document(), None, ""
             self._cmd_active = False
             self._busy = kind == "busy"
+            self._exit_until, self._exit_asked = 0.0, False
             hint = ("Type a message for the agent · it reads it without stopping" if self._busy
                     else "Type a task · Ctrl+S sends · Esc then : for commands")
             try:

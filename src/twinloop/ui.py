@@ -13,6 +13,7 @@ import os
 import re
 import signal
 import sys
+import time
 import uuid
 from collections.abc import Callable, Coroutine
 from pathlib import Path
@@ -25,7 +26,7 @@ from twinloop.engines.base import Engine, ModelInfo, describe_model
 from twinloop.events import (LIVE_ONLY, ApprovalNeeded, Done, Error, Event, MessageRead, MessageUnread, QuestionAsked, Reply, Text,
                              TextDelta, ThinkingDelta, ToolRequest, ToolResult, Usage)
 from twinloop.goal import GoalConfig, GoalLoop, Saved
-from twinloop.inputs import ALIASES, COMMANDS, INTERRUPT, PREFIX, Cmd, Kind, LineInput, parse_approval, parse_command
+from twinloop.inputs import ALIASES, COMMANDS, EXIT_AGAIN, EXIT_HINT, INTERRUPT, PREFIX, Cmd, Kind, LineInput, parse_approval, parse_command
 from twinloop.limits import SkillsConfig
 from twinloop.log import EventLog
 from twinloop.mentions import Files
@@ -167,6 +168,7 @@ class Repl:
         self.running = False
         self.exit_requested = False
         self._sigints = 0
+        self._exit_until = 0.0  # a Ctrl+C at the prompt said how to exit: until then the next one does
         self._run_proc: asyncio.subprocess.Process | _Getting | None = None  # a `:run` command
         self._interrupt = asyncio.Event()
         self._models: list[ModelInfo] | None = None
@@ -240,6 +242,7 @@ class Repl:
             value.on_drop = lambda paths: self.drops.at_once(paths)
             value.notes_above = lambda: self.drops.above()
             value.attached = lambda: self._labels(self.attached)
+            value.unsent = lambda: bool(self._queue)
             if self.gate is not None:  # what `@` offers
                 value.files = Files(self.gate.project_root, lambda: getattr(self.gate.rules, "secrets", "hide") == "show")
             self.r.screen.above = value.print_above
@@ -267,8 +270,9 @@ class Repl:
             return None
         result = task.result()
         if result is INTERRUPT:
-            self.on_sigint()
+            self.on_sigint(asked=True)
             return None
+        self._exit_until = 0.0  # something else was entered: the next Ctrl+C is the first again
         return result  # type: ignore[return-value]
 
     # -- typing while a task runs ------------------------------------------------------
@@ -492,7 +496,15 @@ class Repl:
 
     # -- signals -------------------------------------------------------------------
 
-    def on_sigint(self) -> None:
+    def _unsent(self) -> bool:
+        """Would exiting now lose something that waits to be sent? The text
+        of a line that is being typed counts only in the box: plain input
+        doesn't have it before Enter."""
+        has = getattr(self.input, "has_unsent", None)
+        return bool(self.attached or self._queue or self.drops.above() or (has is not None and has()))
+
+    def on_sigint(self, asked: bool = False) -> None:
+        """asked: it comes from the box, which has already asked twice where it had to."""
         self._sigints += 1
         if self._run_proc is not None and self._sigints < 4:
             # Never SIGKILL: the runner may be copying changes back.
@@ -504,6 +516,11 @@ class Repl:
         if self.goal is not None:
             self.goal.stopped = True  # also between two rounds
         elif self.queue_run is None and not self.running and self._run_proc is None:
+            now = time.monotonic()
+            if not asked and now >= self._exit_until and self._unsent():  # the signal itself: plain input, or `kill -INT`
+                self._exit_until = now + EXIT_AGAIN
+                self.r.warn(f"^C: {EXIT_HINT.replace('any other key', 'anything you enter')}")
+                return
             self.exit_requested = True
             self._interrupt.set()
             return
