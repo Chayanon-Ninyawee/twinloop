@@ -1,0 +1,7 @@
+# `:usage` (`usage.py`)
+
+- Built 2026-12-27 as a goal: `usage.py` reads twinloop's logs, `Repl.cmd_usage` shows them, `tests/test_usage.py`. How it works: `docs/architecture.md`, "Where the tokens and the time went". <!-- src: src/twinloop/usage.py, docs/architecture.md · seen: 2026-12-27 -->
+- Not tried on the user's real logs (they aren't in the box): how long reading all of them takes, and whether the numbers look right, is unseen. It reads every log file of the project each time, without a limit. <!-- src: src/twinloop/usage.py, inferred · seen: 2026-12-27 -->
+- Decisions the user hasn't confirmed: for logs from before, a goal's split is "not recorded" although it could be derived from the `usage` events of each run (kept out, because only `GoalLoop.split` adds up to the goal's `tokens`); the draft's tokens are shown next to the goal's, not in them; day and conversation tokens do come from `usage` events (all runs, also compaction and memory cleanup); minutes count on the day a task or goal began. <!-- src: src/twinloop/usage.py, src/twinloop/goal.py, inferred · seen: 2026-12-27 -->
+- Seen while building it, not fixed: `Subagents._try` carries `used` over to a second try of the same sub-agent (after a usage limit), so the second engine's first tokens up to `used` aren't counted for the goal's limit. <!-- src: src/twinloop/subagents.py · seen: 2026-12-27 -->
+- Tests about days set `TZ=UTC` (`one_time_zone` in `tests/test_usage.py`): days are local dates. <!-- src: tests/test_usage.py · seen: 2026-12-27 -->

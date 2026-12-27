@@ -254,6 +254,29 @@ Without a model, and only from twinloop's own logs.
 - **Log text is data.** Commands are cut to `MAX_SHOWN` characters and `MAX_STEPS` for a sequence and go through `policy_paths.shown()`, on one line, before the
   agent or the screen gets them.
 
+## Where the tokens and the time went (`usage.py`, `:usage`)
+
+Without a model, only from twinloop's own logs, and it writes nothing.
+
+- **Reading.** `read(log_dir, project, conversation)` reads every log file (`transcript._log_files`, so no links) whose first record is the `start` of this
+  project, as `approvals.py` does, oldest first. Events other than `usage` aren't parsed (most of a log is tool output); lines that can't be parsed and numbers
+  that are none (`_int()`) are skipped. `Repl.cmd_usage` runs it in a thread, since logs can be big, and is the only caller; it is one of the commands that work
+  while a task runs (`_busy_command`).
+- **Runs.** Every record with `requested_model` starts a run (`task`, `goal_round`, `goal_review`, `goal_test`, `goal_draft`, `compact`, `checkpoint`,
+  `memory_lint`), and a `subagent` record whose `data` has it starts that sub-agent's. A `usage` event is the run's total so far (`events.Usage`, `new`: without
+  cached tokens that were only read), so only what it adds is counted, for the day of the run's start and for the latest task (not a draft or memory cleanup).
+- **Days.** Tasks are `task` records outside a goal, with the time from there to their `turn_end`; goals are `goal` records, with the time to their `goal_end`.
+  Both count for the day they began, in your time zone. No `usage` event that day: tokens "not recorded".
+- **This conversation.** The tasks whose ids are `Turn.id` of `Repl.turns` (an old log without ids: the place in its file, as `transcript._walk` does), with
+  all that ran until the next task, and the goals that began with one of them.
+- **Goals.** First line, `why` and `rounds` and `tokens` from `goal_end`, minutes from the two `ts`. Who used the tokens is `goal_end["split"]`, which
+  `GoalLoop` counts as it counts for your limits (`split`, `_who`; `_run_over()` books a finished run, `add_tokens()` the sub-agents'), so its parts add up to
+  `tokens`. The draft: `Drafting.tokens` goes through `_new_goal()` to `goalqueue.put()`, which logs it as `queue_add["draft"]` (0: you typed the goal), and
+  `goal["id"]` names that place in the list; a continued goal (`again`) has draft 0. These three fields exist since `:usage`: without them the split or the
+  draft is `None`, shown as "not recorded", never derived from other records and never 0. A goal without `goal_end` has no numbers at all.
+- **Log text is data.** A goal's first line and its `why` are cut (`MAX_LINE`, `MAX_WHY`) and go through `policy_paths.shown()`, on one line. Text inside a
+  record can't pass for a record: JSON escapes its quotes and line ends.
+
 ## Rules in full
 
 `CLAUDE.md` has room only for what must hold. These are the full texts of rules that are shorter there, as they stood before they were shortened; the short
@@ -396,6 +419,7 @@ The offline suite runs up to 12 tests at once (`pytest-xdist`; `tests/conftest.p
 | Questions of the agent | `test_questions.py` |
 | The agent's task list, `:todo` | `test_todo.py` |
 | Skills, `:skill`: the format, trust, no rights, proposals, the hint after a task, the diff in `:skill new` | `test_skills.py` |
+| `:usage`: a goal's numbers and who used its tokens (also from a real goal with a reviewer, a tester, sub-agents and a draft), days, this conversation, another project's logs, old logs without the new records, hostile log text, damaged lines, that it only reads twinloop's logs and writes nothing | `test_usage.py` |
 | Hints from commands that come again, `:skill suggest`: 3 tasks, one project, the comparison, one hint, covered or refused, hostile log text, no rights, only twinloop's logs | `test_skill_hints.py` |
 | The browser | `test_browser.py` (the real Chromium; fails without it) |
 | The screen | `test_screen.py` (a real sway, Xwayland, foot and zenity; fails without them) |

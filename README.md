@@ -952,7 +952,7 @@ The box stays open, so you can type to the agent without stopping it:
 - If the task finishes first, your queued messages become the next task. If
   you cancel it or it fails, they go back into the box instead.
 - `:help`, `:access`, `:model` (from the next task), `:diff`, `:away`,
-  `:approvals`, `:image`, `:drop`, `:todo` and `:notify` work meanwhile, and so does dragging files in.
+  `:approvals`, `:usage`, `:image`, `:drop`, `:todo` and `:notify` work meanwhile, and so does dragging files in.
   `:q!` cancels the task and quits. Other commands wait until it's done.
 
 The same action several times in a row is one line with a count, such as
@@ -1456,6 +1456,34 @@ Every event and permission decision is written as JSONL to
 `~/.local/state/twinloop/logs/<session>.jsonl`. You can override this with
 `$TWINLOOP_LOG_DIR` or `$XDG_STATE_HOME`. The log is never written inside the
 project. Of a picture it holds the name, kind and size, never the picture.
+
+### Where the tokens and the time went (`:usage`)
+
+```
+:usage
+this conversation: 2 tasks · 1 goal · 41 min · 912,400 new tokens
+goals (the latest 10 of 19, oldest first):
+  12-27 14:03  ✓ passed
+    A new command :usage shows where the tokens and the time went
+    1 round · 38 min · 870,000 new tokens
+    agent 700,000 · reviewer 90,000 · tester 50,000 · sub-agents 30,000 · draft 0
+days (the last 7):
+  2026-12-27  5 tasks · 2 goals · 95 min · 2,345,678 new tokens
+```
+
+| Command | What it does |
+|---|---|
+| `:usage` | One screen: this conversation, the latest 10 goals of this project, and the last 7 days. |
+| `:usage all` | Every goal and every day there are logs for. |
+
+- For a goal: its first line, whether its check passed or why it stopped, its rounds and minutes, its new tokens, and who used them:
+  the agent, the reviewer, the tester, sub-agents, and the draft it came from (which ran before the goal, so it isn't in the goal's tokens).
+- For a day: tasks that were no goals, goals, the minutes of those that ended, and the new tokens of everything that ran,
+  also compactions and memory cleanup. New tokens are what your limits count: cached ones that were only read aren't among them.
+- It is counted from twinloop's own logs of this project and nothing else: no model, no program, nothing of an engine's own files.
+  It saves nothing, and works while a task runs. Delete the logs, and it has nothing to show.
+- "not recorded" means the logs don't hold that number, and twinloop doesn't guess: who used a goal's tokens and what its draft
+  took is only logged since `:usage` exists, and a goal that was cut off (twinloop was closed) has no end in the log.
 
 ## Tests
 

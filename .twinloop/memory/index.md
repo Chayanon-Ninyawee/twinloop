@@ -17,3 +17,4 @@
 - [[review-command]]: the `:review` command (built): not tried with a real model, decisions the user hasn't confirmed, a git gotcha
 - [[drop]]: files dragged into the input box, `:drop`, uploads over SSH (built): not tried with a real file manager or `scp`, decisions the user hasn't confirmed
 - [[feature-review]]: going through all features with the user one at a time: where we are, what was changed and decided, what is put off (`--no-box`), "one way to do a thing"
+- [[usage]]: the `:usage` command (built): not tried on real logs, decisions the user hasn't confirmed, a sub-agent count seen on the way
