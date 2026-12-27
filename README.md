@@ -49,6 +49,32 @@ agent keeps its full context, with the pictures you gave it; the printed
 conversation names them. The transcript comes from twinloop's own logs,
 so deleting the logs means `-c` has nothing to show.
 
+Below it, one line says which conversation you're in, by more than its id:
+
+```
+you're in the conversation with 5 tasks, latest task 2026-12-20 14:03, began with: the login page hangs
+```
+
+`:search continue` shows the same line, and after `:restart` it is part of the line that says twinloop was restarted.
+
+**When the engine no longer has the conversation.** Claude Code deletes old conversations after a while (30 days by default).
+twinloop's logs still have them, so continuing works all the same:
+
+```
+claude-agent-sdk no longer has conversation 3f2a9c1e: this goes on in a new one, which gets the 5 earlier tasks from twinloop's own logs with your message
+```
+
+- twinloop notices it when you send your first message. The engine starts a new conversation and gets a record of the earlier tasks in
+  front of that message: what you said, the replies, the tool calls and their outputs. It is built as after `:rewind`, with the same
+  limits: at most about 200,000 characters, 3,000 of one tool output, and when it doesn't fit, old outputs go first and your messages last.
+- Your message isn't lost and goes out once. If that task fails, the record goes along again with the next one.
+- The record comes only from twinloop's own logs, never from `~/.claude`. It is text: pictures you gave earlier are named in it, not sent again,
+  and the agent is told that the files are as they are now.
+- The task list, a goal that stopped and the goals that wait are as with any other continue. `-c` later continues the new conversation,
+  with all of the old one shown.
+- If twinloop's logs have nothing of it either (`--resume` with an id from elsewhere, or deleted logs), it says so and your message starts
+  a new conversation.
+
 ### Finding an earlier conversation (`:search`)
 
 ```
@@ -64,7 +90,7 @@ so deleting the logs means `-c` has nothing to show.
 |---|---|
 | `:search <words>` | Lists the conversations of this project that have all the words, best first: date of the latest task, your first message, up to 3 matching lines (`lines`, below). If none has them all, those with some. `"in quotes"` means exactly these words together. |
 | `:search read <n>` | Opens result n on the Ctrl+O screen, at the best match, with the tools' outputs folded. `q` goes back. Changes nothing. |
-| `:search continue <n>` | Goes on with that conversation, as `--resume` does. The one you were in is kept, and `:search` finds it. |
+| `:search continue <n>` | Goes on with that conversation, as `--resume` does, also if the engine has deleted it since. The one you were in is kept, and `:search` finds it. |
 
 - How much is listed is yours to say:
 
@@ -80,8 +106,9 @@ so deleting the logs means `-c` has nothing to show.
   Upper and lower case are the same, and part of a word counts too. Your own words, whole words and words in the same line rank higher.
 - It lists 10, and leaves out the conversation you're in and tasks that never ended (a crash).
 - It reads only twinloop's own logs, never `~/.claude`, and needs no model. The agent has no tool for it and isn't told what you found.
-- Continuing needs the engine to still have the conversation. Claude Code deletes old ones after a while (30 days by default). Then the next task
-  fails: `:new` starts a fresh one, and you can still read the old one here.
+- Continuing works also when the engine no longer has the conversation (Claude Code deletes old ones after a while, 30 days by default):
+  twinloop says so with your first message and goes on in a new one, which gets the earlier tasks from twinloop's logs
+  ([Continuing later](#continuing-later)). The line under the printed conversation names it by the date of its latest task and your first message.
 - It works between tasks, not while one runs.
 
 ## Models
