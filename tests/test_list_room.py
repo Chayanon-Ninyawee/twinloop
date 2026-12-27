@@ -111,6 +111,7 @@ def test_output_that_comes_while_the_list_is_open(start):
     open_list(t, ":re")       # four commands: one row less than the task prints, so its first row shows above them
     assert ":remember" in t.screen
     t.until("Looking.")       # printed above the box, under what the box covers
+    t.pump(1.0)               # on a busy machine it's first seen when the task's box closes: the next one opens with the list
     assert ":remember" in t.screen and len(t.screen.split("\n")) == ROWS, "the list is still open, at the bottom"
     t.send("\x1b")
     t.until("completed")
