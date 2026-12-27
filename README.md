@@ -751,12 +751,25 @@ deny  = ["Bash(git push*)", "Read(private/**)"]
   wait in `:waiting`. With `--no-box`, `deny = ["Read(notes/*)"]` covers only the Read tool: it doesn't stop `cat` or a search of the folder above it.
 - `WebFetch(domain)` covers that domain and its subdomains.
 - `mcp_x_y` is the tool `y` of the MCP server `x`, `mcp_x` all tools of that server (with `deny` it isn't even started), and `mcp` all servers. A pattern in brackets isn't looked at: the rule is for every call.
+- The tool's name must be one twinloop knows, written exactly, capitals too: `Read`, `Write`, `Edit`, `Glob`, `Grep`, `Bash`, `Browser`,
+  `Screen`, `VM`, `Question`, `Todo`, `Skill`, `Subagents`, `NotebookEdit`, `WebFetch`, `WebSearch`, `MultiEdit`. A rule with another name
+  (`Bsh(git push*)`, `bash(...)`) would never match, so **twinloop doesn't start with it**: it says which rule, in which file, which name it
+  may have meant and which names there are. This holds for all three files, also for a project file that came with a `git pull`:
+  correct the line and start again. (Other mistakes in a project file only leave that file out, with a warning.)
+- A name that begins with `mcp` is checked by its form only, not by which servers you have: `mcp`, `mcp_<server>` or `mcp_<server>_<tool>`,
+  where the server's name is 1 to 20 small letters, digits and hyphens, as under `[doors] mcp`. So `deny = ["mcp_db_query"]` is accepted
+  before a server `db` is set up, and in a shared file for those who don't have it. It then matches nothing until there is one. twinloop can't
+  notice a misspelt server or tool name there (`mcp_bd_query`): `:mcp` shows the real names. `Mcp_db`, `mcp_DB` and `mcp__db__query` are refused.
 - When rules disagree, `deny` beats `ask`, and `ask` beats `allow`.
 - `allow` rules are about reading and the web. In the box nothing else asks, and with `--no-box` every change and command does.
 - Project lists are added to yours, and a project's stricter value (`web`, ...) replaces yours.
 - `edits`, `shell` and `sandbox` are from before the box and do nothing. twinloop says so at start if you have them.
 
 Rules are read at startup, and again when you close a project file in `:config`. Every action allowed without asking is logged with the reason.
+
+`:access` lists every `allow`, `ask` and `deny` rule that counts now with the file it comes from: `.twinloop.toml (shared)`,
+`.twinloop.local.toml (only yours)` or `~/.config/twinloop/config.toml (all your projects)`. An `allow` rule from a project file is
+listed once you said yes to it.
 
 ### Settings in files (`:config`)
 

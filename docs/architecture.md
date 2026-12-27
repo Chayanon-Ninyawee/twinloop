@@ -377,6 +377,25 @@ form in `CLAUDE.md` still binds, and nothing here loosens it.
 - `:config user` edits the user config in place; it's parsed to name a mistake, and applies from the next start.
 - The old commands are in `ui.GONE` and only say where the line goes.
 
+## Rule names, and the file of a rule (`rules.py`)
+
+A rule for a tool nobody knows never matches, so `deny = ["Bsh(git push*)"]` or `bash(...)` would look like a rule and do nothing.
+
+- `rules.known_tool()` decides, exactly and with capitals: a name in `KNOWN_TOOLS` (`OWN_TOOLS`: the box tools and Browser, Screen, VM,
+  Question, Todo, Skill, Subagents; `ENGINE_TOOLS`: what the SDK engine offers, and MultiEdit), or the form of an MCP name (`MCP_FORM`:
+  `mcp`, `mcp_<server>`, `mcp_<server>_<tool>`, the server as `mcpdoor.NAME` takes it). The lists are written out in `rules.py`, which
+  imports none of those modules; `test_rule_names.py` compares them with where the tools are made, so a new tool fails there until it's added.
+- An MCP name is judged by its form only, never by which servers are set up: those differ by project and by person, and a shared file
+  can hold a rule for a server only some have. A name of ours never begins with `mcp`, so the two can't be mixed up.
+- `parse_rules()` raises `UnknownTool` (a `RulesError`) with the rule, its list, the file, a guess (the same name in another case, else
+  the closest) and all known names. Every reader of rules goes through it: the user config at start and in `:config user`, and both project files.
+- A project file with another mistake is left out with a warning (`ProjectFile.error`). With this one it has `stops` too, and
+  `projectdoors.rules_for()` raises instead: leaving the file out would hide that the rule does nothing. `cli.amain` prints it
+  (cleaned: the rule is text from a file others write) and ends with 2, before the box is filled. In `:config` such a file isn't saved, like any broken one.
+- Each `Rule` carries `source`, the file it was read from. It isn't compared (two rules that read the same are equal) and decides nothing.
+  `rules.rule_files()` gives (kind, rule, file) for the rules that count now: `:access` shows them in the box (`access.rules_from`) and
+  without it (`rules.overview`). An `allow` rule of a project file is there only after your yes, with that file.
+
 ## Memory
 
 - Plain .md files in `<project>/.twinloop/memory` (or outside, from `[memory]` in the user config only) and the user scope.
@@ -439,6 +458,7 @@ The offline suite runs up to 12 tests at once (`pytest-xdist`; `tests/conftest.p
 | Folders to read (`folders`) | `test_folderdoor.py` |
 | Folders to change (`access = "write"`) | `test_folder_write.py` |
 | `:config`: what you wrote counts and nothing else, a broken file, links, the user config, images and KVM only in your own file, `t` writes the site, the one-time move, the old commands | `test_config.py` (`tests/config_help.py` writes a file as you would) |
+| Rules for a tool twinloop doesn't know (a misspelt name, the wrong case, each kind of known name, MCP names by form, the message, the stop at start for each of the three files), and the file of each rule in `:access` | `test_rule_names.py` |
 | Repositories inside the project | `test_box_repos.py` |
 | `[box]` in the user config (deleted files that wait, memory, processes, disk), and a file both of you changed: the choice in `:waiting` | `test_box_limits.py` |
 | What waits is said again before the next task and at start (`gate.waits()`, only a look), the count in the status line, one answer for many deleted files, `v` in `:waiting`, waiting commits and a no to a file they hold, a held file that is secret by name once it is yours | `test_waiting_reminder.py` |
