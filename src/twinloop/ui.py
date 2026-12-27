@@ -25,8 +25,8 @@ from twinloop.engines.base import Engine, ModelInfo, describe_model
 from twinloop.events import (LIVE_ONLY, ApprovalNeeded, Done, Error, Event, MessageRead, MessageUnread, QuestionAsked, Reply, Text,
                              TextDelta, ThinkingDelta, ToolRequest, ToolResult, Usage)
 from twinloop.goal import GoalConfig, GoalLoop, Saved
-from twinloop.limits import SkillsConfig
 from twinloop.inputs import ALIASES, COMMANDS, INTERRUPT, PREFIX, Cmd, Kind, LineInput, parse_approval, parse_command
+from twinloop.limits import SkillsConfig
 from twinloop.log import EventLog
 from twinloop.mentions import Files
 from twinloop.notify import EVENTS, Mailer

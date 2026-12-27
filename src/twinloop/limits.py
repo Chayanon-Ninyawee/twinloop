@@ -91,6 +91,8 @@ class SkillsConfig:
 
     @classmethod
     def parse(cls, data: Any, source: str) -> SkillsConfig:
+        if isinstance(data, dict) and (unknown := set(data) - {"hints", "hint_after_tasks"}):
+            raise ValueError(f"{source}: unknown skills setting(s): {', '.join(sorted(unknown))} (there are: hints, hint_after_tasks)")
         got = numbers("skills", data, source, (Number("hint_after_tasks", 3, 2, 1000),), others=("hints",))
         hints = (data or {}).get("hints", True)
         if not isinstance(hints, bool):
