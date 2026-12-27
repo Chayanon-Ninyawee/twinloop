@@ -45,8 +45,7 @@ uv run twinloop -C ~/code/myproject --resume ID   # continue a specific one
 
 twinloop first prints the earlier conversation: what you typed, the replies,
 and the tool calls, with denied ones marked. It shows the last 20 tasks. The
-agent keeps its full context, with the pictures you gave it; the printed
-conversation names them. The transcript comes from twinloop's own logs,
+agent keeps its full context. The transcript comes from twinloop's own logs,
 so deleting the logs means `-c` has nothing to show.
 
 Below it, one line says which conversation you're in, by more than its id:
@@ -68,7 +67,7 @@ claude-agent-sdk no longer has conversation 3f2a9c1e: this goes on in a new one,
   front of that message: what you said, the replies, the tool calls and their outputs. It is built as after `:rewind`, with the same
   limits: at most about 200,000 characters, 3,000 of one tool output, and when it doesn't fit, old outputs go first and your messages last.
 - Your message isn't lost and goes out once. If that task fails, the record goes along again with the next one.
-- The record comes only from twinloop's own logs, never from `~/.claude`. It is text: pictures you gave earlier are named in it, not sent again,
+- The record comes only from twinloop's own logs, never from `~/.claude`. It is text, with the paths of pictures you named as you wrote them,
   and the agent is told that the files are as they are now.
 - The task list, a goal that stopped and the goals that wait are as with any other continue. `-c` later continues the new conversation,
   with all of the old one shown.
@@ -986,28 +985,6 @@ filter: a part of the name or path, or only some letters of it in the right orde
 - The list is made anew at each `@`, in the background. If that takes over 20 seconds, the status line says there are too many files.
 - While an approval waits, Tab goes to the approval; use the arrows for the list.
 
-### Pictures (`:image`)
-
-| Command | What it does |
-|---|---|
-| `:image <file>` | Adds a picture to your next message. The path can be relative to the project, start with `~/`, or be what your terminal pastes when you drag a file in. |
-| `:image paste`, or Ctrl+V while you type | Takes the picture from the clipboard, with `wl-paste` (package `wl-clipboard`) on Wayland or `xclip` on X11. Ctrl+V takes pictures only: text is pasted as your terminal does it (often Ctrl+Shift+V). |
-| `:image` | Lists what is attached. |
-| `:image remove [n\|all]` | Takes one off again, or all. |
-
-A line above the input box shows what goes with your next message (`▣ with your message: shot.png (PNG, 1280×800, 210 KB)`), and
-the sent message names its pictures. Write something to go with them: a picture isn't sent alone.
-
-- PNG, JPEG, GIF (the model sees only the first frame) and WebP. twinloop goes by what is in the file, not by its name.
-- At most 3.5 MB and 8000 pixels a side for each, and 10 pictures or 14 MB in one message. What is too large, damaged or something
-  else isn't attached, and twinloop says why.
-- It works while a task runs too: a queued message keeps its pictures. If it isn't sent after all, they are attached again.
-- `:goal <goal>` takes what is attached along to the goal's first round. The draft, the reviewer and the tester don't see it,
-  and goals that wait can't keep pictures.
-- twinloop reads the file or the clipboard only when you type the command. The agent can't make it do that. If the file is a
-  link, twinloop says where it leads.
-- An engine that can't take pictures says so, and nothing is attached.
-
 ### Dragging files in (`:drop`)
 
 Drag files or folders from your file manager into the input box. Your terminal pastes their paths, and twinloop takes a paste for a drop only
@@ -1016,14 +993,37 @@ if all of it is paths that exist. Any other text stays text, also with a path in
 - **From the project:** the path goes into your message, as with `@`. Nothing is asked or read.
 - **From elsewhere:** you see the name, the size and the number of files, and are asked if the agent may read a copy. twinloop reads
   nothing before your yes, only names and sizes. The copy is read-only in the box, at `/run/twinloop/dropped`, and is deleted with
-  `:new` or when twinloop ends. The original never changes.
+  `:new` or when twinloop ends. The original never changes. The copy's path goes into your message, where the cursor is: that is how you
+  refer to it.
 - **Left out, and named:** files that may hold passwords (`.env`, `*.pem` ...), what your rules don't let the agent read, links, git data and
   installed packages in a folder. If you drop a link itself, twinloop says where it leads and doesn't follow it.
 - **Not possible:** your home folder, `~/.config`, `~/.ssh` and the like, a folder that contains the project, and more than 20,000 files or 2 GiB
   (`max_files` and `max_gib`, below; the message names the values in use).
-- **A picture** goes along as a picture, as with `:image`. If it's too large for that, it's attached as a file.
 - **Answering:** press Tab, then the key (`y`, `n`). Without Tab no key counts, so what you type or paste can't answer. `t` keeps the path as plain text.
 - With `--no-box` there is no copy: the path goes into your message, and reading the file asks you.
+- `:drop <file or folder>` does the same as dragging it in. `:drop` lists the copies, and `:drop remove [n|all]` takes one away, or all.
+
+**Pictures** are files like any other, and your message names them by their paths. So "make the UI in `a.png` like
+`/run/twinloop/dropped/paste-1.png`" works with two pictures, or with ten.
+
+- **From the project or from elsewhere:** as above. A picture in the project is only its path; for one from elsewhere you're asked,
+  and the path of the copy goes into your message. You can also just type the path of a picture in the project.
+- **From the clipboard:** Ctrl+V while you type saves the picture as a file among the copies (`paste-1.png`, `paste-2.jpg` ...) and puts
+  its path at the cursor. Nothing is asked, because you pressed the key. `:drop` lists it and `:drop remove` takes it away. It needs
+  `wl-paste` (package `wl-clipboard`) on Wayland or `xclip` on X11. Ctrl+V takes pictures only: text is pasted as your terminal does it
+  (often Ctrl+Shift+V). Over SSH the clipboard stays on your own computer: drag the file in instead.
+- **The agent looks at them with Read.** The first message of a conversation that names a picture goes to the agent with one line in
+  front: it names pictures, and the agent should look at them before it answers. A word counts as a picture when it ends in `.png`,
+  `.jpg`, `.jpeg`, `.gif` or `.webp` and is a file in the project or one of the copies; twinloop opens nothing for that.
+- **Read refuses what the model can't take**, and tells the agent why: more than 3.5 MB or 8000 pixels a side, damaged or cut off, or
+  not PNG, JPEG, GIF (the model sees only the first frame) or WebP. It goes by what is in the file, not by its name.
+- **A goal's text names paths like any message.** A goal that waits starts a new conversation without the copies, so put pictures it
+  needs into the project.
+- **With `--no-box`** there are no copies, so Ctrl+V only says that it needs the box: save the picture as a file in the project and
+  name it. Pictures in the project work as with the box, and the agent's Read of a file outside the project asks you.
+- twinloop reads the clipboard only when you press Ctrl+V. The agent can't make it do that. A log holds the names of copies and
+  their sizes, never a picture.
+- `:image` is gone: typing it says what to use now.
 
 ```toml
 [drop]                      # ~/.config/twinloop/config.toml only: a project file can't change these
@@ -1033,7 +1033,7 @@ max_gib = 2                 # the size of one drop, in GiB, 0.01 to 1,024
 
 A wrong value (not a number, below or above what is allowed) stops twinloop at the start and says which line and what is allowed. The limits for a picture are the model's and stay fixed.
 
-A line above the box shows what goes with your next message.
+A line above the box shows which copies go with your next message.
 
 | Command | What it does |
 |---|---|
@@ -1079,7 +1079,7 @@ The box stays open, so you can type to the agent without stopping it:
 - If the task finishes first, your queued messages become the next task. If
   you cancel it or it fails, they go back into the box instead.
 - `:help`, `:access`, `:model` (from the next task), `:diff`, `:away`,
-  `:approvals`, `:usage`, `:image`, `:drop`, `:todo` and `:notify` work meanwhile, and so does dragging files in.
+  `:approvals`, `:usage`, `:drop`, `:todo` and `:notify` work meanwhile, and so do dragging files in and Ctrl+V.
   `:q!` cancels the task and quits. Other commands wait until it's done.
 
 The same action several times in a row is one line with a count, such as
@@ -1116,7 +1116,7 @@ Ctrl+C during a task cancels it. A second Ctrl+C force-quits.
 
 Ctrl+C at the prompt exits at once only when nothing would be lost: the box is empty and nothing is attached.
 
-- **With something unsent, the first Ctrl+C only says how to exit.** That is text in the box, attached pictures or files, files you
+- **With something unsent, the first Ctrl+C only says how to exit.** That is text in the box, attached files, files you
   dragged in and weren't asked about yet, or a message that waited for the agent and came back into the box. The line under the box
   then reads `not sent yet · Ctrl+C again exits without it · any other key goes on`.
 - **A second Ctrl+C within 3 seconds exits**, as before: nothing is sent, and unsent text isn't saved anywhere.
@@ -1126,7 +1126,7 @@ Ctrl+C at the prompt exits at once only when nothing would be lost: the box is e
 - **Unchanged:** Ctrl+D exits with an empty box and doesn't with text in it, `:q` and `:q!` exit without asking, and Ctrl+C on
   the command line only closes it.
 - **Plain input (a pipe or a file):** the text of a line doesn't count there, since twinloop gets a line only after Enter. Attached
-  pictures and files count: the first Ctrl+C prints the same line, a second within 3 seconds exits, and a line you enter starts over.
+  files count: the first Ctrl+C prints the same line, a second within 3 seconds exits, and a line you enter starts over.
 
 If `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` or `CLAUDE_CODE_OAUTH_TOKEN`
 is set, twinloop warns and stops.
@@ -1608,7 +1608,7 @@ check, trust): its own permission settings apply there.
 Every event and permission decision is written as JSONL to
 `~/.local/state/twinloop/logs/<session>.jsonl`. You can override this with
 `$TWINLOOP_LOG_DIR` or `$XDG_STATE_HOME`. The log is never written inside the
-project. Of a picture it holds the name, kind and size, never the picture.
+project. Of a dropped or pasted file it holds the name and size, never what is in it.
 
 ### Where the tokens and the time went (`:usage`)
 
@@ -1657,7 +1657,7 @@ twinloop was restarted · it goes on with conversation 3f6c2a9e-51d0-4c1b-9a7e-0
   what waits in `:waiting` and the box's contents are the same afterwards. It works with `--no-box` too.
   What `:exit` loses is lost here as well: a model set with `:model`, `:away`, files you dragged in.
 - It's refused, with the reason, while a task or a goal runs, while an approval or a question waits, and while you are writing a message
-  that would be lost (text in the box, pictures or files for it, the output of `:run!`).
+  that would be lost (text in the box, files for it, the output of `:run!`).
 - The program is the one twinloop was started as, by the full path it had then: `PATH` is never searched again. It isn't started if it or its
   folder is one the agent can change. The agent has no way to restart twinloop.
 - The new copy is tried first (`--help`). If it can't start, the old one says why and keeps running, with nothing closed.
