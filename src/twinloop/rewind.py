@@ -29,13 +29,12 @@ from pathlib import Path
 from typing import Any
 
 from twinloop import box_git, undo
-from twinloop.events import Done, Error, MessageRead, MessageUnread, QuestionAsked, Text, ToolRequest, ToolResult
+from twinloop.events import MessageRead, MessageUnread, ToolRequest
+from twinloop.record import MOST_OUTPUT, MOST_TEXT, body as record_body, new_mark  # the limits of the record, also here: rebuilt() reads them
 from twinloop.policy_paths import shown
 from twinloop.transcript import Turn, _log_files, _records, kept_turns, turns_by_id
 
 MOST_LISTED = 15       # messages, the latest
-MOST_TEXT = 200_000    # characters of the earlier conversation that go to the model
-MOST_OUTPUT = 3000     # of one tool output in it
 CONVERSATION, FILES, BOTH = "conversation", "files", "both"
 
 
@@ -73,32 +72,6 @@ def _todo_at(turn: Turn) -> list[dict[str, str]]:
 # -- the earlier conversation, for the model ----------------------------------------
 
 
-def _parts(turn: Turn) -> list[tuple[int, str, str]]:
-    """(needed from which level on, who, text)"""
-    from twinloop.render import summarize_input
-
-    out = [(0, "the user", turn.task)]
-    for ev in turn.events:
-        match ev:
-            case MessageRead():
-                out.append((0, "the user, while you worked", ev.text))
-            case Text():
-                out.append((1, "you", ev.text))
-            case QuestionAsked():
-                out.append((1, "you asked", "\n".join(map(str, [ev.question, *ev.choices]))))
-            case ToolRequest():
-                out.append((2, "you used a tool", f"{ev.name} {summarize_input(ev.name, ev.input, 2000)}"))
-            case ToolResult():
-                text = str(ev.output)
-                more = f"\n[... {len(text) - MOST_OUTPUT} more characters]" if len(text) > MOST_OUTPUT else ""
-                out.append((3, "its output" + (" (it failed)" if ev.is_error else ""), text[:MOST_OUTPUT] + more))
-            case Error():
-                out.append((1, "error", ev.message))
-            case Done() if ev.reason != "completed":
-                out.append((0, "twinloop", f"the task ended: {ev.reason}"))
-    return out
-
-
 LOST_FILES = ("The files are as they are now, not as they were then: the project can hold later work that isn't in this record, "
               "so look before you rely on it.")
 
@@ -108,32 +81,8 @@ def rebuilt(turns: list[Turn], files: str, most: int = MOST_TEXT, lost: bool = F
     doesn't fit is left out: first old outputs, then old tool calls, then old
     replies; your messages last. files: what is true of them now. lost: not
     after a rewind, but because the engine no longer has the conversation."""
-    mark = secrets.token_hex(4)  # nothing in the old text can know it, so nothing there can pass for a heading
-
-    def text(turn: Turn, level: int) -> str:
-        parts = _parts(turn)
-        left = sum(need > level for need, _, _ in parts)
-        return "\n".join([*(f"[{mark}] {who}:\n{said}" for need, who, said in parts if need <= level),
-                          *([f"[{mark}] twinloop: {left} more replies, tool calls or outputs of this task are left out"] if left else [])])
-
-    said = [text(t, 0) for t in turns]
-    room = most - sum(map(len, said))
-    gone: set[int] = set()
-    for i in range(1, len(turns)):  # the first message often says what it's all about
-        if room >= 0:
-            break
-        gone.add(i)
-        room += len(said[i])
-    for level in (3, 2, 1):
-        for i in reversed(range(len(turns))):
-            if i in gone or len(said[i]) != len(text(turns[i], 0)):
-                continue
-            if (more := len(new := text(turns[i], level)) - len(said[i])) <= room:
-                said[i], room = new, room - more
-            else:
-                break  # not an older one in more detail than a newer one
-    missing = [f"[{mark}] twinloop: {len(gone)} earlier messages of the user are left out here, there was no room"] if gone else []
-    body = "\n\n".join([said[0], *missing, *(s for i, s in enumerate(said) if i and i not in gone)])
+    mark = new_mark()
+    body = record_body(turns, mark, most, output=MOST_OUTPUT)
     why = ("the user continues an earlier conversation that you no longer have. This is what was said and done in it" if lost
            else "the user went back to an earlier point of this conversation. This is all that came before it")
     return (f"twinloop: {why}, from twinloop's own log. "
