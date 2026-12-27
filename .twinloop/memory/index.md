@@ -1,7 +1,7 @@
 - [[build-and-test]]: the test suite (1.5 minutes, 12 tests at once), where the time of the 19 goals went, reading twinloop's logs, installed copy vs repo, SDK facts (hooks, mid-task messages, thinking, Ctrl+C)
 - [[current-work]]: the box and the project doors (`.twinloop.toml`, `.twinloop.local.toml`): built and in use; the user's decisions on the box and approvals; gotchas; what still needs the user
 - [[subagents]]: the `Subagents` tool (built): open items, why the main box shuts, a test gotcha
-- [[feature-queue]]: features planned for `:queue`, what the user asked for, open questions
+- [[feature-queue]]: features planned as queued goals (`:queue` is gone since 2026-12-27: goals wait under `:goal`), what the user asked for, open questions
 - [[screen]]: the `Screen` tool (built): what is untested, SwayFX without a GPU, why not `wtype`
 - [[vm]]: the `VM` tool and `:vm` (built): what is untested, the test system in `tests/tiny_vm`, QEMU gotchas
 - [[tester]]: the tester of a goal (built): not tried with a real model, decisions the user hasn't confirmed
@@ -16,4 +16,4 @@
 - [[notify]]: mails while away, `:notify` (built): not tried with a real mail program, decisions the user hasn't confirmed
 - [[review-command]]: the `:review` command (built): not tried with a real model, decisions the user hasn't confirmed, a git gotcha
 - [[drop]]: files dragged into the input box, `:drop`, uploads over SSH (built): not tried with a real file manager or `scp`, decisions the user hasn't confirmed
-- [[feature-review]]: going through all 41 features with the user one at a time: where we are, what was changed and decided
+- [[feature-review]]: going through all features with the user one at a time: where we are, what was changed and decided, what is put off (`--no-box`), "one way to do a thing"

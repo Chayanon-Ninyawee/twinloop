@@ -427,7 +427,7 @@ Then restart twinloop and type `:notify test`, which sends one now. `:notify` sh
   twinloop never reads, stores or logs one, and throws away unread what the program prints, because that could hold one. It only tells you the exit code.
 - twinloop starts it itself, on your computer and not in the box, without a shell and without your terminal, so it can't ask you for a password.
   It isn't started if it, or a file its options name, is in a folder the agent can change.
-- **What a mail says**: the project's name, the first line of the goal, the result, the time and the new tokens. When several goals ended (the event `queue`), that line and result for each goal.
+- **What a mail says**: the project's name, the first line of the goal, the result, the time and the new tokens. When several goals ended (the event `goals`), that line and result for each goal.
   No code, no file contents and nothing the agent wrote: if it needs you, the mail says so, and the question is in twinloop.
 - **Approvals** are denied after `approval_timeout` (2 minutes by default). To have time to come back, raise both, for example
   `approval_timeout = 1800` under `[permissions]` and `approval_minutes = 5`. twinloop warns you if an approval would be denied before the mail.
