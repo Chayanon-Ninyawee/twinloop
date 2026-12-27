@@ -237,10 +237,11 @@ def as_at_start() -> None:
         os.environ.update(ENV)
 
 
-def line(cid: str | None, tasks: int, rewound: bool) -> str:
-    """What the new copy says."""
+def line(cid: str | None, tasks: int, rewound: bool, name: str = "") -> str:
+    """What the new copy says. name: the conversation in words (transcript.named)."""
+    name = f" · {clean(name)}" if name else ""
     if rewound:
-        return "twinloop was restarted · it goes on where you rewound to"
+        return f"twinloop was restarted · it goes on where you rewound to{name}"
     if cid:
-        return f"twinloop was restarted · it goes on with conversation {clean(cid)} ({tasks} task{'s' * (tasks != 1)})"
+        return f"twinloop was restarted · it goes on with conversation {clean(cid)} ({tasks} task{'s' * (tasks != 1)}){name}"
     return "twinloop was restarted · no conversation was begun, so this is a new one"

@@ -13,12 +13,14 @@ Log records used:
   turn_end  {"engine", "conversation_id"}        a task ended in that conversation
   turn_work {"turn", "steps", "outside", "notes"}  what a task did, for `:rewind`; can come more than once
   rewind    {"id", "keep", "extra", ...}         the conversation that starts next goes on from earlier tasks (rewind.py)
+  lost      {"conversation_id", "keep"}          the engine no longer had that conversation: the one that starts next goes on from its tasks
   reset, resume                                  another conversation from here on
 """
 
 from __future__ import annotations
 
 import json
+from datetime import datetime
 import uuid
 from collections.abc import Iterator
 from dataclasses import dataclass, field, replace
@@ -43,6 +45,7 @@ class Turn:
     outside: list[str] = field(default_factory=list)  # commands that ran on your computer itself
     notes: list[str] = field(default_factory=list)    # memory notes it changed
     goal: bool = False
+    at: datetime | None = None  # when it ended, if the log says
     cut: int | None = None  # `:rewind` to a message sent while it ran: only what came before its message number `cut`
 
     def add_work(self, work: dict[str, Any]) -> None:
@@ -84,6 +87,25 @@ def _records(path: Path, skip: tuple[str, ...] = ()) -> Iterator[dict[str, Any]]
                     yield rec
     except OSError:
         return
+
+
+def when(rec: dict[str, Any]) -> datetime | None:
+    """When a record was written, in your time zone."""
+    try:
+        return datetime.fromisoformat(str(rec.get("ts"))).astimezone()
+    except ValueError:
+        return None
+
+
+def named(turns: list[Turn], most: int = 80) -> str:
+    """A conversation in words you know it by: the date of its latest task
+    and your first message, cut short. Empty: nothing to go by."""
+    if not turns:
+        return ""
+    late = max((t.at for t in turns if t.at is not None), default=None)
+    first = " ".join(turns[0].task.split())
+    first = first if len(first) <= most else first[:most].rstrip() + "…"
+    return (f"latest task {late:%Y-%m-%d %H:%M}, " if late else "") + f"began with: {first}"
 
 
 def _log_files(log_dir: Path) -> list[Path]:
@@ -129,7 +151,7 @@ def _walk(path: Path, skip: tuple[str, ...] = ()) -> Iterator[tuple[dict[str, An
                 current.pictures[""] = labels
         elif typ == "pictures":
             sent[str(rec.get("id"))] = pictures.labels(rec.get("pictures"))
-        elif typ in ("rewind", "turn_work", "reset", "resume"):
+        elif typ in ("rewind", "lost", "turn_work", "reset", "resume"):
             if typ in ("reset", "resume"):
                 steps = []
             yield rec, None
@@ -157,6 +179,7 @@ def _walk(path: Path, skip: tuple[str, ...] = ()) -> Iterator[tuple[dict[str, An
             asked = {e.id for e in current.events if isinstance(e, ApprovalNeeded)}
             current.approvals = {k: v for k, v in decisions.items() if k in asked}
             last, current = current, None
+            last.at = when(rec) or last.at
             yield rec, last
 
 
@@ -183,7 +206,7 @@ def load_turns(log_dir: Path, conversation_id: str) -> list[Turn]:
                 match rec["type"]:
                     case "turn_work":
                         work.append(rec)
-                    case "rewind" if "keep" in rec:
+                    case "rewind" | "lost" if "keep" in rec:
                         before = rec
                     case "reset" | "resume":
                         before = None

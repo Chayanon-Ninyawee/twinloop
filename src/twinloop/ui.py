@@ -16,6 +16,7 @@ import sys
 import time
 import uuid
 from collections.abc import Callable, Coroutine
+from datetime import datetime
 from pathlib import Path
 from typing import Any, TextIO
 
@@ -39,7 +40,7 @@ from twinloop.runs import IDLE, Runs, how_it_ended
 from twinloop.search import Found
 from twinloop.session import run_task
 from twinloop.skills import NEW, SUGGEST, for_the_agent, hint
-from twinloop.transcript import Turn
+from twinloop.transcript import Turn, named
 
 
 # What `:run!` gives the agent of a command's output: its first and its last lines, each cut. An error is
@@ -180,7 +181,9 @@ class Repl:
 
         self.context = ContextConfig()   # [context]: when to compact (set by the CLI)
         self._pins_next: str | None = None  # your messages, sent in front of the next task after a compaction
-        self.before_next: tuple[list[Turn], str] | None = None  # after `:rewind`: the tasks the engine must hear of first (rewind.rebuilt)
+        # After `:rewind`: the tasks the engine must hear of first (rewind.rebuilt). With a third part, True: not after
+        # a rewind, but because the engine no longer has the conversation (_engine_lost_it).
+        self.before_next: tuple[Any, ...] | None = None
         self.tell_next = ""  # one thing the agent should know with the next task
         self.sent_pictures: dict[str, list[Picture]] = {}  # of this conversation, by task or message id, for `:rewind`
         self._steps_noted: set[int] = {gate.task_ns} if gate is not None else set()  # undo ids that belong to a task (_note_work)
@@ -823,6 +826,9 @@ class Repl:
         cid, self._pending_transcript = getattr(self, "_pending_transcript", None), None
         if cid:
             self.r.transcript(self.turns, cid)
+            if name := named(self.turns):  # an id says little: the date and how it began
+                n = len(self.turns)
+                self.r.line(f"you're in the conversation with {n} task{'s' * (n != 1)}, {clean(name)}", "bold")
             if self._todo is not None and (step := self._todo.step()):
                 self.r.line(f"task list: {step} · {PREFIX}todo shows all of it")
 
@@ -2995,8 +3001,9 @@ class Repl:
         told, before = self.tell_next, self.before_next
         if kind in ("task", "goal_round") and told:
             send, self.tell_next = f"{told}\n\n---\n\n{send or task}", ""
+        plain = send  # without the record of earlier tasks
         if kind != "compact" and before is not None:
-            send = f"{rewind.rebuilt(*before)}\n\n---\n\n{send or task}"
+            send = self._with_record(before, send or task, turn, kind)
         if kind == "task" and self.goal is None and self._in_box and self._saved_goal().goal:
             self.r.dim("the work of the goal that stopped is still in the box, and comes out after this task")
         for note in self._notes:
@@ -3031,25 +3038,40 @@ class Repl:
         main = self.runs.main
         main.again({"checkpoint": "saves what matters to memory", "compact": "makes the conversation shorter"}.get(kind, turn.task))
         if kind in ("task", "goal_round") and (note := self._door_news()):
-            send = f"{note}\n\n{send or task}"
+            send, plain = f"{note}\n\n{send or task}", f"{note}\n\n{plain or task}"
         if self._hosts_box:
             self.input.live = self.r.live_rows
             self.r.screen.above = self.input.print_above
         self.r.start_activity(hosted=self._hosts_box)
         self._start_typing()
         try:
-            async for ev in run_task(self.engine, task, self.log, send=send, kind=kind, pictures=with_it, turn=turn.id if kind == "task" else ""):
-                if ev.kind not in LIVE_ONLY and not isinstance(ev, Usage):
-                    turn.events.append(ev)
-                if isinstance(ev, ToolRequest):
-                    agent_paths |= memory_write_paths(ev.name, ev.input, self.gate)
-                    main.steps += 1
-                await self.handle(ev)
-                if isinstance(ev, Done):
-                    last = self._last_done = ev
-                    main.over(how_it_ended(ev))
+            lost = False
+            while True:
+                async for ev in run_task(self.engine, task, self.log, send=send, kind=kind, pictures=with_it, turn=turn.id if kind == "task" else ""):
+                    if isinstance(ev, Done) and ev.lost and not lost and before is None and kind in ("task", "goal_round"):
+                        # The engine got nothing of the task, and forgets the conversation before the log
+                        # notes where this try ended: no conversation holds it, so the message is there once.
+                        lost, lost_id = True, self.engine.conversation_id or ""
+                        await self.engine.reset()
+                        continue
+                    if ev.kind not in LIVE_ONLY and not isinstance(ev, Usage):
+                        turn.events.append(ev)
+                    if isinstance(ev, ToolRequest):
+                        agent_paths |= memory_write_paths(ev.name, ev.input, self.gate)
+                        main.steps += 1
+                    await self.handle(ev)
+                    if isinstance(ev, Done):
+                        last = self._last_done = ev
+                        main.over(how_it_ended(ev))
+                if not lost or last is not None:
+                    break
+                before = self._engine_lost_it(turn, lost_id, kind)
+                send = self._with_record(before, plain or task, turn, kind) if before is not None else plain
+                if self.gate is not None:
+                    self.gate.end_run()  # the try that came to nothing
         finally:
             main.over()
+            turn.at = datetime.now().astimezone()
             if self.gate is not None:
                 await self.gate.end_subagents()  # before anything needs the box
             self.r.stop_activity()
@@ -3087,6 +3109,37 @@ class Repl:
             if kind == "task" and self.goal is None:
                 self._skill_notes(after=True)
         return last
+
+    def _with_record(self, before: tuple[Any, ...], said: str, turn: Turn, kind: str) -> str:
+        """said, with the record of the earlier tasks in front (before_next)."""
+        turns, files, *lost = before
+        if lost and lost[0]:  # also a task since then that failed, so that the new conversation doesn't have it
+            turns = self._earlier(turn, kind)
+        return f"{rewind.rebuilt(turns, files, lost=bool(lost and lost[0]))}\n\n---\n\n{said}"
+
+    def _earlier(self, turn: Turn, kind: str) -> list[Turn]:
+        """The tasks before this one. A goal's next round belongs to the task before it: then that one is among them, as it is now."""
+        return [t.until(None) if t is turn else t for t in self.turns if t is not turn or kind == "goal_round"]
+
+    def _engine_lost_it(self, turn: Turn, cid: str, kind: str) -> tuple[Any, ...] | None:
+        """The engine no longer has the conversation that was continued (Claude
+        Code deletes old ones). It was reset already; the task now goes out
+        again, once, with the record of the earlier tasks from twinloop's own
+        logs in front, as after a rewind. Returns that record's parts, or
+        None if the logs have nothing either. The task list, the goals and
+        what is in the box stay as they are."""
+        kept = self._earlier(turn, kind)
+        self.last_usage = None
+        self.log.write("lost", {"conversation_id": cid, "engine": self.engine.name, "keep": [[t.id, t.cut] for t in kept]})
+        name = f"conversation {clean(cid[:8])}" if cid else "that conversation"
+        if not kept:
+            self.r.warn(f"{self.engine.name} no longer has {name}, and twinloop's logs have nothing of it either: this is a new conversation")
+            return None
+        n = len(kept)
+        self.r.line(f"{self.engine.name} no longer has {name}: this goes on in a new one, which gets the {n} earlier task{'s' * (n != 1)} "
+                    "from twinloop's own logs with your message", "yellow")
+        self.before_next = (kept, rewind.LOST_FILES, True)
+        return self.before_next
 
     def _memory_after(self, task: str, agent_paths: set[str]) -> None:
         """What a task changed in memory: shown, logged, and undoable."""

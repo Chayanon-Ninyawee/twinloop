@@ -21,7 +21,7 @@ from twinloop.inputs import PlainInput, remember
 from twinloop.log import EventLog
 from twinloop.render import clean, cut
 from twinloop.rules import Rules, RulesError, load_toml, parse_rules
-from twinloop.transcript import find_last_conversation, load_turns
+from twinloop.transcript import find_last_conversation, load_turns, named
 from twinloop.ui import Repl
 
 
@@ -359,7 +359,7 @@ async def amain(args: argparse.Namespace) -> int:
             await repl.adopt(cid, turns, load_todo(log.path.parent, cid))
     if restart.CAME_BACK and not args.task:  # by `:restart`: one line, and the conversation isn't printed again
         restart.CAME_BACK = False
-        repl.restarted = restart.line(cid if repl.engine.conversation_id else None, len(repl.turns), rewound is not None)
+        repl.restarted = restart.line(cid if repl.engine.conversation_id else None, len(repl.turns), rewound is not None, named(repl.turns))
         repl._pending_transcript = None
     try:
         if args.task:
