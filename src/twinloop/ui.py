@@ -18,7 +18,7 @@ from collections.abc import Callable, Coroutine
 from pathlib import Path
 from typing import Any, TextIO
 
-from twinloop import aside, codereview, goalqueue, pictures, rewind
+from twinloop import aside, codereview, goalqueue, pictures, restart, rewind
 from twinloop.drop import Drop
 from twinloop.dropping import Dropping
 from twinloop.engines.base import Engine, ModelInfo, describe_model
@@ -155,6 +155,9 @@ class Repl:
         self.notify_after = notify_after
         self.mail = Mailer()          # [notify]: mails while you're away (set by the CLI)
         self._answering = 0           # a question is on the screen: nothing prints next to it
+        self._asked = ""              # "an approval" or "a question" of the agent's that waits for you, also while the box is still open
+        self.started: tuple[str, ...] | None = None  # the options twinloop was started with, for `:restart` (set by the CLI)
+        self.restarted = ""           # this copy was started by `:restart`: the line that says so (set by the CLI)
         self._out = out
         self.log = log
         self.r = Renderer(out)
@@ -445,6 +448,8 @@ class Repl:
             self.show_notify()
         elif cmd == f"{PREFIX}rewind":
             self.r.warn(f"{cmd}: not now, {rewind.refused(self) or 'twinloop is busy'}")
+        elif cmd == f"{PREFIX}restart":
+            self.r.warn(f"{cmd}: not now, {restart.refused(self) or 'twinloop is busy'}")
         elif cmd == f"{PREFIX}goal":  # show, move, remove, and a new goal, which waits its turn
             await self.cmd_goal(parsed[1].strip())
         else:
@@ -525,11 +530,12 @@ class Repl:
     # -- events ----------------------------------------------------------------------
 
     async def handle(self, ev: Event) -> None:
-        if isinstance(ev, ApprovalNeeded):
-            await self.ask(ev)  # shown via safe_event() inside ask()
-            return
-        if isinstance(ev, QuestionAsked):
-            await self.question(ev)
+        if isinstance(ev, (ApprovalNeeded, QuestionAsked)):
+            self._asked = "an approval" if isinstance(ev, ApprovalNeeded) else "a question"
+            try:
+                await (self.ask(ev) if isinstance(ev, ApprovalNeeded) else self.question(ev))  # shown via safe_event() inside
+            finally:
+                self._asked = ""
             return
         ev = safe_event(ev)  # never let engine/tool text drive the terminal
         match ev:
@@ -787,6 +793,13 @@ class Repl:
             if self._todo is not None and (step := self._todo.step()):
                 self.r.line(f"task list: {step} · {PREFIX}todo shows all of it")
 
+    def rewound_here(self) -> bool:
+        """You rewound in this run of twinloop and sent nothing since, and `-c` would go on from exactly there (for `:restart`)."""
+        if self.gate is None:
+            return False
+        rec = rewind.unsent(self.log.path.parent, Path(self.gate.project_root), self.engine.name)
+        return rec is not None and rec.get("open") == str(self.log.path)
+
     def _record_approval(self, approval_id: str, ok: bool) -> None:
         if self.turns:
             self.turns[-1].approvals[approval_id] = ok
@@ -895,6 +908,8 @@ class Repl:
         cmd = ALIASES.get(cmd, cmd)
         if cmd == f"{PREFIX}exit":
             return False
+        if cmd == f"{PREFIX}restart":  # only here, with what you typed: the agent has no way to it
+            return not await restart.command(self, arg.strip())
         if cmd == f"{PREFIX}model":
             await self.cmd_model(arg.strip())
         elif cmd == f"{PREFIX}new":
@@ -3043,6 +3058,8 @@ class Repl:
                 self.r.dim(f"{PREFIX}access shows what asks")
         self.r.dim(f"log: {self.log.path} · {PREFIX}help · Ctrl+C cancels a task · {PREFIX}q or Ctrl+D exits")
         self.flush_transcript()
+        if self.restarted:
+            self.r.line(self.restarted, "bold")
         if self._in_box and (saved := self._saved_goal()).goal:
             self._show_goal(saved, listed=False)
         if self._in_box:

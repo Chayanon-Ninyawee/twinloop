@@ -42,7 +42,7 @@ def test_the_list_covers_output_and_gives_it_back(start):
     before, text, scrolled = cells(t), t.screen, len(t.past)
     open_list(t)
     now = t.screen.split("\n")
-    assert [row.split()[0] for row in now[-5:-1]] == [":run", ":review", ":rewind", ":remember"] and now[-6] == ":r"
+    assert [row.split()[0] for row in now[-6:-1]] == [":run", ":review", ":rewind", ":remember", ":restart"] and now[-7] == ":r"
     assert len(t.past) == scrolled and now[:ROWS - 10] == text.split("\n")[:ROWS - 10], "nothing scrolled: only the box moved up"
     t.send("\x1b")
     t.pump(0.5)
@@ -62,7 +62,7 @@ def test_the_list_gets_shorter_while_you_type(start):
     t.send("e")
     three = t.screen.split("\n")
     assert ":review" in t.screen and ":run " not in t.screen and len(t.past) == scrolled
-    assert three[-5] == ":re" and four[-6] == ":r"
+    assert three[-6] == ":re" and four[-7] == ":r"
     top = lambda rows: next(n for n, row in enumerate(rows) if row.startswith("╭"))  # noqa: E731
     assert top(three) == top(four) + 1 and three[:top(four)] == four[:top(four)], "one row less is covered"
     t.send("\x1b")
@@ -108,7 +108,7 @@ def test_output_that_comes_while_the_list_is_open(start):
     t.send("\x1b")
     t.send(":help\r")  # fills the screen: the box is at the bottom from here
     t.until(":w         send the task")
-    open_list(t)
+    open_list(t, ":re")       # four commands: one row less than the task prints, so its first row shows above them
     assert ":remember" in t.screen
     t.until("Looking.")       # printed above the box, under what the box covers
     assert ":remember" in t.screen and len(t.screen.split("\n")) == ROWS, "the list is still open, at the bottom"
@@ -264,9 +264,9 @@ def test_the_list_takes_the_free_rows_above_a_box_held_at_the_bottom(start):
     t = start("ponder")
     held_at_the_bottom(t)
     before, scrolled = cells(t), len(t.past)
-    open_list(t)
+    open_list(t, ":re")  # four commands, as many as there are free rows
     now = rows_of(t)
-    assert [row.split()[0] for row in now[-5:-1]] == [":run", ":review", ":rewind", ":remember"] and now[-6] == ":r"
+    assert [row.split()[0] for row in now[-5:-1]] == [":review", ":rewind", ":remember", ":restart"] and now[-6] == ":re"
     assert len(t.past) == scrolled and sum(row.startswith("✓ completed") for row in now) == sum(row.startswith("✓ completed") for row in rows_of_cells(before))
     t.send("\x1b")
     t.pump(0.5)

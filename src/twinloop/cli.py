@@ -11,7 +11,7 @@ import stat
 import sys
 from pathlib import Path
 
-from twinloop import projectdoors, rewind, sandbox, sites
+from twinloop import projectdoors, restart, rewind, sandbox, sites
 from twinloop.auth import AuthError, preflight
 from twinloop.config import ConfigError, config_path, load_config
 from twinloop.engines import ENGINES, make_engine
@@ -297,6 +297,7 @@ async def amain(args: argparse.Namespace) -> int:
     else:
         repl = Repl(engine, log, PlainInput(await _make_readline()), gate=gate, memory=memory)
     repl.context, repl.goal_config = context, goals
+    repl.started = tuple(restart.options(args))
 
     def agents_folders() -> list[Path]:
         """Where the agent can put a program or a settings file."""
@@ -351,6 +352,10 @@ async def amain(args: argparse.Namespace) -> int:
             if args.resume and not turns:
                 repl.r.warn(f"no logged tasks for conversation {cid}; resuming it anyway")
             await repl.adopt(cid, turns, load_todo(log.path.parent, cid))
+    if restart.CAME_BACK and not args.task:  # by `:restart`: one line, and the conversation isn't printed again
+        restart.CAME_BACK = False
+        repl.restarted = restart.line(cid if repl.engine.conversation_id else None, len(repl.turns), rewound is not None)
+        repl._pending_transcript = None
     try:
         if args.task:
             repl.flush_transcript()
@@ -383,8 +388,16 @@ async def amain(args: argparse.Namespace) -> int:
 
 
 def main(argv: list[str] | None = None) -> None:
+    restart.at_start(sys.argv[0])
     try:
-        sys.exit(asyncio.run(amain(parse_args(argv))))
+        while True:
+            code = asyncio.run(amain(parse_args(argv)))
+            failed = restart.go()  # after `:restart` the new copy takes over here, and this doesn't come back
+            if failed is None:
+                sys.exit(code)
+            why, argv = failed
+            restart.as_at_start()
+            print(clean(f"twinloop: the new copy couldn't start ({why}): the one that ran goes on"), file=sys.stderr)
     except KeyboardInterrupt:  # Ctrl+C before the chat starts (e.g. at the trust question)
         print("\ntwinloop: interrupted", file=sys.stderr)
         sys.exit(130)

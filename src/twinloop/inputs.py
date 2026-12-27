@@ -98,6 +98,7 @@ COMMANDS = {
     f"{PREFIX}remember": "remember <text> (-u: about you, all projects)",
     f"{PREFIX}forget": "forget <text>: find matching notes, d deletes",
     f"{PREFIX}help": "list commands",
+    f"{PREFIX}restart": "end twinloop and start it again in this conversation, with the same options (after you reinstalled it); installs nothing",
     f"{PREFIX}exit": "quit",
 }
 
@@ -803,6 +804,10 @@ class PromptInput:
         """Messages that weren't sent after all: into the box, before what's there."""
         rest = self._draft.text
         self._draft = Document(text + ("\n\n" + rest if rest.strip() else ""))
+
+    def draft(self) -> str:
+        """The unsent text, which stays: `:restart` won't lose it."""
+        return self._draft.text
 
     def take_draft(self) -> str:
         """The unsent text, for `:goal` typed after it."""
