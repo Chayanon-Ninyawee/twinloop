@@ -610,11 +610,13 @@ The keys:
   same web host. Identical requests that are already waiting are allowed with it. A command on your computer
   asks again once the agent changes code it could run. Protected files and high-risk actions don't offer this.
 - `t` allows a web page and trusts its site from now on, in this project: it becomes a line in your settings.
+- `t` at a command for your computer writes the line that lets exactly this command run without asking, in this project.
+  It lasts, so it takes a second key: twinloop shows the line and the file, and only `y` writes it (see below).
 - `n` (or Enter) denies it.
 - `e` denies it and asks you for a reason, which is sent to the agent, for example "use pytest -x instead".
 - `v` shows the whole action, then asks again.
 
-When an approval is waiting, the terminal bell rings. If you haven't answered after 10 seconds, you also get a
+When an approval is waiting, the terminal bell rings. If you haven't answered after 10 seconds (`notify_seconds`, below), you also get a
 desktop notification, and later a mail if you [turned that on](#mails-while-youre-away-notify). If nobody answers within `approval_timeout` (2 minutes by default), the action is denied, and
 the agent is told to carry on with the rest of the task and list what still needs your approval at the
 end. So a missing answer never runs anything, and it doesn't stall the task either.
@@ -650,8 +652,24 @@ first, and check it's really needed. If it is, the agent runs it again and you'r
 blocked for good because of the count.
 
 **A command you're asked for again and again.** When a command for your computer could be allowed for good, the question says the
-line for it: `commands = ["..."]` under `[doors]`, which you add with `:config`. No key writes it, and the line is missing when such
-a command can't be allowed: one that starts other programs (`uv run`, `sh -c`, `sudo`), `git`, or one that names the project.
+line for it: `commands = ["..."]` under `[doors]`. Write it yourself with `:config`, or press `t` there:
+
+```
+  this line would be written under [doors] in /home/you/app/.twinloop.local.toml:
+    commands = ["systemctl --user restart myapp"]
+  then exactly this command runs on your computer without asking, in this project, until you take the line out
+y write this line and run the command · any other key writes nothing
+```
+
+- **Only `y` writes it.** Any other key, Enter, or no answer writes nothing, and the question is open again for `y`, `n` and the rest.
+- After `y` the line is in your own file for this project (`.twinloop.local.toml`, with your comments kept), the command runs as after a
+  plain `y`, and the same command doesn't ask again. It counts like a line you wrote with `:config`: the next start asks nothing.
+- It allows exactly these words, with the program as it is now. If that file changes, the command asks again. Take the line out to end it.
+- **Only your two keys do this.** The line is made by twinloop from the command that asks, never from the agent's words, and the agent has
+  no way to write it: a `commands` line that gets into the file any other way asks you at the next start, as before.
+- If the line can't be written (a mistake in the file, or the program changed meanwhile), the command runs once and twinloop says why.
+- `t` and the line are missing when such a command can't be allowed: one that starts other programs (`uv run`, `sh -c`, `sudo`), `git`,
+  one that names the project, a high-risk one, or one whose program the agent can change.
 
 Long commands that would need your approval (several lines, more than 4 chained commands, or commands nested in
 other commands: `$(...)`, `sh -c`, `eval`, `xargs`, `find -exec` ...) are sent back to the agent to split, without asking
@@ -665,6 +683,7 @@ nudge_after = 3             # questions in a task before the next is sent back t
 chain = 4                   # a command that chains more than this is sent back to be split
 reading_minutes = 5         # each v in a question gives you at least this long
 max_reading_minutes = 30    # all of them together
+notify_seconds = 10         # a question waits this long before the desktop notification; 0: at once. The bell rings at once anyway
 ```
 
 None of them allows anything: whatever isn't sent back, asks. A wrong value stops twinloop at the start, with the reason.
@@ -775,7 +794,8 @@ kvm      = true                                    # faster virtual machines, le
 - Not while a task runs. `:config user` applies from the next start of twinloop, and a mistake there is named at once.
 - `path`, `images`, `kvm`, `without_tools` and a tool by path name places on your computer, so they go into your own file. The shared file
   names a folder (`{ name = "library", access = "read", why = "shared types" }`) and each of you says where it is.
-- A yes to `t` at a web page writes the `sites` line for you, and keeps your comments.
+- A yes to `t` at a web page writes the `sites` line for you, and keeps your comments. `t` and then `y` at a command for your computer
+  write its `commands` line the same way.
 - `:access` lists what is open, with the file that asked for it. `:mcp` shows the MCP servers and their tools.
 
 Coming from the commands (`:open`, `:tools`, `:allow`, `:sites`, `:vm`, `:mcp add`)? At the first start, what you had opened with them is written

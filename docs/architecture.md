@@ -362,7 +362,14 @@ form in `CLAUDE.md` still binds, and nothing here loosens it.
   `configfile.write` (never through a link) and only then calls `edited()`. A line that was there before, whoever wrote it, still asks at start.
 - A text that doesn't parse is never written. `:config` waits while a task runs, like every command that changes something.
 - `configfile.add()` (tomlkit, so comments stay) writes one entry: for `t` at a web page (`Repl._site_to_config`, with the answer recorded so
-  the next start doesn't ask) and for `projectdoors.move()`.
+  the next start doesn't ask), for `t` at a command (below) and for `projectdoors.move()`.
+- `t` at a command on your computer. The gate puts the line on the question (`ApprovalNeeded.line`, from `commanddoor.line_for`; none for a
+  push, changed files or high risk), and can do no more: the event has no method that writes it. `Repl.ask` offers `t` only with a line;
+  `Repl._confirm_line` shows the line and the file and reads one more key in the approval prompt, where only `y` counts. Then, if the
+  question is still open, `Repl._line_to_config` calls `projectdoors.command_key()` (only `ui.py` may: `test_run.py`), which checks
+  `line_for` again, writes the entry with `configfile.add`, pins the program with `commanddoor.allow` and records the yes under the same
+  `Want.key` the file gives at start, so it counts exactly like a line written with `:config`. Only then is the question answered with a
+  plain yes. A failure anywhere allows the command once and nothing more.
 - `projectdoors.move()` runs once per project (`projectfile.moved`, in `config_moved.json`), from `cli.py` before `Doors.run()`: what was opened
   by command before this design is written into the local file with a yes each, and tools twinloop found that you took out become
   `without_tools`. It opens and closes nothing. After it, tools added "everywhere" and the old list of sites for all projects no longer count here.
@@ -426,6 +433,7 @@ The offline suite runs up to 12 tests at once (`pytest-xdist`; `tests/conftest.p
 | `:access` | `test_abilities.py` |
 | Commands on your computer without asking (`commands` in the settings) | `test_command_door.py` |
 | `[approvals]` in the user config (questions before one goes back, chained commands, reading time), and the settings line a question names for a command that could be allowed | `test_approvals_config.py` |
+| `t` and then `y` at a command on your computer write its `commands` line (what is written and where, nothing without `y`, no `t` for what can't be allowed, a line from elsewhere still asks), and `notify_seconds` under `[approvals]` | `test_command_key.py` |
 | `:run`, and `:run!` (its output for the agent: only when you say so, once, as data, start and end of a long one) | `test_run.py` |
 | `git push` | `test_push_door.py` |
 | Folders to read (`folders`) | `test_folderdoor.py` |

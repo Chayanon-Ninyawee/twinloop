@@ -212,7 +212,7 @@ What must hold:
      an analysis error counts as high. Answers are single keys, with no delays or typed words. `shelldata.mask()` must
      prove a word harmless; anything unclear stays visible. Access grants (`risk.ACCESS_PATHS` / `ACCESS_COMMANDS`) are
      always high + host, named first; never weaken that. `rules.Approvals` (`[approvals]`, user config only) sets how often and
-     how long it asks, never what is allowed. `ApprovalNeeded.line` (`commanddoor.line_for`) is only shown: no key writes it. Tests: `test_risk.py`; add a case for every new risk pattern.
+     how long it asks, never what is allowed. `ApprovalNeeded.line` (`commanddoor.line_for`): only the user's `t` then `y` writes it (`projectdoors.command_key`, from `ui.py` alone). Tests: `test_risk.py`; add a case for every new risk pattern.
    - Planted code (details in `docs/architecture.md`, "Rules in full"): approvals warn about what the agent changed
      (`undo.changed_since()`); `ApprovalNeeded._diff` is never logged. `githooks.commit_runs_code()` decides if a commit counts; any doubt means it does. Add a case
      to `test_risk.py` for every new wrapper or nesting form (`shellscan.py`).
