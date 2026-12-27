@@ -255,6 +255,11 @@ class Box:
         """Project files that never go in."""
         return set() if self.show_secrets else set(secretfiles.hidden_files(self.project))
 
+    def in_git(self) -> list[str]:
+        """Files with a secret name that are in the box all the same, because
+        they are committed to git: for the line at start and `:access`."""
+        return [] if self.show_secrets else [f for f in secretfiles.in_git(self.project) if not self._unreadable(f)]
+
     def kept_back(self) -> list[str]:
         """Files of yours that aren't in the box, for `:access`."""
         rules = [] if not self.unread else [r for r in self._scan("project") if self._unreadable(r)]

@@ -11,7 +11,7 @@ import stat
 import sys
 from pathlib import Path
 
-from twinloop import projectdoors, restart, rewind, sandbox, sites
+from twinloop import access, projectdoors, restart, rewind, sandbox, sites
 from twinloop.auth import AuthError, preflight
 from twinloop.config import ConfigError, config_path, load_config
 from twinloop.engines import ENGINES, make_engine
@@ -235,6 +235,8 @@ async def amain(args: argparse.Namespace) -> int:
     try:
         gate = PermissionGate(project, log, approval_timeout=timeout, max_steps=args.max_steps, rules=rules, box=boxed, box_config=limits, approvals=approvals)
         await gate.fill_box()  # before the engine starts in it
+        for line in await asyncio.to_thread(access.secrets_in_git, gate):
+            print(clean(f"twinloop: {line}"), file=sys.stderr)
         await projectdoors.move(project, gate, log)  # once: what you opened by command becomes lines in your own file
         await projectdoors.Doors(project, gate, log).run()
     except (OSError, ValueError) as exc:

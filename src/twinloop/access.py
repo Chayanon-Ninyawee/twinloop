@@ -80,11 +80,26 @@ def who_asked(gate: Any) -> list[Section]:
             add("site", host, f"open pages on {host}")
     for w, a in answers:
         if a.yes and rules and (w.kind == "setting" and str(getattr(rules, w.what, None)) == w.how
-                                or w.kind == "allow" and w.what in map(str, rules.allow)):
+                                or w.kind == "allow" and w.what in map(str, rules.allow)
+                                or w.kind == "not_secret" and w.what in rules.not_secret):
             lines.append(f"{w.title} · {a.file} asked, you said yes")
     no = [f"{w.title} · {a.file}" for w, a in answers if not a.yes and w.what not in now]
     return [(title, found) for title, found in (("What you opened, and who asked for it", lines),
                                                 ("Asked for, and you said no", no)) if found]
+
+
+def secrets_in_git(gate: Any) -> list[str]:
+    """One line for the project, and one for each folder you opened, that has
+    files with a secret name committed to git: the agent can read those."""
+    from twinloop.secretfiles import in_git_line
+
+    if gate.box is None or gate.shop is None:
+        return []
+    out = [in_git_line(found)] if (found := gate.box.in_git()) else []
+    for box in gate.shop.folders:
+        if found := box.in_git():
+            out.append(in_git_line(found, f" in {short(str(box.project), gate.shop.home)}"))
+    return out
 
 
 def rules_from(gate: Any) -> list[Section]:
@@ -130,6 +145,10 @@ def sections(gate: Any, mounts: list[Mount], preview: Callable) -> list[Section]
             lines.append(f"reads    {text} · {title}")
     if hidden:
         lines.append(f"         {hidden} file{'s' * (hidden != 1)} in those look like secrets or are sockets, and are empty in the box")
+    for box, where in ((shop.copy, ""), *((b, f" in {short(str(b.project), home)}") for b in shop.folders)):
+        if found := box.in_git():
+            lines.append(f"reads    files named like secrets{where}, because they are in git: {_some(found)} · take one out of git "
+                         "(git rm --cached) and it stays out of the box")
     if gate.subagents is not None:
         lines.append(f"starts   sub-agents, up to {gate.subagents.cfg.at_once} at once · they only read what it can read here, and end with the task")
     if gate.questions is not None and preview("Question", {"question": "?", "choices": ["1", "2"]})[0].verdict is Verdict.ALLOW:
