@@ -491,8 +491,8 @@ twinloop refuses to start, and says why, when a box can't protect you: the proje
 
 #### Good to know
 
-- `/tmp` in the box is its own, kept for one twinloop session and deleted once unused for two days. So is
-  localhost: the agent can start a server and test it, but can't reach servers on your computer.
+- `/tmp` in the box is its own, kept for one twinloop session and deleted once unused for two days: in the
+  background after a later start, which never waits for it, with one line if it was a lot. Localhost is its own too: the agent can start a server and test it, but can't reach servers on your computer.
 - There's no network, no D-Bus or ssh-agent, a cleared environment, and no way to type into your terminal.
 - Empty folders aren't copied in, like with a git clone.
 - Folders more than 200 deep, or more than 4 GiB of new files, can't come out: twinloop says so and the work stays in the box.

@@ -52,6 +52,13 @@ that same list.
 | `/dev/kvm` | only with `kvm = true` in your own file |
 | `/tmp`, its own localhost | private |
 
+The `/tmp` of a session is `tmp-<session>` in twinloop's state folder, with a mark `tmp-<session>.used` beside it that twinloop
+writes when the session uses the folder and when it ends (commands in the box can't reach the mark). `sandbox.clean_tmp` deletes
+folders whose mark is older than two days: in a daemon thread that `Repl.clean_old_tmp` starts once the start is through, so no
+prompt, task or exit waits for it. It never takes the running session's folder, renames a folder to `gone-tmp-…` before it
+deletes it (a cleanup that was cut off is finished by the next one, whatever the folder's time says), and a folder without
+a mark, from an older twinloop, goes by its own time. `session_tmp()` itself deletes nothing.
+
 The sandbox before it did the opposite: it showed the whole computer read-only and hid parts.
 
 One box stays open while twinloop runs. It has limits for memory, number of processes and disk.

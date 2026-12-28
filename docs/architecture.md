@@ -559,6 +559,7 @@ The offline suite runs up to 12 tests at once (`pytest-xdist`; `tests/conftest.p
 | Installs | `test_installs.py`, with a fake registry (`-m live`: the real ones) |
 | Installs: fresh packages for a check | `test_fresh_packages.py` |
 | Undo | `test_edit_undo.py`, `test_box.py`, `test_old_attacks.py` |
+| Old `/tmp` folders of the box (`sandbox.clean_tmp`) | `test_tmp_cleanup.py` |
 | Memory, and its exception in the rules | `test_memory.py` |
 | Commits that notes name: the lookup, and cleanup edits that are refused | `test_memory_facts.py` |
 | Checking code before a yes | `test_review.py` |
