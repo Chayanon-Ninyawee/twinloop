@@ -196,8 +196,9 @@ def test_old_tmp_folders_are_removed_without_following_links(proj):
     (old / "locked").mkdir()
     (old / "link").symlink_to(proj / "src")
     (old / "locked").chmod(0)
-    os.utime(old, (1, 1))
+    os.utime(state / "tmp-1.used", (1, 1))  # twinloop's own mark says how old it is (tests/test_tmp_cleanup.py)
     new = sandbox.session_tmp(state, 2)
+    assert sandbox.clean_tmp(state, 2) == (1, 0)
     assert new.is_dir() and not old.exists() and (proj / "src/a.py").exists()
 
 

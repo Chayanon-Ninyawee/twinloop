@@ -502,6 +502,7 @@ class Workshop:
         return both
 
     async def close(self) -> None:
+        sandbox.used_tmp(self.copy.state, self.session)  # its /tmp is kept two days from now
         await self.open.close()
 
     # -- packages --------------------------------------------------------------------

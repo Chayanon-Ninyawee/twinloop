@@ -4,6 +4,7 @@ the projects it can't be used for. workshop.py and wall.py build the box.
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import os
 import shutil
@@ -139,30 +140,101 @@ def state_dir(create: bool = False) -> Path:
 
 
 TMP_KEPT_SECONDS = 2 * 24 * 3600
+TMP_MANY = 10_000  # files: from here on the cleanup says what it deleted
+USED = ".used"  # tmp-<session>.used, next to the folder: when twinloop last used it. Commands in the box can't reach it.
+GONE = "gone-"  # a folder that is being deleted: never used again, whatever its age
 
 
 def session_tmp(state: Path, session: int | None) -> Path | None:
     """The box's /tmp for this twinloop session. Only commands in the box
-    ever read it. Also deletes those of sessions unused for two days."""
+    ever read it. It deletes nothing: clean_tmp() does, off the start path."""
     if session is None:
         return None
     mine = state / f"tmp-{int(session)}"
+    used_tmp(state, session)  # first: a folder with a fresh mark is never cleaned up
     mine.mkdir(mode=0o700, exist_ok=True)
     mine.chmod(0o700)  # a command may have changed it
-    os.utime(mine)
-    for other in state.glob("tmp-*"):
-        try:
-            if other != mine and time.time() - other.lstat().st_mtime > TMP_KEPT_SECONDS:
-                remove_tree(other)
-        except OSError:
-            continue
     return mine
 
 
-def remove_tree(path: Path) -> None:
+def used_tmp(state: Path, session: int | None) -> None:
+    """Now: when a session uses its /tmp, and when it ends."""
+    if session is None:
+        return
+    mark = state / f"tmp-{int(session)}{USED}"
+    try:
+        fd = os.open(mark, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    except OSError:
+        return
+    try:
+        os.utime(fd)
+    finally:
+        os.close(fd)
+
+
+def clean_tmp(state: Path, session: int | None, now: float | None = None) -> tuple[int, int]:
+    """Delete the /tmp of sessions unused for two days: (folders, files in
+    them). Slow with many files, so never on the way to the prompt. The age
+    is that of the mark twinloop wrote, not of the folder: deleting changes
+    the folder's own. Never this session's."""
+    now = time.time() if now is None else now
+    mine = f"tmp-{int(session)}" if session is not None else ""
+    folders = files = 0
+    try:
+        names = sorted(os.listdir(state))
+    except OSError:
+        return 0, 0
+    for name in names:
+        path = state / name
+        try:
+            if name.startswith(GONE + "tmp-"):  # an earlier cleanup was cut off
+                pass
+            elif name.startswith("tmp-") and name.endswith(USED):
+                if name != mine + USED and not os.path.lexists(state / name[:-len(USED)]) and now - path.lstat().st_mtime > TMP_KEPT_SECONDS:
+                    path.unlink()
+                continue
+            elif name.startswith("tmp-") and name != mine and not path.is_symlink() and path.is_dir():
+                mark = state / (name + USED)
+                # No mark: from a twinloop before there were marks, which may still run.
+                at = (mark if os.path.lexists(mark) else path).lstat().st_mtime
+                if now - at <= TMP_KEPT_SECONDS:
+                    continue
+                gone = state / (GONE + name)
+                if os.path.lexists(gone):
+                    files += _remove_counting(gone)
+                os.rename(path, gone)  # from here on it's deleted, also by a later start
+                with contextlib.suppress(OSError):
+                    mark.unlink()
+                path = gone
+            else:
+                continue
+            files += _remove_counting(path)
+            folders += not os.path.lexists(path)
+        except OSError:
+            continue
+    return folders, files
+
+
+def _remove_counting(path: Path) -> int:
+    if not path.is_symlink() and path.is_dir():
+        return remove_tree(path)
+    path.unlink()
+    return 1
+
+
+def cleaned_line(folders: int, files: int) -> str:
+    """What the user reads after a big cleanup, or nothing."""
+    if files < TMP_MANY:
+        return ""
+    return f"deleted the /tmp of {folders} earlier session{'s' * (folders != 1)} of the box, unused for two days: {files:,} files"
+
+
+def remove_tree(path: Path) -> int:
     """Delete a tree even where the command (or overlayfs's work dir) left
-    folders without permissions."""
-    for root, dirs, _files in os.walk(path, topdown=True):
+    folders without permissions. Returns how many files it found there."""
+    n = 0
+    for root, dirs, files in os.walk(path, topdown=True):
+        n += len(files)
         for d in dirs:
             p = os.path.join(root, d)
             if not os.path.islink(p):
@@ -171,3 +243,4 @@ def remove_tree(path: Path) -> None:
                 except OSError:
                     pass
     shutil.rmtree(path, ignore_errors=True)
+    return n

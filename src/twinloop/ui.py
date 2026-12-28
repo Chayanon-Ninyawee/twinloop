@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import collections
+import contextlib
 import dataclasses
 import os
 import re
@@ -1547,6 +1548,29 @@ class Repl:
     @property
     def _in_box(self) -> bool:
         return getattr(self.gate, "box", None) is not None
+
+    def clean_old_tmp(self) -> Any:
+        """Delete the /tmp of old sessions of the box, in a thread of its own
+        that nothing waits for: not the prompt, a task or the end of twinloop.
+        A big cleanup is told before the next prompt."""
+        import threading
+
+        from twinloop import sandbox
+
+        if not self._in_box:
+            return None
+        state, session = self.gate.box.state, self.gate.started_ns
+        loop = asyncio.get_running_loop()
+
+        def work() -> None:
+            line = sandbox.cleaned_line(*sandbox.clean_tmp(state, session))
+            if line:
+                with contextlib.suppress(RuntimeError):  # twinloop ended meanwhile
+                    loop.call_soon_threadsafe(self._notes.append, line)
+
+        thread = threading.Thread(target=work, name="twinloop-old-tmp", daemon=True)  # daemon: the end never waits for it
+        thread.start()
+        return thread
 
     async def fill_box(self) -> None:
         if not self._in_box:
@@ -3164,6 +3188,7 @@ class Repl:
             self._skill_notes(after=True)
             await self.look_for_waiting()
         self._mail_problems()
+        self.clean_old_tmp()  # only now: nothing before the prompt waits for it
         while not self.exit_requested:
             for note in self._notes:
                 self.r.dim(note)

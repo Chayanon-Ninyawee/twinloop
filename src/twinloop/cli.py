@@ -370,6 +370,7 @@ async def amain(args: argparse.Namespace) -> int:
     try:
         if args.task:
             repl.flush_transcript()
+            repl.clean_old_tmp()
             task = " ".join(args.task)
             if sys.stdin.isatty():
                 remember(task)
