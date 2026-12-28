@@ -419,6 +419,26 @@ check: uv run pytest -q tests/test_json.py tests
 freeze: tests/conftest.py pyproject.toml
 ```
 
+Or all at once: paste several into the command line (Esc, then `:`), each beginning with a line `:goal`:
+
+```
+:goal add a --json option, documented in the README
+check: uv run pytest -q tests/test_json.py tests
+
+:goal add a --csv option
+check: uv run pytest -q tests/test_csv.py tests
+freeze: tests/conftest.py
+```
+
+- twinloop shows the list as it read it: each goal's first line, its check and its frozen files. Between tasks one `y` adds them all, and the
+  first starts if nothing is before it; any other key adds none. While a task or a goal runs nothing is asked: they wait their turn, and
+  `:goal remove <n>` takes one out.
+- All or none: if one has no check, or starts with a command word such as `continue`, none is added, twinloop names it, and your text is
+  back in the command line to correct. A line that starts with `:goal` always begins a new goal. At most 30 at once.
+- **The command line grows with a long text**, up to most of the screen, and then scrolls: ↑ ↓ and PgUp PgDn move in it. The status line
+  says where you are and how many goals it holds (`line 34 of 120 · 6 goals`), and `:goal`, `check:` and `freeze:` are coloured the way
+  twinloop will read them. A paste that starts with `:` replaces the `:` that is there.
+
 - **When it starts.** If nothing is running and nothing is before it, at once, in the conversation you're in. If a task or a goal runs,
   other goals wait, or a goal stopped with its work in the box, it waits its turn, and twinloop says so. A goal that starts after another
   gets a conversation of its own.

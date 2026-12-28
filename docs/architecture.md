@@ -531,6 +531,20 @@ A rule for a tool nobody knows never matches, so `deny = ["Bsh(git push*)"]` or 
   it changed something, `ui.LINT_ROUNDS` times at most in one run. The prompt tells it its steps and to write a page with one Write. One cleanup
   at a time: it works in the agent's box on one copy of the notes, and `index.md` and merges span pages.
 
+## Several goals in one command (`goalqueue.blocks`, `Repl._new_goals`)
+
+- **Reading.** `goalqueue.blocks()` cuts what follows `:goal` at every further line that starts with `:goal` (the whole word, at the start of
+  the line). More than one part: `several()` reads each with `its_own()`, as a goal typed alone, and refuses all of them if one can't be
+  worked on or starts with a word of `ONLY_ALONE` (`continue`, `drop` ...). No more than `MOST_AT_ONCE`.
+- **The yes.** `show_several()` prints what was read. Between tasks `Repl._new_goals` asks once with an approval prompt (`y`, else none), because
+  the first goal would start at once. While a task runs it asks nothing, since no key of the box you type in may answer: they only wait.
+  `put_several()` is `put()` for each, with one line for all. Only ui.py calls these, with what you typed.
+- **Refused text** goes back with `PromptInput.put_back_command()`: the next prompt opens the command line with it.
+- **The command line** (`inputs.py`): its window is as high as `_cmd_rows()` allows (the screen less `CMD_LEAVES` rows, at least `CMD_ROWS` where
+  the screen has them) and scrolls with the cursor. `_cmd_place()` gives the status line "line n of m · k goals"; `goal_starts()` and
+  `CommandLexer` count and colour goals with the same pattern as `blocks()`. A paste there is normalised like one into the box, and one
+  that starts with `:` replaces a lone `:`. `_echo_cmd()` prints one line for several goals, since the list follows.
+
 ## Which tests cover what
 
 Tests that `CLAUDE.md` names itself aren't repeated here.
@@ -587,6 +601,7 @@ The offline suite runs up to 12 tests at once (`pytest-xdist`; `tests/conftest.p
 | Goal drafts | `test_goal_draft.py` |
 | A goal waits for the usage limit (agent, reviewer, tester, sub-agents; the setting, Ctrl+C, the mail, what the SDK engine reads) | `test_limit_wait.py` |
 | The list of goals (`:goal` starts or waits, `continue`, `aside`, `move`, `remove`; `:queue` is gone) | `test_goal_queue.py` |
+| Several goals in one command, and the command line that holds them | `test_goals_at_once.py` |
 | Mails, `:notify` | `test_notify.py` (with a fake mail program) |
 | Sub-agents | `test_subagents.py` |
 | Questions of the agent | `test_questions.py` |
