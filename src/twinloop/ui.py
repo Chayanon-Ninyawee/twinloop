@@ -1670,7 +1670,9 @@ class Repl:
         busy = self.running or self.goal is not None or self.queue_run is not None
         word, _, rest = arg.partition(" ")
         rest = rest.strip()
-        if arg in ("always on", "always off"):
+        if len(parts := goalqueue.blocks(arg)) > 1:
+            await self._new_goals(arg, parts, busy)
+        elif arg in ("always on", "always off"):
             self.r.warn(f"{PREFIX}goal always is gone: always_continue = true or false under [goal] in your settings now · {PREFIX}config user "
                         "opens them in your editor")
         elif not arg:
@@ -1750,6 +1752,35 @@ class Repl:
         item = goalqueue.put(self, goal, check, freeze, starts=not busy and not before, draft=draft)
         if not busy and not before:
             await goalqueue.start(self, here=item)
+
+    async def _new_goals(self, arg: str, parts: list[str], busy: bool) -> None:
+        """Several goals in one command, each beginning with a line `:goal`.
+        All or none. Between tasks the first would start at once, so one key
+        confirms the list as it was read; while a task runs they only wait,
+        and no key of the box you're typing in is taken for an answer."""
+        try:
+            goals = await goalqueue.several(self, parts, fill=not busy)
+        except ValueError as exc:
+            self.r.warn(f"none was added: {exc}")
+            if hasattr(self.input, "put_back_command"):
+                self.input.put_back_command(f"{PREFIX}goal {arg}")
+                self.r.dim("  your text is back in the command line")
+            return
+        goalqueue.show_several(self, goals)
+        before = self._saved_goal().goal or any(i.state == goalqueue.WAITING for i in goalqueue.load(self.gate.box.dir))
+        starts = not busy and not before
+        if not busy:
+            then = "the first starts now, the others follow" if starts else "they wait their turn"
+            ans = await self.read_line(f"  y add these {len(goals)} goals ({then}) · Enter don't ", "approval")
+            if (ans or "").strip().lower() != "y":
+                self.r.dim("  none was added")
+                if hasattr(self.input, "put_back_command"):
+                    self.input.put_back_command(f"{PREFIX}goal {arg}")
+                    self.r.dim("  your text is back in the command line")
+                return
+        items = goalqueue.put_several(self, goals, starts)
+        if starts:
+            await goalqueue.start(self, here=items[0])
 
     async def _continue_goal(self, saved: Saved, more: str) -> None:
         """`:goal continue`, with your answer (the reviewer sees it too), and

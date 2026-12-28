@@ -148,6 +148,60 @@ def split(text: str) -> tuple[str, str | None, list[str] | None]:
     return "\n".join(lines).strip(), own.get("check"), None if freeze is None else [] if freeze.lower() == "none" else freeze.split()
 
 
+NEXT_GOAL = re.compile(r"^:goal(?:[ \t]+|$)", re.MULTILINE)  # as you paste it: each goal is a command of its own
+MOST_AT_ONCE = 30
+ONLY_ALONE = ("also", "move", "remove", "continue", "out", "drop", "aside", "draft", "always")
+
+
+def blocks(text: str) -> list[str]:
+    """What follows `:goal`, as several goals if further lines start with
+    `:goal`: the text of each. One: it's a single goal, as ever."""
+    return [part.strip() for part in NEXT_GOAL.split(text)]
+
+
+async def several(ui: Any, parts: list[str], fill: bool = True) -> list[tuple[str, str, list[str]]]:
+    """Each with its own check and frozen files, or a ValueError that names
+    the one that can't be worked on: then none of them is taken."""
+    if len(parts) > MOST_AT_ONCE:
+        raise ValueError(f"these are {len(parts)} goals, and at most {MOST_AT_ONCE} can be sent at once")
+    out = []
+    for n, part in enumerate(parts, 1):
+        word = part.split(None, 1)[0] if part.strip() else ""
+        try:
+            if word in ONLY_ALONE:
+                raise ValueError(f"it starts with the command word {word!r}, and only new goals can be sent together")
+            out.append(await its_own(ui, part, fill=fill and not any(f for _, _, f in out)))  # your files are taken in once
+        except ValueError as exc:
+            raise ValueError(f"goal {n} of {len(parts)} ({_short(part) or 'empty'}): {exc}") from None
+    return out
+
+
+def show_several(ui: Any, goals: list[tuple[str, str, list[str]]]) -> None:
+    """Each goal's first line, and its check and frozen files in full: what a yes is for."""
+    ui.r.line(f"{len(goals)} goals, as twinloop read them:", "bold")
+    for n, (goal, check, freeze) in enumerate(goals, 1):
+        lines = goal.splitlines()
+        ui.r.line(f"  {n}  {_short(lines[0])}" + (f"  ({len(lines)} lines)" if len(lines) > 1 else ""))
+        ui.r.line(f"      check: {shown(check)}")
+        ui.r.line(f"      frozen: {ui._some(freeze, 20) or 'nothing'}")
+
+
+def put_several(ui: Any, goals: list[tuple[str, str, list[str]]], starts: bool) -> list[Item]:
+    """To the end of the list, in your order. starts: the first is worked on right away."""
+    items = [put(ui, *goal, starts=True) for goal in goals]  # quiet: one line for all of them
+    total = len(load(ui.gate.box.dir))
+    first = total - len(items) + 1 + bool(starts)
+    waiting = len(items) - bool(starts)
+    ui.r.line(f"  {waiting} goal{'s' * (waiting != 1)} wait{'s' * (waiting == 1)} their turn, as {first} to {total}" if waiting > 1 else
+              f"  1 goal waits its turn, as {total}", "green")
+    if ui.drops.kept:
+        ui.r.dim("  goals that wait can't keep files you dropped: each starts a new conversation. Copy what they need into the project")
+    for freeze in dict.fromkeys(tuple(i.freeze) for i in items):  # once for goals that freeze the same
+        ui.hint_unfrozen(list(freeze))
+    ui.r.dim("  :goal shows the list · :goal move <n> <to> · :goal remove <n>" + ("" if starts or ui.queue_run is not None else " · :goal continue works on them"))
+    return items
+
+
 def number(ui: Any, text: str) -> Item | None:
     """The goal with that number in the list, or None."""
     items = load(ui.gate.box.dir)
