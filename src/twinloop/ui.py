@@ -806,6 +806,8 @@ class Repl:
                 self.r.line(f"you're in the conversation with {n} task{'s' * (n != 1)}, {clean(name)}", "bold")
             if self._todo is not None and (step := self._todo.step()):
                 self.r.line(f"task list: {step} · {PREFIX}todo shows all of it")
+            if self.turns and self.turns[-1].ended and self._in_box and goalqueue.load(self.gate.box.dir):
+                self.r.dim(f"{PREFIX}goal lists your goals and how each ended")
 
     def rewound_here(self) -> bool:
         """You rewound in this run of twinloop and sent nothing since, and `-c` would go on from exactly there (for `:restart`)."""

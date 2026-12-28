@@ -44,6 +44,7 @@ class Turn:
     goal: bool = False
     at: datetime | None = None  # when it ended, if the log says
     cut: int | None = None  # `:rewind` to a message sent while it ran: only what came before its message number `cut`
+    ended: dict[str, Any] | None = None  # a goal: how twinloop said it ended (the log's goal_end), for the replay
 
     def add_work(self, work: dict[str, Any]) -> None:
         for mine, new in ((self.steps, work.get("steps")), (self.outside, work.get("outside")), (self.notes, work.get("notes"))):
@@ -149,6 +150,9 @@ def _walk(path: Path, skip: tuple[str, ...] = ()) -> Iterator[tuple[dict[str, An
             yield rec, None
         elif typ == "todo":
             steps = _todo_items(rec.get("items"))
+        elif typ == "goal_end":  # twinloop's own verdict, written after the goal's last round
+            if (whose := current or last) is not None:
+                whose.ended = _goal_end(rec)
         elif typ == "goal_round":  # the same task goes on (goal.py)
             if last is not None:
                 current, decisions = last, dict(last.approvals)
@@ -169,6 +173,12 @@ def _walk(path: Path, skip: tuple[str, ...] = ()) -> Iterator[tuple[dict[str, An
             last, current = current, None
             last.at = when(rec) or last.at
             yield rec, last
+
+
+def _goal_end(rec: dict[str, Any]) -> dict[str, Any]:
+    """Only what the replay prints, in known types: a log is text like any other."""
+    n = {k: rec.get(k) if type(rec.get(k)) is int and rec.get(k) >= 0 else 0 for k in ("rounds", "tokens")}
+    return {"reached": rec.get("reached") is True, "why": str(rec.get("why") or ""), **n}
 
 
 def _todo_items(items: Any) -> list[dict[str, str]]:

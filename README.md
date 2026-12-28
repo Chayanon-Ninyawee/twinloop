@@ -54,6 +54,9 @@ Below it, one line says which conversation you're in, by more than its id:
 you're in the conversation with 5 tasks, latest task 2026-12-20 14:03, began with: the login page hangs
 ```
 
+A task that was a goal ends with twinloop's own line about it (`✓ goal reached …` or `■ goal not reached: …`), as its log has it:
+the agent's last words above it aren't the verdict. `:goal` lists all your goals and how each ended.
+
 `:search continue` shows the same line, and after `:restart` it is part of the line that says twinloop was restarted.
 
 **When the engine no longer has the conversation.** Claude Code deletes old conversations after a while (30 days by default).

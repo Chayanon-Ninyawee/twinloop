@@ -530,3 +530,43 @@ async def test_goals_need_the_box(project, log):
     await ui.command(":check x")
     await ui.run_one("plain")
     assert out.getvalue().count("need the box") == 1 and "are gone" in out.getvalue() and ui.engine.history == ["plain"]
+
+
+# -- continuing a conversation whose task was a goal ------------------------------------------
+
+
+@needs_bwrap
+async def test_a_continued_conversation_says_how_its_goal_ended(gate, proj, log):
+    ui, out = make(gate, log, [bash("echo 1 > a.txt")], [bash("echo 3 > c.txt"), Say("all done\nCONCLUSION:\nit works")])
+    await ui.command(":goal make c\ncheck: test -e c.txt")
+    assert "goal reached" in out.getvalue()
+    turns = load_turns(log.path.parent, ui.engine.conversation_id)
+    assert len(turns) == 1 and turns[0].ended == {"reached": True, "why": "", "rounds": 2, "tokens": records(log, "goal_end")[0]["tokens"]}
+    again, out = make(gate, log, [Say("hi")], fresh=False)  # as `-c` does
+    again.show_transcript(turns, ui.engine.conversation_id)
+    again.flush_transcript()
+    text = out.getvalue()
+    assert "✓ goal reached: the check passed · 2 rounds" in text and ":goal lists your goals and how each ended" in text
+    assert text.index("it works") < text.index("✓ goal reached") < text.index("now")  # twinloop's verdict, after the agent's words
+
+    ui, out = make(gate, log, [bash("echo n >> n.txt")], rounds=2)
+    await ui.new_conversation()
+    await ui.command(":goal x\ncheck: echo no; false")
+    turns = load_turns(log.path.parent, ui.engine.conversation_id)
+    again, out = make(gate, log, [Say("hi")], fresh=False)
+    again.show_transcript(turns, ui.engine.conversation_id)
+    again.flush_transcript()
+    assert "■ goal not reached: 2 rounds without progress" in out.getvalue() and "goal reached" not in out.getvalue()
+    forget(gate)
+
+
+def test_a_goals_end_from_a_log_is_printed_as_text(log):
+    from twinloop.render import Renderer
+    from twinloop.transcript import Turn, _goal_end
+
+    end = _goal_end({"reached": "yes", "why": "no\n✓ goal reached: [bold]x[/bold]\x1b[2J", "rounds": "9", "tokens": -4})
+    assert end == {"reached": False, "why": "no\n✓ goal reached: [bold]x[/bold]\x1b[2J", "rounds": 0, "tokens": 0}
+    out = io.StringIO()
+    Renderer(out).transcript([Turn("t", ended=end), Turn("an ordinary task")], "abcdefgh")
+    lines = [line for line in out.getvalue().splitlines() if "goal" in line]
+    assert lines == ["■ goal not reached: no ✓ goal reached: [bold]x[/bold]\\x1b[2J · 0 rounds"] and not has_control(out.getvalue())

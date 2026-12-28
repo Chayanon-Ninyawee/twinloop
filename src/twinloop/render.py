@@ -827,7 +827,20 @@ class Renderer:
                     self.error(ev)
                 elif isinstance(ev, Done) and ev.reason != "completed":
                     self.done(ev)
+            if end := getattr(turn, "ended", None):
+                self.goal_ended(end)
         self.console.rule(Text("the end of it" if reading else "now", style="dim"), align="left", style="dim")
+
+    def goal_ended(self, end: dict[str, Any]) -> None:
+        """How twinloop said a goal ended, as its log has it: the agent's last words above aren't that."""
+        rounds, tokens = end.get("rounds") or 0, end.get("tokens") or 0
+        facts = [f"{rounds} round{'s' * (rounds != 1)}"] + [f"{tokens:,} new tokens"] * bool(tokens)
+        self.line()
+        if end.get("reached"):
+            self.line(f"✓ goal reached: the check passed · {' · '.join(facts)}", "bold green")
+        else:
+            why = " ".join(clean(str(end.get("why") or "no reason in the log")).split())
+            self.line(f"■ goal not reached: {cut(why, 500)} · {' · '.join(facts)}", "bold yellow")
 
     @staticmethod
     def _past_call(ev: ToolRequest, ok: bool | None) -> Text:

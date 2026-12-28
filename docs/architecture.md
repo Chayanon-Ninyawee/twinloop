@@ -156,6 +156,9 @@ Moved out of `CLAUDE.md`, which should stay short: all of it is in every task's 
 - **Which conversation** (`transcript.named()`): the latest `Turn.at` (the time of its `turn_end` record, or now for a task of this run) and the
   first message in one line, at most 80 characters of it. `Repl.flush_transcript()` prints it under the printed conversation (`-c`, `--resume`,
   `:search continue`), and `restart.line()` has it, because the new copy prints no conversation. The rule above the conversation keeps the id.
+- **A goal in a printed conversation**: the agent's last words aren't twinloop's verdict, so `transcript._walk` keeps the log's `goal_end`
+  record on the goal's `Turn` (`ended`: reached, why, rounds, tokens, in known types) and `Renderer.goal_ended()` prints it under that
+  task. The full report and the list of goals aren't printed again: `:goal` has the list. Tests: `test_goal.py`.
 - **Searching** (`search.py`, `:search`): `ended_tasks()` in `transcript.py` gives the finished tasks of one log, for `load_turns()` and
   the search. The first record says which project a log is about, so others aren't read, and tool output is skipped before it's parsed.
   `to_read()` makes a `Run` of a conversation, which the Repl shows in a `viewer.Screen` of its own (`PromptInput.view()`), without this
