@@ -191,17 +191,35 @@ class SlashCompleter(Completer):
                 yield Completion(name, start_position=-len(word), display_meta=meta)
 
 
+GOAL_START = re.compile(re.escape(PREFIX) + r"goal(?=\s|$)")  # at the start of a line: a pasted command can hold several goals
+GOAL_LINE = re.compile(r"[ \t]*(check|freeze):", re.IGNORECASE)
+
+
+def goal_starts(text: str) -> int:
+    """How many goals a command holds, as the command line counts them while you type. `:goal` decides for itself (goalqueue.blocks)."""
+    if not GOAL_START.match(text):
+        return 0
+    return sum(1 for line in text.split("\n") if GOAL_START.match(line))
+
+
 class CommandLexer(Lexer):
-    """Highlight the command word, but only when the input is a command."""
+    """Highlight the command word, but only when the input is a command. In a
+    `:goal` of several lines also where each goal begins, and its `check:` and
+    `freeze:` lines: that is how `:goal` will read it."""
 
     def lex_document(self, document):
         lines = document.lines
         cmd = known_command(document.text)
+        goals = bool(GOAL_START.match(document.text))
 
         def get_line(i):
             line = lines[i]
             if i == 0 and cmd:
                 return [("class:command", cmd), ("", line[len(cmd):])]
+            if goals and (m := GOAL_START.match(line)):
+                return [("class:command", m[0]), ("", line[m.end():])]
+            if goals and (m := GOAL_LINE.match(line)):
+                return [("class:command.part", m[0]), ("", line[m.end():])]
             return [("", line)]
 
         return get_line
@@ -274,6 +292,7 @@ STYLE = {
     "echo": "bold ansicyan",
     "echo.text": "",
     "command": "bold #af87ff",
+    "command.part": "#af87ff",
     # mode badge on the status line
     "mode.insert": "bold ansicyan",
     "mode.normal": "bold #af87ff",
@@ -306,6 +325,7 @@ HINTS = {
     "normal": f":w send · {PREFIX} command · i insert",
     "command": "Enter run · Ctrl+J new line · Tab complete · Esc cancel",
 }
+LONG_COMMAND = "Enter run · Ctrl+J new line · PgUp PgDn · Esc cancel"  # it has more lines than fit
 BUSY_HINTS = {
     "insert": "Ctrl+S queue message · Ctrl+C cancel task",
     "normal": f":w queue message · {PREFIX} command · i insert",
@@ -313,7 +333,8 @@ BUSY_HINTS = {
 }
 CHOOSING = "Tab or ↓ choose · Enter keep it"  # the list of files is open
 MENU_ROWS = 8
-CMD_ROWS = 12        # of the command line, before it scrolls
+CMD_ROWS = 12        # of the command line, before it scrolls: at least, on a screen that has them
+CMD_LEAVES = 10      # rows of the screen the command line leaves to the box above it, the status line and the output
 WATCH = "  Ctrl+O to watch"
 TYPING_PAUSE = 2.0   # an approval doesn't take the keyboard this soon after a key in the task box
 DROP_WAIT = 0.15     # some terminals send several dropped files one by one
@@ -427,7 +448,8 @@ class PromptInput:
             multiline=Condition(lambda: "\n" in self.cmd.text),  # then ↑↓ move in it; else they are its history
         )
         # As tall as its lines: a goal ends with a line `check:` (Ctrl+J, or a paste).
-        self._cmd_window = Window(BufferControl(self.cmd, lexer=CommandLexer()), height=Dimension(min=1, max=CMD_ROWS),
+        # Several pasted goals are long: then it takes most of the screen, and scrolls with the cursor.
+        self._cmd_window = Window(BufferControl(self.cmd, lexer=CommandLexer()), height=lambda: Dimension(min=1, max=self._cmd_rows()),
                                   dont_extend_height=True, wrap_lines=True)
 
         kb = KeyBindings()
@@ -498,6 +520,23 @@ class PromptInput:
         def _(event):  # Enter runs it, so a new line has a key of its own
             self.cmd.complete_state = None
             self.cmd.newline(copy_margin=False)
+
+        @kb.add(Keys.BracketedPaste, filter=in_cmd)
+        def _(event):  # a pasted command brings its own ":" (and its own lines: several goals at once)
+            text = event.data.replace("\r\n", "\n").replace("\r", "\n")
+            if self.cmd.text == PREFIX and text.lstrip().startswith(PREFIX):
+                self.cmd.text = ""
+                text = text.lstrip()
+            self.cmd.complete_state = None
+            self.cmd.insert_text(text.rstrip("\n"))
+
+        @kb.add("pageup", filter=in_cmd, eager=True)
+        def _(event):
+            self.cmd.cursor_up(count=max(1, self._cmd_rows() - 2))
+
+        @kb.add("pagedown", filter=in_cmd, eager=True)
+        def _(event):
+            self.cmd.cursor_down(count=max(1, self._cmd_rows() - 2))
 
         @kb.add("escape", filter=in_cmd, eager=True)
         @kb.add("c-c", filter=in_cmd, eager=True)
@@ -669,6 +708,22 @@ class PromptInput:
 
     # -- command line -------------------------------------------------------------
 
+    def _cmd_rows(self) -> int:
+        """How many rows the command line may take before it scrolls."""
+        from prompt_toolkit.application import get_app_or_none
+
+        app = get_app_or_none()
+        rows = app.output.get_size().rows if app else 24
+        return max(3, min(rows - 6, max(CMD_ROWS, rows - CMD_LEAVES)))
+
+    def _cmd_place(self) -> str:
+        """For the status line: where you are in a command of several lines, and how many goals it holds."""
+        doc = self.cmd.document
+        if doc.line_count < 2:
+            return ""
+        goals = goal_starts(doc.text)
+        return f"line {doc.cursor_position_row + 1} of {doc.line_count}" + (f" · {goals} goals" if goals > 1 else "")
+
     def _open_cmd(self, app) -> None:
         from prompt_toolkit.key_binding.vi_state import InputMode
 
@@ -827,6 +882,10 @@ class PromptInput:
         """Messages that weren't sent after all: into the box, before what's there."""
         rest = self._draft.text
         self._draft = Document(text + ("\n\n" + rest if rest.strip() else ""))
+
+    def put_back_command(self, text: str) -> None:
+        """A command that wasn't carried out, to correct: the command line opens with it."""
+        self._draft_cmd = text
 
     def draft(self) -> str:
         """The unsent text, which stays: `:restart` won't lose it."""
@@ -1067,9 +1126,10 @@ class PromptInput:
         mode = self._mode()
         badge = f" {mode.upper()} "
         typing_at = mode == "insert" and self.files is not None and self._at_files.mention(self.tasks.default_buffer.document.text_before_cursor)
-        info = "  " + (self._message or (typing_at and self.files.problem) or self._toolbar())
+        place = self._cmd_place() if mode == "command" else ""
+        info = "  " + (self._message or place or (typing_at and self.files.problem) or self._toolbar())
         table = BUSY_HINTS if self._busy else HINTS
-        hints = table.get(mode, table["normal"])
+        hints = LONG_COMMAND if place and self.cmd.document.line_count > self._cmd_rows() else table.get(mode, table["normal"])
         if (state := self.tasks.default_buffer.complete_state) is not None and state.completions:
             hints = CHOOSING
         app = get_app_or_none()
@@ -1121,6 +1181,10 @@ class PromptInput:
 
     def _echo_cmd(self, text: str) -> None:
         cmd = known_command(text)
+        if (goals := goal_starts(text)) > 1:  # the list of what was understood follows, with each goal in it
+            n = text.count("\n") + 1
+            self._print([("class:command", cmd or ""), ("class:echo.text", f"  {goals} goals at once, {n} lines")])
+            return
         self._print([("class:command", cmd), ("class:echo.text", text[len(cmd):])] if cmd else [("class:echo.text", text)])
 
     def _own_session(self):
