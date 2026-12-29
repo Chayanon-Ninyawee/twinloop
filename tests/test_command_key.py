@@ -425,6 +425,7 @@ def test_in_the_input_box_one_key_and_then_one_more(terminal, proj):  # noqa: F8
     t.until("All finished.")
     assert (proj / LOCAL_FILE).read_text() == '[doors]\ncommands = ["greet a"]\n'
     assert t.everything.count("Bash needs approval") == 1                         # the second one didn't ask
+    t.box()                                                                       # keys typed before it is open aren't twinloop's
     t.send("\x1b:q\r")
     t.until("RAN 2")
 

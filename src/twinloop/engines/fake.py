@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import itertools
+import os
 import uuid
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
@@ -42,6 +43,13 @@ class Wait:
 
 
 @dataclass
+class WaitFor:
+    """Until this file is there: a test makes it when it is ready for what comes
+    next. A fixed time is over too early, or too late, on a busy computer."""
+    path: Any
+
+
+@dataclass
 class Crash:
     message: str = "boom"
 
@@ -55,7 +63,7 @@ class Fail:
     resets_at: float | None = None   # and resets then
 
 
-Step = Say | Think | UseTool | Wait | Crash | Fail
+Step = Say | Think | UseTool | Wait | WaitFor | Crash | Fail
 
 
 FAKE_MODELS = [
@@ -162,6 +170,9 @@ class FakeEngine:
                         await asyncio.wait_for(self._cancel.wait(), seconds)
                     except TimeoutError:
                         pass
+                case WaitFor(path):
+                    while not os.path.exists(path) and not self._cancel.is_set():
+                        await asyncio.sleep(0.02)
                 case Crash(message):
                     raise RuntimeError(message)
                 case Fail(message, temporary, limit, resets_at):
