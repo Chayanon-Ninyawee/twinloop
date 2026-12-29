@@ -1,6 +1,6 @@
 [project]
 name = "twinloop"
-version = "0.0.0"  # a release takes its number from the tag (scripts/release.py): 0.0.0 is a build from source
+version = "0.2.0"
 description = "Personal coding/PC agent harness with a swappable engine and shared permissions"
 readme = "README.md"
 license = "MIT"

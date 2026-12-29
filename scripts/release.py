@@ -1,15 +1,12 @@
 #!/usr/bin/env python3
 """A release of twinloop, made by a CI job when a tag `v<version>` is pushed.
-The tag is the version: nobody sets a number by hand. `pyproject.toml` in
-the repository says 0.0.0 (built from source, no release), and the job
-writes the tag's number into its own copy before it builds.
 
 The same script runs on GitHub, on Forgejo (and Gitea) and on GitLab: the CI
 files only call `scripts/ci-release.sh`, which calls this. Standard library
 only, so that it runs before anything is installed.
 
     release.py version              the version in pyproject.toml
-    release.py stamp [tag]          writes the tag's version into pyproject.toml
+    release.py check [tag]          the tag must be v<version>
     release.py notes [tag]          the commits since the tag before, as a list
     release.py publish [tag]        makes the release on the forge the job runs on
                                     and attaches the files in dist/
@@ -56,30 +53,11 @@ def tag_of(arg: str | None, env) -> str:
     return tag
 
 
-VERSION_LINE = re.compile(r'^version\s*=\s*"[^"\n]*"[^\n]*$', re.M)
-
-
-def stamp(tag: str, root: Path = ROOT) -> str:
-    """The tag's version goes into pyproject.toml, so that the files built
-    carry it. Only in the job's own copy: it is never committed."""
-    if not TAG.fullmatch(tag):
-        raise Problem(f"not a release tag: {tag!r} (it must look like v0.2.0)")
-    path = root / "pyproject.toml"
-    text = path.read_text(encoding="utf-8")
-    start = text.find("[project]")
-    found = VERSION_LINE.search(text, start) if start >= 0 else None
-    end = text.find("\n[", start + 1) if start >= 0 else -1
-    if found is None or (end >= 0 and found.start() > end):
-        raise Problem("pyproject.toml has no version line under [project]: nothing to set")
-    path.write_text(text[:found.start()] + f'version = "{tag[1:]}"' + text[found.end():], encoding="utf-8")
-    return check(tag, root)
-
-
 def check(tag: str, root: Path = ROOT) -> str:
-    """The files must have been built as the tag's version, or they would
-    call themselves something else than the release."""
+    """The tag and pyproject.toml must name the same version, or the files
+    built would call themselves something else than the release."""
     if tag != f"v{version(root)}":
-        raise Problem(f"the tag is {tag}, but pyproject.toml says version {version(root)}: run `release.py stamp {tag}` before the build")
+        raise Problem(f"the tag is {tag}, but pyproject.toml says version {version(root)}: the tag must be v{version(root)}")
     return version(root)
 
 
@@ -243,7 +221,7 @@ def publish(tag: str, env, *, dist: Path, root: Path = ROOT, dry: bool = False, 
 def main(argv: list[str] | None = None, env=None) -> int:
     env = os.environ if env is None else env
     parser = argparse.ArgumentParser(description="A release of twinloop from a CI job.")
-    parser.add_argument("what", choices=("version", "stamp", "notes", "publish"))
+    parser.add_argument("what", choices=("version", "check", "notes", "publish"))
     parser.add_argument("tag", nargs="?", help="default: the tag the job runs for")
     parser.add_argument("--dist", type=Path, default=ROOT / "dist")
     parser.add_argument("--dry-run", action="store_true")
@@ -251,8 +229,8 @@ def main(argv: list[str] | None = None, env=None) -> int:
     try:
         if args.what == "version":
             print(version())
-        elif args.what == "stamp":
-            print(f"pyproject.toml now says version {stamp(tag_of(args.tag, env))}, from the tag")
+        elif args.what == "check":
+            print(f"{tag_of(args.tag, env)} is version {check(tag_of(args.tag, env))}, as pyproject.toml says")
         elif args.what == "notes":
             print(notes(tag_of(args.tag, env)))
         else:
