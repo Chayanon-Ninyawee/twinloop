@@ -401,8 +401,13 @@ form in `CLAUDE.md` still binds, and nothing here loosens it.
   commit counts; any doubt means it does. Shell parsing for nesting lives in `shellscan.py` (quote-aware); add a case to
   `test_risk.py` for every new wrapper or nesting form.
 
-- Auth: twinloop is for personal, single-user use only. Anthropic forbids offering claude.ai login in products for others; the docs don't address the personal
-  case. If that changes, switch to API-key auth in the engine only.
+- Auth: twinloop has no sign-in. The unmodified `claude` CLI signs in, with a key or token in the environment or with the login it saved;
+  `auth.preflight()` only looks at which variables are there (never a value), `auth.notice()` is the line for the start, and
+  `[auth] env = "stop"` in the user config (`config.Config.on_env`) refuses to run with one. Never block the API key by default: it is
+  the way Anthropic names for Agent SDK tools, and a product may not restrict a sign-in method of the CLI. Anthropic forbids third
+  parties to offer claude.ai login or subscription limits in their products (Agent SDK overview, Legal and compliance; read
+  2026-12-29), so the user docs name the API key as the way in and promise nothing about a subscription login. Never add a
+  sign-in flow, and never read, store or pass a credential.
 
 ## A file both of you changed, and `[box]`
 
@@ -608,6 +613,7 @@ The offline suite runs up to 12 tests at once (`pytest-xdist`; `tests/conftest.p
 | The agent's task list, `:todo` | `test_todo.py` |
 | Skills, `:skill`: the format, trust, no rights, proposals, the hint after a task, the diff in `:skill new` | `test_skills.py` |
 | `:usage`: a goal's numbers and who used its tokens (also from a real goal with a reviewer, a tester, sub-agents and a draft), days, this conversation, another project's logs, old logs without the new records, hostile log text, damaged lines, that it only reads twinloop's logs and writes nothing | `test_usage.py` |
+| Signing in: a key or token in the environment is used and named at start without its value, `[auth] env = "stop"` stops, the setting's wrong values | `test_auth.py`, `test_ui.py` |
 | `:btw`: a question during a task that goes on undisturbed (also when the task ends first, and with Ctrl+C), the record it gets and its size limits, three questions in one side conversation, `:btw new`, no tools (the gate, the Claude engine's options, a scripted CLI that tries), nothing in the main conversation or its log records, the refusal, what ends it, the tab, the model and `[btw]`, the tokens in `:usage` and toward a goal's limit | `test_btw.py` |
 | `:restart`: each refusal (a real task, a real approval), the exact program, options and environment (execve is replaced), a program the agent can change or that changed hands, a copy that can't start, the conversation through `cli.amain` with and without a box, after a rewind, the box and the goals on disk | `test_restart.py` |
 | `[skills]` in the user config: `hints` (both hints with the switch on and off, skills still listed and loaded), `hint_after_tasks` (what is found and hinted), `:skill suggest` with hints off, a wrong value (the message, the stop at start, `:config user`), and that neither project file sets them | `test_skill_settings.py` |
@@ -646,5 +652,5 @@ The offline suite runs up to 12 tests at once (`pytest-xdist`; `tests/conftest.p
      `tests/test_engine_contract.py::ENGINE_FACTORIES`, and make the contract
      pass.
   6. Auth: the Claude API needs an API key with pay-per-use billing. Never use
-     subscription or OAuth tokens. The no-API-key preflight in `auth.py` is
+     subscription or OAuth tokens. The preflight in `auth.py` is
      only for the `claude` engine.

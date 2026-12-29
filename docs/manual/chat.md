@@ -190,8 +190,29 @@ Ctrl+C at the prompt exits at once only when nothing would be lost: the box is e
 - **Plain input (a pipe or a file):** the text of a line doesn't count there, since twinloop gets a line only after Enter. Attached
   files count: the first Ctrl+C prints the same line, a second within 3 seconds exits, and a line you enter starts over.
 
-If `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` or `CLAUDE_CODE_OAUTH_TOKEN`
-is set, twinloop warns and stops.
+## Signing in
+
+twinloop never signs in, and never reads, stores or passes a key or token. The unmodified `claude` CLI does it:
+
+- **With `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` or `CLAUDE_CODE_OAUTH_TOKEN` in the environment** the CLI signs in
+  with that. twinloop looks only at whether the variable is there, never at its value, and says so at start:
+
+  ```
+  twinloop: ANTHROPIC_API_KEY is set: the claude CLI signs in with it, not with the login it saved. An API key is billed for each use.
+  ```
+
+- **Without one** the CLI uses the login it saved. Whether a Claude subscription may be used this way is a matter
+  between you and Anthropic ([their page](https://code.claude.com/docs/en/legal-and-compliance)).
+- **To make sure a forgotten key is never billed**, write this into your config (`:config`, your own file). twinloop
+  then stops at start when one of the three variables is set:
+
+  ```toml
+  [auth]
+  env = "stop"
+  ```
+
+- **Commands in the box never see these variables**: the box starts with an empty environment. With `--no-box` a
+  command you approve runs with your environment, the key included.
 
 ## A side question while the agent works (`:btw`)
 

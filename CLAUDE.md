@@ -228,10 +228,10 @@ What must hold:
    - PostToolUse/PostToolUseFailure hooks on edit tools only call `gate.finished()`; they never decide anything.
 
    Never loosen these. `tests/test_claude_sdk_engine.py` (including the `-m live` test) must keep passing.
-5. **Auth**: twinloop uses the user's own Claude Code login through the unmodified `claude` CLI. Never read, copy,
-   store, log or pass tokens or credential files. Don't open `~/.claude` credentials. If `ANTHROPIC_API_KEY`,
-   `ANTHROPIC_AUTH_TOKEN` or `CLAUDE_CODE_OAUTH_TOKEN` is set, warn and stop. This is personal, single-user use only.
-   Why, and what to do if that changes: `docs/architecture.md`, "Rules in full".
+5. **Auth**: only the unmodified `claude` CLI signs in, with its saved login or a key in the environment. Never read, copy,
+   store, log or pass tokens or credential files, and never add a sign-in. Don't open `~/.claude` credentials. If `ANTHROPIC_API_KEY`,
+   `ANTHROPIC_AUTH_TOKEN` or `CLAUDE_CODE_OAUTH_TOKEN` is set, say so at start (names only); stop only by the user's `[auth] env = "stop"`.
+   User docs name the API key as the way in. Why: `docs/architecture.md`, "Rules in full".
 6. Logs go outside the repo, by default `~/.local/state/twinloop/logs`. Log events and decisions only, never the
    environment.
 7. Git: small commits, one per step. No co-author or "generated with" lines. No remote, no push. Don't change

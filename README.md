@@ -6,8 +6,9 @@ approval. Its work reaches your real files after each task, with an undo. What
 could harm you (the network, your computer, files that run by themselves) goes
 through a few doors, and those ask you.
 
-It runs on the Claude Agent SDK and uses the `claude` CLI you are already
-logged in to. It reads or stores no token of yours.
+It runs on the Claude Agent SDK, which drives the unmodified `claude` CLI. That
+CLI signs in by itself: twinloop reads or stores no key or token of yours.
+twinloop is not made or endorsed by Anthropic.
 
 This page gets you through a first session. Everything else is in the
 [manual](docs/manual/README.md).
@@ -16,7 +17,7 @@ This page gets you through a first session. Everything else is in the
 
 - Linux, with bubblewrap (`bwrap`) for the box
 - Python 3.15 and [uv](https://docs.astral.sh/uv/)
-- the Claude Code CLI, logged in (`claude` on your PATH)
+- the Claude Code CLI (`claude` on your PATH) and an Anthropic API key: see [Signing in](#signing-in)
 
 ## Install
 
@@ -27,6 +28,25 @@ uv tool install --from ./twinloop twinloop
 ```
 
 To update, pull and run the same command with `--force`.
+
+## Signing in
+
+twinloop has no sign-in of its own. The `claude` CLI does it, and twinloop only tells you at start which way is in use.
+
+- **An API key** is the way Anthropic names for tools built on the Agent SDK. Get one in the
+  [Claude Console](https://platform.claude.com/) and set it before you start:
+
+  ```sh
+  export ANTHROPIC_API_KEY=...
+  ```
+
+  It is billed for each use, and `:usage` shows the tokens.
+- **Without a key** the CLI uses the login it has saved (`claude`, then `/login`). If that is a Claude subscription,
+  your plan's terms decide whether you may use it with a tool like this one: Anthropic's
+  [page on it](https://code.claude.com/docs/en/legal-and-compliance) is short, so read it first. twinloop promises
+  nothing about it.
+
+More in the manual: [Signing in](docs/manual/chat.md#signing-in).
 
 ## A first session
 
@@ -114,7 +134,7 @@ How twinloop is built: [docs/architecture.md](docs/architecture.md) and [docs/bo
 
 ## Good to know before you rely on it
 
-- It is version 0.1, made for one person's own use with their own Claude login. It is not a service for several users.
+- It is version 0.1, made for one person on their own computer. It is not a service for several users.
 - The box needs Linux. With `--no-box` the agent works on your real files and asks before every change and command.
 - To work on twinloop itself, run an installed copy and not the repository:
   [why](docs/manual/development.md#working-on-twinloop-with-twinloop).
