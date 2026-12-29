@@ -87,11 +87,12 @@ What a commit message's first word does:
 | `feat:` | a minor step (0.1.0 to 0.2.0) | Features |
 | `fix:` | a patch step (0.1.0 to 0.1.1) | Bug Fixes |
 | `feat!:`, `fix!:` or a `BREAKING CHANGE:` line | a minor step below 1.0.0, a major step from then on | marked as breaking |
-| `docs:`, `test:`, `refactor:`, `perf:`, `chore:`, `ci:`, `style:` | a patch step | its own section |
+| `docs:`, `perf:`, `refactor:` | a patch step | its own section |
+| `test:`, `chore:`, `ci:`, `style:` | none | not listed |
 | anything else | none | not listed |
 
-- **Every commit with one of these words counts:** the release pull request appears with the first one after a
-  release, and a `feat:` among them makes it a minor step. A commit without such a word is left out. Upper or lower
+- **The release pull request appears with the first commit that is listed** after a release, and a `feat:` among
+  them makes it a minor step. A commit without such a word is left out. Upper or lower
   case is the same (`Docs:`), and a reverted commit is listed like the one it reverts.
 - **"Rebase and merge" drops a commit that changes no file,** so an empty commit can't add a line to the changelog.
 - **With a squash merge** only the pull request's title counts, so give it the prefix.
