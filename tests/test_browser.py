@@ -273,6 +273,24 @@ def test_only_a_picture_is_saved_and_not_too_many(monkeypatch):
     assert Path(kept[-1].text.rpartition("file://")[2]).is_file()
 
 
+def test_the_newest_picture_stays_when_the_second_turns_while_it_is_saved(monkeypatch):
+    """Its name came from two readings of the clock: the seconds before the turn and
+    the rest after it. So it sorted as the oldest one and was deleted at once."""
+    png = base64.b64encode(b"\x89PNG\r\n\x1a\nx").decode()
+    clock = iter([10_999_999_000, 11_000_000_100, 11_000_000_200])
+    late = {"now": 10.9}
+
+    def reading():
+        late["now"] = 11.0  # whoever asks for the seconds first and the rest after gets them from two seconds
+        return next(clock)
+
+    monkeypatch.setattr(browser, "MOST_PICTURES", 1)
+    monkeypatch.setattr(browser.time, "time_ns", reading)
+    monkeypatch.setattr(browser.time, "time", lambda: late["now"])
+    kept = [Browser._keep(Answer("Screenshot", False, png, "image/png")) for _ in range(2)]
+    assert [p.name for p in browser.pictures().iterdir()] == [kept[-1].saved.name] and kept[-1].saved.name.endswith("11-000000100.png")
+
+
 # -- limits, and its end -----------------------------------------------------------------
 
 

@@ -131,7 +131,8 @@ def pictures() -> Path:
 def save(data: bytes, kind: str) -> Path:
     folder = pictures()
     folder.mkdir(parents=True, exist_ok=True, mode=0o700)
-    path = folder / f"{time.strftime('%Y%m%d-%H%M%S')}-{time.time_ns() % 10**9:09}.{kind}"
+    now = time.time_ns()  # read once: with two readings the second can turn between them, and the newest sorts as the oldest
+    path = folder / f"{time.strftime('%Y%m%d-%H%M%S', time.localtime(now // 10**9))}-{now % 10**9:09}.{kind}"
     with open(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600), "wb") as f:
         f.write(data)
     ours = sorted(p for p in folder.iterdir() if re.fullmatch(r"\d{8}-\d{6}-\d{9}\.(png|jpg)", p.name))
