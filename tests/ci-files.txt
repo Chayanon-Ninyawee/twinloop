@@ -1,0 +1,127 @@
+# What each test file under tests/ needs to run, and so which of them the job
+# on GitHub runs (.github/workflows/test.yml, through scripts/ci-test.sh).
+# tests/test_ci_tests.py reads this list too: a test file that is not here
+# fails it.
+#
+# One line for each file: its name, what it needs, and for all but "nothing"
+# the reason. The job runs the files that need nothing, whole. A file is left
+# out as a whole as soon as one of its tests needs something, because the job
+# names files and never makes a test skip.
+#
+#   nothing     Python, git and what `uv sync` installs
+#   bubblewrap  the box (bwrap). Not installed in the job: on GitHub's Ubuntu
+#               runners a program without rights may not make the namespaces
+#               bubblewrap needs, as far as known, and that was not tried
+#   browser     Chromium, in a box
+#   sway        sway and its helpers, in a box
+#   qemu        QEMU, in a box
+#   terminal    a real terminal. No file needs one: the tests that look at the
+#               drawn screen make a terminal of their own (a pty)
+#
+# How it was found out (2026-12-30, the numbers are of that day): every file
+# was run alone with bwrap, the browser, sway and its helpers and QEMU
+# replaced by programs that only write down that they were called. "nothing"
+# is a file where none was called and no test failed or was skipped for it.
+# To move a file up, take the tests that build a box out of it into another.
+
+test_abilities.py           bubblewrap  7 of 26 tests build a box and would skip
+test_access.py              bubblewrap  all 7 tests build a box and would skip
+test_approvals_config.py    bubblewrap  14 of 34 tests build a box and would skip
+test_auth.py                nothing
+test_away.py                nothing
+test_bashsafe.py            nothing
+test_box.py                 bubblewrap  13 of 49 tests build a box and would skip
+test_box_break_in.py        bubblewrap  all 21 tests build a box and would skip
+test_box_gate.py            bubblewrap  all 33 tests build a box and would skip
+test_box_git.py             bubblewrap  all 29 tests build a box and would skip
+test_box_limits.py          bubblewrap  10 of 34 tests build a box and would skip
+test_box_repos.py           bubblewrap  all 24 tests build a box and would skip
+test_break_in.py            bubblewrap  44 of 183 tests build a box and would skip
+test_browser.py             browser     starts Chromium in a box, so it needs bubblewrap too; it fails and never skips without them (20 of 63 tests)
+test_btw.py                 bubblewrap  5 of 47 tests build a box and would skip
+test_busy_input.py          nothing
+test_busy_terminal.py       bubblewrap  5 of 17 tests build a box and would skip, 5 more would fail
+test_ci_tests.py            nothing
+test_claude_sdk_engine.py   nothing
+test_command_door.py        bubblewrap  all 72 tests build a box and would skip
+test_command_key.py         bubblewrap  43 of 56 tests build a box and would skip
+test_commands.py            nothing
+test_compaction.py          nothing
+test_config.py              bubblewrap  all 41 tests build a box and would skip
+test_context.py             nothing
+test_continue.py            bubblewrap  2 of 5 tests build a box and would fail
+test_continue_lost.py       bubblewrap  1 of 23 tests build a box and would skip
+test_ctrl_c.py              bubblewrap  21 of 31 tests build a box and would fail
+test_drop.py                bubblewrap  32 of 54 tests build a box and would skip
+test_edit_undo.py           nothing
+test_engine_contract.py     nothing
+test_events.py              nothing
+test_fake_engine.py         nothing
+test_fewer_prompts.py       nothing
+test_folder_write.py        bubblewrap  all 29 tests build a box and would skip
+test_folderdoor.py          bubblewrap  all 30 tests build a box and would skip
+test_folds.py               bubblewrap  3 of 24 tests build a box and would skip, 1 more would fail
+test_fresh_packages.py      bubblewrap  14 of 15 tests build a box and would skip
+test_gate.py                nothing
+test_git_reading.py         nothing
+test_goal.py                bubblewrap  38 of 58 tests build a box and would skip
+test_goal_draft.py          bubblewrap  40 of 57 tests build a box and would skip, 1 more would fail
+test_goal_limits.py         bubblewrap  31 of 44 tests build a box and would skip, 1 more would fail
+test_goal_queue.py          bubblewrap  all 66 tests build a box and would skip
+test_goals_at_once.py       bubblewrap  6 of 13 tests build a box and would skip
+test_helpers.py             bubblewrap  1 of 2 tests build a box and would fail
+test_installs.py            nothing
+test_instructions.py        nothing
+test_limit_settings.py      bubblewrap  47 of 92 tests build a box and would skip
+test_limit_wait.py          bubblewrap  16 of 31 tests build a box and would skip
+test_list_room.py           bubblewrap  6 of 13 tests build a box and would fail
+test_look.py                bubblewrap  1 of 20 tests build a box and would skip
+test_manual.py              nothing
+test_mcp.py                 bubblewrap  49 of 81 tests build a box and would skip, 1 more would fail
+test_memory.py              nothing
+test_memory_facts.py        bubblewrap  1 of 59 tests build a box and would fail
+test_memory_in_git.py       bubblewrap  all 23 tests build a box and would skip
+test_memory_lint.py         nothing
+test_mentions.py            bubblewrap  1 of 28 tests build a box and would skip
+test_models.py              bubblewrap  1 of 11 tests build a box and would fail
+test_no_box_home.py         bubblewrap  1 of 56 tests build a box and would skip
+test_no_box_secrets.py      nothing
+test_notify.py              bubblewrap  17 of 64 tests build a box and would skip
+test_old_attacks.py         bubblewrap  13 of 19 tests build a box and would skip
+test_openbox.py             bubblewrap  all 18 tests build a box and would skip
+test_picture_files.py       bubblewrap  18 of 61 tests build a box and would skip
+test_policy.py              nothing
+test_projectfile.py         bubblewrap  all 125 tests build a box and would skip
+test_push_door.py           bubblewrap  all 58 tests build a box and would skip
+test_questions.py           bubblewrap  35 of 47 tests build a box and would skip
+test_release.py             nothing
+test_restart.py             bubblewrap  3 of 35 tests build a box and would skip
+test_review.py              nothing
+test_review_command.py      bubblewrap  24 of 84 tests build a box and would skip
+test_reviewer.py            bubblewrap  20 of 23 tests build a box and would skip
+test_rewind.py              bubblewrap  7 of 72 tests build a box and would skip
+test_risk.py                nothing
+test_rule_names.py          bubblewrap  2 of 119 tests build a box and would skip
+test_rules.py               nothing
+test_rules_cli.py           nothing
+test_run.py                 bubblewrap  15 of 19 tests build a box and would skip
+test_runs.py                bubblewrap  1 of 8 tests build a box and would skip
+test_screen.py              sway        starts sway, grim, Xwayland, foot and zenity in a box, so it needs bubblewrap too; it fails and never skips without them (33 of 79 tests)
+test_search.py              bubblewrap  no test of its own needs a box, but it loads the terminal of test_busy_terminal.py, which tries bubblewrap as soon as it is loaded
+test_secret_names.py        bubblewrap  12 of 52 tests build a box and would skip
+test_secretfiles.py         bubblewrap  23 of 72 tests build a box and would skip
+test_shelldata.py           nothing
+test_sites.py               nothing
+test_skill_hints.py         bubblewrap  15 of 52 tests build a box and would skip
+test_skill_settings.py      bubblewrap  31 of 56 tests build a box and would skip, 1 more would fail
+test_skills.py              bubblewrap  35 of 105 tests build a box and would skip
+test_subagents.py           bubblewrap  63 of 77 tests build a box and would skip, 1 more would fail
+test_tail.py                nothing
+test_tester.py              bubblewrap  27 of 50 tests build a box and would skip
+test_tmp_cleanup.py         bubblewrap  2 of 11 tests build a box and would skip
+test_todo.py                bubblewrap  31 of 40 tests build a box and would skip
+test_ui.py                  nothing
+test_usage.py               bubblewrap  3 of 14 tests build a box and would skip
+test_vm.py                  qemu        starts QEMU in a box, so it needs bubblewrap too; it fails and never skips without them (40 of 89 tests)
+test_waiting_reminder.py    bubblewrap  23 of 25 tests build a box and would skip
+test_workshop.py            bubblewrap  8 of 39 tests build a box and would skip
