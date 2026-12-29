@@ -1,4 +1,4 @@
-- [[build-and-test]]: the test suite (1.5 minutes, 12 tests at once), where the time of the 19 goals went, reading twinloop's logs, installed copy vs repo, SDK facts (hooks, mid-task messages, thinking, Ctrl+C)
+- [[build-and-test]]: the test suite (about 2 minutes in one run, up to 12 at once), where the time of the 19 goals went, reading twinloop's logs, installed copy vs repo, SDK facts (hooks, mid-task messages, thinking, Ctrl+C)
 - [[current-work]]: the box and the project doors (`.twinloop.toml`, `.twinloop.local.toml`): built and in use; the user's decisions on the box and approvals; gotchas; what still needs the user
 - [[subagents]]: the `Subagents` tool (built): open items, why the main box shuts, a test gotcha
 - [[feature-queue]]: features planned as queued goals (`:queue` is gone since 2026-12-27: goals wait under `:goal`), what the user asked for, open questions
@@ -13,8 +13,17 @@
 - [[search]]: the `:search` command (built): not tried with the real CLI, decisions the user hasn't confirmed
 - [[mentions]]: `@` files in the input box (built): an open hole with `--no-box`, decisions the user hasn't confirmed
 - [[rewind]]: the `:rewind` command (built): not tried with a real model, decisions the user hasn't confirmed, a gotcha with undo stamps
-- [[notify]]: mails while away, `:notify` (built): not tried with a real mail program, decisions the user hasn't confirmed
+- [[notify]]: mails while away, `:notify` (built): a real mail arrived 2026-12-27 (msmtp), whether a goal's mails arrive is unseen, decisions the user hasn't confirmed
 - [[review-command]]: the `:review` command (built): not tried with a real model, decisions the user hasn't confirmed, a git gotcha
 - [[drop]]: files dragged into the input box, `:drop`, uploads over SSH (built): not tried with a real file manager or `scp`, decisions the user hasn't confirmed
 - [[feature-review]]: going through all features with the user one at a time: where we are, what was changed and decided, what is put off (`--no-box`), "one way to do a thing"
 - [[usage]]: the `:usage` command (built): not tried on real logs, decisions the user hasn't confirmed, a sub-agent count seen on the way
+- [[restart]]: the `:restart` command (built): tried only with the fake engine, decisions the user has not confirmed, two test gotchas
+- [[review-goals]]: what to change for each reviewed feature, noted only: becomes `:goal` blocks at the end of the review
+- [[principles]]: the ideas behind twinloop: the settings are the whole truth, the user always knows what the agent can and cannot do, one way to do a thing
+- [[rule-names]]: unknown tool names in rules are refused (built): where the known names are listed, decisions the user has not confirmed
+- [[secret-names]]: `secret_files`, `not_secret` and the start line for secret-looking files in git (built): a test gotcha with the program-wide lists, decisions the user has not confirmed
+- [[limit-settings]]: limits as settings in the user config (`[undo]`, `[drop]`, `[subagents]`, `[search]`; built): two test gotchas, names and bounds the user has not confirmed
+- [[continue-lost]]: continuing a conversation the engine deleted (built): what the real CLI reports, not tried with the real model, decisions the user has not confirmed
+- [[pictures]]: pictures as files, Ctrl+V into the dropped files, the note to the agent, Read's check (built): not tried with the real model or clipboard, decisions the user hasn't confirmed, two gotchas
+- [[btw]]: the `:btw` side questions (built): not tried with the real model or CLI, decisions the user hasn't confirmed, where the record builder lives now, test gotchas
