@@ -46,6 +46,12 @@ What keeps it safe:
 - Everything else under `.twinloop/` is a protected file.
 - Shell commands on your computer can't change it without your yes. In the box the agent
   works on a copy of the notes, checked by the same rules when it comes out.
+- A page the agent deleted or emptied stays as it is in your folder until you say yes in `:waiting`. A memory folder
+  that is empty in the box all at once (a branch change there, say) deletes nothing, and the box gets your pages back.
+- A page that didn't come out is named in one line after the task, with the reason: over the cap, looks like a key,
+  a link, or changed by you too (then yours stays). The agent's version stays in the box, and the agent is told. `:waiting`
+  lists these pages: where you changed it too it shows both versions, and `y` takes the agent's (`:memory undo` brings
+  yours back). A page the checks refused has no `y`: the agent has to make it fit, or `n` drops its version.
 - Project memory that changed outside twinloop (a `git pull`, someone
   else's notes, a command the agent ran) isn't shown to the agent and isn't
   writable until you trust it: twinloop asks at start, or use `:trust`.
@@ -61,6 +67,21 @@ What keeps it safe:
 - Your user memory is shared by all projects and isn't trust-checked (that
   would ask all the time). When it changed in another project, twinloop
   says so at start; `:memory review` lists the new notes.
+
+### When the memory pages are in git
+
+If you commit `.twinloop/memory`, a page reaches you twice: as the file, and in the agent's commits. twinloop
+keeps the two in step and says where they aren't:
+
+- After a task, one line names each page where your file isn't what the agent's newest commit holds, with the
+  reason. For example: the page was over the cap, so the commit has the agent's bullets and your file doesn't. git then
+  shows that page as changed; `git checkout <page>` would take the commit's version, and committing would undo the agent's.
+- A commit that deletes or empties pages you still have stays in the box until you said yes to that in `:waiting`.
+  The same holds while the notes aren't trusted: then they aren't in the box, and its git calls every page deleted.
+- If you change the branch on your computer while a task runs, the agent's commits still go to the branch it worked on,
+  what you checked out isn't touched, and the next task starts from your branch.
+- The memory cleanup changes pages too. Afterwards it names the pages in git that it changed: they are uncommitted
+  changes in your project. twinloop never commits for you.
 
 **Stale notes.** Each note ends with a tag saying where it came from:
 `<!-- src: Makefile · seen: 2026-12-23 -->`. twinloop checks notes itself,

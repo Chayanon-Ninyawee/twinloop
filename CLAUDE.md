@@ -42,6 +42,8 @@ What must hold:
 - **Memory** (`memory.py`): repo memory changed outside twinloop is left out of the prompt until trusted, and untrusted
   memory never reaches any model. Every engine must use `gate.system_prompt()`. Staleness is computed without a model.
   Cleanup (`memory_lint.py`) has a gate (`lint_rules`) that can only read and write trusted memory and never asks.
+- **Memory in git** (`notes.py`, `Box._note_waits`): a page leaves only through `Notes.bring_out`; what stays is in `Notes.left` with a
+  reason and is told. Deleting or emptying a page needs a yes to both versions shown; a commit that does so waits. Never commit for the user.
 - **Shared, outside engines**: `policy.py` is a pure function returning allow, ask or deny. `gate.py` runs policy, then
   approval, then the final verdict, plus the step limit (it asks "keep going?", and anything but yes sets `limit_hit`). It
   fails closed. `log.py` is the JSONL log, written by `session.run_task` and the gate.
