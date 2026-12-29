@@ -1,0 +1,24 @@
+# The tests a runner can run as it is, for every pull request to main and
+# every push to main (scripts/ci-test.sh, which reads tests/ci-files.txt).
+# Tests that need bubblewrap, a browser, sway or QEMU are not among them:
+# run `uv run pytest` yourself for those.
+# No secret and no right to write: a pull request from a stranger's fork runs
+# its own code here, and can do no harm with it. Keep it that way: never
+# pull_request_target, never a secret in this file.
+name: test
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: sh scripts/ci-test.sh
