@@ -1,6 +1,6 @@
 # The box: design
 
-Status: **all six steps are built.** The README describes what exists.
+Status: **all six steps are built.** The manual (`docs/manual/`) describes what exists.
 
 ## The rule
 
@@ -91,7 +91,7 @@ each looser rule needs your yes, and your answers are kept outside the project, 
 yes must be impossible to fake. There are two ways to that yes: the question at start, and
 writing the line yourself with `:config`, where twinloop hands your editor a copy and takes
 only what is new when it closes as yours. A line the agent, a `git pull` or a zip put there
-was in the file before, so it asks. README, "Settings in files"; `docs/architecture.md`,
+was in the file before, so it asks. `docs/manual/approvals.md`, "Settings in files"; `docs/architecture.md`,
 "Settings in files".
 
 ## What you see (`:access`)

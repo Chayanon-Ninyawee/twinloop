@@ -254,12 +254,17 @@ pages/<slug>.md; only twinloop writes log.md). The index:
 
 ## Working inside twinloop
 
-Here twinloop runs from an installed copy, not this code (README).
+Here twinloop runs from an installed copy, not this code (`docs/manual/development.md`).
 Live tests: `TWINLOOP_OUTSIDE=1 uv run pytest -q -m live`. Never
 (re)install twinloop yourself; the user does, after a review.
 CLAUDE.md/AGENTS.md reach the agent only as text the user trusted
 (`instructions.py`); never make that automatic. Keep this file short
 (`instructions.WARN_CHARS`: a warning, no limit).
+
+## User docs
+
+`README.md` is the short front page for new users (at most 200 lines, `tests/test_manual.py`). A feature is described in
+`docs/manual/<topic>.md`, and a new command also gets a row in the table of `docs/manual/README.md`.
 
 ## Commands
 

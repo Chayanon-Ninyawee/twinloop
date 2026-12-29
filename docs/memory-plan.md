@@ -1,7 +1,7 @@
 # Memory and compaction: plan (built; see Build order for what was left out)
 
 Written before the box existed: where it says "sandboxed commands", read "commands in the box". They work on a
-copy of the notes, which is checked when it comes out. The README describes what exists.
+copy of the notes, which is checked when it comes out. The manual (`docs/manual/memory.md`) describes what exists.
 
 The agent keeps a wiki of plain markdown files. Memory is updated
 automatically (no approval) and pruned automatically, and it's easy for you
@@ -206,7 +206,7 @@ You can also just edit or delete the files; they're plain markdown.
 
 ## Build order
 
-All four steps are built (see README: Memory, Compaction). Left out on purpose: running a check command for database facts (twinloop never runs commands on its own; name a schema file or migration folder instead). Not built: the after-write undo log inside the project (`:memory undo` uses snapshots in twinloop's state instead), `:memory diff`.
+All four steps are built (see `docs/manual/memory.md` and `docs/manual/conversations.md`, Compaction). Left out on purpose: running a check command for database facts (twinloop never runs commands on its own; name a schema file or migration folder instead). Not built: the after-write undo log inside the project (`:memory undo` uses snapshots in twinloop's state instead), `:memory diff`.
 
 1. Storage, config, the policy roots, keeping memory out of copy-back,
    the shared prompt section with the capped index, the after-task change

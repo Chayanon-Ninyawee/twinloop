@@ -10,7 +10,7 @@ the program, and not a file it uses. So:
   command asks again.
 
 What twinloop can't see: libraries and settings the program loads, and
-services it talks to. The README says so.
+services it talks to. The manual says so (docs/manual/box.md).
 
 Only projectdoors.py, after your yes (at start, or a line you wrote with `:config`),
 call allow() and forget(). The list is kept per project, outside every project.

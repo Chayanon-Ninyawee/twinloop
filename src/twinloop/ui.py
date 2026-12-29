@@ -1298,7 +1298,7 @@ class Repl:
 
     async def handoff(self) -> None:
         """The agent writes the work in progress to memory, so Claude Code (or
-        a later twinloop) can pick it up (see README, Switching)."""
+        a later twinloop) can pick it up (see docs/manual/conversations.md, Switching)."""
         from twinloop.memory import CURRENT_WORK, HANDOFF
 
         if self.memory is None or self.memory.scope("project") is None:
@@ -2995,7 +2995,7 @@ class Repl:
         self.r.line()
         rows = overview(rules, project) + [("this session", ", ".join(sorted(self.gate.session_allowed)) or "nothing extra allowed")]
         self.r.table(rows)
-        self.r.dim(f"  change these in .twinloop.toml or ~/.config/twinloop/config.toml ([permissions]); see README")
+        self.r.dim(f"  change these in .twinloop.toml or ~/.config/twinloop/config.toml ([permissions]); see docs/manual/approvals.md")
 
     # -- loop ----------------------------------------------------------------------------
 
