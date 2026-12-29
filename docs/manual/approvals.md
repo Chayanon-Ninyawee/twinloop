@@ -19,7 +19,8 @@ The keys:
 - `w` allows several web requests at once. When the agent asks for more than one page or search at the same moment,
   the question lists the others in full, and `w` allows this one and exactly the listed ones, once each. `y` is still
   for this one alone. One that arrives after the list was shown asks by itself, and so does every request whose address
-  or words could carry data out (a query, a long or random-looking part). Nothing is fetched before your answer.
+  or words could carry data out (a query, a long or random-looking part) or whose address can be misread (not plain https, a port, `user@host`,
+  letters that look like others). Nothing is fetched before your answer.
 
   ```
   2 more web requests wait: w allows them with this one, once each

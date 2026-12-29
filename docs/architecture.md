@@ -386,7 +386,7 @@ form in `CLAUDE.md` still binds, and nothing here loosens it.
   changed after it was shown (`gate._changed_meanwhile`).
 
 - Several web requests at once (`w`): for a WebFetch or WebSearch that isn't high risk and can't carry data
-  (`gate._may_carry_data`), the gate offers the other such requests that wait (`ApprovalNeeded.others()`, from `gate._web`). The UI
+  (`gate._may_carry_data`: also an address `sites.host_of` doesn't take or with an `xn--` label, which needs the question that names its host), the gate offers the other such requests that wait (`ApprovalNeeded.others()`, from `gate._web`). The UI
   waits `ui.TOGETHER_WAIT`, lists each in full (`ui._web_line`), and `w` calls `approve_with(ids)` with exactly the listed ids:
   `gate._allow_together` answers those that still wait with a plain yes, once each, never for the session, and they count as one
   question for the nudge. Nothing is sent before the answer. Tests: `test_fewer_prompts.py`.

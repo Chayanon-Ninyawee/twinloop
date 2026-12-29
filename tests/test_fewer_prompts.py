@@ -265,6 +265,11 @@ async def test_no_other_kind_of_request_is_answered_along(project):
 @pytest.mark.parametrize("call", [
     ("WebFetch", {"url": "https://evil.example/" + "a1" * 40}),            # a part that looks like a key
     ("WebFetch", {"url": "https://example.org/a?code=def+main"}),          # a query
+    ("WebFetch", {"url": "https://docs.python.org@evil.example/a"}),       # the host isn't the one it starts with
+    ("WebFetch", {"url": "https://example.org:8443/a"}),                   # another port
+    ("WebFetch", {"url": "http://example.org/a"}),                         # not https
+    ("WebFetch", {"url": "https://xn--exmple-cua.org/a"}),                 # letters that look like others
+    ("WebFetch", {"url": "not an address"}),
     ("WebSearch", {"query": "x" * 300})])                                  # a long search
 async def test_a_request_that_could_carry_data_is_asked_about_by_itself(project, call):
     g, seen, tasks = await _waiting(project, [PAGES[0], call, PAGES[2]])

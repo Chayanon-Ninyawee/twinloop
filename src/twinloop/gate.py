@@ -1176,7 +1176,13 @@ class PermissionGate:
 
         try:
             if tool == "WebFetch":
-                return sites.may_carry_data(str(tool_input.get("url", "")))
+                url = str(tool_input.get("url", ""))
+                host = sites.host_of(url)
+                # An address that can be misread (user@host, a port, http, letters
+                # that look like others) needs its own question, which names the host.
+                if host is None or any(label.startswith("xn--") for label in host.split(".")):
+                    return True
+                return sites.may_carry_data(url)
             return sites.search_may_carry_data(tool_input, self.project_root) is not None
         except Exception:
             return True
