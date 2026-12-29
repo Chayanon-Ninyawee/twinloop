@@ -1,19 +1,36 @@
-# A release when a tag v<version> is pushed. All of it is in
-# scripts/ci-release.sh, which Forgejo and GitLab run too
-# (.forgejo/workflows/release.yml, .gitlab-ci.yml).
+# Releases on GitHub, by release-please (release-please-config.json).
+# Every push to main (a merged pull request) updates one "release" pull
+# request: it holds the next version, worked out from the commit messages
+# (feat: a minor step, fix: a patch step), and the changelog. Merging that
+# pull request makes the tag and the release, and the second job builds the
+# files and attaches them (scripts/ci-release.sh).
 name: release
 on:
   push:
-    tags: ["v*"]
+    branches: [main]
 permissions:
-  contents: write   # to make the release and attach the files
+  contents: write        # the tag, the release and its files
+  issues: write          # release-please's labels
+  pull-requests: write   # the release pull request
 jobs:
-  release:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      release: ${{ steps.prepare.outputs.release_created }}
+      tag: ${{ steps.prepare.outputs.tag_name }}
+    steps:
+      - id: prepare
+        uses: googleapis/release-please-action@v4
+  files:
+    needs: prepare
+    if: ${{ needs.prepare.outputs.release == 'true' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0   # all tags and commits, for the list of changes
+          ref: ${{ needs.prepare.outputs.tag }}
+          fetch-depth: 0
       - run: sh scripts/ci-release.sh
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.prepare.outputs.tag }}

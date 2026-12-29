@@ -257,8 +257,8 @@ def test_the_command_line_ends_with_1_and_the_reason(capsys):
 
 # -- the CI files --------------------------------------------------------------------
 
-@pytest.mark.parametrize("name", [".github/workflows/release.yml", ".forgejo/workflows/release.yml", ".gitlab-ci.yml"])
-def test_each_ci_file_runs_the_one_script_for_a_version_tag_with_the_whole_history(name):
+@pytest.mark.parametrize("name", [".forgejo/workflows/release.yml", ".gitlab-ci.yml"])
+def test_each_other_ci_file_runs_the_one_script_for_a_version_tag_with_the_whole_history(name):
     text = (ROOT / name).read_text()
     assert "sh scripts/ci-release.sh" in text
     assert ('tags: ["v*"]' in text) or ("$CI_COMMIT_TAG =~ /^v\\d/" in text)
@@ -266,6 +266,36 @@ def test_each_ci_file_runs_the_one_script_for_a_version_tag_with_the_whole_histo
     assert "release.py" not in text and "uv build" not in text  # one place for the steps
     for word in ("pull_request", "secrets.", "curl -"):  # never for a stranger's request, no secret of yours, nothing fetched here
         assert word not in text, word
+
+
+# -- GitHub: release-please works out the version -------------------------------------
+
+def test_on_github_a_push_to_main_prepares_the_release_and_only_a_made_release_builds_files():
+    text = (ROOT / ".github" / "workflows" / "release.yml").read_text()
+    assert "branches: [main]" in text and "tags:" not in text  # one way: a tag pushed by hand starts nothing here
+    assert "uses: googleapis/release-please-action@v4" in text
+    assert "if: ${{ needs.prepare.outputs.release == 'true' }}" in text
+    assert "ref: ${{ needs.prepare.outputs.tag }}" in text and "RELEASE_TAG: ${{ needs.prepare.outputs.tag }}" in text
+    assert "sh scripts/ci-release.sh" in text and "fetch-depth: 0" in text
+    assert "release.py" not in text and "uv build" not in text
+    for word in ("pull_request", "secrets.", "curl -"):
+        assert word not in text, word
+
+
+def test_the_version_is_the_same_in_every_file_release_please_writes():
+    """It raises pyproject.toml, uv.lock and its own manifest together. One
+    that lags behind would make `uv run` rewrite the lock file, or the next
+    version start from the wrong number."""
+    import tomllib
+    config = json.loads((ROOT / "release-please-config.json").read_text())
+    manifest = json.loads((ROOT / ".release-please-manifest.json").read_text())
+    assert list(manifest) == ["."] == list(config["packages"])
+    locked = [p["version"] for p in tomllib.loads((ROOT / "uv.lock").read_text())["package"] if p["name"] == "twinloop"]
+    assert [manifest["."]] == locked == [release.version()]
+    assert config["release-type"] == "python" and config["include-component-in-tag"] is False  # tags are v0.2.0, as release.TAG wants
+    assert config["packages"]["."]["extra-files"] == [
+        {"type": "toml", "path": "uv.lock", "jsonpath": "$.package[?(@.name.value=='twinloop')].version"}]
+    assert {s["type"] for s in config["changelog-sections"]} >= {"feat", "fix", "docs", "test", "chore", "ci", "refactor"}
 
 
 def test_the_script_checks_first_builds_tries_the_wheel_and_publishes_last():
