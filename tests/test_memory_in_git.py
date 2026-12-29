@@ -335,3 +335,52 @@ async def test_a_cleanup_says_which_committed_pages_it_changed_and_commits_nothi
     assert line and "pages/new.md" not in line.split("in git")[-1], out.getvalue()
     assert git(proj, "log", "--format=%s", "-1").strip() == "guesses"  # it never commits for you
     assert " M .twinloop/memory/pages/a.md" in git(proj, "status", "--short")
+
+
+# -- a yes is for what you were shown, and never more than the checks allow ------------
+
+
+async def test_a_yes_is_only_for_the_two_versions_you_were_shown(gate, proj, log, root):
+    await sh(gate, f"echo '- agent' >> {PAGE}; rm .twinloop/memory/pages/b.md")
+    (root / "pages/a.md").write_text("- fact\n- yours\n")
+    await gate.empty_box()
+    for x, _, pair in await gate.notes_waiting():
+        assert await gate.answer_note(x, pair)
+    await sh(gate, f"echo '- slipped in after your yes' >> {PAGE}")           # the agent's version is another one now
+    (root / "pages/b.md").write_text("- other\n- you went on writing\n")      # and so is yours
+    await gate.empty_box()
+    assert pages(root)["pages/a.md"] == "- fact\n- yours\n" and pages(root)["pages/b.md"] == "- other\n- you went on writing\n"
+    assert {x.rel for x in gate.shop.notes.waiting()} == {"pages/a.md", "pages/b.md"}
+    await gate.empty_box()                                                     # and a yes is used up: it never counts later
+    assert pages(root)["pages/a.md"] == "- fact\n- yours\n"
+
+
+async def test_a_yes_does_not_get_a_page_past_the_checks(gate, proj, log, root):
+    """memory.write_problem is the only way out, also for a page you said yes to."""
+    key = "AKIA" + "IOSFODNN7EXAMPLE"
+    await sh(gate, f"echo '- key {key}' >> {PAGE}")
+    (root / "pages/a.md").write_text("- fact\n- yours\n")
+    ui, out = chat(gate, log, lines=["y"])
+    await ui.cmd_waiting()
+    assert pages(root)["pages/a.md"] == "- fact\n- yours\n" and told(out, "pages/a.md", "secret")
+    assert key not in "".join(pages(root).values())
+
+
+async def test_log_md_and_other_files_still_never_come_out(gate, proj, log, root):
+    await sh(gate, "cd .twinloop/memory; echo no > log.md; echo evil > run.py; mkdir .hidden; echo '- x' > .hidden/p.md; echo '- new' > pages/c.md")
+    ui, out = chat(gate, log)
+    await ui.empty_box()
+    assert pages(root) == {"index.md": "- [[a]]: a\n- [[b]]: b\n", "pages/a.md": "- fact\n", "pages/b.md": "- other\n", "pages/c.md": "- new\n"}
+    assert not (root / "run.py").exists() and told(out, "log.md", "twinloop only") and told(out, ".hidden/p.md", "hidden")
+
+
+async def test_the_agent_is_told_once_what_did_not_come_out(gate, proj, log, root):
+    await sh(gate, f"cat > {PAGE} <<'E'\n{BIG}E\n")
+    ui, out = chat(gate, log, Say("ok"), Say("ok"), Say("ok"))
+    await ui.run_one("one")
+    await ui.run_one("two")
+    await ui.run_one("three")
+    heard = [sent for sent in ui.engine.history if "pages/a.md" in sent and "didn't reach the user's memory folder" in sent]
+    assert len(heard) == 1 and "KiB" in heard[0]
+    assert out.getvalue().count("memory page not brought out: pages/a.md") == 3  # you are told each time: it still waits
+    assert ui.waits == 1
