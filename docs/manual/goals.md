@@ -1,0 +1,211 @@
+# Goals: work until a check passes
+
+One goal, several goals one after another, and mails while you're away. Part of the [twinloop manual](README.md).
+
+## Goals (`:goal`)
+
+```
+:goal add CSV export, with tests
+check: uv run pytest -q
+freeze: tests/conftest.py pyproject.toml
+```
+
+Every goal has its own check, as its last line: a command that exits with 0 only once the goal is reached. A goal without one
+doesn't start, and your text goes back into the input box. If you don't know a good check, `:goal draft` (below) proposes one.
+`freeze:` is optional. **It starts if nothing is running and no other goal is before it; otherwise it waits its turn**
+([several goals](#several-goals-one-after-another), below). The agent works until the check passes and a reviewer agrees. **twinloop runs the check itself**, in a fresh
+box over the same files: an empty `/tmp`, an empty home folder and none of the programs the agent left running.
+Only exit code 0 passes, and the agent saying it's done counts for nothing.
+If it fails, the agent gets the output and goes on.
+
+**The reviewer** is a second model run that starts once the check passes. It sees the goal, the changes, the check's
+output and the project's files, but not the agent's conversation or memory notes. It can only read: no commands, edits, web
+or approvals. If it says the goal isn't met, its reasons go to the agent. It can't make up for a failed check.
+After 3 noes (`max_noes`), or if it twice gives no clear answer, the goal stops with the work in the box.
+
+**The tester** is off by default (`tester = true` below). Once the check passes and the reviewer agrees, one more model run starts the finished
+app and uses it like a person would. It gets the goal and the project, but not the check, the agent's conversation, its memory notes or
+the git history (commit messages are the agent's words too). It can read files, run commands, and use the browser, the screen and VMs if you have them.
+It works in a fresh box, and everything it changes there is thrown away. It can't edit your files, reach the web or ask you anything, also not
+for commands you allowed in your settings.
+
+- It reports problems with the steps to repeat them, what it expected, what happened, and a screenshot. They go to the agent as the next round, and
+  the agent can look at the screenshots. For an app that it only used on the command line, the exact output takes the screenshot's place.
+- twinloop checks that a report is complete and that its screenshots exist. An incomplete one is sent back once. If there's still no clear
+  answer, a new tester tries, and then the goal stops: no answer is never a yes. It also stops after the tester found problems 3 times (`max_noes`).
+- The report at the end shows what it tried, with links to the screenshots (kept in `~/.local/state/twinloop/screenshots`, the latest 200).
+- It takes time and tokens: up to 150 steps and 30 minutes each time. It's a model, so it can miss things, or report something you don't mind.
+
+**A draft first:** `:goal draft <idea>` is for when you have an idea but not yet a goal with a good check.
+A separate model run reads the project (only reads: no commands, edits, web or approvals) and proposes the goal as a short list
+of requirements, a check, files to freeze, and questions where your answer would change the result. twinloop then tries the check once, in a
+fresh box whose changes are thrown away, and shows how it ends now. A check that passes already proves nothing, and the draft says so.
+
+- `y` makes it a goal, which starts or waits its turn like one you typed. `e` opens it in your `$EDITOR`, `a` answers the questions or
+  asks for changes, `n` or Enter throws it away. If a change brings another check, that one is tried too.
+- Nothing is saved or started before `y`. The check and the frozen files are this goal's own, and nothing of them stays for later goals.
+- What you type while it works goes into the next version of the draft. Its tokens don't count toward the goal's limit.
+- The files it reads can mislead it, so read the requirements and the check before you say yes: the goal is built on them.
+
+- **The check** (`check: <command>`, one line) is yours: the agent can't change it or propose another. It runs in the box, so it asks nothing.
+  On the command line Ctrl+J makes the new line (Enter runs it), and a paste brings its own. `:goal` alone shows the list of goals.
+- **Frozen files** (`freeze: tests/ pyproject.toml`) stay your version while the goal runs: twinloop puts them back before each check, removes
+  what was added to a frozen folder (packages installed there too), and tells you and the agent. If the check itself changes them, it counts as failed.
+- `:goal continue` goes on with the same check and frozen files, and then with the goals that wait. Lines `check:` and `freeze:` below it replace them (`freeze: none` freezes nothing).
+- There is no `:check` or `:freeze` any more. If you had set them, twinloop names them once at start, and `:check` shows them again.
+- `:goal also <requirement>` adds something to the goal, also while it runs. The agent gets a round for it and the reviewer
+  checks it. Ordinary messages only guide the agent.
+- Until the goal is reached, only memory notes leave the box. Commands for your computer
+  (`git push` ...) don't run and don't ask. The report lists them.
+- What you type meanwhile reaches the agent as usual. What you type during a check goes into the next round.
+- It stops on Ctrl+C, at your limits, or after 3 rounds in a row without progress. Progress is a result it hasn't had
+  before: fewer failures, or other ones.
+- It also stops when the agent says it needs you (answer with `:goal continue <your answer>`), or says twice that the goal
+  is impossible. The check still runs first.
+- When the service or the connection fails, it waits 1, 5 and then 15 minutes and tries again. Login problems and other errors stop it at once.
+- **When the usage limit of your plan is hit, it waits until the limit resets and then goes on** with the same round. Claude Code says when that is;
+  if it doesn't, twinloop tries again after 5, 15, 30 and then every 60 minutes. Nothing is sent to the model while it waits. The status line says
+  `waits for the usage limit until 14:05`, Ctrl+C stops the goal as always, and the work stays in the box. The same holds for the reviewer, the tester
+  and sub-agents: they are tried again, and the limit never counts as a no or as "no answer". A goal waits `limit_wait_hours` in all (6 by default), and
+  stops if the limit resets later than that; with 0 it stops at once, as it used to. The wait is no round, but `max_minutes` counts it.
+  A task that isn't a goal doesn't wait: it ends, and says when the limit resets.
+- Then the work **stays in the box**: `:goal continue`, `:goal out` (bring it to your project
+  anyway) or `:goal drop`. It's still there after a restart. An ordinary task also brings it out.
+- The report ends with **the agent's own conclusion**: what works now, how to try it, and what is missing. The agent writes it, so
+  it proves nothing; a bar (`│`) marks a model's words. The reviewer's answer is a short summary, and Ctrl+O unfolds all of it.
+- One report at the end: the check, what changed, what is still open on the agent's [task list](chat.md#the-task-list-todo), what went through a door,
+  and **which test files and test settings the agent touched**. One `:undo` takes back all of it, commits too.
+
+A passing check proves only what it checks. The agent can write a test that proves
+nothing, so read the tests the report names. It finds them by their names and can miss
+one. Freezing keeps the tests yours, but not the code they run: that could still cheat, for example by ending
+the test run early with exit code 0. The reviewer looks for such things, but it's a model: it can be wrong, or fooled by text in the files.
+
+**Packages are installed fresh for the check.** If the agent installed packages in the box, it can also change them there. So each check gets
+its own, installed from `uv.lock` or `package-lock.json`. If that fails, or the lock file is gone, the check fails: the agent's packages
+never stand in. Something installed without the lock file (`uv pip install`) isn't there. The report warns if the agent changed
+the lock file: it could have added a package you don't want. A project without a lock file gets the agent's packages, and the report says so.
+
+```toml
+[goal]                      # ~/.config/twinloop/config.toml
+rounds = 3                  # stop after this many rounds without progress
+always_continue = false     # true: don't stop for that
+max_tokens = 0              # new tokens for a whole goal, cached ones not counted; 0 = no limit
+check_minutes = 30          # a check that takes longer counts as failed
+max_rounds = 50             # stop after this many rounds; 0 = no limit
+max_minutes = 0             # stop after this long, waiting included; 0 = no limit
+review = true               # false: no reviewer, the check alone decides
+review_model = ""           # empty: the agent's model
+review_steps = 100          # tool calls of one review; if it runs out, that is no clear answer
+review_minutes = 20         # for one review
+max_noes = 3                # the goal stops after this many noes of the reviewer, or of the tester
+tester = false              # true: after that, a tester uses the finished app
+tester_model = ""           # empty: the agent's model
+tester_steps = 150          # tool calls of one test; at the last one it is told to answer
+tester_minutes = 30         # for one test
+draft_steps = 60            # tool calls for one answer of :goal draft
+draft_minutes = 20          # for one such answer
+limit_wait_hours = 6        # the longest a goal waits, in all, for your plan's usage limit to reset; 0: it stops instead
+queue = "stop"              # when a goal fails or needs you and others wait; "skip": go on with the next one
+```
+
+The tokens of the reviewer, the tester and sub-agents count too. The token and time limits are checked between steps and each time the engine reports its use, so a
+goal can go a little over them. `:goal continue` starts all limits again.
+
+## Several goals, one after another
+
+There is one command and one list. `:goal <goal>` adds a goal to it, and the list mostly holds that one goal. To line up several and
+go away, type the first, and the others while it runs:
+
+```
+:goal add a --json option, documented in the README
+check: uv run pytest -q tests/test_json.py tests
+freeze: tests/conftest.py pyproject.toml
+```
+
+Or all at once: paste several into the command line (Esc, then `:`), each beginning with a line `:goal`:
+
+```
+:goal add a --json option, documented in the README
+check: uv run pytest -q tests/test_json.py tests
+
+:goal add a --csv option
+check: uv run pytest -q tests/test_csv.py tests
+freeze: tests/conftest.py
+```
+
+- twinloop shows the list as it read it: each goal's first line, its check and its frozen files. Between tasks one `y` adds them all, and the
+  first starts if nothing is before it; any other key adds none. While a task or a goal runs nothing is asked: they wait their turn, and
+  `:goal remove <n>` takes one out.
+- All or none: if one has no check, or starts with a command word such as `continue`, none is added, twinloop names it, and your text is
+  back in the command line to correct. A line that starts with `:goal` always begins a new goal. At most 30 at once.
+- **The command line grows with a long text**, up to most of the screen, and then scrolls: ↑ ↓ and PgUp PgDn move in it. The status line
+  says where you are and how many goals it holds (`line 34 of 120 · 6 goals`), and `:goal`, `check:` and `freeze:` are coloured the way
+  twinloop will read them. A paste that starts with `:` replaces the `:` that is there.
+
+- **When it starts.** If nothing is running and nothing is before it, at once, in the conversation you're in. If a task or a goal runs,
+  other goals wait, or a goal stopped with its work in the box, it waits its turn, and twinloop says so. A goal that starts after another
+  gets a conversation of its own.
+- **A check that takes long is what makes this slow**, because each round of each goal runs it. Name the new test file and the test folder in one
+  command, as above: it fails while the file is missing, and runs no test twice, as `pytest tests/test_json.py && pytest` would.
+- `:goal` shows the list, with numbers. `:goal move 3 1` and `:goal remove 2` change it. These and a new goal also work while one runs.
+- `:goal continue` works on the list: first the goal that stopped with its work in the box, if there is one (with your answer, if you give
+  one), then those that wait. After a restart nothing runs until you type it.
+- Each goal that passes comes out at once, with its report and **its own `:undo`**: undoing the last goal
+  leaves the ones before it. What was still in the box before goals that waited comes out first, as its own step.
+- After more than one goal, a summary lists every goal: passed, failed, needs you (and why), or not started.
+
+**When a goal fails or needs you**, the goals after it wait. Its work stays in the box: `:goal continue [answer]` goes on with it and then
+with the rest, `:goal out` brings it to your project anyway, `:goal drop` throws it away, and `:goal aside` sets the work
+aside so that `:goal continue` starts the next goal. A new goal doesn't go on from that work by itself: it waits until you chose one of these.
+
+With `queue = "skip"` under `[goal]` twinloop sets the work aside by itself and goes on, as long as another goal waits. The next goal starts
+from your project as it is, and gets nothing of the failed one: no files, commits, memory notes or packages, nothing in `/tmp`, and no program
+still running. A goal that needed the failed one probably fails too. Ctrl+C always stops, and so do two goals in a row that end with an
+error of the agent or the service.
+
+**Work that was set aside** is kept outside the box, also after a restart, until you decide. twinloop never deletes it by itself.
+With its number in the list: `:goal continue 2 [answer]` puts it back in the box and goes on with its own check, `:goal out 2` brings it to
+your project as it is, and `:goal drop 2` throws it away (it asks). Without a number these three mean the goal whose work is in the box.
+
+**Files that need your yes** (`.envrc`, git hooks ...) don't stop the next goal. They stay out of your project and out of that goal, and the
+summary names them. `:waiting` goes through them later. The same goes for a file you changed too: yours stays, and
+the summary says where the goal's version is.
+
+**After a restart** the list is still there, also if twinloop ended in the middle of a goal, but nothing runs until you type
+`:goal continue`. The agent can't reach the list: no tool changes it, and nothing it says or writes is read as a command.
+
+There is no `:queue` and no `:goal always` any more: typing one says where it went.
+
+## Mails while you're away (`:notify`)
+
+twinloop can email you when a goal passed, failed or needs you, when several goals have ended, and when an approval has waited for some minutes.
+It's off until you put this into your own config (a project's file can't turn it on or change it):
+
+```toml
+[notify]                    # ~/.config/twinloop/config.toml only
+email = "me@example.com"    # one address; without it, no mails
+command = "msmtp"           # your mail program, options too: "msmtp -a work"
+events = ["passed", "failed", "needs_you", "goals", "approval", "limit"]   # leave out what you don't want
+approval_minutes = 1        # how long an approval waits before you get a mail
+```
+
+Then restart twinloop and type `:notify test`, which sends one now. `:notify` shows what is set, what would keep mails from coming, and how the latest went.
+
+- **You need a mail program** that takes a mail on its standard input and the address as its last word, as `msmtp` and `sendmail` do. Set it up
+  and try it first: `printf 'Subject: hi\n\nhi\n' | msmtp me@example.com`. Your password stays in its settings (for msmtp best with `passwordeval`):
+  twinloop never reads, stores or logs one, and throws away unread what the program prints, because that could hold one. It only tells you the exit code.
+- twinloop starts it itself, on your computer and not in the box, without a shell and without your terminal, so it can't ask you for a password.
+  It isn't started if it, or a file its options name, is in a folder the agent can change.
+- **What a mail says**: the project's name, the first line of the goal, the result, the time and the new tokens. When several goals ended (the event `goals`), that line and result for each goal.
+  When a goal waits for your plan's usage limit (the event `limit`): the goal's first line and until when it waits, one mail for each wait.
+  No code, no file contents and nothing the agent wrote: if it needs you, the mail says so, and the question is in twinloop.
+- **Approvals** are denied after `approval_timeout` (2 minutes by default). To have time to come back, raise both, for example
+  `approval_timeout = 1800` under `[permissions]` and `approval_minutes = 5`. twinloop warns you if an approval would be denied before the mail.
+  If you answer in time, no mail goes out. Pressing `v` starts the minutes anew.
+- What you stop yourself with Ctrl+C sends nothing.
+- **Sending only.** twinloop never reads a reply. The agent has no way to send or change a mail.
+- Events within 20 seconds become one mail. A mail that fails never stops or delays a goal: you see one line about it, and it isn't tried again.
+  When you quit, a mail that still waits goes out first, for 15 seconds at most.
+
+The bell and the desktop notification are something else: `notify` under `[permissions]`.

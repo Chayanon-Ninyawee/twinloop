@@ -781,9 +781,9 @@ async def test_no_box_no_queue(project, log):
     assert "need the box" in out.getvalue()
 
 
-def test_the_readme_explains_it():
-    text = (Path(__file__).parent.parent / "README.md").read_text()
-    part = text.split("## Several goals, one after another", 1)[1].split("\n#### ", 1)[0]
+def test_the_manual_explains_it():
+    text = (Path(__file__).parent.parent / "docs/manual/goals.md").read_text()  # the README's part about goals lives there now
+    part = text.split("## Several goals, one after another", 1)[1].split("\n## ", 1)[0]
     for word in ("move", "remove", "aside", "continue", "out", "drop"):
         assert f":goal {word}" in part, word
     for word in ('queue = "skip"', ":waiting", "restart", "check:", "freeze:", "waits its turn"):
