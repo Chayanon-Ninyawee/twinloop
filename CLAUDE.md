@@ -182,6 +182,8 @@ What must hold:
        SDK's own stay off. `gate.for_subagent` only reads, asks nobody and gives them only their task. Their box opens only
        while the main one is shut and `gate.on_box` is held. None outlives its task (`gate.end_subagents`). Limits only from
        the user config; a call over them is refused whole, never queued. Their tokens count for the goal.
+     - Writing (`gate.WRITING`): every agent whose words the user reads gets it at the end of its prompt. It says why, and holds no
+       example sentences: a model repeats them. Understood comes before short.
      - Questions (`questions.py`): only the boxed main agent asks. An answer (`Reply`) is text for the model and never approves anything. It must not look
        like an approval, and with the box open only Tab leads there. Away, in a goal or too late: the agent decides, and the user gets a list.
      - Task list (`todo.py`): only the boxed main agent has it. It's only shown: nothing decides by it, never a goal, and the reviewer and
