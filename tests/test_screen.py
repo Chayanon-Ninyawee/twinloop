@@ -15,6 +15,7 @@ import socket
 import subprocess
 import sys
 import threading
+import time
 import zlib
 from pathlib import Path
 
@@ -74,6 +75,18 @@ async def sh(gate, command):
     ans = await gate.use("Bash", {"command": command}, noone)
     assert not ans.error, ans.text
     return ans.text
+
+
+async def closed(gate, said, title, *wanted):
+    """What an action said that closes this window and ends its program. On a busy
+    computer the program may react later than the action waits for it
+    (box_screen.SETTLE): then the action tells nothing of it, and `windows` does."""
+    until = time.monotonic() + 30
+    while not (f'window gone: "{title}"' in said and all(w in said for w in wanted)) and time.monotonic() < until:
+        await asyncio.sleep(0.1)
+        now = await ok(gate, "windows")
+        said = said.split("\n[later]\n")[0] + "\n[later]\n" + ("" if f'"{title}" ·' in now else f'window gone: "{title}"\n') + now
+    return said
 
 
 class Picture:
@@ -160,7 +173,7 @@ async def test_type_into_a_form_and_see_it(desk, backend):
     await ok(desk, "type", text=" there, Zoë & 日本!")
     long = (await look(desk)).count(area, dark)
     assert empty < short < long - 100
-    said = await ok(desk, "press", key="Enter")
+    said = await closed(desk, await ok(desk, "press", key="Enter"), "Form", "ended with code 0")
     assert 'window gone: "Form"' in said and "ended with code 0" in said and "Hi there, Zoë & 日本!" in said
 
 
@@ -176,7 +189,7 @@ async def test_click_a_button_and_see_the_result(desk, backend, size):
         seen = Picture(ans)
         assert (seen.wide, seen.high) == (1280, 800) and seen.count((x, y, w, h), light) > w * h / 2
         assert "window gone" not in await ok(desk, "click", x=x + w // 2, y=y + h // 6)  # its title: nothing happens
-        said = await ok(desk, "click", x=int(x + w * where), y=int(y + h * 0.79))
+        said = await closed(desk, await ok(desk, "click", x=int(x + w * where), y=int(y + h * 0.79)), "Ask", "ended with code")
         assert 'window gone: "Ask"' in said and f"ended with code {code}" in said
         assert (await look(desk)).count((x, y, w, h), light) == 0
 
@@ -201,7 +214,47 @@ async def test_a_window_shown_again_still_works(desk):
     assert "windows 1 none False (0, ())" in said and "after True" in said
     x, y, w, h = window(await ok(desk, "windows"), "Ask")
     assert (await look(desk)).count((x, y, w, h), light) > w * h / 2
-    assert "ended with code 0" in await ok(desk, "click", x=int(x + w * 0.71), y=int(y + h * 0.79))
+    assert "ended with code 0" in await closed(desk, await ok(desk, "click", x=int(x + w * 0.71), y=int(y + h * 0.79)), "Ask", "ended with code")
+
+
+def test_a_program_whose_last_window_closed_is_waited_for(monkeypatch):
+    """On a busy computer the answer said only that the window was gone: the program ended a moment later."""
+    naps = []
+
+    class Proc:
+        pid = 50
+
+        def __init__(self, ends_after):
+            self.left = ends_after
+
+        def poll(self):
+            return None if self.left > len(naps) else 0
+
+    class Program:
+        def __init__(self, ends_after, told=False):
+            self.proc, self.told = Proc(ends_after), told
+
+    class Desk:
+        programs = []
+
+    monkeypatch.setattr(box_screen.time, "sleep", naps.append)
+    Desk.programs = [Program(3)]
+    box_screen.closing(Desk, [{"session": 50}], [{"session": 7}])
+    assert len(naps) == 3, "until it has ended, and no longer"
+    del naps[:]
+    Desk.programs = [Program(10**9)]
+    box_screen.closing(Desk, [{"session": 50}], [{"session": 50}])  # it has another window: it goes on
+    box_screen.closing(Desk, [{"session": 7}], [])                  # another program's window
+    box_screen.closing(Desk, [{"session": None}], [])               # nobody knows whose it was
+    Desk.programs = [Program(10**9, told=True)]
+    box_screen.closing(Desk, [{"session": 50}], [])                 # its end was told before
+    assert not naps
+    now = [0.0]
+    monkeypatch.setattr(box_screen.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(box_screen.time, "sleep", lambda s: now.__setitem__(0, now[0] + s))
+    Desk.programs = [Program(10**9)]
+    box_screen.closing(Desk, [{"session": 50}], [])                 # one that stays without a window
+    assert box_screen.ENDING <= now[0] < box_screen.ENDING + 1, "not for ever"
 
 
 def test_only_a_window_that_stays_lost_is_shown_again(monkeypatch):
@@ -448,7 +501,7 @@ async def test_the_clipboard_is_the_screens_own(desk):
     await ok(desk, "press", key="Control+c")
     await ok(desk, "start", command=f"{X11}zenity --entry --title=B")  # from a Wayland program to an X11 one
     await ok(desk, "press", key="Control+v")
-    said = await ok(desk, "press", key="Enter")
+    said = await closed(desk, await ok(desk, "press", key="Enter"), "B", "ended with code")
     assert "ended with code 0" in said and "copied" in said
 
 
@@ -561,8 +614,7 @@ async def test_it_ends_with_the_box_and_leaves_nothing(desk):
 async def test_it_starts_again_after_it_broke(desk):
     await ok(desk, "start", command="foot")
     await sh(desk, "pkill -KILL -x sway || kill -9 $(for p in /proc/[0-9]*; do case $(readlink $p/exe) in */sway) echo ${p#/proc/};; esac; done)")
-    await asyncio.sleep(0.5)
-    assert "Use start first" in await bad(desk, "screenshot")
+    assert "Use start first" in await bad(desk, "screenshot")  # at once: the tool itself waits until sway has ended
     assert '"foot"' in await ok(desk, "start", command="foot")
 
 
