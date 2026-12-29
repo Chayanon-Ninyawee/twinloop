@@ -24,6 +24,7 @@ the agent's version waits in the box until you choose one (Brought.both, Over).
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import fcntl
 import hashlib
@@ -46,6 +47,7 @@ from twinloop.undo import Backup, _copy, _real_dir_chain_ok, committed_tops, lim
 ENV_DIRS = (".venv", "venv", "node_modules", ".tox", ".nox", ".direnv", ".pnpm-store")
 # git: see above. .twinloop: memory has its own rules and its own undo.
 NEVER_IN_TREE = (".git", ".twinloop")
+NOTES_PLACE = ".twinloop/memory"  # memory.project_memory_dir: in the box only as a copy, and only when trusted (notes.py)
 MAX_REPOS = 50
 MAX_DEPTH = 200  # folders in folders: Python's own path functions give up at about 1000
 EMPTY = hashlib.sha256(b"").hexdigest()
@@ -165,6 +167,7 @@ class Box:
         self.git_behind: list[str] = []  # you committed, and so did the agent: yours aren't in the box
         self.git_left_out: list[str] = []  # repositories that aren't in the box, and why
         self.repos: list[str] = []  # folders in the project with a .git, as of the last scan
+        self.note_commits: tuple[str, str, set[str], dict[str, str]] | None = None  # box_git.pages_in_commits(), as of the last bring_commits()
         self._load()
 
     # -- what is remembered ------------------------------------------------------
@@ -488,6 +491,12 @@ class Box:
         with locked(self.tree, self.state), locked(self.project, self.state):
             secret = self._not_for_the_agent()
             cb = CopyBack(self.tree, self.project, **self.kept)
+            self.note_commits = None
+            if self.notes is not None and "" in self.gits():  # before they move: afterwards they are yours, not new
+                repo = box_git.find(self.project)
+                if isinstance(repo, box_git.Repo):
+                    with contextlib.suppress(box_git.GitError, OSError, ValueError):
+                        self.note_commits = box_git.pages_in_commits(repo, self.git_of(""), self.notes)
             # Submodules first: a commit of the project can point to theirs.
             for rel in sorted(self.gits(), key=lambda r: -len(Path(r).parts)):
                 repo = box_git.find(self._root(rel)) if _real_dir_chain_ok(self.project, rel) else None
@@ -506,6 +515,9 @@ class Box:
         def held(name: str) -> str | None:
             return None if self._is_note(prefix + name) else self._why_held(cb, prefix + name, here, secret)
 
+        def note(name: str, gone: bool) -> str | None:
+            return self._note_waits(prefix + name, gone)
+
         def have(name: str, commit: str) -> bool:
             sub = prefix + name
             if sub not in self.git_seen or not isinstance(box_git.find(self._root(sub)), box_git.Repo):
@@ -517,7 +529,7 @@ class Box:
 
         record: dict = {}
         try:
-            moved, waiting = box_git.bring_commits(repo, there, seen["branches"], seen["head"], held, record, have)
+            moved, waiting = box_git.bring_commits(repo, there, seen["branches"], seen["head"], held, record, have, note)
         except box_git.GitError as exc:  # the other repositories can still come out
             moved, waiting = [], [str(exc)]
         finally:  # also when it was interrupted halfway
@@ -528,9 +540,16 @@ class Box:
         if moved:
             yours, own = box_git.branches(repo.common), box_git.branches(there)
             seen["branches"] = {**seen["branches"], **{n: s for n, s in yours.items() if own.get(n) == s}}
-            seen["head"] = box_git.head(repo.own)
+            # You changed the branch outside meanwhile, and the box is still on the old one. Then
+            # "where you were" stays what the box knew: noting your new branch made the next
+            # bring_commits() take the box's branch for one the agent changed to, and move your HEAD there.
+            now = box_git.head(repo.own)
+            switched = now != seen["head"] and now != box_git.head(there)
+            if not switched:
+                seen["head"] = now
             if not waiting:  # nothing of the agent's is left behind: may be replaced later
-                seen.update(yours=self._mark(repo.own, repo.common), box=self._own_mark(rel))
+                # "" is no mark: after a switch the next refresh() takes your git in again, with your branch.
+                seen.update(yours="" if switched else self._mark(repo.own, repo.common), box=self._own_mark(rel))
         return moved, waiting
 
     # -- box -> project --------------------------------------------------------------
@@ -539,6 +558,44 @@ class Box:
         """A memory page in a commit. The files themselves come out through
         notes.py; in git's history they do nothing."""
         return self.notes is not None and rel.startswith(self.notes + "/") and rel.endswith(".md") and ".." not in Path(rel).parts
+
+    def _note_waits(self, rel: str, gone: bool) -> str | None:
+        """Why a commit that changes this path waits, if it is a memory page
+        and your file isn't the commit's (box_git._waiting_file compares).
+        gone: the commit deletes or empties it. A page is deleted only by
+        your yes (notes.py), so a commit that deletes one waits for that. And
+        when the notes weren't in the box, its git calls every page deleted:
+        such a commit never comes out."""
+        if self._is_note(rel):
+            return box_git.GONE.format(shown(rel)) if gone else None
+        if rel.startswith(NOTES_PLACE + "/") and rel.endswith(".md"):
+            return box_git.NOT_THERE.format(shown(rel))
+        return None
+
+    def notes_apart(self, own: dict[str, bytes | None]) -> list[tuple[str, str, str, bool]]:
+        """Memory pages that your file and the agent's newest commit hold
+        differently: (page in the notes folder, commit, branch, is it one
+        its new commits changed). Only pages those commits changed, and
+        pages in `own` (the agent's version of each, None: deleted) that
+        an earlier commit of its holds in just that version: what you
+        changed and didn't commit is your business. After bring_commits()."""
+        if self.note_commits is None or self.notes is None:
+            return []
+        tip, branch, new, held = self.note_commits
+        n, out = len(tip), []
+
+        def blob(data: bytes | None) -> str | None:
+            return None if data is None else (hashlib.sha1 if n == 40 else hashlib.sha256)(b"blob %d\0" % len(data) + data).hexdigest()
+
+        for path in sorted({*new, *(f"{self.notes}/{rel}" for rel in own)}):
+            rel = path.removeprefix(self.notes + "/")
+            if not self._is_note(path):
+                continue
+            there = box_git._blob(self.project / path, n)
+            if there == held.get(path) or (path not in new and (rel not in own or blob(own[rel]) != held.get(path))):
+                continue
+            out.append((rel, tip[:7], branch, path in new))
+        return out
 
     def _why_held(self, cb: CopyBack, rel: str, entry: Entry | None, secret: set[str]) -> str | None:
         """Why this change waits for your yes, or None for an ordinary one."""
