@@ -272,7 +272,7 @@ CLAUDE.md/AGENTS.md reach the agent only as text the user trusted
 
 ## Releases
 
-A tag `v<version>` makes one. The steps are only in `scripts/ci-release.sh` and `scripts/release.py` (standard library only); the CI
+A tag `v<version>` makes one, and the tag is the version: `pyproject.toml` stays at 0.0.0 and only the job's copy gets the number. The steps are only in `scripts/ci-release.sh` and `scripts/release.py` (standard library only); the CI
 files of GitHub, Forgejo and GitLab only call it. Never print a token, never run for a pull request. Tests: `test_release.py`.
 
 ## Commands
