@@ -68,6 +68,36 @@ uv run pytest -m live    # real CLI, uses your login: the box, a goal, messages 
 The offline tests run up to 12 at once (`pytest-xdist`): about 1.5 minutes on 16 cores, and 11.5 with `-n0`, one after another.
 Live tests, and tests picked with `::` or `-k`, always run one after another.
 
+### The tests a pull request runs on GitHub
+
+A pull request to `main`, and every push to `main`, runs a part of the offline tests on GitHub
+(`.github/workflows/test.yml`, the job named `test`). It is the part that needs no special program:
+
+```sh
+sh scripts/ci-test.sh          # what the job runs: about 1,350 of the 4,500 tests, in under 2 minutes
+sh scripts/ci-test.sh --list   # only the names of the files
+```
+
+- **Which files it runs stands in `tests/ci-files.txt`**: one line for each test file with what it needs (nothing,
+  bubblewrap, a browser, sway, QEMU), and the reason for every file that is left out. The script runs the files that
+  need nothing, whole. It names files and never makes a test skip, so the browser, screen and VM tests still fail
+  rather than skip where their programs are missing.
+- **Most files are left out because of the box.** A file is left out as soon as one of its tests builds a box, since
+  the job has no bubblewrap. It is not installed there: GitHub's Ubuntu runners don't let a program without rights make
+  the namespaces bubblewrap needs, as far as known, and that was not tried. So the job checks a merge by something,
+  not by everything: run `uv run pytest` yourself before you merge.
+- **A new test file must be added to the list**, or `tests/test_ci_tests.py` fails and names it. To get more tests into
+  the job, move the tests that build a box out of a file into another one.
+- **The job has no secret and may only read the repository** (`permissions: contents: read`), so a pull request from a
+  stranger's fork can run it without harm. GitHub may still ask you to approve the first run of a new contributor.
+- **To require it before a merge:** on GitHub open Settings, Branches (or Rules, Rulesets), and add or edit the rule for
+  `main`. Switch on "Require status checks to pass" (in a classic rule "Require status checks to pass before merging"),
+  search for the check named `test` and add it. GitHub only offers a check that has run once, so open one pull request
+  first. twinloop can't set this for you.
+- **The workflow itself was not run on GitHub yet.** The script was run on this computer, with bubblewrap, the browser,
+  sway and QEMU replaced by programs that only note that they were called: none was. What a runner does differently
+  (Ubuntu, 4 processors, a Python that uv fetches) shows with the first pull request.
+
 ## Releases
 
 On GitHub nobody sets a version number or pushes a tag: [release-please](https://github.com/googleapis/release-please)
@@ -101,8 +131,9 @@ What a commit message's first word does:
 - **Two settings on GitHub**, both under Settings: in Actions, General, switch on "Allow GitHub Actions to create and
   approve pull requests", or the release pull request can't be opened. And protect `main` (Branches, or Rules) so that
   it only changes through pull requests; twinloop can't do that for you.
-- **The tests don't run in the job.** They need bubblewrap, a real browser, sway and QEMU, which the forges' runners
-  don't offer as they are. Run `uv run pytest` yourself before you merge.
+- **The release job runs no tests.** On GitHub a pull request runs the part that needs no special program
+  ([above](#the-tests-a-pull-request-runs-on-github)). The rest needs bubblewrap, a real browser, sway and QEMU, which
+  the forges' runners don't offer as they are: run `uv run pytest` yourself before you merge.
 - **A version like `0.3.0rc1`** is marked as a pre-release.
 - **Running the second job again does no harm:** a file the release already has is left alone.
 - **Nothing is sent to PyPI.**
