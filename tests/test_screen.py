@@ -77,15 +77,15 @@ async def sh(gate, command):
     return ans.text
 
 
-async def closed(gate, said, title, *wanted):
-    """What an action said that closes this window and ends its program. On a busy
-    computer the program may react later than the action waits for it
-    (box_screen.SETTLE): then the action tells nothing of it, and `windows` does."""
+async def closed(gate, said, title):
+    """The answer that tells that this window closed: the tool's own words, never
+    made up here. It is the action's answer, or, when the program reacted later
+    than the action waits for it (box_screen.SETTLE, on a busy computer), that of
+    a `wait` after it. Whichever it is has to tell the program's end too: that is
+    for the test to check."""
     until = time.monotonic() + 30
-    while not (f'window gone: "{title}"' in said and all(w in said for w in wanted)) and time.monotonic() < until:
-        await asyncio.sleep(0.1)
-        now = await ok(gate, "windows")
-        said = said.split("\n[later]\n")[0] + "\n[later]\n" + ("" if f'"{title}" ·' in now else f'window gone: "{title}"\n') + now
+    while f'window gone: "{title}"' not in said and time.monotonic() < until:
+        said = (await do(gate, "wait", seconds=1)).text
     return said
 
 
@@ -137,6 +137,20 @@ async def look(gate):
     return Picture(await do(gate, "screenshot"))
 
 
+async def drawn(gate, area):
+    """The screenshot and its picture once the program has drawn into its new
+    window. start waits for that itself, but only box_screen.DRAWN seconds, and
+    on a very busy computer a window stayed of one color for longer."""
+    until = time.monotonic() + 30
+    while True:
+        ans = await do(gate, "screenshot")
+        seen = Picture(ans)
+        x, y, w, h = area
+        if len({p for line in seen.rows[y:y + h] for p in line[x:x + w]}) > 1 or time.monotonic() > until:
+            return ans, seen
+        await asyncio.sleep(0.1)
+
+
 def window(text, title):
     """x, y, width, height of this window, as the agent is told."""
     m = re.search(rf'"{re.escape(title)}".* at (\d+),(\d+), (\d+)x(\d+)', text)
@@ -167,13 +181,13 @@ async def test_type_into_a_form_and_see_it(desk, backend):
     said = await ok(desk, "start", command=f"{backend}zenity --entry --title=Form --text=Name")
     assert f'"Form" · zenity · {"X11" if backend == X11 else "Wayland"}' in said
     area = window(said, "Form")
-    empty = (await look(desk)).count(area, dark)
+    empty = (await drawn(desk, area))[1].count(area, dark)
     await ok(desk, "type", text="Hi")
     short = (await look(desk)).count(area, dark)
     await ok(desk, "type", text=" there, Zoë & 日本!")
     long = (await look(desk)).count(area, dark)
     assert empty < short < long - 100
-    said = await closed(desk, await ok(desk, "press", key="Enter"), "Form", "ended with code 0")
+    said = await closed(desk, await ok(desk, "press", key="Enter"), "Form")
     assert 'window gone: "Form"' in said and "ended with code 0" in said and "Hi there, Zoë & 日本!" in said
 
 
@@ -184,12 +198,11 @@ async def test_click_a_button_and_see_the_result(desk, backend, size):
     for where, code in ((0.71, 0), (0.29, 1)):  # Yes is on the right, No on the left
         said = await ok(desk, "start", command=f"{backend}zenity --question --title=Ask --text=Sure", size=size)
         x, y, w, h = window(said, "Ask")
-        ans = await do(desk, "screenshot")
+        ans, seen = await drawn(desk, (x, y, w, h))
         assert ("scaled down from 2560x1600" in ans.text) is (size != "1280x800")
-        seen = Picture(ans)
         assert (seen.wide, seen.high) == (1280, 800) and seen.count((x, y, w, h), light) > w * h / 2
         assert "window gone" not in await ok(desk, "click", x=x + w // 2, y=y + h // 6)  # its title: nothing happens
-        said = await closed(desk, await ok(desk, "click", x=int(x + w * where), y=int(y + h * 0.79)), "Ask", "ended with code")
+        said = await closed(desk, await ok(desk, "click", x=int(x + w * where), y=int(y + h * 0.79)), "Ask")
         assert 'window gone: "Ask"' in said and f"ended with code {code}" in said
         assert (await look(desk)).count((x, y, w, h), light) == 0
 
@@ -214,7 +227,22 @@ async def test_a_window_shown_again_still_works(desk):
     assert "windows 1 none False (0, ())" in said and "after True" in said
     x, y, w, h = window(await ok(desk, "windows"), "Ask")
     assert (await look(desk)).count((x, y, w, h), light) > w * h / 2
-    assert "ended with code 0" in await closed(desk, await ok(desk, "click", x=int(x + w * 0.71), y=int(y + h * 0.79)), "Ask", "ended with code")
+    said = await closed(desk, await ok(desk, "click", x=int(x + w * 0.71), y=int(y + h * 0.79)), "Ask")
+    assert 'window gone: "Ask"' in said and "ended with code 0" in said
+
+
+async def test_a_window_that_closed_between_two_actions_is_told_by_the_next(desk):
+    """Before, only what closed during an action was told: a program that reacted
+    later than the action waited lost its "window gone"."""
+    assert 'new window: "Brief"' in await ok(desk, "start", command=f"{WAYLAND}zenity --info --title=Brief --text=Soon")
+    await sh(desk, "pkill -f '[t]itle=Brief'")  # not by the tool, so no action sees it go
+    until = time.monotonic() + 30
+    while '"Brief" ·' in (now := await ok(desk, "windows")) and time.monotonic() < until:  # windows tells no news
+        await asyncio.sleep(0.05)
+    said = await ok(desk, "move", x=5, y=5)
+    assert 'window gone: "Brief"' in said
+    assert "was ended by signal 15" in now + said  # windows tells it if it had ended by then, and else this action waits for it
+    assert "window gone" not in await ok(desk, "move", x=9, y=9), "told once"
 
 
 def test_a_program_whose_last_window_closed_is_waited_for(monkeypatch):
@@ -501,8 +529,8 @@ async def test_the_clipboard_is_the_screens_own(desk):
     await ok(desk, "press", key="Control+c")
     await ok(desk, "start", command=f"{X11}zenity --entry --title=B")  # from a Wayland program to an X11 one
     await ok(desk, "press", key="Control+v")
-    said = await closed(desk, await ok(desk, "press", key="Enter"), "B", "ended with code")
-    assert "ended with code 0" in said and "copied" in said
+    said = await closed(desk, await ok(desk, "press", key="Enter"), "B")
+    assert 'window gone: "B"' in said and "ended with code 0" in said and "copied" in said
 
 
 # -- pictures ----------------------------------------------------------------------------
