@@ -1,4 +1,5 @@
-- [[build-and-test]]: the test suite (about 2 minutes in one run, up to 12 at once), where the time of the 19 goals went, reading twinloop's logs, installed copy vs repo, SDK facts (hooks, mid-task messages, thinking, Ctrl+C)
+- [[build-and-test]]: the test suite (about 2 minutes in one run, up to 12 at once), the causes of flaky tests and how to reproduce them (2026-12-30), where the time of the 19 goals went, reading twinloop's logs, installed copy vs repo, test helpers
+- [[sdk-and-terminal]]: SDK facts (hooks, mid-task messages, usage limit), prompt_toolkit and terminal gotchas, new commands and the manual, how to look at the real UI with the scripted engine
 - [[release]]: versions and releases: release-please on GitHub, the release pull request, `0.1.0` in `pyproject.toml` and the manifest
 - [[open-source]]: open-sourcing and sign-ins (decisions of 2026-12-29): the API key as the documented sign-in, `[auth]` settings, what is not tried
 - [[current-work]]: the box and the project doors (`.twinloop.toml`, `.twinloop.local.toml`): built and in use; the user's decisions on the box and approvals; gotchas; what still needs the user
