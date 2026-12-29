@@ -70,32 +70,52 @@ Live tests, and tests picked with `::` or `-k`, always run one after another.
 
 ## Releases
 
-A release is a tag `v<version>` on the commit whose `pyproject.toml` says that version. Pushing the tag makes the
-release: a CI job builds the wheel and the source archive, tries the wheel, and publishes both with the list of changes.
+On GitHub nobody sets a version number or pushes a tag: [release-please](https://github.com/googleapis/release-please)
+works both out from the commit messages.
 
-To release version 0.2.0:
+1. Work on a branch and merge it into `main` with a pull request.
+2. After every merge, release-please opens or updates one pull request named like "chore(main): release 0.2.0". It
+   holds the next version (in `pyproject.toml`, `uv.lock` and `.release-please-manifest.json`) and the new part of
+   `CHANGELOG.md`.
+3. Merge that pull request when you want the release. That makes the tag `v0.2.0` and the release, and a second job
+   builds the wheel and the source archive, tries the wheel, and attaches both.
 
-1. Set `version = "0.2.0"` in `pyproject.toml`, run `uv lock`, and commit both files.
-2. Tag that commit and push the tag:
+What a commit message's first word does:
 
-   ```sh
-   git tag v0.2.0
-   git push origin main v0.2.0
-   ```
+| First line starts with | Next version | In the changelog |
+|---|---|---|
+| `feat:` | a minor step (0.1.0 to 0.2.0) | Features |
+| `fix:` | a patch step (0.1.0 to 0.1.1) | Bug Fixes |
+| `feat!:`, `fix!:` or a `BREAKING CHANGE:` line | a minor step below 1.0.0, a major step from then on | marked as breaking |
+| `docs:`, `test:`, `refactor:`, `perf:`, `chore:`, `ci:`, `style:` | none by itself | its own section |
+| anything else | none | not listed |
 
-- **The tag must name the version.** A tag `v0.3.0` on a commit that says `0.2.0` stops the job before anything is built.
-- **The changes** are the first lines of the commits since the release tag before; the first release says "The first release."
-- **A version like `0.3.0rc1` or `0.3.0.dev2`** is marked as a pre-release.
-- **Running it again does no harm:** a release that is there is kept, and a file it already has is left alone.
+- **No release without a `feat:` or `fix:`** since the last one: the release pull request appears only then.
+- **With a squash merge** only the pull request's title counts, so give it the prefix.
+- **Never change the version by hand** in `pyproject.toml`, `uv.lock` or `.release-please-manifest.json`: the three
+  must say the same, and release-please raises them together.
+- **Two settings on GitHub**, both under Settings: in Actions, General, switch on "Allow GitHub Actions to create and
+  approve pull requests", or the release pull request can't be opened. And protect `main` (Branches, or Rules) so that
+  it only changes through pull requests; twinloop can't do that for you.
 - **The tests don't run in the job.** They need bubblewrap, a real browser, sway and QEMU, which the forges' runners
-  don't offer as they are. Run `uv run pytest` yourself before you tag.
+  don't offer as they are. Run `uv run pytest` yourself before you merge.
+- **A version like `0.3.0rc1`** is marked as a pre-release.
+- **Running the second job again does no harm:** a file the release already has is left alone.
 - **Nothing is sent to PyPI.**
+- **Not tried on GitHub yet** in this form: the settings were written after release-please's documentation, and
+  whether it raises the version in `uv.lock` is unseen. Look at the first release pull request before you merge it.
 
-It works the same on three forges, because each one's CI file only calls `scripts/ci-release.sh`:
+### Forgejo and GitLab
+
+They have no release-please. There a pushed tag `v<version>` makes the release, and the tag must name the version in
+`pyproject.toml`, or the job stops before anything is built. With GitHub as the main repository that is the tag
+release-please made, so a mirror needs nothing more.
+
+Each forge's CI file calls the same `scripts/ci-release.sh` for the build and the files:
 
 | Forge | File | Where the built files go |
 |---|---|---|
-| GitHub | `.github/workflows/release.yml` | attached to the release |
+| GitHub | `.github/workflows/release.yml` (after release-please) | attached to the release |
 | Forgejo (Codeberg), Gitea | `.forgejo/workflows/release.yml` | attached to the release |
 | GitLab | `.gitlab-ci.yml` | the project's package registry, linked from the release |
 
@@ -104,10 +124,10 @@ It works the same on three forges, because each one's CI file only calls `script
 - **Forgejo:** `runs-on: docker` is the usual label of a runner; change it to your instance's. The runner's image needs
   git, curl and python3 (3.11 or newer).
 - **Not tried on the real forges yet:** the requests were tested against a stand-in server on this computer, after
-  each forge's documentation. Try the first tag with a pre-release version, such as `v0.1.1rc1`.
+  each forge's documentation.
 
-To see what a job would do, without sending anything:
+To see what the build job would do, without sending anything (the tag must be the version `pyproject.toml` says):
 
 ```sh
-GITHUB_ACTIONS=true GITHUB_REPOSITORY=you/twinloop GITHUB_TOKEN=x RELEASE_TAG=v0.2.0 sh scripts/ci-release.sh --dry-run
+GITHUB_ACTIONS=true GITHUB_REPOSITORY=you/twinloop GITHUB_TOKEN=x RELEASE_TAG=v0.1.0 sh scripts/ci-release.sh --dry-run
 ```
