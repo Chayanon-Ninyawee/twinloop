@@ -379,6 +379,19 @@ If your answer changes what it does and the files don't say, the agent can ask y
 
 `deny = ["Question"]` under `[permissions]` turns it off. The bell and the desktop notification work as for approvals.
 
+## How the agent writes to you
+
+twinloop tells the agent how to write its messages, because you read them without having seen its work:
+
+- The result, the answer or what it needs from you comes first.
+- Whole sentences with one thought each. Being understood counts more than being short.
+- No names of functions, files or tests from its work unless you need them to find or try something.
+- What it could not check, what it decided for you, and what is left for you to do are said plainly.
+- Lists and tables only for what really is a list or a table.
+
+The same goes for the answer to a side question, for a goal's draft and for a goal's conclusion. If you want another
+style, say so in a message, or write it into the project's `CLAUDE.md` or your memory notes: what you say counts more.
+
 ## Models
 
 The startup line shows the engine and model, for example

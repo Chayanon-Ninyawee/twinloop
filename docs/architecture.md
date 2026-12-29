@@ -534,6 +534,11 @@ A rule for a tool nobody knows never matches, so `deny = ["Bsh(git push*)"]` or 
 - `Store` snapshots memory around each task (`:memory undo`, log.md) and tracks a digest: that's how a change from outside
   twinloop is noticed.
 - The system prompt is BOX_GUIDANCE (AGENT_GUIDANCE without a box) and `gate.prompt_sections`, such as the memory indexes.
+- How the agent writes to you (`gate.WRITING`): the end of the prompt of every agent whose words you read (the main one with and
+  without the box, a side question, a goal's draft; not the reviewer, the tester or a sub-agent). It describes the reader, who saw
+  none of the work, and puts being understood before being short: whole sentences, one thought in each, no names from the work
+  unless they are needed, the result first. It holds no example sentences, because a model repeats those. A goal's conclusion
+  (`goal.CONCLUDE`) asks for the same. Tests: `test_fewer_prompts.py`.
 - Staleness: source fingerprints, ageing, and notes that read like instructions.
 - `memory_lint.py` runs cleanup only when `reasons()` finds work, with a throwaway engine.
   It shares the agent's box, so tasks, `:compact`, `:memory` and `:review` wait for it in `Repl._wait_lint()`: through `busy()`,
