@@ -1,0 +1,19 @@
+# A release when a tag v<version> is pushed. All of it is in
+# scripts/ci-release.sh, which Forgejo and GitLab run too
+# (.forgejo/workflows/release.yml, .gitlab-ci.yml).
+name: release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write   # to make the release and attach the files
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # all tags and commits, for the list of changes
+      - run: sh scripts/ci-release.sh
+        env:
+          GITHUB_TOKEN: ${{ github.token }}

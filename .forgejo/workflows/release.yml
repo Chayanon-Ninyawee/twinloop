@@ -1,0 +1,19 @@
+# A release when a tag v<version> is pushed, on Forgejo (Codeberg) and Gitea.
+# All of it is in scripts/ci-release.sh, as on GitHub and GitLab.
+# runs-on: the label of your instance's runner; `docker` is the usual one.
+# Its image needs git, curl and python3 (3.11 or newer): the usual Debian
+# bookworm image with node.js has them.
+name: release
+on:
+  push:
+    tags: ["v*"]
+jobs:
+  release:
+    runs-on: docker
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # all tags and commits, for the list of changes
+      - run: sh scripts/ci-release.sh
+        env:
+          GITHUB_TOKEN: ${{ github.token }}

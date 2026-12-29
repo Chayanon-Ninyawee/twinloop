@@ -1,0 +1,12 @@
+# A release when a tag v<version> is pushed. All of it is in
+# scripts/ci-release.sh, as on GitHub and Forgejo. The built files go into
+# the project's package registry, and the release links to them.
+release:
+  stage: deploy
+  image: python:3-bookworm   # has git and curl; uv brings the Python that twinloop needs
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^v\d/
+  variables:
+    GIT_DEPTH: "0"           # all tags and commits, for the list of changes
+  script:
+    - sh scripts/ci-release.sh
