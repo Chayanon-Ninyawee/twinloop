@@ -408,6 +408,13 @@ form in `CLAUDE.md` still binds, and nothing here loosens it.
   parties to offer claude.ai login or subscription limits in their products (Agent SDK overview, Legal and compliance; read
   2026-12-29), so the user docs name the API key as the way in and promise nothing about a subscription login. Never add a
   sign-in flow, and never read, store or pass a credential.
+  What changes who signs in or where requests go is named at start by the form of its name (`auth.kind()`: a key, another address,
+  another provider), because the CLI gets new variables with every version; `env = "stop"` stops for all of them.
+  A named sign-in (`[auth.<name>]`, `auth.SignIn`, read only by `config.py` from the user config) sets such variables for the CLI
+  for the projects it names (`auth.pick()`: the nearest folder, else the default, else none). `why_not_settable()` refuses
+  everything that looks like a secret and everything but the CLI's routing variables. They reach the CLI through
+  `make_engine(cli_env=)` and `harden()`, under twinloop's own variables. Never read `[auth]` from a project's file: whoever can
+  change a repository could send the user's code elsewhere.
 
 ## A file both of you changed, and `[box]`
 
@@ -613,7 +620,7 @@ The offline suite runs up to 12 tests at once (`pytest-xdist`; `tests/conftest.p
 | The agent's task list, `:todo` | `test_todo.py` |
 | Skills, `:skill`: the format, trust, no rights, proposals, the hint after a task, the diff in `:skill new` | `test_skills.py` |
 | `:usage`: a goal's numbers and who used its tokens (also from a real goal with a reviewer, a tester, sub-agents and a draft), days, this conversation, another project's logs, old logs without the new records, hostile log text, damaged lines, that it only reads twinloop's logs and writes nothing | `test_usage.py` |
-| Signing in: a key or token in the environment is used and named at start without its value, `[auth] env = "stop"` stops, the setting's wrong values | `test_auth.py`, `test_ui.py` |
+| Signing in: a key, another address or provider in the environment is used and named at start without its value, `[auth] env = "stop"` stops, named sign-ins (`[auth.<name>]`: what they may set, which one counts, never from a project's file, under twinloop's own variables) | `test_auth.py`, `test_ui.py`, `test_claude_sdk_engine.py` |
 | `:btw`: a question during a task that goes on undisturbed (also when the task ends first, and with Ctrl+C), the record it gets and its size limits, three questions in one side conversation, `:btw new`, no tools (the gate, the Claude engine's options, a scripted CLI that tries), nothing in the main conversation or its log records, the refusal, what ends it, the tab, the model and `[btw]`, the tokens in `:usage` and toward a goal's limit | `test_btw.py` |
 | `:restart`: each refusal (a real task, a real approval), the exact program, options and environment (execve is replaced), a program the agent can change or that changed hands, a copy that can't start, the conversation through `cli.amain` with and without a box, after a rewind, the box and the goals on disk | `test_restart.py` |
 | `[skills]` in the user config: `hints` (both hints with the switch on and off, skills still listed and loaded), `hint_after_tasks` (what is found and hinted), `:skill suggest` with hints off, a wrong value (the message, the stop at start, `:config user`), and that neither project file sets them | `test_skill_settings.py` |

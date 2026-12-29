@@ -192,27 +192,78 @@ Ctrl+C at the prompt exits at once only when nothing would be lost: the box is e
 
 ## Signing in
 
-twinloop never signs in, and never reads, stores or passes a key or token. The unmodified `claude` CLI does it:
+twinloop never signs in, and never reads, stores or passes a key or token. The unmodified `claude` CLI does it, and
+twinloop says at start what the CLI will use.
 
-- **With `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` or `CLAUDE_CODE_OAUTH_TOKEN` in the environment** the CLI signs in
-  with that. twinloop looks only at whether the variable is there, never at its value, and says so at start:
+### What the start tells you
 
-  ```
-  twinloop: ANTHROPIC_API_KEY is set: the claude CLI signs in with it, not with the login it saved. An API key is billed for each use.
-  ```
+twinloop looks at the names of the variables in your environment, never at a value, and prints one line for each kind
+it finds:
 
-- **Without one** the CLI uses the login it saved. Whether a Claude subscription may be used this way is a matter
-  between you and Anthropic ([their page](https://code.claude.com/docs/en/legal-and-compliance)).
-- **To make sure a forgotten key is never billed**, write this into your config (`:config`, your own file). twinloop
-  then stops at start when one of the three variables is set:
+```
+twinloop: ANTHROPIC_API_KEY is set: the claude CLI signs in with it, not with the login it saved. An API key is billed for each use.
+twinloop: ANTHROPIC_BASE_URL is set: the claude CLI sends its requests to another address than Anthropic's.
+twinloop: CLAUDE_CODE_USE_BEDROCK is set: the claude CLI uses another provider, billed there.
+```
 
-  ```toml
-  [auth]
-  env = "stop"
-  ```
+| Kind | Variables |
+|---|---|
+| A key or token | `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`, every `ANTHROPIC_…_API_KEY` and `ANTHROPIC_…_AUTH_TOKEN`, `AWS_BEARER_TOKEN_BEDROCK`, `ANTHROPIC_PROFILE`, `ANTHROPIC_CUSTOM_HEADERS` |
+| Another address | every `ANTHROPIC_…_BASE_URL`, `ANTHROPIC_FOUNDRY_RESOURCE` |
+| Another provider | every `CLAUDE_CODE_USE_…` (Bedrock, Vertex, Foundry, …) and `CLAUDE_CODE_SKIP_…_AUTH` |
 
-- **Commands in the box never see these variables**: the box starts with an empty environment. With `--no-box` a
-  command you approve runs with your environment, the key included.
+- **It goes by the form of the name**, so a variable of a later CLI version is named too.
+- **With none of them** nothing is printed, and the CLI uses the login it saved. Whether a Claude subscription may be
+  used this way is a matter between you and Anthropic ([their page](https://code.claude.com/docs/en/legal-and-compliance)).
+- **Not named:** `HTTPS_PROXY`, the AWS and Google logins of their own tools, and what a company's managed settings
+  for the CLI set. twinloop starts the CLI without your and the project's Claude Code settings files.
+- **Other providers are passed on, not tested**: what the [CLI supports](https://code.claude.com/docs/en/env-vars)
+  should work, and twinloop has only been used with Anthropic's own service.
+
+### Stopping instead
+
+To make sure a forgotten key is never billed, and nothing goes to another address, write this into your config
+(`:config`, your own file). twinloop then stops at start when one of the variables above is in the environment:
+
+```toml
+[auth]
+env = "stop"
+```
+
+### A sign-in for some projects
+
+What isn't a secret can stand in your config instead of your shell's profile, under a name:
+
+```toml
+[auth.work]
+set = { CLAUDE_CODE_USE_BEDROCK = "1", AWS_REGION = "us-east-1" }
+projects = ["~/git/work"]            # for projects in this folder
+
+[auth.gateway]
+set = { ANTHROPIC_BASE_URL = "https://gateway.example" }
+default = true                       # for every other project
+```
+
+```
+twinloop: sign-in "work" from your config sets for the claude CLI: CLAUDE_CODE_USE_BEDROCK, AWS_REGION
+```
+
+- **Which one counts:** the one whose folder is nearest around the project, else the one with `default = true`, else
+  none, and the CLI runs as it is. Two that name the same folder stop the start.
+- **What `set` can hold:** the CLI's variables for where requests go: `ANTHROPIC_…`, `CLAUDE_CODE_USE_…`,
+  `CLAUDE_CODE_SKIP_…`, `VERTEX_REGION_…`, `AWS_REGION`, `AWS_DEFAULT_REGION`, `AWS_PROFILE`, `CLOUD_ML_REGION`.
+- **Never a key.** A name with `KEY`, `TOKEN`, `SECRET`, `PASSWORD`, `HEADERS` or `CERT` in it is refused, and so is an
+  address with a password in it: keys stay in your environment. The model isn't set here either
+  (`[engines.claude] model`).
+- **It wins over the environment** for the variables it sets, and those aren't named a second time.
+- **Only your own config.** A sign-in in a project's `.twinloop.toml` or `.twinloop.local.toml` does nothing: whoever
+  can change a repository could send your code elsewhere.
+- **`env = "stop"` is about the environment**, not about a sign-in you wrote yourself.
+
+### In the box
+
+Commands in the box never see any of these variables: the box starts with an empty environment. With `--no-box` a
+command you approve runs with your environment, the key included.
 
 ## A side question while the agent works (`:btw`)
 

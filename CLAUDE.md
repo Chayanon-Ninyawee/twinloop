@@ -232,6 +232,8 @@ What must hold:
    store, log or pass tokens or credential files, and never add a sign-in. Don't open `~/.claude` credentials. If `ANTHROPIC_API_KEY`,
    `ANTHROPIC_AUTH_TOKEN` or `CLAUDE_CODE_OAUTH_TOKEN` is set, say so at start (names only); stop only by the user's `[auth] env = "stop"`.
    User docs name the API key as the way in. Why: `docs/architecture.md`, "Rules in full".
+   Sign-ins (`[auth.<name>]`, `auth.SignIn`): only from the user config, never a project's file; they set where requests go, never a
+   key (`why_not_settable`). What the environment changes is named by `auth.kind()`.
 6. Logs go outside the repo, by default `~/.local/state/twinloop/logs`. Log events and decisions only, never the
    environment.
 7. Git: small commits, one per step. No co-author or "generated with" lines. No remote, no push. Don't change

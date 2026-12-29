@@ -46,7 +46,21 @@ twinloop has no sign-in of its own. The `claude` CLI does it, and twinloop only 
   [page on it](https://code.claude.com/docs/en/legal-and-compliance) is short, so read it first. twinloop promises
   nothing about it.
 
-More in the manual: [Signing in](docs/manual/chat.md#signing-in).
+- **Another provider or a gateway** (Amazon Bedrock, Google Cloud, Microsoft Foundry, an address of your own) works
+  through the CLI's own [variables](https://code.claude.com/docs/en/env-vars). twinloop passes them on and names at
+  start what it found, so your code never goes somewhere else without a line saying so.
+
+Keys and tokens stay in your environment: twinloop has no file for them. What isn't a secret can stand in your config
+(`~/.config/twinloop/config.toml`, opened with `:config`), as a sign-in for the projects you name:
+
+```toml
+[auth.work]
+set = { CLAUDE_CODE_USE_BEDROCK = "1", AWS_REGION = "us-east-1" }
+projects = ["~/git/work"]
+```
+
+A project's own files can't do this: where your code is sent is yours alone to say. More in the manual:
+[Signing in](docs/manual/chat.md#signing-in).
 
 ## A first session
 
