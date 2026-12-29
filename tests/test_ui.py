@@ -79,12 +79,35 @@ async def test_ctrl_c_at_prompt_exits(project, log):
     assert repl.exit_requested
 
 
-def test_cli_refuses_api_key(tmp_path):
-    env = {"PATH": "/usr/bin:/bin", "HOME": str(tmp_path), "ANTHROPIC_API_KEY": "sk-test-DONOTPRINT"}
+def test_cli_refuses_api_key_when_your_config_says_stop(tmp_path):
+    cfg = tmp_path / "config.toml"
+    cfg.write_text('[auth]\nenv = "stop"\n')
+    env = {"PATH": "/usr/bin:/bin", "HOME": str(tmp_path), "ANTHROPIC_API_KEY": "sk-test-DONOTPRINT", "TWINLOOP_CONFIG": str(cfg)}
     r = subprocess.run([sys.executable, "-m", "twinloop.cli", "-C", str(tmp_path), "hi"],
                        env=env, capture_output=True, text=True, timeout=30)
     assert r.returncode == 2
     assert "ANTHROPIC_API_KEY is set" in r.stderr and "DONOTPRINT" not in r.stderr + r.stdout
+
+
+def test_cli_says_at_start_that_an_api_key_is_used(tmp_path):
+    """Without the setting a key doesn't stop twinloop: the `claude` CLI signs
+    in with it, and the start says so. (No `claude` here, so the start ends
+    right after the check: a key alone must not be the reason.)"""
+    fake = tmp_path / "bin"
+    fake.mkdir()
+    (fake / "claude").write_text("#!/bin/sh\nexit 0\n")
+    (fake / "claude").chmod(0o755)
+    proj = tmp_path / "p"
+    proj.mkdir()
+    env = {"PATH": f"{fake}:/usr/bin:/bin", "HOME": str(tmp_path), "ANTHROPIC_API_KEY": "sk-test-DONOTPRINT",
+           "TWINLOOP_LOG_DIR": str(tmp_path / "logs"), "TWINLOOP_CONFIG": str(tmp_path / "none.toml")}
+    r = subprocess.run([sys.executable, "-m", "twinloop.cli", "-C", str(proj), "--no-box", "--help"],
+                       env=env, capture_output=True, text=True, timeout=30)
+    assert r.returncode == 0
+    r = subprocess.run([sys.executable, "-m", "twinloop.cli", "-C", str(proj), "--no-box"], input="",
+                       env=env, capture_output=True, text=True, timeout=60)
+    assert "ANTHROPIC_API_KEY is set: the claude CLI signs in with it" in r.stderr and "billed for each use" in r.stderr
+    assert "will not run" not in r.stderr and "DONOTPRINT" not in r.stderr + r.stdout
 
 
 def test_cli_fake_engine_end_to_end(tmp_path):

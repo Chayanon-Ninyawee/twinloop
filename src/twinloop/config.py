@@ -10,6 +10,9 @@ engine (SDK, own loop, local models) keeps its own default model.
     [engines.local]            # future engines get their own section
     model = "qwen3-coder"
 
+    [auth]
+    env = "use"                # a key or token in the environment: "use" it (default) or "stop"
+
 Command-line flags override this file.
 """
 
@@ -33,6 +36,7 @@ def config_path() -> Path:
 class Config:
     engine: str | None = None
     engines: dict[str, dict[str, Any]] = field(default_factory=dict)
+    on_env: str = "use"  # [auth] env: "use" or "stop" (auth.preflight)
 
     def model_for(self, engine: str) -> str | None:
         m = self.engines.get(engine, {}).get("model")
@@ -55,4 +59,18 @@ def load_config(path: Path | None = None) -> Config:
     if not isinstance(engines, dict) or not all(isinstance(v, dict) for v in engines.values()):
         raise ConfigError(f"bad config {path}: [engines.<name>] sections expected")
     engine = data.get("engine")
-    return Config(engine=str(engine) if engine else None, engines=engines)
+    return Config(engine=str(engine) if engine else None, engines=engines, on_env=_on_env(data.get("auth"), path))
+
+
+def _on_env(auth: Any, path: Path) -> str:
+    if auth is None:
+        return "use"
+    if not isinstance(auth, dict):
+        raise ConfigError(f"bad config {path}: [auth] must be a table")
+    if unknown := set(auth) - {"env"}:
+        raise ConfigError(f"bad config {path}: unknown auth setting(s): {', '.join(sorted(map(str, unknown)))} (there is: env)")
+    value = auth.get("env", "use")
+    if value not in ("use", "stop"):
+        raise ConfigError(f'bad config {path}: [auth] env = {str(value)[:60]}: it must be "use" (default: a key or token in the '
+                          'environment is used) or "stop" (twinloop stops when one is set)')
+    return value

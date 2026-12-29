@@ -12,7 +12,7 @@ import sys
 from pathlib import Path
 
 from twinloop import access, limits as own_limits, projectdoors, restart, rewind, sandbox, sites
-from twinloop.auth import AuthError, preflight
+from twinloop.auth import AuthError, notice, preflight
 from twinloop.config import ConfigError, config_path, load_config
 from twinloop.engines import ENGINES, make_engine
 from twinloop.gate import NO_BUBBLEWRAP, PermissionGate
@@ -193,10 +193,13 @@ async def amain(args: argparse.Namespace) -> int:
     cli_path = None
     if engine_name == "claude":
         try:
-            cli_path = preflight().cli_path
+            signed_in = preflight(on_env=cfg.on_env)
         except AuthError as exc:
             print(f"twinloop: {exc}", file=sys.stderr)
             return 2
+        cli_path = signed_in.cli_path
+        if line := notice(signed_in.found):  # never silent: a key is billed differently from a plan
+            print(f"twinloop: {line}", file=sys.stderr)
 
     boxed = not args.no_box
     if boxed:  # before anything asks you to trust files here
