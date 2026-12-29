@@ -232,6 +232,7 @@ class Repl:
         self.queue_run: Any = None  # goalqueue.Run while the queue runs
         self._notes_news: list[str] = []          # memory pages that didn't come out and why, until the agent heard
         self._notes_told: set[str] = set()
+        self._memory_away_told = False            # the agent heard that the project's memory isn't in the box (not trusted)
         self._no_news: list[str] = []             # files you said no to that the agent's commits hold, until the agent heard
         self._still_both: list[str] = []          # the same for files both of you changed
         self._still_commits: list[str] = []       # and for commits that couldn't come out, with why
@@ -905,7 +906,8 @@ class Repl:
     @property
     def waits(self) -> int:
         """How many things wait for you in the box, as far as twinloop saw: only for the status line."""
-        return len(self._still_held) + len(self._still_both) + len(self._still_commits)
+        pages = len(self.gate.shop.notes.waiting()) if self._in_box else 0  # memory pages (notes.py)
+        return len(self._still_held) + len(self._still_both) + len(self._still_commits) + pages
 
     async def look_for_waiting(self) -> None:
         """At start: what waited when you left still does. Only a look
@@ -3066,6 +3068,13 @@ class Repl:
                         + ". The project has the user's version; the box still has yours, and you can't see theirs. The user decides which one "
                         "stays. Until then don't build on your version of these files more than the task needs, and say so in your answer.]")
             self._both_news = []
+        scope = self.memory.scope("project") if self.memory is not None else None
+        away = scope is not None and scope.needs_trust and scope.name in self.memory.untrusted and scope.root.is_dir()
+        if away and not self._memory_away_told:  # only words: Box._note_waits keeps such a commit in the box
+            news.append("[twinloop: the project's memory notes (.twinloop/memory) aren't in the box now, because the user hasn't trusted "
+                        "their latest changes yet. If git shows these pages as deleted, that is only so in the box: never commit that, "
+                        "and keep these paths out of `git add -A` and `git commit -a`. A commit that changes them stays in the box.]")
+        self._memory_away_told = away
         if self._notes_news:  # only words
             self._notes_told |= set(self._notes_news)
             news.append("[twinloop: these memory pages of yours didn't reach the user's memory folder: "
