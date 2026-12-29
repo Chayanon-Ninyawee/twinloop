@@ -1,4 +1,6 @@
 - [[build-and-test]]: the test suite (about 2 minutes in one run, up to 12 at once), where the time of the 19 goals went, reading twinloop's logs, installed copy vs repo, SDK facts (hooks, mid-task messages, thinking, Ctrl+C)
+- [[release]]: versions and releases: release-please on GitHub, the release pull request, `0.1.0` in `pyproject.toml` and the manifest
+- [[open-source]]: open-sourcing and sign-ins (decisions of 2026-12-29): the API key as the documented sign-in, `[auth]` settings, what is not tried
 - [[current-work]]: the box and the project doors (`.twinloop.toml`, `.twinloop.local.toml`): built and in use; the user's decisions on the box and approvals; gotchas; what still needs the user
 - [[subagents]]: the `Subagents` tool (built): open items, why the main box shuts, a test gotcha
 - [[feature-queue]]: features planned as queued goals (`:queue` is gone since 2026-12-27: goals wait under `:goal`), what the user asked for, open questions
@@ -27,3 +29,4 @@
 - [[continue-lost]]: continuing a conversation the engine deleted (built): what the real CLI reports, not tried with the real model, decisions the user has not confirmed
 - [[pictures]]: pictures as files, Ctrl+V into the dropped files, the note to the agent, Read's check (built): not tried with the real model or clipboard, decisions the user hasn't confirmed, two gotchas
 - [[btw]]: the `:btw` side questions (built): not tried with the real model or CLI, decisions the user hasn't confirmed, where the record builder lives now, test gotchas
+- [[memory-in-git]]: memory pages committed to git (built 2026-12-30): the file and the commit on their two ways out of the box, what waits in `:waiting`, decisions the user has not confirmed, two gotchas
