@@ -10,10 +10,10 @@
     {"type": "docs", "section": "Documentation"},
     {"type": "perf", "section": "Performance"},
     {"type": "refactor", "section": "Refactor"},
-    {"type": "test", "section": "Testing"},
-    {"type": "chore", "section": "Miscellaneous Tasks"},
-    {"type": "ci", "section": "CI/CD"},
-    {"type": "style", "section": "Style Changes"}
+    {"type": "test", "section": "Testing", "hidden": true},
+    {"type": "chore", "section": "Miscellaneous Tasks", "hidden": true},
+    {"type": "ci", "section": "CI/CD", "hidden": true},
+    {"type": "style", "section": "Style Changes", "hidden": true}
   ],
   "packages": {
     ".": {

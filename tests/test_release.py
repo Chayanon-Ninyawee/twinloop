@@ -295,7 +295,10 @@ def test_the_version_is_the_same_in_every_file_release_please_writes():
     assert config["release-type"] == "python" and config["include-component-in-tag"] is False  # tags are v0.2.0, as release.TAG wants
     assert config["packages"]["."]["extra-files"] == [
         {"type": "toml", "path": "uv.lock", "jsonpath": "$.package[?(@.name.value=='twinloop')].version"}]
-    assert {s["type"] for s in config["changelog-sections"]} >= {"feat", "fix", "docs", "test", "chore", "ci", "refactor"}
+    hidden = {s["type"] for s in config["changelog-sections"] if s.get("hidden")}
+    shown = {s["type"] for s in config["changelog-sections"]} - hidden
+    assert shown == {"feat", "fix", "docs", "perf", "refactor"}  # what a user of twinloop notices: these make a release
+    assert hidden == {"test", "chore", "ci", "style"}            # memory notes, CI files, tests: no release, no changelog line
 
 
 def test_the_script_checks_first_builds_tries_the_wheel_and_publishes_last():
