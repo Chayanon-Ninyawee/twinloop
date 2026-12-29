@@ -142,7 +142,7 @@ How all of this works, and how to open more (a folder, a program, a command, a s
 | [Approvals, rules and settings](docs/manual/approvals.md) | answering questions, your own rules, the settings files |
 | [More tools](docs/manual/tools.md) | skills, sub-agents, `:review`, a browser, programs with windows, virtual machines, MCP servers |
 | [Memory](docs/manual/memory.md) | the notes it keeps between sessions, `CLAUDE.md` and `AGENTS.md` |
-| [Logs and development](docs/manual/development.md) | logs, `:usage`, the tests, working on twinloop with twinloop |
+| [Logs and development](docs/manual/development.md) | logs, `:usage`, the tests, working on twinloop with twinloop, releases |
 
 How twinloop is built: [docs/architecture.md](docs/architecture.md) and [docs/box-design.md](docs/box-design.md).
 

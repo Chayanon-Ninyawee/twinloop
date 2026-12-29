@@ -67,3 +67,47 @@ uv run pytest -m live    # real CLI, uses your login: the box, a goal, messages 
 
 The offline tests run up to 12 at once (`pytest-xdist`): about 1.5 minutes on 16 cores, and 11.5 with `-n0`, one after another.
 Live tests, and tests picked with `::` or `-k`, always run one after another.
+
+## Releases
+
+A release is a tag `v<version>` on the commit whose `pyproject.toml` says that version. Pushing the tag makes the
+release: a CI job builds the wheel and the source archive, tries the wheel, and publishes both with the list of changes.
+
+To release version 0.2.0:
+
+1. Set `version = "0.2.0"` in `pyproject.toml`, run `uv lock`, and commit both files.
+2. Tag that commit and push the tag:
+
+   ```sh
+   git tag v0.2.0
+   git push origin main v0.2.0
+   ```
+
+- **The tag must name the version.** A tag `v0.3.0` on a commit that says `0.2.0` stops the job before anything is built.
+- **The changes** are the first lines of the commits since the release tag before; the first release says "The first release."
+- **A version like `0.3.0rc1` or `0.3.0.dev2`** is marked as a pre-release.
+- **Running it again does no harm:** a release that is there is kept, and a file it already has is left alone.
+- **The tests don't run in the job.** They need bubblewrap, a real browser, sway and QEMU, which the forges' runners
+  don't offer as they are. Run `uv run pytest` yourself before you tag.
+- **Nothing is sent to PyPI.**
+
+It works the same on three forges, because each one's CI file only calls `scripts/ci-release.sh`:
+
+| Forge | File | Where the built files go |
+|---|---|---|
+| GitHub | `.github/workflows/release.yml` | attached to the release |
+| Forgejo (Codeberg), Gitea | `.forgejo/workflows/release.yml` | attached to the release |
+| GitLab | `.gitlab-ci.yml` | the project's package registry, linked from the release |
+
+- **The job's own token** is used (`github.token`, `CI_JOB_TOKEN`): you set up no secret. On GitHub the workflow asks
+  for `contents: write`; if your repository's settings forbid that for workflows, allow it under Settings, Actions.
+- **Forgejo:** `runs-on: docker` is the usual label of a runner; change it to your instance's. The runner's image needs
+  git, curl and python3 (3.11 or newer).
+- **Not tried on the real forges yet:** the requests were tested against a stand-in server on this computer, after
+  each forge's documentation. Try the first tag with a pre-release version, such as `v0.1.1rc1`.
+
+To see what a job would do, without sending anything:
+
+```sh
+GITHUB_ACTIONS=true GITHUB_REPOSITORY=you/twinloop GITHUB_TOKEN=x RELEASE_TAG=v0.2.0 sh scripts/ci-release.sh --dry-run
+```

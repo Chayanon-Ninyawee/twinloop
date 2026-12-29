@@ -12,7 +12,7 @@ These pages are the reference, one per topic.
 | [Approvals, rules and settings](approvals.md) | the keys that answer a question, being away, your own rules, the settings files, sharing a project's settings |
 | [More tools](tools.md) | skills, sub-agents, `:review`, a browser, programs with windows, virtual machines, MCP servers |
 | [Memory](memory.md) | the notes kept between sessions, and `CLAUDE.md` / `AGENTS.md` |
-| [Logs and development](development.md) | logs, `:usage`, the tests, working on twinloop with twinloop |
+| [Logs and development](development.md) | logs, `:usage`, the tests, working on twinloop with twinloop, releases |
 
 How twinloop is built is in [architecture.md](../architecture.md) and [box-design.md](../box-design.md).
 

@@ -268,6 +268,11 @@ CLAUDE.md/AGENTS.md reach the agent only as text the user trusted
 `README.md` is the short front page for new users (at most 200 lines, `tests/test_manual.py`). A feature is described in
 `docs/manual/<topic>.md`, and a new command also gets a row in the table of `docs/manual/README.md`.
 
+## Releases
+
+A tag `v<version>` makes one. The steps are only in `scripts/ci-release.sh` and `scripts/release.py` (standard library only); the CI
+files of GitHub, Forgejo and GitLab only call it. Never print a token, never run for a pull request. Tests: `test_release.py`.
+
 ## Commands
 
 `uv run pytest` (offline) · `uv run twinloop -C <project>`
