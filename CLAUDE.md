@@ -239,7 +239,8 @@ What must hold:
 6. Logs go outside the repo, by default `~/.local/state/twinloop/logs`. Log events and decisions only, never the
    environment.
 7. Git: small commits, one per step. No co-author or "generated with" lines. No remote, no push. Don't change
-   git config.
+   git config. The first line starts with `feat:`, `fix:`, `docs:`, `test:`, `refactor:`, `perf:`, `chore:`, `ci:` or
+   `style:` (`!` before the colon if it breaks something): releases count by it. `feat:`/`fix:` only for what users notice.
 8. Check the current Agent SDK docs before changing `claude_sdk.py`. Don't rely on memory.
 
 ## Memory shared with twinloop
@@ -272,8 +273,9 @@ CLAUDE.md/AGENTS.md reach the agent only as text the user trusted
 
 ## Releases
 
-A tag `v<version>` makes one. The steps are only in `scripts/ci-release.sh` and `scripts/release.py` (standard library only); the CI
-files of GitHub, Forgejo and GitLab only call it. Never print a token, never run for a pull request. Tests: `test_release.py`.
+On GitHub release-please makes them from the commit messages (`release-please-config.json`): never set a version or tag by hand, and
+keep `pyproject.toml`, `uv.lock` and `.release-please-manifest.json` at the same number. The build steps are only in
+`scripts/ci-release.sh` and `scripts/release.py`. Never print a token, never run for a pull request. Tests: `test_release.py`.
 
 ## Commands
 
