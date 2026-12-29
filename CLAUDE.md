@@ -207,6 +207,8 @@ What must hold:
    - `:approvals` (`approvals.py`) only reads twinloop's own logs.
    - `gate.user_command()` (`:run`) skips the approval: only ui.py may call it, with what the user typed, and it only ever
      runs in the box. Its output reaches the agent only by the user's `:run!`, as data. `gate.set_away()` (`:away`) only turns "ask" into "deny".
+   - `w` at a web request allows it and the waiting web requests the UI listed, once each (`ApprovalNeeded.approve_with`): never one
+     not shown in full, never high risk or one that could carry data, never another tool, and always before anything is sent.
    - A timeout denies, and the reason tells the agent to carry on without the action. Never make a timeout or error allow.
    - Approval fatigue (details in `docs/architecture.md`, "Rules in full"): the gate attaches `risk.assess()` (twinloop's
      own analysis, never the agent's description) to `ApprovalNeeded`; high risk is never remembered for the session, and

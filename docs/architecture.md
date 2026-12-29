@@ -385,6 +385,11 @@ form in `CLAUDE.md` still binds, and nothing here loosens it.
   more time (`gate.MAX_READING`; the engine's own limit must be longer). A yes is void if code the command could run
   changed after it was shown (`gate._changed_meanwhile`).
 
+- Several web requests at once (`w`): for a WebFetch or WebSearch that isn't high risk and can't carry data
+  (`gate._may_carry_data`), the gate offers the other such requests that wait (`ApprovalNeeded.others()`, from `gate._web`). The UI
+  waits `ui.TOGETHER_WAIT`, lists each in full (`ui._web_line`), and `w` calls `approve_with(ids)` with exactly the listed ids:
+  `gate._allow_together` answers those that still wait with a plain yes, once each, never for the session, and they count as one
+  question for the nudge. Nothing is sent before the answer. Tests: `test_fewer_prompts.py`.
 - Approval fatigue: the gate attaches `risk.assess()` (twinloop's own analysis, never the agent's description) to
   `ApprovalNeeded`; high risk is never remembered for the session, and an analysis error counts as high. Answers are
   single keys, with no delays or typed words. A Bash command that would

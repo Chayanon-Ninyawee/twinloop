@@ -16,6 +16,18 @@ The keys:
 - `a` allows the same thing for the rest of this twinloop session: the same exact command, the same file, or the
   same web host. Identical requests that are already waiting are allowed with it. A command on your computer
   asks again once the agent changes code it could run. Protected files and high-risk actions don't offer this.
+- `w` allows several web requests at once. When the agent asks for more than one page or search at the same moment,
+  the question lists the others in full, and `w` allows this one and exactly the listed ones, once each. `y` is still
+  for this one alone. One that arrives after the list was shown asks by itself, and so does every request whose address
+  or words could carry data out (a query, a long or random-looking part). Nothing is fetched before your answer.
+
+  ```
+  2 more web requests wait: w allows them with this one, once each
+      WebFetch: https://docs.gitlab.com/api/releases/
+      WebSearch: forgejo release api
+  y yes · w all 3 web requests · a this session · n no · e no + why
+  ```
+
 - `t` allows a web page and trusts its site from now on, in this project: it becomes a line in your settings.
 - `t` at a command for your computer writes the line that lets exactly this command run without asking, in this project.
   It lasts, so it takes a second key: twinloop shows the line and the file, and only `y` writes it (see below).
