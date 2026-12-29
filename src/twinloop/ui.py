@@ -83,6 +83,7 @@ GONE[f"{PREFIX}image"] = (f"a picture is a file like any other. Name its path in
                           f"Ctrl+V saves a picture from the clipboard as a file and puts its path into your message · {PREFIX}drop lists them")
 PAGE_LINES = 150  # of the changes, for each `v` in an approval
 WAITING_LINES = 200  # of one change in `:waiting`, before `v` shows the rest
+NOTES_SHOWN = 8  # lines about memory pages after a task, before the rest is counted
 MANY_SHOWN = 30  # names of deleted files in `:waiting`, before `v` shows the rest
 DiffRow = tuple[str, str]  # (text, style)
 
@@ -229,6 +230,8 @@ class Repl:
         self._last_done: Done | None = None
         self.goal: Any = None  # goal.GoalLoop while one is worked on
         self.queue_run: Any = None  # goalqueue.Run while the queue runs
+        self._notes_news: list[str] = []          # memory pages that didn't come out and why, until the agent heard
+        self._notes_told: set[str] = set()
         self._no_news: list[str] = []             # files you said no to that the agent's commits hold, until the agent heard
         self._still_both: list[str] = []          # the same for files both of you changed
         self._still_commits: list[str] = []       # and for commits that couldn't come out, with why
@@ -1263,8 +1266,30 @@ class Repl:
                                    + (f" · {summary}" if summary else "") + f" · {PREFIX}memory undo reverts")
             else:
                 self._notes.append("memory cleanup: nothing changed" + (f" · {summary}" if summary else ""))
+            self._notes += self._after_cleanup(changes)
 
         self._lint = asyncio.ensure_future(go())
+
+    def _after_cleanup(self, changes: list[tuple[str, str, str]]) -> list[str]:
+        """What a cleanup leaves for you: pages of its that didn't come out of the box, and pages it changed that are in git.
+        Those are uncommitted changes now. It is only said: twinloop never commits for you."""
+        from twinloop.memory import tracked_pages
+
+        said = []
+        if self._in_box:
+            left = [x.line for pages in self.gate.shop.notes.left.values() for x in pages.values()]
+            if left:
+                more = f" (+{len(left) - 3} more)" if len(left) > 3 else ""
+                said.append(f"memory cleanup, not brought out: {' · '.join(shown(x) for x in left[:3])}{more} · {PREFIX}waiting")
+        scope = self.memory.scope("project") if self.memory is not None else None
+        mine = [rel for name, _, rel in changes if name == "project"]
+        if scope is not None and mine and self.memory.project is not None:
+            in_git = tracked_pages(scope.root, self.memory.project, mine)
+            if in_git:
+                said.append(f"memory cleanup changed {len(in_git)} page{'s' * (len(in_git) != 1)} that {'are' if len(in_git) != 1 else 'is'} in git: "
+                            f"{self._some(in_git)}. {'They are uncommitted changes' if len(in_git) != 1 else 'It is an uncommitted change'} "
+                            "in your project now: twinloop never commits for you")
+        return said
 
     def _lint_stopped(self, how: str, changed: int) -> str:
         """What to say when the cleanup ran out of steps, and whether it goes
@@ -1684,8 +1709,22 @@ class Repl:
         return not (res.conflicts or res.failed or res.held or waiting)
 
     def _show_refused_notes(self) -> None:
-        for why in self.gate.notes_refused[:5]:
-            self.r.warn(f"memory change not kept: {shown(why)}")
+        """Memory pages that didn't come out, and pages in git that your file and the agent's commit hold differently: one line
+        each, with the reason (notes.py; gate._notes_apart)."""
+        from twinloop.notes import EMPTY
+
+        apart = list(getattr(self.gate, "notes_apart", ()))
+        refused = list(self.gate.notes_refused)
+        kept = {line.split(": ")[0] for line in refused}
+        waits = {x.rel for x in self.gate.shop.notes.waiting()} if self._in_box else set()
+        lines = [*apart, *(why for why in refused if why.split(": ")[0] not in {line.split(": ")[0] for line in apart})]
+        for why in lines[:NOTES_SHOWN]:
+            page = why.split(": ")[0]
+            start = "memory" if why == EMPTY else "memory page not brought out" if page in kept else "memory page"
+            self.r.warn(f"{start}: {shown(why)}" + (f" · {PREFIX}waiting" if page in waits else ""))
+        if len(lines) > NOTES_SHOWN:
+            self.r.warn(f"memory: {len(lines) - NOTES_SHOWN} more pages aren't as the agent left them · {PREFIX}waiting names those that wait")
+        self._notes_news = [why for why in refused if why.split(": ")[0] in waits and why not in self._notes_told]
 
     def show_doors(self) -> None:
         """What the task reached outside the box."""
@@ -2161,8 +2200,15 @@ class Repl:
                 later.append(h.path)
         if not kept:
             self._still_held = later
-        if yes or dropped:  # also after a no: a commit that only waited for that file can come out now
+        pages, page_yes, page_no = (False, False, []) if kept else await self._answer_notes()
+        dropped += page_no
+        if yes or dropped or page_yes:  # also after a no: a commit that only waited for that file can come out now
+            if page_yes and self.memory is not None:  # so that `:memory undo` has it, and it isn't taken for a change from outside
+                self.memory.before_task()
+                self.gate.notes_out = []
             await self.empty_box(yes, kept)
+            if page_yes:
+                self._memory_after(f"{PREFIX}waiting", set())
             if yes:
                 self.show_changes()
             commits = self.last_out[1] if self.last_out else commits
@@ -2170,7 +2216,46 @@ class Repl:
             for why in commits:
                 self.r.warn(f"commits still in the box: {shown(why)}")
         self._commits_without(dropped, commits)
-        return bool(res.held or res.both or commits)
+        return bool(res.held or res.both or commits or pages)
+
+    async def _answer_notes(self) -> tuple[bool, bool, list[str]]:
+        """Memory pages whose version in the box didn't come out (notes.py): each is named with the reason. A page the checks
+        refused can't be answered with a yes. (did any wait, did you say yes to one, the pages you said no to)"""
+        from twinloop.notes import FIX, GONE
+
+        try:
+            items = await self.gate.notes_waiting()
+        except (OSError, ValueError) as exc:
+            self.r.warn(f"couldn't look at the memory pages in the box: {clean(str(exc))}")
+            return False, False, []
+        said_yes, dropped = False, []
+        for x, lines, pair in items:
+            self.r.line(f"memory page {shown(x.rel)}: {clean(x.why)}", "bold")
+            self._print_diff([(x.rel, lines)], WAITING_LINES, [])
+            more = len(lines) > WAITING_LINES
+            if x.kind == FIX:
+                ask = "  it stays in the box until the agent makes it fit, which it is told with your next task · n drop the agent's version · "
+            elif x.kind == GONE:
+                ask = (f"  y {'delete' if pair[0] is None else 'empty'} it in your memory folder ({PREFIX}memory undo brings it back) · "
+                       "n keep it: the box gets it back · ")
+            else:
+                ask = f"  y the agent's version replaces yours ({PREFIX}memory undo brings yours back) · n keep yours and drop the agent's · "
+            ask += ("v all of it · " if more else "") + "Enter decide later "
+            ans = (await self.read_line(ask, "approval") or "").strip().lower()
+            if ans == "v" and more:
+                self._print_diff([(x.rel, lines)], len(lines), [])
+                ans = (await self.read_line(ask.replace("v all of it · ", ""), "approval") or "").strip().lower()
+            if ans == "y" and x.kind != FIX:
+                said_yes = await self.gate.answer_note(x, pair) or said_yes
+            elif ans == "n":
+                ok = await self.gate.answer_note(x, None)
+                self.r.line("  dropped" if ok else f"  couldn't drop {shown(x.rel)}", "" if ok else "red")
+                if ok and (x.root / x.rel).is_relative_to(self.gate.project_root):
+                    dropped.append(str((x.root / x.rel).relative_to(self.gate.project_root)))
+        rest = [why for why in self.gate.notes_refused if why.split(": ")[0] not in {x.rel for x, _, _ in items}]
+        for why in rest[:NOTES_SHOWN]:  # nothing to answer: the box has your version of these again
+            self.r.line(f"memory, not brought out in the latest task: {shown(why)}", "yellow")
+        return bool(items), said_yes, dropped
 
     async def _answer_many(self, many: list[Any], yes: dict[str, Any], later: list[str], drop: Callable[..., bool]) -> bool:
         """The files held only because the agent deleted or emptied so many
@@ -2204,9 +2289,9 @@ class Repl:
     def _commits_without(self, dropped: list[str], commits: list[str]) -> None:
         """You said no to a file that the agent's commits hold: they can never
         come out as they are. Said to you, and to the agent with its next task."""
-        from twinloop.box_git import HOLDS
+        from twinloop.box_git import GONE, HOLDS
 
-        stuck = [d for d in dropped if any(HOLDS.format(d) in why for why in commits)]
+        stuck = [d for d in dropped if any(HOLDS.format(d) in why or GONE.format(d) in why for why in commits)]
         if not stuck:
             return
         self.r.line(f"  you said no to {self._some(stuck)}, but the agent's commits still hold {'it' if len(stuck) == 1 else 'them'}: those commits stay in "
@@ -2981,6 +3066,13 @@ class Repl:
                         + ". The project has the user's version; the box still has yours, and you can't see theirs. The user decides which one "
                         "stays. Until then don't build on your version of these files more than the task needs, and say so in your answer.]")
             self._both_news = []
+        if self._notes_news:  # only words
+            self._notes_told |= set(self._notes_news)
+            news.append("[twinloop: these memory pages of yours didn't reach the user's memory folder: "
+                        + "; ".join(cut(shown(n), 300) for n in self._notes_news[:10]) + ". Your version of each is still in the box. "
+                        "Where a page was refused, make it fit (shorten or split it) and it comes out after this task. Where the user "
+                        "changed it too, or you deleted or emptied it, the user decides; don't build on your version meanwhile.]")
+            self._notes_news = []
         if self._no_news:
             news.append("[twinloop: the user said no to these files, and they are back to the user's version in the box: "
                         + ", ".join(shown(n) for n in self._no_news[:20]) + ". Your commits that hold them can't reach the user's "
