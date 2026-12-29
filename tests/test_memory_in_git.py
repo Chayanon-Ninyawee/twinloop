@@ -292,7 +292,7 @@ async def test_your_own_uncommitted_pages_are_not_reported(gate, proj, log, root
     """Only pages the agent's commits or the agent's changes touch: yours are your business."""
     (root / "pages/b.md").write_text("- other\n- mine, not committed\n")
     await gate.fill_box()
-    await sh(gate, f"echo '- agent' >> {PAGE}; git commit -qam more")
+    await sh(gate, f"echo '- agent' >> {PAGE}; git commit -qm more {PAGE}")
     ui, out = chat(gate, log)
     await ui.empty_box()
     assert not gate.notes_apart and not gate.notes_refused and "pages/b.md" not in out.getvalue()

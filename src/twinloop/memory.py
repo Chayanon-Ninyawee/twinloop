@@ -240,10 +240,23 @@ def write_problem(tool: str, inp: dict[str, Any], path: Path, root: Path, anchor
         return "that looks like a secret (key or token); memory must never hold secrets"
     size = len(new.encode())
     if size > PAGE_MAX:
-        return f"the page would be {size // 1024} KiB (max {PAGE_MAX // 1024}); condense it or split it first"
+        return f"the page would be {size / 1024:.1f} KiB (max {PAGE_MAX // 1024}); condense it or split it first"
     if _dir_size(root, skip=p) + size > DIR_MAX:
         return f"memory would exceed {DIR_MAX // 1024} KiB; merge or delete stale notes first"
     return None
+
+
+def tracked_pages(root: Path, project: Path, rels: list[str]) -> list[str]:
+    """Which of these pages of a memory folder in the project git has in its
+    index. They may be deleted by now. None on any doubt: this is only said."""
+    from twinloop.secretfiles import _git_lists
+
+    root, project = Path(os.path.abspath(root)), Path(os.path.abspath(project))
+    if project not in root.parents or not rels:
+        return []
+    paths = {str((root / rel).relative_to(project)): rel for rel in rels if ".." not in Path(rel).parts}
+    found = _git_lists(project, "--literal-pathspecs", "ls-files", "-z", "--", *paths)
+    return [rel for path, rel in paths.items() if path in found]
 
 
 # -- snapshots, digests, undo, trust ---------------------------------------------------
