@@ -553,6 +553,36 @@ A rule for a tool nobody knows never matches, so `deny = ["Bsh(git push*)"]` or 
   it changed something, `ui.LINT_ROUNDS` times at most in one run. The prompt tells it its steps and to write a page with one Write. One cleanup
   at a time: it works in the agent's box on one copy of the notes, and `index.md` and merges span pages.
 
+## Memory pages that are in git
+
+A project can commit `.twinloop/memory` (this one does). Then a page has two ways out of the box, and they know nothing of each other.
+
+What happens, as found on 2026-12-30 (before anything was changed; `tests/test_memory_in_git.py` reproduces the two losses):
+
+- **The file** (`notes.py`). `.twinloop` is never in the box's copy of the project (`box.NEVER_IN_TREE`). The box gets a copy of each
+  trusted memory folder instead, mounted at the folder's own path (`Workshop.plan`), and `Notes.base` holds what the copy began
+  with. `Notes.bring_out()` runs before each refresh and after each task: for every page that differs from `base` it writes the
+  agent's version to your folder, if the page is a real `.md` file, isn't `log.md`, passes `memory.write_problem` (16 KiB a page,
+  256 KiB a folder, nothing that looks like a key) and you didn't change it since. Everything else is a text in
+  `gate.notes_refused`, of which the first five are printed. `Notes.refresh()` then throws the copy away and makes a new one from
+  your folder.
+- **The commit** (`box_git.py`). For git in the box the mounted copy is the page, so `git commit` there holds the agent's version.
+  `Box._is_note` lets such a commit pass the check for held files ("in git's history they do nothing"), so `bring_commits()` moves
+  your branch to it whatever happened to the file.
+- **When the two disagree** nothing compared them. Loss 1: a page over the size limit, or one you changed too, stays yours on
+  disk while your branch has the agent's version, so git shows the page as changed by you, backwards. The next refresh replaces
+  the box's copy with yours, so the bullets are gone there as well, and the agent's next `git commit -a` removes them from
+  history.
+- **You changed the page meanwhile**: yours stays, "it changed outside the box too" is printed, and the agent's version survives
+  only in its commit, if it made one.
+- **The branch changes outside while the box is open.** Loss 2. Your git removes or rewrites the pages. After the task
+  `Store.after_task` sees memory changed by something other than the agent and stops trusting it, so the next box has no memory
+  folder: only the empty folder that was its mount point. The box's git still has the pages, and shows every one as deleted. Worse,
+  `Box._bring_repo` noted your new branch as "where you were" although the box never followed it, so after the next task
+  `bring_commits()` moved your `HEAD` back to the agent's branch without touching a file.
+- **Not asked for, but found**: a page the agent deleted was deleted in your folder without a question. `git checkout` of an
+  older branch in the box removes the pages from the mounted copy, so one such command deleted every page of the project.
+
 ## Several goals in one command (`goalqueue.blocks`, `Repl._new_goals`)
 
 - **Reading.** `goalqueue.blocks()` cuts what follows `:goal` at every further line that starts with `:goal` (the whole word, at the start of
