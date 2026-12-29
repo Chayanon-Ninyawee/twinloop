@@ -282,6 +282,7 @@ class PermissionGate:
         self._ready: list[tuple[str, dict[str, Any], GateResult]] = []  # allowed, not run yet
         self.notes_out: list[str] = []  # memory pages the agent changed in the box, since the task began
         self.notes_refused: list[str] = []
+        self.notes_apart: list[str] = []  # memory pages in git that your file and the agent's newest commit hold differently, with the reason
         self.log = log
         self.approval_timeout = approval_timeout
         self.max_steps = max_steps
@@ -420,9 +421,40 @@ class PermissionGate:
         return both
 
     def _notes_leave(self, shop: Any = None) -> None:
-        done, refused = (shop or self.shop).notes.bring_out(getattr(self.rules, "memory_auto", True))
+        notes = (shop or self.shop).notes
+        done, refused = notes.bring_out(getattr(self.rules, "memory_auto", True))
         self.notes_out += done
-        self.notes_refused += refused
+        # One line for each page, and none for a page that came out by now.
+        old = [r for r in self.notes_refused if r.split(": ")[0] not in notes.settled]
+        self.notes_refused = list(dict.fromkeys([*old, *refused]))
+
+    def _notes_apart(self, shop: Any) -> list[str]:
+        """Memory pages that are in git: where your file and the agent's
+        newest commit differ, one line each with the reason. Only told."""
+        from twinloop.memory import snapshot as memory_snapshot
+
+        box, notes = shop.copy, shop.notes
+        if box.notes is None:
+            return []
+        root = box.project / box.notes
+        left = notes.left.get(root, {})
+        try:
+            theirs = memory_snapshot(notes.copy_of(root))
+            apart = box.notes_apart({rel: theirs.get(rel) for rel in left})
+        except Exception as exc:  # only words are lost
+            if self.log:
+                self.log.write("box_error", {"error": repr(exc)})
+            return []
+        lines = []
+        for rel, commit, branch, new in apart:
+            where = f"commit {commit} on {branch}"
+            if rel in left:
+                lines.append(f"{rel}: {left[rel].why} · the agent's {where} has its version, your file doesn't")
+            elif theirs.get(rel) == memory_snapshot(root).get(rel):
+                lines.append(f"{rel}: the agent changed it again after its {where}: your file has the newer version, an uncommitted change")
+            else:
+                lines.append(f"{rel}: your file isn't what the agent's {where} holds")
+        return lines
 
     async def empty_box(self, approved: dict[str, Any] | None = None, wait: bool = True,
                         kept: str | None = None) -> tuple[Any, list[str], list[str]]:
@@ -435,14 +467,17 @@ class PermissionGate:
             shop = self.kept_shop(kept) if kept else self.shop
             shop.notes.release()
             self._notes_leave(shop)
-            return shop.bring_out(approved, self.started_ns, self.task_ns)
+            out = shop.bring_out(approved, self.started_ns, self.task_ns)
+            self.notes_apart = self._notes_apart(shop)
+            return out
 
         async with self.on_box, self.shop.shut(wait):
             res, moved, waiting = await _to_the_end(leave)
         if self.log:
             self.log.write("box_out", {"changed": res.changed, "held": [h.path for h in res.held], "conflicts": res.conflicts, "both": [h.path for h in res.both],
                                        "failed": res.failed, "branches": moved, "commits_wait": waiting,
-                                       "approved": sorted(approved or {}), "notes_refused": self.notes_refused})
+                                       "approved": sorted(approved or {}), "notes_refused": self.notes_refused,
+                                       "notes_apart": self.notes_apart})
         return res, moved, waiting
 
     # -- a goal (goal.py): several runs of the engine that count as one task ----
@@ -462,6 +497,27 @@ class PermissionGate:
         """Between a goal's rounds only the memory notes come out."""
         async with self.on_box, self.shop.shut(False):
             await _to_the_end(self._notes_leave)
+
+    # Memory pages whose version in the box waits (notes.Left). Only ui.py calls these, for `:waiting`.
+
+    async def notes_waiting(self) -> list[tuple[Any, list[str], Any]]:
+        """Each with the diff from your page to the agent's, and what a yes
+        to that diff is for."""
+        def look() -> list[tuple[Any, list[str], Any]]:
+            notes = self.shop.notes
+            return [(x, *notes.diff(x)) for x in notes.waiting()]
+
+        async with self.on_box, self.shop.shut(False):
+            return await _to_the_end(look)
+
+    async def answer_note(self, x: Any, pair: Any) -> bool:
+        """Your no (pair None): the box gets your page. Your yes to what you
+        were shown: empty_box() carries it out, through the same checks."""
+        async with self.on_box, self.shop.shut(False):
+            if pair is None:
+                return await _to_the_end(self.shop.notes.drop, x.root, x.rel)
+            self.shop.notes.say_yes(x, pair)
+            return True
 
     def why_not_check(self, command: str) -> str | None:
         """Why a check the agent proposed can't be used, or None. It gets no
@@ -1032,6 +1088,7 @@ class PermissionGate:
         self._ready = []
         self.notes_out = []
         self.notes_refused = []
+        self.notes_apart = []
         self._pending: dict[str, asyncio.Future[Answer]] = {}
         self._keys: dict[str, str] = {}  # waiting requests that "this session" may answer: id -> key
         self._fetches: dict[str, dict[str, Any]] = {}  # waiting web fetches: id -> input

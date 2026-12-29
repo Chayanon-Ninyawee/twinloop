@@ -28,7 +28,7 @@ from typing import Any
 from twinloop import installs
 from twinloop.sandbox import remove_tree
 
-PARTS = ("tree", "git", "gits", "box.json", "memory", "notes.json", "open")
+PARTS = ("tree", "git", "gits", "box.json", "memory", "notes.json", "left.json", "open")
 MARK = "moving.json"
 INFO = "item.json"
 
