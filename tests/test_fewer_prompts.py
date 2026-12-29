@@ -196,6 +196,31 @@ def test_the_agent_is_told_where_what_you_copy_goes(project):
         assert "meant to copy" not in other
 
 
+def test_every_agent_whose_words_you_read_is_told_how_to_write_them(project):
+    """The main agent (with and without the box), a side question and a goal's draft write to you. The reviewer, the tester and a
+    sub-agent write for twinloop or for another agent: they get none of it."""
+    from twinloop import gate as g
+
+    for text in (PermissionGate(project).system_prompt(), g.BOX_GUIDANCE, g.AGENT_GUIDANCE, g.SIDE_GUIDANCE, g.DRAFT_GUIDANCE):
+        assert text.count(g.WRITING) == 1 and text.endswith(g.WRITING)
+    for other in (g.REVIEW_GUIDANCE, g.TEST_GUIDANCE, g.SUBAGENT_GUIDANCE):
+        assert "Writing to the user" not in other
+    for point in ("did not see your work", "Start with what matters most", "whole sentences", "Being short is not the aim",
+                  "one thought", "Names you met or made up", "what you could not check", "only for what really is one",
+                  "Don't take over their style"):
+        assert point in g.WRITING, point
+    assert "{" not in g.WRITING and "```" not in g.WRITING  # nothing to fill in, and no example to repeat
+    assert "briefly" not in g.SIDE_GUIDANCE                 # the one word that asked for short before clear
+
+
+def test_a_goals_conclusion_is_asked_for_in_whole_sentences_and_shown_in_full():
+    from twinloop import goal
+
+    assert "who saw none of your work" in goal.CONCLUDE and "Whole sentences in plain words" in goal.CONCLUDE
+    assert "Clear comes before short: up to 15 lines" in goal.CONCLUDE and "short conclusion" not in goal.CONCLUDE
+    assert "CONCLUSION:" in goal.CONCLUDE and goal.conclusion("did it\nCONCLUSION:\nIt works.") == ("did it", "It works.")
+
+
 # -- several web requests at once: one answer for those you were shown ---------------------
 
 PAGES = [("WebFetch", {"url": "https://example.org/a"}), ("WebFetch", {"url": "https://other.org/b"}),

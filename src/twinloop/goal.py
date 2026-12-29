@@ -156,9 +156,11 @@ RULES = ("Work until the goal is reached, in as many steps as you need. Don't we
 WITH_CHECK = "When you stop, twinloop runs this check itself, in a fresh box over your files: {check}\nExit code 0 means the goal is " \
              "reached. Packages you installed are installed again for it, from the lock file. Otherwise you get the output and go on. " \
              "It runs in any case, so if it takes long, don't run all of it yourself first: run the tests for what you changed."
-CONCLUDE = ("End your reply with a line CONCLUSION: and below it a short conclusion for the user, who reads that and maybe nothing else: what "
-            "works now and how to try it, what you decided for them, and what is missing or worth a look. About the whole goal, not only the "
-            "latest round. Plain words, at most 10 short lines. A STOP line comes after it.")
+CONCLUDE = ("End your reply with a line CONCLUSION: and below it a conclusion for the user, who reads that and maybe nothing else, and who saw "
+            "none of your work: what works now and how to try it, what you decided for them that they might have decided differently, and "
+            "what is missing or worth a look. About the whole goal, not only the latest round. Whole sentences in plain words, one thought "
+            "in each, and no names of functions, files or tests unless the user needs them to try it. Clear comes before short: up to 15 "
+            "lines. A STOP line comes after it.")
 MAX_TOLD = 12_000  # characters of a check's output
 
 
@@ -818,7 +820,7 @@ class GoalLoop:
             r = self.ui.r
             r.line()
             r.line("the agent's own conclusion" + (f", from round {self._concluded}" if self._concluded != self.round else "") + ":", "bold")
-            r.quote("the agent's conclusion", self.conclusion, 20)
+            r.quote("the agent's conclusion", self.conclusion, 30)  # whole sentences take more lines on the screen than CONCLUDE asks for
 
     def _report_test(self, reached: bool) -> None:
         """What the tester tried, and where its pictures are."""
