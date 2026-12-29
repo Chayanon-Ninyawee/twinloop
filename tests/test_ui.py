@@ -2,6 +2,7 @@ import asyncio
 import io
 import subprocess
 import sys
+import threading
 
 from twinloop.engines.fake import FakeEngine, Say, UseTool, Wait
 from twinloop.gate import PermissionGate
@@ -158,13 +159,26 @@ def test_real_sigint_cancels_run_then_exits(tmp_path):
     env = {"PATH": "/usr/bin:/bin", "HOME": str(tmp_path), "TWINLOOP_LOG_DIR": str(tmp_path / "logs")}
     p = subprocess.Popen([sys.executable, "-m", "twinloop.cli", "-C", str(proj), "--no-box", "--engine", "fake"],
                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env)
+    said: list[str] = []
+    reader = threading.Thread(target=lambda: said.extend(iter(lambda: p.stdout.read(1), "")), daemon=True)
+    reader.start()
+
+    def until(there):
+        """Not after a fixed time: on a busy computer twinloop was still starting, and Ctrl+C ended it there."""
+        end = time.monotonic() + 60
+        while not there("".join(said)):
+            assert time.monotonic() < end and p.poll() is None, "".join(said) + p.stderr.read()
+            time.sleep(0.02)
+
     p.stdin.write("go\n")
     p.stdin.flush()
-    time.sleep(1.0)  # fake engine is now waiting at the Bash approval
+    until(lambda text: "auto-no in" in text)  # fake engine is now waiting at the Bash approval
     p.send_signal(signal.SIGINT)
-    time.sleep(0.5)
+    until(lambda text: "■ cancelled" in text and text.rstrip(" ").endswith("❯"))
     p.send_signal(signal.SIGINT)  # now at the prompt: exits
-    out, err = p.communicate(timeout=10)
+    p.wait(timeout=30)
+    reader.join(10)
+    out, err = "".join(said), p.stderr.read()
     assert p.returncode == 0, err
     assert "cancelling" in out and "■ cancelled" in out and "bye" in out
     assert "Traceback" not in err
