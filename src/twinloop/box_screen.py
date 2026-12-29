@@ -439,6 +439,7 @@ class Screen:
         self.programs, self.count = [], 0
         self.lost, self.looked = {}, 0  # X11 windows that sway doesn't show, and since when; when that was looked at
         self.ipc = self.hands = None
+        self.last = None  # the windows of the last news: what closed between two actions is told by the next
         self.log = open(f"{self.dir}/log", "w+b")
         self.proc = None
         try:
@@ -977,7 +978,8 @@ def closing(s, gone, now):
 
 def news(s, before):
     """What came, went and ended meanwhile, and who has the keyboard."""
-    now = s.windows()
+    now, before = s.windows(), before if s.last is None else s.last
+    s.last = now
     ids, old = {w["id"] for w in now}, {w["id"] for w in before}
     out = [f"new window: {s.about(w)}" for w in now if w["id"] not in old][:10]
     out += [f"window gone: {said(flat(w['title']))}" for w in before if w["id"] not in ids][:10]
