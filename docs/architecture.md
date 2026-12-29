@@ -555,33 +555,61 @@ A rule for a tool nobody knows never matches, so `deny = ["Bsh(git push*)"]` or 
 
 ## Memory pages that are in git
 
-A project can commit `.twinloop/memory` (this one does). Then a page has two ways out of the box, and they know nothing of each other.
+A project can commit `.twinloop/memory` (this one does). Then a page has two ways out of the box, and until 2026-12-30 they knew
+nothing of each other.
 
-What happens, as found on 2026-12-30 (before anything was changed; `tests/test_memory_in_git.py` reproduces the two losses):
+**The file** (`notes.py`). `.twinloop` is never in the box's copy of the project (`box.NEVER_IN_TREE`). The box gets a copy of each
+trusted memory folder instead, mounted at the folder's own path (`Workshop.plan`); `Notes.base` holds what the copy began with.
+`Notes.bring_out()` runs while the box is shut, before each refresh and after each task. For every page that differs from `base`:
 
-- **The file** (`notes.py`). `.twinloop` is never in the box's copy of the project (`box.NEVER_IN_TREE`). The box gets a copy of each
-  trusted memory folder instead, mounted at the folder's own path (`Workshop.plan`), and `Notes.base` holds what the copy began
-  with. `Notes.bring_out()` runs before each refresh and after each task: for every page that differs from `base` it writes the
-  agent's version to your folder, if the page is a real `.md` file, isn't `log.md`, passes `memory.write_problem` (16 KiB a page,
-  256 KiB a folder, nothing that looks like a key) and you didn't change it since. Everything else is a text in
-  `gate.notes_refused`, of which the first five are printed. `Notes.refresh()` then throws the copy away and makes a new one from
-  your folder.
+| The page | What happens | `Left.kind` |
+|---|---|---|
+| is the same as yours by now | nothing: both agree | |
+| isn't `log.md` or a link, you didn't change it, and it passes `memory.write_problem` | written to your folder (`safe_write`) | |
+| fails `write_problem` (16 KiB a page, 256 KiB a folder, looks like a key, a hidden name) | yours stays; the agent's version stays in the box | `fix` |
+| was changed by you too, or is gone on your side | yours stays; the agent's version stays in the box | `yours` |
+| was deleted or emptied by the agent, and you have it | yours stays until your yes | `gone` |
+| is `log.md`, a link, in a folder that isn't trusted now, or memory updates are off | yours stays; the next refresh gives the box your version | `no` |
+| is one of all pages, gone at once (`notes.EMPTY`) | nothing is deleted; one line; the next refresh gives the box your pages | `no` |
+
+- `Notes.left` is what didn't come out, as of the last `bring_out()`, each with a one-line reason. The kinds in `notes.WAITS` are
+  kept in `left.json` next to the copies (it moves with work that is set aside, `aside.PARTS`), and `Notes.refresh()` puts the
+  agent's version of those pages back into the new copy, with the old `base`. So the page keeps waiting over a refresh and a
+  restart, and the box's git doesn't see the agent's own commit undone. It ends when the page comes out, when both sides are
+  the same, when you say no (`Notes.drop`: the box gets yours), or when your folder is gone or not trusted (nothing to wait next to).
+- A yes (`Notes.say_yes`) holds both versions as `Notes.diff()` showed them. `bring_out()` uses it once, only if both are still
+  those, and it only replaces "you changed it too" and "deleted or emptied": `write_problem`, links and `log.md` are checked as always.
 - **The commit** (`box_git.py`). For git in the box the mounted copy is the page, so `git commit` there holds the agent's version.
-  `Box._is_note` lets such a commit pass the check for held files ("in git's history they do nothing"), so `bring_commits()` moves
-  your branch to it whatever happened to the file.
-- **When the two disagree** nothing compared them. Loss 1: a page over the size limit, or one you changed too, stays yours on
-  disk while your branch has the agent's version, so git shows the page as changed by you, backwards. The next refresh replaces
-  the box's copy with yours, so the bullets are gone there as well, and the agent's next `git commit -a` removes them from
-  history.
-- **You changed the page meanwhile**: yours stays, "it changed outside the box too" is printed, and the agent's version survives
-  only in its commit, if it made one.
-- **The branch changes outside while the box is open.** Loss 2. Your git removes or rewrites the pages. After the task
-  `Store.after_task` sees memory changed by something other than the agent and stops trusting it, so the next box has no memory
-  folder: only the empty folder that was its mount point. The box's git still has the pages, and shows every one as deleted. Worse,
-  `Box._bring_repo` noted your new branch as "where you were" although the box never followed it, so after the next task
-  `bring_commits()` moved your `HEAD` back to the agent's branch without touching a file.
-- **Not asked for, but found**: a page the agent deleted was deleted in your folder without a question. `git checkout` of an
-  older branch in the box removes the pages from the mounted copy, so one such command deleted every page of the project.
+  A commit with a changed page still moves your branch (`Box._is_note`): holding all commits of a task back for a note would cost
+  more than it saves. Two cases wait (`Box._note_waits`, asked by `box_git._waiting_file`): a commit that deletes or empties a page
+  you still have (`box_git.GONE`; it comes out after your yes to the page, as a commit with a held file does), and a commit that
+  changes a page while the notes weren't in the box (`NOT_THERE`). Untrusted notes are never given to the box, so its git calls
+  every page deleted, and `git commit -a` there would delete them all. The agent is told so once (`Repl._door_news`): words only.
+- **When the two disagree** you are told, one line a page (`gate._notes_apart`, after every `empty_box()`). Before the commits move,
+  `box_git.pages_in_commits()` reads the agent's newest commit (the branch its `HEAD` is on), the pages its new commits change,
+  and every page in that commit. `Box.notes_apart()` compares those blobs with your files. Reported are only pages the new commits
+  change, and pages in `Notes.left` whose version in the box an earlier commit holds: a page you changed and didn't commit is
+  your business. The reason is the one from `Notes.left`; or that the agent changed the page again after its commit, which is an
+  uncommitted change in your project. `gate.notes_refused` and `gate.notes_apart` are text: nothing decides by them.
+- **A page over a size limit** that is committed: your branch gets the commit, your file stays (the checks are the only way
+  out), and the line says both. git shows the page as changed until the agent shortens it or you take either version.
+- **You changed the page meanwhile**: yours stays. `:waiting` shows the difference and asks, like a file both changed (`box.Over`).
+- **The branch changes outside while the box is open**: your git rewrites or removes the pages, so they count as changed by you
+  and stay. The agent's commits move the branch it worked on. `Box._bring_repo` used to note your new branch as "where you were"
+  although the box hadn't followed, so the next `bring_commits()` took the box's branch for one the agent had changed to and
+  moved your `HEAD` back without touching a file. Now that note stays as it was, and when nothing of the agent's is left
+  behind the next refresh takes your git in again (`yours=""`), with your branch.
+- **Where you see it** (`ui.py`): `_show_refused_notes()` after each bring-out, at most `NOTES_SHOWN` lines; `_answer_notes()` in
+  `:waiting`, where a `fix` page has no yes; `Repl.waits` counts the pages; `_notes_news` tells the agent once per page and reason.
+  A yes there runs between `Store.before_task()` and `_memory_after()`, so `:memory undo` has it and trust is kept.
+- **The cleanup** (`Repl._after_cleanup`): `memory.tracked_pages()` asks git's index which of the pages it changed are tracked,
+  and one line names them as uncommitted changes. Pages of the cleanup that didn't come out are named too. Nothing is committed.
+
+What was lost before, and is reproduced in `tests/test_memory_in_git.py`: (1) a page over the limit, or one you changed too, stayed
+yours on disk while your branch got the agent's version; the next refresh replaced the box's copy with yours, so the agent's
+next `git commit -a` removed its own bullets. (2) After a branch change outside, the notes were no longer trusted, the next box
+had only the empty mount point, and its git showed every page as deleted. Also found: a deleted page was deleted in your folder
+without a question, so `git checkout` of an older branch in the box deleted every page of the project.
 
 ## Several goals in one command (`goalqueue.blocks`, `Repl._new_goals`)
 
@@ -631,6 +659,7 @@ The offline suite runs up to 12 tests at once (`pytest-xdist`; `tests/conftest.p
 | Old `/tmp` folders of the box (`sandbox.clean_tmp`) | `test_tmp_cleanup.py` |
 | Memory, and its exception in the rules | `test_memory.py` |
 | Commits that notes name: the lookup, and cleanup edits that are refused | `test_memory_facts.py` |
+| Memory pages that are in git: the file and the commit say the same or you are told which page differs and why (over the size limit, changed by you too, a branch changed outside, changed again after the commit); a refused page stays in the box, also over a restart, and is named after the task and in `:waiting`; nothing is deleted or emptied without your yes, an empty memory folder in the box deletes nothing, and a commit that deletes pages waits; a yes is only for the two versions shown and never passes `write_problem`; a cleanup names the pages in git it changed and commits nothing | `test_memory_in_git.py` |
 | Checking code before a yes | `test_review.py` |
 | Protected names that are links | `test_break_in.py` |
 | `:access` | `test_abilities.py` |
