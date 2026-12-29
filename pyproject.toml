@@ -3,6 +3,8 @@ name = "twinloop"
 version = "0.1.0"
 description = "Personal coding/PC agent harness with a swappable engine and shared permissions"
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
 authors = [
     { name = "Garfieldcmix", email = "chayanon.nin@gmail.com" }
 ]
