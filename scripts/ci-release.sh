@@ -8,7 +8,12 @@
 set -eu
 cd "$(dirname "$0")/.."
 
-python3 scripts/release.py check ${RELEASE_TAG:-}
+# The tag is the version. It is written into this copy only: pyproject.toml
+# is put back at the end, so that a try on your own computer changes nothing.
+work=$(mktemp -d)
+cp pyproject.toml "$work/pyproject.toml"
+trap 'cp "$work/pyproject.toml" pyproject.toml; rm -rf "$work"' EXIT
+python3 scripts/release.py stamp ${RELEASE_TAG:-}
 
 if ! command -v uv >/dev/null 2>&1; then
     curl -LsSf https://astral.sh/uv/install.sh | sh
@@ -20,9 +25,8 @@ rm -rf dist
 uv build
 
 # The wheel must install and start by itself, without this folder's code.
-smoke=$(mktemp -d)
-trap 'rm -rf "$smoke"' EXIT
-(cd "$smoke" && uv run --no-project --isolated --with "$OLDPWD"/dist/*.whl twinloop --help >/dev/null)
+mkdir "$work/smoke"
+(cd "$work/smoke" && uv run --no-project --isolated --with "$OLDPWD"/dist/*.whl twinloop --help >/dev/null)
 echo "the wheel installs and starts"
 
 python3 scripts/release.py publish ${RELEASE_TAG:-} "$@"

@@ -4,6 +4,7 @@ was sent: nothing here reaches the network."""
 
 import importlib.util
 import json
+import os
 import subprocess
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -94,9 +95,28 @@ def run(repo, env, *, dry=False):
 
 # -- the version and the tag -------------------------------------------------------
 
-def test_the_tag_must_name_the_version_in_pyproject(repo):
+def test_the_tag_is_the_version_and_is_written_into_pyproject(repo):
+    (repo / "pyproject.toml").write_text('[project]\nname = "twinloop"\nversion = "0.0.0"  # from the tag\n\n[tool.x]\nversion = "9"\n')
+    assert release.stamp("v0.3.0rc1", repo) == "0.3.0rc1" == release.version(repo)
+    assert (repo / "pyproject.toml").read_text() == '[project]\nname = "twinloop"\nversion = "0.3.0rc1"\n\n[tool.x]\nversion = "9"\n'
+    assert release.stamp("v0.2.0", repo) == "0.2.0"  # a second time is fine
+    for bad in ("0.2.0", 'v1"\nname = "x', "v1; rm", ""):  # only a version tag is ever written
+        with pytest.raises(release.Problem, match="not a release tag"):
+            release.stamp(bad, repo)
+    assert release.version(repo) == "0.2.0"
+
+
+def test_a_pyproject_without_a_version_of_its_own_is_left_alone(repo):
+    text = '[project]\nname = "twinloop"\n\n[tool.x]\nversion = "9"\n'
+    (repo / "pyproject.toml").write_text(text)
+    with pytest.raises(release.Problem, match="no version line under"):
+        release.stamp("v0.2.0", repo)
+    assert (repo / "pyproject.toml").read_text() == text
+
+
+def test_files_built_as_another_version_are_not_published(repo):
     assert release.version(repo) == "0.2.0" and release.check("v0.2.0", repo) == "0.2.0"
-    with pytest.raises(release.Problem, match="the tag is v0.3.0, but pyproject.toml says version 0.2.0: the tag must be v0.2.0"):
+    with pytest.raises(release.Problem, match="the tag is v0.3.0, but pyproject.toml says version 0.2.0: run `release.py stamp v0.3.0` before the build"):
         release.check("v0.3.0", repo)
     with pytest.raises(release.Problem):  # before anything is sent anywhere
         release.publish("v0.3.0", {"GITLAB_CI": "true"}, dist=repo / "dist", root=repo, out=lambda _: None)
@@ -250,8 +270,8 @@ def test_an_early_version_is_marked_as_a_pre_release(repo, forge):
 
 
 def test_the_command_line_ends_with_1_and_the_reason(capsys):
-    assert release.main(["check", "v99.0.0"], {}) == 1
-    assert "release: the tag is v99.0.0" in capsys.readouterr().err
+    assert release.main(["stamp", "99.0.0"], {}) == 1
+    assert "release: not a release tag: '99.0.0'" in capsys.readouterr().err
     assert release.main(["version"], {}) == 0 and capsys.readouterr().out.strip() == release.version()
 
 
@@ -268,7 +288,31 @@ def test_each_ci_file_runs_the_one_script_for_a_version_tag_with_the_whole_histo
         assert word not in text, word
 
 
-def test_the_script_checks_first_builds_tries_the_wheel_and_publishes_last():
+def test_the_script_sets_the_version_first_builds_tries_the_wheel_and_publishes_last():
     text = (ROOT / "scripts" / "ci-release.sh").read_text()
-    order = [text.index(part) for part in ("release.py check", "uv build", "twinloop --help", "release.py publish")]
+    order = [text.index(part) for part in ("release.py stamp", "uv build", "twinloop --help", "release.py publish")]
     assert order == sorted(order) and "set -eu" in text
+
+
+def test_the_repository_names_no_version_of_its_own():
+    """The tag is the version: a number here would be one more place to keep right."""
+    assert release.version() == "0.0.0"
+    assert 'name = "twinloop"\nversion = "0.0.0"' in (ROOT / "uv.lock").read_text()
+
+
+def test_the_script_puts_pyproject_back(tmp_path):
+    """A try on your own computer leaves no changed file, also when a step fails."""
+    import shutil
+    (tmp_path / "scripts").mkdir()
+    for name in ("ci-release.sh", "release.py"):
+        shutil.copy(ROOT / "scripts" / name, tmp_path / "scripts" / name)
+    before = '[project]\nname = "twinloop"\nversion = "0.0.0"\n'
+    (tmp_path / "pyproject.toml").write_text(before)
+    bin_ = tmp_path / "bin"
+    bin_.mkdir()
+    (bin_ / "uv").write_text('#!/bin/sh\ngrep -q \'version = "0.4.0"\' pyproject.toml && echo built-as-0.4.0\nexit 3\n')
+    (bin_ / "uv").chmod(0o755)
+    done = subprocess.run(["sh", "scripts/ci-release.sh"], cwd=tmp_path, capture_output=True, text=True,
+                          env={"PATH": f"{bin_}:{os.environ['PATH']}", "RELEASE_TAG": "v0.4.0", "HOME": str(tmp_path)})
+    assert done.returncode == 3 and "built-as-0.4.0" in done.stdout  # the build saw the tag's number
+    assert (tmp_path / "pyproject.toml").read_text() == before
