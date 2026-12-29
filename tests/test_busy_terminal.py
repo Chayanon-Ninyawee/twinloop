@@ -22,7 +22,7 @@ ROWS, COLS = 30, 90
 APP = '''
 import asyncio, signal, sys
 from pathlib import Path
-from twinloop.engines.fake import FakeEngine, Say, Think, UseTool, Wait
+from twinloop.engines.fake import FakeEngine, Say, Think, UseTool, Wait, WaitFor
 from twinloop.gate import PermissionGate
 from twinloop.inputs import PromptInput
 from twinloop.log import EventLog
@@ -30,8 +30,9 @@ from twinloop.ui import Repl
 
 tmp = Path(sys.argv[1])
 SCRIPTS = {
-    "work": [Think("I should look at the parser first."), Wait(2.5), Say("Looking."),
-             UseTool("Read", {"file_path": "a.py"}), Wait(1.0), Say("All finished.")],
+    # It goes on when the test says so (go_on): with fixed times it was over before a slow test had looked.
+    "work": [Think("I should look at the parser first."), WaitFor(tmp / "go-1"), Say("Looking."),
+             UseTool("Read", {"file_path": "a.py"}), WaitFor(tmp / "go-2"), Say("All finished.")],
     "ask": [Wait(1.0), UseTool("Bash", {"command": "git commit -qm hi"}), Say("All finished.")],
     "slow": [Think("Pondering."), Wait(30), Say("never")],
     "view": [UseTool("Bash", {"command": "ls"}, "\\n".join(f"row {i}" for i in range(1, 101))), Wait(2), Say("All finished.")],
@@ -224,6 +225,33 @@ class Term:
         os.write(self.fd, keys.encode())
         self.pump(0.3)
 
+    def when(self, there, what, seconds=15):
+        """Wait until the screen is like this, however long the computer takes to draw it."""
+        end = time.monotonic() + seconds
+        while not there():
+            assert time.monotonic() < end, f"{what}:\n{self.everything}"
+            self.pump(0.05)
+
+    def quiet(self, still=0.3, seconds=15):
+        """Wait until nothing more is drawn."""
+        end = time.monotonic() + seconds
+        while select.select([self.fd], [], [], still)[0]:
+            assert time.monotonic() < end, f"it never stops drawing:\n{self.everything}"
+            self.pump(0.05)
+
+    def box(self, after="✓ completed", times=1):
+        """Wait until a task is over (or so many are) and the input box is open again under
+        its last line. Between the task's box and this one the terminal itself takes the
+        keys: it shows them (^[:q) and turns Enter into a new line, so twinloop never
+        runs what was typed too early. A fixed wait was too short on a busy computer."""
+        def there():
+            rows = self.screen.split("\n")
+            at = max((n for n, row in enumerate(rows) if row.startswith(after)), default=None)
+            return at is not None and self.everything.count(after) >= times and any(row.startswith("╭") for row in rows[at + 1:])
+
+        self.when(there, f"no input box under {after!r} ({times} of them)")
+        self.quiet()
+
 
 @pytest.fixture
 def start(tmp_path):
@@ -234,12 +262,14 @@ def start(tmp_path):
     def go(script):
         t = Term(["/usr/bin/env", f"PYTHONPATH={src}", sys.executable, str(tmp_path / "app.py"), str(tmp_path), script])
         terms.append(t)
+        t.go_on = lambda n: (tmp_path / f"go-{n}").touch()  # the "work" script waits for these
         t.until("INSERT")
         t.send("do it\x13")
         return t
 
     yield go
     for t in terms:
+        t.go_on = None
         try:
             os.kill(t.pid, signal.SIGKILL)
         except ProcessLookupError:
@@ -257,10 +287,12 @@ def test_progress_box_and_queued_message(start):
     t.send("\x13")
     assert "↳ queued: also check b.py" in t.screen
     t.send("half a tho")
+    t.go_on(1)
     t.until("❯ also check b.py")        # the agent read it
-    assert "↳ queued" not in t.screen and "half a tho" in t.screen
-    t.until("completed")
-    t.pump(0.5)
+    # Not at once: the line is printed first and the box drawn again under it after that.
+    t.when(lambda: "↳ queued" not in t.screen and "half a tho" in t.screen, "it still waits in the box, or what was typed is gone")
+    t.go_on(2)
+    t.box()
     assert t.screen.count("╭") == 1 and "half a tho" in t.screen  # one box, the draft kept
     assert "Working…" not in t.everything and "Thinking…" not in t.everything  # nothing left behind
     assert t.everything.count("All finished.") == 1 and t.everything.count("Looking.") == 1
@@ -281,8 +313,7 @@ def test_typing_never_answers_an_approval(start):
     t.pump(0.4)
     t.send("y")
     t.until("✓ allowed")
-    t.until("completed")
-    t.pump(0.5)
+    t.box()
     assert "yay ay yes" in t.screen and t.screen.count("╭") <= 2  # the approval panel and the box
 
 
@@ -300,8 +331,7 @@ def test_ctrl_c_cancels_and_gives_the_message_back(start):
 @pytest.mark.skipif(not sandbox.available(), reason="no bubblewrap here")
 def test_ctrl_c_stops_a_run_command_and_twinloop_stays(start):
     t = start("run")
-    t.until("completed")
-    t.pump(0.5)
+    t.box()
     t.send("\x1b")
     t.send(":run echo started; sleep 60\r")
     t.until("  started")
@@ -322,8 +352,7 @@ def test_ctrl_c_stops_a_run_command_and_twinloop_stays(start):
 @pytest.mark.skipif(not sandbox.available(), reason="no bubblewrap here")
 def test_a_goal_typed_in_the_box(start):
     t = start("goal")
-    t.until("completed")
-    t.pump(0.5)
+    t.box()
     t.send("\x1b")
     t.send(":goal three lines, please")
     t.send("\n")  # Ctrl+J
@@ -347,8 +376,7 @@ def test_a_goal_typed_in_the_box(start):
 def test_a_command_of_several_lines(start, how):
     """A goal ends with a line `check:`. Enter runs the command, so Ctrl+J makes the new line; a paste brings its own."""
     t = start("goal")
-    t.until("completed")
-    t.pump(0.5)
+    t.box()
     t.send("\x1b")
     if how == "typed":
         t.send(":goal three lines")
@@ -368,8 +396,7 @@ def test_a_command_of_several_lines(start, how):
 def test_the_list_of_commands_can_be_read(start):
     """Its text was black, prompt_toolkit's own color for it: on a dark terminal that can't be read."""
     t = start("run")
-    t.until("completed")
-    t.pump(0.5)
+    t.box()
     t.send("\x1b")
     t.send(":g")
     row = next(row for row in t.lines if "".join(row).strip().startswith(":goal  "))
@@ -381,8 +408,7 @@ def test_the_list_of_commands_can_be_read(start):
 def test_the_words_a_command_knows_are_listed_after_it(start):
     """Only the commands themselves were listed, nothing after one."""
     t = start("run")
-    t.until("completed")
-    t.pump(0.5)
+    t.box()
     t.send("\x1b")
     t.send(":goal ")
     listed = [w for w in ("draft", "continue", "also", "out", "drop", "aside", "move", "remove") if any("".join(row).strip().startswith(w + " ") for row in t.lines)]
@@ -430,8 +456,7 @@ def test_a_key_without_tab_at_the_question_about_a_drop_says_what_is_missing(sta
     as if nothing worked. The command to copy must come in one piece too."""
     monkeypatch.setenv("SSH_CONNECTION", "100.1.1.1 5000 100.105.45.9 22")
     t = start("run")
-    t.until("completed")
-    t.pump(0.5)
+    t.box()
     t.send("\x1b[200~/home/nobody/Pictures/Screenshots/Screenshot_1.png\x1b[201~")
     t.until("Tab, then y upload")
     t.pump(0.5)
@@ -478,8 +503,7 @@ def test_unfolding_a_long_output_while_the_task_goes_on(start):
     assert "▾ Bash" not in t.screen and t.everything.index("Next.") < t.everything.index("needs approval")
     t.send("y")
     t.until("✓ allowed")
-    t.until("completed")
-    t.pump(0.5)
+    t.box()
     assert "half a tho" in t.screen and t.everything.count("Next.") == 1
     t.send("\x0f")
     t.until("▾ Bash")
@@ -522,8 +546,7 @@ def test_ctrl_c_in_the_view_cancels_the_task(start):
 @pytest.mark.skipif(not sandbox.available(), reason="no bubblewrap here")
 def test_watching_the_reviewer(start):
     t = start("review")
-    t.until("completed")
-    t.pump(0.5)
+    t.box()
     assert "Ctrl+O to watch" not in t.screen
     t.send("\x1b")
     t.send(":goal one line")

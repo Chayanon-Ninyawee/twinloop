@@ -22,10 +22,10 @@ def cells(t):
 
 def at_the_bottom(t, tasks=8):
     for i in range(tasks):
-        t.pump(0.4)
+        t.box(times=i + 1)  # not after a fixed time: keys typed before the box is open are lost
         t.send(f"again {i}\x13")
-        t.until(f"again {i}")
-        t.pump(0.6)
+        t.until(f" you ❯ again {i}")
+    t.box(times=tasks + 1)
     assert len(t.screen.split("\n")) == ROWS, "the box is in the last rows"
 
 
@@ -74,8 +74,7 @@ def test_the_list_gets_shorter_while_you_type(start):
 
 def test_with_room_under_the_box_nothing_is_covered(start):
     t = start("run")
-    t.until("completed")
-    t.pump(0.5)
+    t.box()
     before, text = cells(t), t.screen
     open_list(t)
     assert all(row in t.screen for row in text.split("\n")[:-4]) and ":remember" in t.screen
@@ -103,19 +102,21 @@ def test_a_command_from_the_list_prints_after_what_was_covered(start):
 
 
 def test_output_that_comes_while_the_list_is_open(start):
-    t = start("work")
+    t = start("work")         # it waits for go_on: with fixed times the task was over before a slow test had opened the list
     t.until("Thinking…")
     t.send("\x1b")
     t.send(":help\r")  # fills the screen: the box is at the bottom from here
     t.until(":w         send the task")
     open_list(t, ":re")       # four commands: one row less than the task prints, so its first row shows above them
     assert ":remember" in t.screen
-    t.until("Looking.")       # printed above the box, under what the box covers
-    t.pump(1.0)               # on a busy machine it's first seen when the task's box closes: the next one opens with the list
+    t.go_on(1)
+    t.go_on(2)
+    t.until("Looking.")       # printed above the box, under what the box covers: seen when the rows after it have come too
+    t.when(lambda: ":remember" in t.screen, "the task's box closed, and the next one didn't open with the list")
+    t.quiet()
     assert ":remember" in t.screen and len(t.screen.split("\n")) == ROWS, "the list is still open, at the bottom"
     t.send("\x1b")
-    t.until("completed")
-    t.pump(1.0)
+    t.box()
     rows = [row for row in t.everything.split("\n")]
     for once in ("Looking.", "All finished.", "  :help      list commands", "  :exit      quit"):
         assert sum(row.startswith(once) for row in rows) == 1, once
@@ -126,8 +127,7 @@ def test_output_that_comes_while_the_list_is_open(start):
 
 def test_code_with_a_background_and_a_link_come_back_as_they_were(start):
     t = start("code")
-    t.until("completed")
-    t.pump(0.5)
+    t.box()
     t.send("\x1b")
     t.send(":help\r")
     t.until(":w         send the task")
@@ -135,8 +135,7 @@ def test_code_with_a_background_and_a_link_come_back_as_they_were(start):
     t.send("i")
     t.send("again\x13")
     t.until("See the docs")
-    t.until("completed")
-    t.pump(0.8)
+    t.box(times=2)
     before, text = cells(t), t.screen
     assert any(dict(look).get("bg") for row in before[-12:-4] for _, look in row), "rows of code are right above the box"
     open_list(t, ":")  # the longest list
@@ -213,12 +212,11 @@ def test_the_box_stays_in_the_last_rows_when_the_lines_above_it_go_away(start):
     """While the agent thinks, lines about it stand above the box. When they go and
     less output takes their place, the free rows used to stay under the box for good."""
     t = start("ponder")
-    t.until("completed")
     for i in range(4):
-        t.pump(0.4)
+        t.box(times=i + 1)
         t.send(f"again {i}\x13")
-        t.until(f"again {i}")
-        t.pump(4.5)
+        t.until(f" you ❯ again {i}")
+        t.box(times=i + 2)  # not after a fixed time: the task takes as long as the computer needs
         rows = rows_of(t)
         if not t.past:
             continue
@@ -227,8 +225,8 @@ def test_the_box_stays_in_the_last_rows_when_the_lines_above_it_go_away(start):
         assert last < ROWS - 5 and rows[last].startswith("✓ completed"), "the free rows are between the output and the box"
     assert t.past, "the screen was full"
     t.send("next\x13")
-    t.until("next")
-    t.pump(0.5)
+    t.until(" you ❯ next")
+    t.box(times=6)
     said = [row for row in t.everything.split("\n") if row.strip() and not row.startswith((" INSERT", "╭", "│", "╰", "  thought", "⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"))]
     at = said.index(" you ❯ again 0")
     one = [" you ❯ again {}", "⏺ Read  a.py", "  ⎿ ok", "Short."]
@@ -244,19 +242,18 @@ def test_the_box_stays_in_the_last_rows_when_the_lines_above_it_go_away(start):
 
 def test_a_box_that_never_was_at_the_bottom_stays_under_the_output(start):
     t = start("ponder")
-    t.pump(5)
+    t.box()
     rows = [row for row in rows_of(t)]
     top = next(n for n, row in enumerate(rows) if row.startswith("╭"))
     assert rows[top - 2].startswith("✓ completed") and not rows[top - 1] and not t.past and not any(rows[top + 4:])
 
 
 def held_at_the_bottom(t):
-    t.until("completed")
     for i in range(3):
-        t.pump(0.4)
+        t.box(times=i + 1)
         t.send(f"again {i}\x13")
-        t.until(f"again {i}")
-        t.pump(4.5)
+        t.until(f" you ❯ again {i}")
+        t.box(times=i + 2)
     rows = rows_of(t)
     assert t.past and rows[-4].startswith("╭") and not rows[-5], "the box is in the last rows, with free rows above it"
 
