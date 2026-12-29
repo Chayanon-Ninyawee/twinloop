@@ -76,6 +76,12 @@ def test_options_hardened_against_loosening_extras(project, log):
     assert o.env == {"CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR": "1"}
 
 
+def test_a_sign_ins_variables_reach_the_cli_and_never_replace_ours(project, log):
+    gate = make(project, log)[0]
+    eng = ClaudeSDKEngine(gate, project, cli_env={"CLAUDE_CODE_USE_BEDROCK": "1", "CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR": "0"})
+    assert eng.build_options(_noemit).env == {"CLAUDE_CODE_USE_BEDROCK": "1", "CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR": "1"}
+
+
 def test_harmless_extras_pass_through(project, log):
     _, eng = make(project, log, extra={"model": "claude-sonnet-5-5"})
     assert eng.build_options(_noemit).model == "claude-sonnet-5-5"

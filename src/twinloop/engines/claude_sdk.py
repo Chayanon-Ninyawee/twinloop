@@ -71,7 +71,7 @@ SYSTEM_APPEND = AGENT_GUIDANCE
 
 def harden(opts: ClaudeAgentOptions, *, gate_hook, after_edit, can_use_tool, project_root: Path, cli_path: Path | None,
            hook_timeout: float, compact_window: int | None = None, box_server: Any = None, web: bool = True,
-           no_notes: bool = False, no_tools: bool = False) -> ClaudeAgentOptions:
+           no_notes: bool = False, no_tools: bool = False, cli_env: dict[str, str] | None = None) -> ClaudeAgentOptions:
     """Force every permission-relevant option. Applied last, so nothing a
     caller passed in can loosen the policy. web=False: not even the web
     tools (an engine that only reads). no_notes: nor Claude Code's own notes
@@ -111,7 +111,9 @@ def harden(opts: ClaudeAgentOptions, *, gate_hook, after_edit, can_use_tool, pro
         # CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS: a long call of ours is waited for, not moved to the background.
         # CLAUDE_CODE_DISABLE_FILE_MENTIONS: or the CLI puts the file of an `@path` in your message into the
         # conversation itself, from your project: past the gate, and a .env too.
-        env={"CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR": "1",
+        # cli_env: your sign-in's variables first, so ours below always win.
+        env={**(cli_env or {}),
+             "CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR": "1",
              **({"GIT_DIR": "/dev/null", "ENABLE_TOOL_SEARCH": "false", "CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS": "0",
                  "CLAUDE_CODE_DISABLE_FILE_MENTIONS": "1"} if box_server is not None or no_tools else {}),
              **({"CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1"} if no_notes else {}),
@@ -231,6 +233,7 @@ class ClaudeSDKEngine:
         project_root: Path,
         *,
         cli_path: Path | None = None,
+        cli_env: dict[str, str] | None = None,  # your sign-in's variables (auth.SignIn): where requests go, no secrets
         max_turns: int | None = None,  # the gate's step limit is the runaway guard
         model: str | None = None,
         extra: dict[str, Any] | None = None,
@@ -242,6 +245,7 @@ class ClaudeSDKEngine:
         self._msg_usage: dict[Any, dict[str, Any]] = {}
         self.project_root = project_root.resolve()
         self.cli_path = cli_path
+        self.cli_env = dict(cli_env or {})
         self.max_turns = max_turns
         self.extra = dict(extra or {})
         self.compact_window: int | None = None  # set by the CLI from [context]
@@ -367,6 +371,7 @@ class ClaudeSDKEngine:
             project_root=self.project_root,
             box_server=self._box_server(emit) if self.gate.box is not None else None,
             cli_path=self.cli_path,
+            cli_env=self.cli_env,
             # one call can wait for two answers: "keep going?", then its own,
             # and longer while you read the changes. Too late still blocks.
             hook_timeout=2 * self.gate.approval_timeout + self.gate.max_reading + 30,

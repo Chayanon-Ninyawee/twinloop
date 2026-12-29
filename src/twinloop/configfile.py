@@ -52,7 +52,8 @@ TEMPLATES = {
           "#\n# [permissions]\n# web = \"docs\"\n# deny = [\"Read(~/private/**)\"]\n#\n"
           "# [approvals]\n# nudge_after = 3            # questions in a task before the next goes back to the agent once; 0: never\n# chain = 4                  # a command that chains more is sent back to be split\n# reading_minutes = 5        # each v in a question gives you this long\n# max_reading_minutes = 30\n# notify_seconds = 10        # a question waits this long before the desktop notification; 0: at once\n#\n"
           "# [memory]\n# lint_steps = 120          # tool calls one memory cleanup may make\n#\n"
-          "# [auth]\n# env = \"stop\"             # stop when an API key or token is in the environment; without it: the claude CLI uses it\n#\n"
+          "# [auth]\n# env = \"stop\"             # stop when a key, another address or provider is in the environment; without it: the claude CLI uses it\n#\n"
+          "# [auth.work]               # a sign-in: where requests go for some projects; never a key (keys stay in your environment)\n# set = { CLAUDE_CODE_USE_BEDROCK = \"1\", AWS_REGION = \"us-east-1\" }\n# projects = [\"~/git/work\"]  # or: default = true\n#\n"
           "# [btw]\n# model = \"haiku\"           # for side questions (:btw); without it: the model the main agent uses\n#\n"
           "# [box]\n# max_deletes = 25\n# memory_percent = 75\n# processes = 2000\n# disk_free_mb = 2048\n# run_lines = 5000\n",
 }
