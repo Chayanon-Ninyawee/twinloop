@@ -635,6 +635,31 @@ The offline suite runs up to 12 tests at once (`pytest-xdist`; `tests/conftest.p
 - Names that all share (a port, a socket in `/tmp`, an X display): let the system choose, or put the process id in.
 - A program that ended can still be listed as a zombie on a busy computer. Look at its state, not only at whether `/proc/<pid>` is there.
 
+A test that fails now and then in a full run and passes alone is found with load, not with more full runs: start 60 busy loops
+(`for i in $(seq 60); do (timeout 240 python3 -c "while True: pass" &); done`) and run its file several times at once
+(`pytest -n 12 --keep-duplicates tests/test_x.py tests/test_x.py tests/test_x.py`). The causes found that way on 2026-12-30, each made to fail first:
+
+- **Keys typed between two input boxes** (`test_command_key.py::test_in_the_input_box_one_key_and_then_one_more`, and the tests of
+  `test_busy_terminal.py` and `test_list_room.py` that type after a task). After "✓ completed" there is a moment without a box: the terminal
+  itself shows the keys (`^[:q`) and Enter becomes a new line, so the command never runs. Wait with `t.box()` (`Term` in
+  `test_busy_terminal.py`), which waits for the box under the nth "completed", not with `t.until("completed"); t.pump(0.5)`.
+- **A scripted task with fixed times** (`test_list_room.py::test_output_that_comes_while_the_list_is_open`,
+  `test_busy_terminal.py::test_progress_box_and_queued_message`). The task was over before a slow test looked. The fake engine's `WaitFor(path)`
+  makes the task wait for the test (`t.go_on(n)`); for a state of the screen use `t.when()` and `t.quiet()`, never an assert right after `until()`.
+- **Two readings of the clock** (`test_browser.py::test_only_a_picture_is_saved_and_not_too_many`): a fault in twinloop. A screenshot's name
+  took the second and the nanoseconds from two readings, so the newest sorted as the oldest when the second turned, and was deleted.
+- **The Screen tool told half** (`test_screen.py::test_a_window_shown_again_still_works`, the form, click and clipboard tests): faults in
+  twinloop. "window gone" came without the program's end (`box_screen.closing` waits for it), a window that closed between two actions was
+  never told (`Screen.last`), and right after sway died the answer was "the screen doesn't answer" (`Broken`, `Screen.ended`). In the tests,
+  `closed()` takes the tool's own answer that tells the closing, and `drawn()` waits for a new window to be drawn.
+- **Programs of another worker's closing box** (`test_screen.py::test_it_ends_with_the_box_and_leaves_nothing`): they have no parent for a
+  moment, and `helpers.running()` counted them for every worker. It now reads from `/proc/<pid>/mountinfo` whose they are.
+- **A fixed sleep for a program to start** (`test_ui.py::test_real_sigint_cancels_run_then_exits`): Ctrl+C came while Python still imported.
+  It reads the output and waits for the approval.
+
+Check such a fix by switching off what the test now waits for: it has to fail under load. The memory page `build-and-test` holds the same
+causes. Memory pages changed during a goal come out of the box only when the goal ends, so until then a fresh copy shows the page from before.
+
 | Part | Tests |
 |---|---|
 | Folded output, the Ctrl+O viewer | `test_folds.py`, `test_busy_terminal.py` |
