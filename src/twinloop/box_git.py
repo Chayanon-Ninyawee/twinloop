@@ -224,6 +224,32 @@ def _changed_in(root: Path, new: str, objects: Path) -> Iterator[tuple[list[str]
         yield fields, rel
 
 
+def pages_in_commits(repo: Repo, box_git: Path, folder: str) -> tuple[str, str, set[str], dict[str, str]] | None:
+    """Memory pages (.md under `folder`) and the agent's commits, before they
+    move: (its newest commit, the branch that is on, the pages its new
+    commits change, every page in that commit -> blob). None: its HEAD is
+    on no branch, or there is nothing to read. Moves nothing."""
+    objects = box_git / "objects"
+    if objects.is_symlink() or any(os.path.lexists(objects / "info" / n) for n in ("alternates", "http-alternates")):
+        return None
+    theirs, ours, on = branches(box_git), branches(repo.common), head(box_git)
+    if on is None or on not in theirs:
+        return None
+    tip, new = theirs[on], set()
+    if git(repo.root, "cat-file", "-t", tip, objects=objects, ok=(0, 1, 128)).strip() != b"commit":
+        return None
+    for name, sha in theirs.items():
+        if sha != ours.get(name) and git(repo.root, "cat-file", "-t", sha, objects=objects, ok=(0, 1, 128)).strip() == b"commit":
+            new |= {rel for _, rel in _changed_in(repo.root, sha, objects) if rel.startswith(folder + "/") and rel.endswith(".md")}
+    held: dict[str, str] = {}
+    raw = git(repo.root, "--literal-pathspecs", "ls-tree", "-r", "-z", tip, "--", folder, objects=objects)
+    for line in raw.split(b"\0"):
+        meta, _, rel = line.partition(b"\t")
+        if rel and len(meta.split()) == 3 and meta.split()[1] == b"blob":
+            held[os.fsdecode(rel)] = meta.split()[2].decode()
+    return tip, on.removeprefix("refs/heads/"), new, held
+
+
 def commits_touching(repo: Repo, box_git: Path, match: Callable[[str], bool]) -> list[str]:
     """Files among `match` that the agent's new commits hold in another
     version than yours is now. Moves nothing."""
@@ -243,32 +269,47 @@ def commits_touching(repo: Repo, box_git: Path, match: Callable[[str], bool]) ->
 
 
 def _waiting_file(root: Path, new: str, objects: Path, why_held: Callable[[str], str | None],
-                  have: Callable[[str, str], bool]) -> str | None:
-    """A file in the new commits that you haven't said yes to, if any."""
+                  have: Callable[[str, str], bool], note: Callable[[str, bool], str | None] | None = None) -> str | None:
+    """Why the new commits wait, if a file in them isn't one you have or
+    said yes to. note: for a memory page (see Box._note_waits)."""
     for fields, rel in _changed_in(root, new, objects):
         mode, blob = fields[1], fields[3]
         if mode == "160000" and fields[0] == mode and have(rel, blob):
             continue  # a submodule you have, moved to a commit you have
         if mode == "160000" or rel.casefold() == ".gitmodules":
-            return f"{rel} (a submodule)"
+            return HOLDS.format(f"{rel} (a submodule)")
+        nothing = "0" * len(blob)
+        there = _blob(root / rel, len(blob)) or nothing
+        if note is not None and (text := note(rel, blob in (nothing, empty_blob(len(blob))))):
+            if there != blob:
+                return text
+            continue
         if not why_held(rel):
             continue
-        there = _blob(root / rel, len(blob))
-        if (there or "0" * len(blob)) != blob:
-            return rel
+        if there != blob:
+            return HOLDS.format(rel)
     return None
 
 
+def empty_blob(sha_len: int) -> str:
+    return (hashlib.sha1 if sha_len == 40 else hashlib.sha256)(b"blob 0\0").hexdigest()
+
+
 HOLDS = "a commit holds {}, which waits for your yes"
+GONE = "a commit deletes or empties the memory page {}, which you still have"
+NOT_THERE = "a commit changes the memory page {}, but your memory notes were not in the box (they aren't trusted now)"
 
 
 def bring_commits(repo: Repo, box_git: Path, base: dict[str, str], base_head: str | None,
                   why_held: Callable[[str], str | None], record: dict | None = None,
-                  have: Callable[[str, str], bool] = lambda rel, commit: False) -> tuple[list[str], list[str]]:
+                  have: Callable[[str, str], bool] = lambda rel, commit: False,
+                  note: Callable[[str, bool], str | None] | None = None) -> tuple[list[str], list[str]]:
     """Move your branches forward to the agent's commits. `base`: your
     branches when the box last took them in. Returns (moved, waiting), each
     as text to show. `record` gets what undo_commits() needs. `have`: is
-    this commit in your repository at that path (a submodule)?"""
+    this commit in your repository at that path (a submodule)? `note`: why
+    a commit waits that changes this memory page (and deletes or empties
+    it: True), or None."""
     record = {} if record is None else record
     moved: list[str] = []
     waiting: list[str] = []
@@ -303,8 +344,8 @@ def bring_commits(repo: Repo, box_git: Path, base: dict[str, str], base_head: st
             if old and git(root, "merge-base", old, new, objects=objects, ok=(0, 1)).decode().strip() != old:
                 waiting.append(f"{short}: it rewrites commits you already have")
                 continue
-            if file := _waiting_file(root, new, objects, why_held, have):
-                waiting.append(f"{short}: {HOLDS.format(file)}")
+            if why := _waiting_file(root, new, objects, why_held, have, note):
+                waiting.append(f"{short}: {why}")
                 continue
             known = git(root, "for-each-ref", "--format=^%(objectname)")
             pack = git(root, "pack-objects", "--revs", "--stdout", "-q", data=f"{new}\n".encode() + known, objects=objects)
