@@ -737,9 +737,14 @@ def test_the_folder_goes_when_the_connection_does(tmp_path, dl, how):
     state = tmp_path / "st/twinloop/sandbox"
 
     def run():
-        t = Term(["/usr/bin/env", f"PYTHONPATH={Path(__file__).parents[1] / 'src'}", f"SSH_CONNECTION={SSH}", f"XDG_STATE_HOME={tmp_path / 'st'}",
-                  f"XDG_CONFIG_HOME={tmp_path / 'cfg'}", f"HOME={tmp_path / 'home'}",
-                  sys.executable, "-m", "twinloop.cli", "-C", str(tmp_path / "p"), "--engine", "fake"])
+        # Tests started with nohup ignore a hangup, and twinloop would take that over, as it should: not here.
+        before = signal.signal(signal.SIGHUP, signal.SIG_DFL)
+        try:
+            t = Term(["/usr/bin/env", f"PYTHONPATH={Path(__file__).parents[1] / 'src'}", f"SSH_CONNECTION={SSH}", f"XDG_STATE_HOME={tmp_path / 'st'}",
+                      f"XDG_CONFIG_HOME={tmp_path / 'cfg'}", f"HOME={tmp_path / 'home'}",
+                      sys.executable, "-m", "twinloop.cli", "-C", str(tmp_path / "p"), "--engine", "fake"])
+        finally:
+            signal.signal(signal.SIGHUP, before)
         t.until("INSERT")
         return t
 
