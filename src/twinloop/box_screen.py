@@ -54,6 +54,7 @@ OPEN = 20.0             # ... for a program's first window
 DRAWN = 5.0             # ... until there is something in it
 LEFT = 5.0              # ... for that after its command ended well
 SETTLE, CALM = 1.5, 0.2      # after an action: at most so long, until so long nothing changes
+ENDING = 3.0            # ... for a program to end whose last window closed, and for sway to end after it hung up
 WAIT, MAX_WAIT, STILL = 10.0, 30.0, 0.6  # the same for wait
 CARET = (4, 64)         # a change no bigger than this is a blinking text cursor
 KEY_GAP = 0.004         # between two keys
@@ -95,6 +96,10 @@ xkb_symbols { include "pc+us+inet(evdev)" %s };
 
 class Problem(Exception):
     """Something the agent should be told."""
+
+
+class Broken(Problem):
+    """sway hung up, so it is ending or has ended."""
 
 
 def find(name):
@@ -246,7 +251,7 @@ class Hands:
             else:
                 self.sock.sendall(data)
         except OSError as exc:
-            raise Problem(f"the screen doesn't answer: {exc}") from None
+            raise (Problem if isinstance(exc, TimeoutError) else Broken)(f"the screen doesn't answer: {exc}") from None
 
     def _bind(self, name):
         if name not in self.there:
@@ -277,9 +282,9 @@ class Hands:
             try:
                 data = self.sock.recv(1 << 16)
             except OSError as exc:
-                raise Problem(f"the screen doesn't answer: {exc}") from None
+                raise (Problem if isinstance(exc, TimeoutError) else Broken)(f"the screen doesn't answer: {exc}") from None
             if not data:
-                raise Problem("the screen ended")
+                raise Broken("the screen ended")
             self.buf += data
 
     def _do(self, what, *numbers):
@@ -512,6 +517,14 @@ class Screen:
     def dead(self):
         return self.proc.poll() is not None
 
+    def ended(self):
+        """After sway hung up: wait until it has ended too, so that what is said next is true.
+        Without this, a call right after it broke was told that the screen doesn't answer."""
+        until = time.monotonic() + ENDING
+        while not self.dead and time.monotonic() < until and not stopped():
+            time.sleep(0.02)
+        return self.dead
+
     def close(self):
         for p in self.programs:
             p.end()
@@ -543,8 +556,8 @@ class Screen:
                 with s.makefile("rb") as f:
                     head = f.read(14)
                     return json.loads(f.read(struct.unpack_from("=I", head, 6)[0]))
-            except (OSError, ValueError, struct.error) as exc:
-                raise Problem(f"the screen doesn't answer: {exc}") from None
+            except (OSError, ValueError, struct.error) as exc:  # all but a timeout: it closed the connection, or isn't there
+                raise (Problem if isinstance(exc, TimeoutError) else Broken)(f"the screen doesn't answer: {exc}") from None
 
     def windows(self):
         """Every window: id, title, program, whether it is X11, where, focused, and where its tab is if it's behind others."""
@@ -558,7 +571,8 @@ class Screen:
                     if above and d.get("width"):
                         tab = above["rect"]["x"] + d["x"] + d["width"] // 2, above["rect"]["y"] + d["y"] + d["height"] // 2
                 props = node.get("window_properties") or {}
-                found.append({"id": node["id"], "title": node.get("name") or "", "app": node.get("app_id") or props.get("class") or "?",
+                found.append({"id": node["id"], "session": _session(node["pid"]),
+                              "title": node.get("name") or "", "app": node.get("app_id") or props.get("class") or "?",
                               "x11": node["shell"] == "xwayland", "x11_id": node.get("window"), "at": (r["x"], r["y"], r["width"], r["height"]),
                               "focused": bool(node.get("focused")), "visible": bool(node.get("visible")), "tab": tab})
             for kid in [*node.get("nodes", []), *node.get("floating_nodes", [])]:
@@ -941,12 +955,33 @@ def resize(s, size):
     s.size = size
 
 
+def _session(pid):
+    """Which of the started programs a window belongs to: each one runs in a session of its own."""
+    try:
+        return os.getsid(pid)
+    except (OSError, TypeError, ValueError, OverflowError):
+        return None
+
+
+def closing(s, gone, now):
+    """A program whose last window closed is about to end: wait for that, so
+    that it is told together with the window. Before, on a busy computer, the
+    answer said only that the window was gone, and what the program returned
+    and printed came with the next action."""
+    last = {w["session"] for w in gone} - {w["session"] for w in now}
+    those = [p for p in s.programs if not p.told and p.proc.pid in last]
+    until = time.monotonic() + ENDING
+    while any(p.proc.poll() is None for p in those) and time.monotonic() < until and not stopped():
+        time.sleep(0.02)
+
+
 def news(s, before):
     """What came, went and ended meanwhile, and who has the keyboard."""
     now = s.windows()
     ids, old = {w["id"] for w in now}, {w["id"] for w in before}
     out = [f"new window: {s.about(w)}" for w in now if w["id"] not in old][:10]
     out += [f"window gone: {said(flat(w['title']))}" for w in before if w["id"] not in ids][:10]
+    closing(s, [w for w in before if w["id"] not in ids], now)
     for p in s.programs:
         if not p.told and p.proc.poll() is not None:
             p.told = True
@@ -1013,21 +1048,27 @@ def run(args, call=None):
         try:
             if stopped():
                 raise Problem("stopped")
-            if _screen is not None and _screen.dead:
-                _end()
             size = parse_size(args.pop("size")) if "size" in args else None
-            if _screen is None:
-                if action == "stop":
-                    return "Nothing runs on the screen"
-                if action != "start":
-                    raise Problem("nothing runs on the screen. Use start first (it ends when the box restarts, with all programs on it)")
-                _screen = Screen(size or (WIDTH, HEIGHT))
-            elif size:
-                resize(_screen, size)
-            s = _screen
-            if action == "stop" and "program" not in args:
-                return do_stop(s)
-            before = s.windows()
+            for again in (True, False):
+                if _screen is not None and _screen.dead:
+                    _end()
+                if _screen is None:
+                    if action == "stop":
+                        return "Nothing runs on the screen"
+                    if action != "start":
+                        raise Problem("nothing runs on the screen. Use start first (it ends when the box restarts, with all programs on it)")
+                    _screen = Screen(size or (WIDTH, HEIGHT))
+                s = _screen
+                try:
+                    if size:
+                        resize(s, size)
+                    if action == "stop" and "program" not in args:
+                        return do_stop(s)
+                    before = s.windows()
+                    break
+                except Broken:  # it broke since the last call: once it has ended, this call is one after its end
+                    if not (again and s.ended()):
+                        raise
             if action in QUIET_ONES:
                 return ACTIONS[action](s, **args)
             try:
@@ -1035,6 +1076,8 @@ def run(args, call=None):
                 if action not in ("start", "wait"):
                     s.steady(CALM, SETTLE)
             except Problem as exc:
+                if isinstance(exc, Broken):
+                    s.ended()
                 if s.dead:
                     raise Problem(f"{exc}\nThe screen ended, with all programs on it. start opens a new one") from None
                 if stopped():
