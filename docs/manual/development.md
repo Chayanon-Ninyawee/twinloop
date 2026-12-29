@@ -87,10 +87,13 @@ What a commit message's first word does:
 | `feat:` | a minor step (0.1.0 to 0.2.0) | Features |
 | `fix:` | a patch step (0.1.0 to 0.1.1) | Bug Fixes |
 | `feat!:`, `fix!:` or a `BREAKING CHANGE:` line | a minor step below 1.0.0, a major step from then on | marked as breaking |
-| `docs:`, `test:`, `refactor:`, `perf:`, `chore:`, `ci:`, `style:` | none by itself | its own section |
+| `docs:`, `test:`, `refactor:`, `perf:`, `chore:`, `ci:`, `style:` | a patch step | its own section |
 | anything else | none | not listed |
 
-- **No release without a `feat:` or `fix:`** since the last one: the release pull request appears only then.
+- **Every commit with one of these words counts:** the release pull request appears with the first one after a
+  release, and a `feat:` among them makes it a minor step. A commit without such a word is left out. Upper or lower
+  case is the same (`Docs:`), and a reverted commit is listed like the one it reverts.
+- **"Rebase and merge" drops a commit that changes no file,** so an empty commit can't add a line to the changelog.
 - **With a squash merge** only the pull request's title counts, so give it the prefix.
 - **Never change the version by hand** in `pyproject.toml`, `uv.lock` or `.release-please-manifest.json`: the three
   must say the same, and release-please raises them together.
@@ -102,8 +105,8 @@ What a commit message's first word does:
 - **A version like `0.3.0rc1`** is marked as a pre-release.
 - **Running the second job again does no harm:** a file the release already has is left alone.
 - **Nothing is sent to PyPI.**
-- **Not tried on GitHub yet** in this form: the settings were written after release-please's documentation, and
-  whether it raises the version in `uv.lock` is unseen. Look at the first release pull request before you merge it.
+- **Seen on GitHub (2026-12-29):** the release pull request, with the version raised in all three files and the
+  changelog. Not seen yet: merging it, the tag and the job that attaches the files.
 
 ### Forgejo and GitLab
 
