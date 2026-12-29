@@ -85,6 +85,12 @@ class ApprovalNeeded:
     # confirming key write it (ui.py, projectdoors.command_key); the gate and
     # the agent can't.
     line: str | None = None
+    # Set by the gate for a web request that isn't high risk: the other such
+    # requests that wait right now, as (id, tool, input, notes), and the way
+    # to allow some of them with this one (approve_with). The UI names only
+    # ids it has shown you.
+    _others: Callable[[], list[tuple[str, str, dict[str, Any], list[tuple[str, str]]]]] | None = field(default=None, repr=False)
+    _on_together: Callable[[list[str]], list[str]] | None = field(default=None, repr=False)
     # The site approve_site() would trust for good, or None: not offered.
     site: str | None = None
     _on_site: Callable[[], None] | None = field(default=None, repr=False)
@@ -103,6 +109,22 @@ class ApprovalNeeded:
             return
         self._on_site()
         self._answer(Answer(True))
+
+    def others(self) -> list[tuple[str, str, dict[str, Any], list[tuple[str, str]]]]:
+        """The other web requests that wait for an answer right now (parallel
+        calls). Empty when this one is answered, or isn't one of them."""
+        if self._others is None or self._future is None or self._future.done():
+            return []
+        return self._others()
+
+    def approve_with(self, ids: list[str]) -> list[str]:
+        """Allow this one once and, with it, the waiting web requests `ids`
+        that you were shown. Returns those that were still waiting."""
+        if self._on_together is None or self._future is None or self._future.done():
+            return []
+        done = self._on_together(list(ids))
+        self._answer(Answer(True))
+        return done
 
     def approve(self, remember: bool = False, sandbox: bool = False) -> None:
         remember = remember and self.can_remember

@@ -194,3 +194,179 @@ def test_the_agent_is_told_where_what_you_copy_goes(project):
         assert "meant to copy" in text and "fenced code block (```)" in text
     for other in (g.REVIEW_GUIDANCE, g.TEST_GUIDANCE):
         assert "meant to copy" not in other
+
+
+# -- several web requests at once: one answer for those you were shown ---------------------
+
+PAGES = [("WebFetch", {"url": "https://example.org/a"}), ("WebFetch", {"url": "https://other.org/b"}),
+         ("WebSearch", {"query": "forgejo release api"})]
+
+
+async def _waiting(project, calls, rules=None):
+    g = PermissionGate(project, rules=rules or Rules())
+    seen = []
+
+    async def emit(ev):
+        seen.append(ev)
+
+    tasks = [asyncio.create_task(g.check(f"t{i}", tool, inp, emit)) for i, (tool, inp) in enumerate(calls)]
+    while len(seen) < len(calls):
+        await asyncio.sleep(0.01)
+    return g, seen, tasks
+
+
+async def test_one_answer_allows_the_waiting_web_requests_it_names(project):
+    g, seen, tasks = await _waiting(project, PAGES)
+    others = seen[0].others()
+    assert [(i, tool, inp) for i, tool, inp, _ in others] == [("t1", *PAGES[1]), ("t2", *PAGES[2])]
+    assert seen[0].approve_with(["t1", "t2"]) == ["t1", "t2"]
+    assert [ev.already_allowed for ev in seen[1:]] == [True, True]
+    results = await asyncio.gather(*tasks)
+    assert [r.allowed for r in results] == [True, True, True]
+    assert all("approved by user" in r.reason and "session" not in r.reason for r in results)  # once each
+    assert g.session_allowed == set() and g._web == {} and g._pending == {}
+    again = await _waiting(project, PAGES[:1])  # nothing was remembered: the same page asks again
+    assert not again[1][0].already_allowed
+    again[1][0].deny()
+    await asyncio.gather(*again[2])
+
+
+async def test_only_the_named_ones_are_allowed_with_it(project):
+    g, seen, tasks = await _waiting(project, PAGES)
+    assert seen[0].approve_with(["t2", "t9", "t0"]) == ["t2"]  # one you weren't shown stays open, and so does a made-up one
+    assert [ev.already_allowed for ev in seen[1:]] == [False, True]
+    seen[1].deny()
+    assert [r.allowed for r in await asyncio.gather(*tasks)] == [True, False, True]
+
+
+async def test_a_no_is_for_one_only_and_an_answered_one_has_no_others(project):
+    g, seen, tasks = await _waiting(project, PAGES)
+    seen[0].deny()
+    assert seen[0].others() == [] and seen[0].approve_with(["t1", "t2"]) == []
+    assert [ev.already_allowed for ev in seen[1:]] == [False, False]
+    for ev in seen[1:]:
+        ev.deny()
+    assert [r.allowed for r in await asyncio.gather(*tasks)] == [False, False, False]
+
+
+async def test_no_other_kind_of_request_is_answered_along(project):
+    calls = [PAGES[0], ("Bash", {"command": "make install"}), ("Bash", {"command": f"{OUTSIDE_PREFIX} sudo make install"})]
+    g, seen, tasks = await _waiting(project, calls)
+    by_id = {ev.id: ev for ev in seen}
+    assert by_id["t2"].risk == "high"
+    assert by_id["t0"].others() == [] and by_id["t0"].approve_with(["t1", "t2"]) == []
+    assert [by_id[i].already_allowed for i in ("t1", "t2")] == [False, False]
+    for i in ("t1", "t2"):
+        assert by_id[i].others() == [] and by_id[i].approve_with(["t0"]) == []
+        by_id[i].deny()
+    assert [r.allowed for r in await asyncio.gather(*tasks)] == [True, False, False]
+
+
+@pytest.mark.parametrize("call", [
+    ("WebFetch", {"url": "https://evil.example/" + "a1" * 40}),            # a part that looks like a key
+    ("WebFetch", {"url": "https://example.org/a?code=def+main"}),          # a query
+    ("WebSearch", {"query": "x" * 300})])                                  # a long search
+async def test_a_request_that_could_carry_data_is_asked_about_by_itself(project, call):
+    g, seen, tasks = await _waiting(project, [PAGES[0], call, PAGES[2]])
+    by_id = {ev.id: ev for ev in seen}
+    assert [i for i, *_ in by_id["t0"].others()] == ["t2"]  # not in anyone's list
+    assert by_id["t1"].others() == [] and by_id["t1"].approve_with(["t0", "t2"]) == []  # and it offers no list itself
+    assert by_id["t0"].approve_with(["t1", "t2"]) == ["t2"]
+    assert not by_id["t1"].already_allowed
+    by_id["t1"].deny()
+    assert [r.allowed for r in await asyncio.gather(*tasks)] == [True, False, True]
+
+
+async def test_the_ones_allowed_together_count_as_one_question(project):
+    g, seen, tasks = await _waiting(project, PAGES)
+    assert g._asked == 3
+    seen[0].approve_with(["t1", "t2"])
+    await asyncio.gather(*tasks)
+    assert g._asked == 1  # so the next question isn't sent back to the agent as one too many
+
+
+async def test_ui_lists_them_and_w_allows_all_that_were_listed(project, log):
+    out = io.StringIO()
+    g = PermissionGate(project, log, rules=Rules())
+    keys = iter(["w"])
+
+    async def key():
+        return next(keys)
+
+    repl = Repl(FakeEngine(g, []), log, PlainInput(key, out), out)
+    seen = []
+
+    async def emit(ev):
+        seen.append(ev)
+
+    tasks = [asyncio.create_task(g.check(f"t{i}", tool, inp, emit)) for i, (tool, inp) in enumerate(PAGES)]
+    while len(seen) < 3:
+        await asyncio.sleep(0.01)
+    for ev in seen:  # the UI handles them one after the other
+        await repl.ask(ev)
+    text = out.getvalue()
+    assert "2 more web requests wait: w allows them with this one, once each" in text
+    assert "    WebFetch: https://other.org/b" in text and "    WebSearch: forgejo release api" in text
+    assert "✓ allowed, and 2 more with it" in text
+    assert "✓ allowed with the one before: WebFetch: https://other.org/b" in text
+    assert "✓ allowed with the one before: WebSearch: forgejo release api" in text
+    assert text.count("needs approval") == 1 and repl._together == set()
+    assert [r.allowed for r in await asyncio.gather(*tasks)] == [True, True, True]
+
+
+async def test_ui_w_without_others_allows_nothing(project, log):
+    out = io.StringIO()
+    g = PermissionGate(project, log, rules=Rules())
+    keys = iter(["w", "n"])
+
+    async def key():
+        return next(keys)
+
+    repl = Repl(FakeEngine(g, []), log, PlainInput(key, out), out)
+    seen = []
+
+    async def emit(ev):
+        seen.append(ev)
+
+    task = asyncio.create_task(g.check("t0", *PAGES[0], emit))
+    while not seen:
+        await asyncio.sleep(0.01)
+    await repl.ask(seen[0])
+    assert "w is only offered when several web requests wait at once" in out.getvalue() and "more web request" not in out.getvalue()
+    assert not (await task).allowed
+
+
+async def test_ui_y_is_still_for_one_and_a_later_request_is_not_answered_by_w(project, log):
+    out = io.StringIO()
+    g = PermissionGate(project, log, rules=Rules())
+    seen = []
+
+    async def emit(ev):
+        seen.append(ev)
+
+    async def key():
+        if len(seen) == 2:  # while the first question is open, after its list was made: one more page
+            late.append(asyncio.create_task(g.check("t9", *PAGES[2], emit)))
+            await asyncio.sleep(0.05)
+        return "w" if late else "y"
+
+    late: list = []
+    repl = Repl(FakeEngine(g, []), log, PlainInput(key, out), out)
+    tasks = [asyncio.create_task(g.check(f"t{i}", tool, inp, emit)) for i, (tool, inp) in enumerate(PAGES[:2])]
+    while len(seen) < 2:
+        await asyncio.sleep(0.01)
+    await repl.ask(seen[0])
+    assert "1 more web request waits: w allows it with this one, once each" in out.getvalue()
+    assert "✓ allowed, and 1 more with it" in out.getvalue()
+    assert seen[1].already_allowed and not seen[2].already_allowed  # the late one wasn't in the list you saw
+    seen[2].deny()
+    assert [r.allowed for r in await asyncio.gather(*tasks, *late)] == [True, True, False]
+
+
+def test_a_waiting_web_request_is_shown_on_one_line_in_full():
+    from twinloop.ui import _web_line
+
+    long = "https://example.org/" + "/".join(["part"] * 80)
+    assert _web_line("WebFetch", {"url": long}) == f"WebFetch: {long}"
+    assert "\n" not in _web_line("WebSearch", {"query": "a\nfake line"}) and "\x1b" not in _web_line("WebSearch", {"query": "a\x1b[2Jb"})
+    assert _web_line("WebSearch", {"query": "x", "allowed_domains": ["a.org"]}) == "WebSearch: x · only a.org"

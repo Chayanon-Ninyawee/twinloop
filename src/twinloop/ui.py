@@ -33,6 +33,7 @@ from twinloop.limits import SkillsConfig
 from twinloop.log import EventLog
 from twinloop.mentions import Files
 from twinloop.notify import EVENTS, Mailer
+from twinloop.policy import NETWORK_TOOLS
 from twinloop.policy_paths import shown
 from twinloop.questions import ANSWERING, read as read_reply
 from twinloop.render import Renderer, clean, cut, has_control, safe_event, summarize_input
@@ -47,6 +48,19 @@ from twinloop.transcript import Turn, named
 # mostly at the end, and more would only fill the conversation.
 RUN_SENT_HEAD, RUN_SENT_TAIL, RUN_SENT_WIDTH = 20, 180, 500
 COLOURS = re.compile(r"\x1b\[[0-9;]*m")
+
+
+# Pages asked for at the same moment reach the gate one after the other:
+# a web question waits this long, so that its list has them all.
+TOGETHER_WAIT = 0.15
+
+
+def _web_line(tool: str, inp: dict[str, Any]) -> str:
+    """One waiting web request on one line, in full: what you allow with w."""
+    what = inp.get("url") if tool == "WebFetch" else inp.get("query")
+    text = f"{tool}: {what}" if isinstance(what, str) and what else f"{tool}: {summarize_input(tool, inp, 2000)}"
+    extra = [f"only {', '.join(map(str, v))}" for k, v in inp.items() if k == "allowed_domains" and isinstance(v, list) and v]
+    return shown(text + "".join(f" · {e}" for e in extra))
 
 
 def _short_time(seconds: float) -> str:
@@ -162,6 +176,7 @@ class Repl:
         self.notify_after = notify_after
         self.mail = Mailer()          # [notify]: mails while you're away (set by the CLI)
         self._answering = 0           # a question is on the screen: nothing prints next to it
+        self._together: set[str] = set()  # web requests you allowed with another one (w): shown as that when their turn comes
         self._asked = ""              # "an approval" or "a question" of the agent's that waits for you, also while the box is still open
         self.started: tuple[str, ...] | None = None  # the options twinloop was started with, for `:restart` (set by the CLI)
         self.restarted = ""           # this copy was started by `:restart`: the line that says so (set by the CLI)
@@ -592,7 +607,11 @@ class Repl:
         dangerous ones can't be waved through with a reflex keypress."""
         if ev.already_allowed:
             self._record_approval(ev.id, True)
-            self.r.line("  ✓ allowed for this session (same as the one before)", "green")
+            if ev.id in self._together:  # you saw it in the list and allowed it with w
+                self._together.discard(ev.id)
+                self.r.line(f"  ✓ allowed with the one before: {_web_line(ev.tool, ev.input)}", "green")
+            else:
+                self.r.line("  ✓ allowed for this session (same as the one before)", "green")
             return
         if self._is_away and ev._future is not None and ev._future.done():  # you left before it was shown
             self._record_approval(ev.id, False)
@@ -605,14 +624,23 @@ class Repl:
         ans: str | None = None
         reason = ""
         choice = "deny"
+        others: list[tuple[str, str]] = []  # (id, line) of the web requests listed below: w answers exactly these
         try:
+            if ev.tool in NETWORK_TOOLS and ev.risk != "high":
+                await asyncio.sleep(TOGETHER_WAIT)  # pages asked for at once arrive one after the other
+                others = [(i, _web_line(tool, inp)) for i, tool, inp, _ in ev.others()]
+            if others:
+                self.r.line(f"  {len(others)} more web request{'s' if len(others) > 1 else ''} wait{'' if len(others) > 1 else 's'}: "
+                            f"w allows {'them' if len(others) > 1 else 'it'} with this one, once each", "yellow")
+                for _, text in others:
+                    self.r.line(f"    {text}")
             await self._take_keyboard(ev)
             pages: list[list[tuple[str, str]]] = []
             at = 0  # the next page of the changes
             left = ev.timeout
             tries = 0
             while tries < 6:
-                ans = await self.read_line(self._approval_prompt(ev, left, at, len(pages)), "approval", abort=ev._future)
+                ans = await self.read_line(self._approval_prompt(ev, left, at, len(pages), len(others)), "approval", abort=ev._future)
                 choice = parse_approval(ans)
                 if choice == "view":  # as often as you like: reading is the point
                     left = ev.reading()
@@ -630,6 +658,9 @@ class Repl:
                             self.r.dim("  that was all of it" if at == 0 else f"  part {at} of {len(pages)}: v shows the next")
                     continue
                 tries += 1
+                if choice == "web" and not others:
+                    self.r.warn("  w is only offered when several web requests wait at once")
+                    continue
                 if choice == "sandbox" and not ev.can_sandbox:
                     self.r.warn("  s isn't available for this action")
                     continue
@@ -659,7 +690,13 @@ class Repl:
             self.r.resume_activity()
             self._start_typing()
         timed_out = ev._future is not None and ev._future.done() and ans is None
-        if choice == "once":
+        if choice == "web" and not (ev._future is not None and ev._future.done()):
+            done = ev.approve_with([i for i, _ in others])
+            self._together.update(done)
+            self._record_approval(ev.id, True)
+            late = len(others) - len(done)
+            self.r.line(f"  ✓ allowed, and {len(done)} more with it" + (f" ({late} no longer waited)" if late else ""), "green")
+        elif choice == "once":
             ev.approve()
             self._record_approval(ev.id, True)
             self.r.line("  ✓ allowed" + (" (in the box)" if ev.sandboxed else ""), "green")
@@ -694,8 +731,10 @@ class Repl:
                 self.r.line("  ✗ denied" + (f": {reason}" if reason else "") + (" (no answer)" if ans is None else ""), "red")
 
     @staticmethod
-    def _approval_prompt(ev: ApprovalNeeded, left: float | None = None, at: int = 0, pages: int = 0) -> str:
+    def _approval_prompt(ev: ApprovalNeeded, left: float | None = None, at: int = 0, pages: int = 0, more: int = 0) -> str:
         keys = ["y yes"]
+        if more:
+            keys.append(f"w all {more + 1} web requests")
         if ev.can_sandbox:
             keys.append("s run it in the box instead")
         if ev.can_remember and ev.risk != "high":

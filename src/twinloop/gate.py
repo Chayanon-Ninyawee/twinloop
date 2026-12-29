@@ -15,7 +15,7 @@ from typing import Any
 
 from twinloop.events import Answer, ApprovalNeeded, Event
 from twinloop.log import EventLog
-from twinloop.policy import EDIT_TOOLS, READ_TOOLS, Decision, Verdict, _edit_paths, decide
+from twinloop.policy import EDIT_TOOLS, NETWORK_TOOLS, READ_TOOLS, Decision, Verdict, _edit_paths, decide
 from twinloop.undo import EditBackup
 
 SUBAGENTS = "Subagents"  # subagents.TOOL
@@ -1007,6 +1007,8 @@ class PermissionGate:
         self._pending: dict[str, asyncio.Future[Answer]] = {}
         self._keys: dict[str, str] = {}  # waiting requests that "this session" may answer: id -> key
         self._fetches: dict[str, dict[str, Any]] = {}  # waiting web fetches: id -> input
+        # Waiting web requests that one answer may cover (never high risk, never an address that could carry data): id -> (tool, input, notes)
+        self._web: dict[str, tuple[str, dict[str, Any], list[tuple[str, str]]]] = {}
         self.task_ns = self.goal or time.time_ns()  # id of this task's undo records
         if self.goal is None:
             self.doors = {}
@@ -1167,6 +1169,37 @@ class PermissionGate:
             fut = self._pending.get(tool_id)
             if k == key and fut is not None and not fut.done():
                 fut.set_result(Answer(True, remember=True))
+
+    def _may_carry_data(self, tool: str, tool_input: dict[str, Any]) -> bool:
+        """Such a request is asked about by itself, never in a list. In doubt: yes."""
+        from twinloop import sites
+
+        try:
+            if tool == "WebFetch":
+                return sites.may_carry_data(str(tool_input.get("url", "")))
+            return sites.search_may_carry_data(tool_input, self.project_root) is not None
+        except Exception:
+            return True
+
+    def _web_waiting(self, but: str) -> list[tuple[str, str, dict[str, Any], list[tuple[str, str]]]]:
+        """The other web requests that wait for you right now: several pages
+        asked for at once can be answered with one key. Never a high-risk one,
+        and never one whose address or words could carry data out."""
+        return [(tool_id, tool, dict(tool_input), list(notes)) for tool_id, (tool, tool_input, notes) in self._web.items()
+                if tool_id != but and (fut := self._pending.get(tool_id)) is not None and not fut.done()]
+
+    def _allow_together(self, ids: list[str], but: str = "") -> list[str]:
+        """You allowed these waiting web requests with the one you were asked
+        about, once each: only what still waits and what one answer may cover.
+        They were one question, so they count as one for the nudge."""
+        done = []
+        for tool_id in ids:
+            fut = self._pending.get(tool_id)
+            if tool_id != but and tool_id not in done and tool_id in self._web and fut is not None and not fut.done():
+                fut.set_result(Answer(True))
+                done.append(tool_id)
+        self._asked = max(0, self._asked - len(done))
+        return done
 
     def _site_to_offer(self, tool: str, tool_input: dict[str, Any], decision: Decision) -> str | None:
         """The host this fetch lets you trust for good, if any."""
@@ -1517,6 +1550,9 @@ class PermissionGate:
         line = self._line_to_offer(tool, tool_input, box) if push is None and not changes and risk.level != "high" else None
         if tool == "WebFetch":
             self._fetches[tool_id] = dict(tool_input)
+        together = key is not None and tool in NETWORK_TOOLS and not self._may_carry_data(tool, tool_input)
+        if together:
+            self._web[tool_id] = (tool, dict(tool_input), risk.ranked())
         loop = asyncio.get_running_loop()
         clock = asyncio.timeout(None)
 
@@ -1537,6 +1573,8 @@ class PermissionGate:
                                           long=risk.long, can_sandbox=can_sandbox, sandboxed=box,
                                           about=push.about if push is not None else [], changes=changes, _diff=diff, _checks=checks, _more_time=more_time,
                                           _future=fut, site=site, line=line,
+                                          _others=(lambda: self._web_waiting(tool_id)) if together else None,
+                                          _on_together=(lambda ids: self._allow_together(ids, tool_id)) if together else None,
                                           _on_site=(lambda: self.trust_site(site)) if site else None))
                 asked_at = loop.time()
                 clock.reschedule(asked_at + self.approval_timeout)
@@ -1551,6 +1589,7 @@ class PermissionGate:
             self._pending.pop(tool_id, None)
             self._keys.pop(tool_id, None)
             self._fetches.pop(tool_id, None)
+            self._web.pop(tool_id, None)
         if not isinstance(ans, Answer):
             return GateResult(False, f"approval error: bad answer {ans!r}")
         if ans is _GONE:

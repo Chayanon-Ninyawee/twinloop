@@ -43,12 +43,12 @@ from twinloop.viewer import Screen, tab_names
 Kind = Literal["task", "busy", "approval", "reason", "question", "drop"]
 
 # Approval answers: single keys in a terminal (no Enter needed).
-APPROVAL_KEYS = {"y": "once", "a": "session", "t": "site", "s": "sandbox", "n": "deny", "e": "explain", "v": "view"}
+APPROVAL_KEYS = {"y": "once", "a": "session", "t": "site", "s": "sandbox", "n": "deny", "e": "explain", "v": "view", "w": "web"}
 APPROVAL_WORDS = {"yes": "once", "always": "session", "sandbox": "sandbox", "no": "deny", "": "deny"}
 
 
 def parse_approval(text: str | None) -> str:
-    """'once' | 'session' | 'site' | 'sandbox' | 'deny' | 'explain' | 'view'.
+    """'once' | 'session' | 'site' | 'sandbox' | 'deny' | 'explain' | 'view' | 'web'.
     Anything unclear is 'deny'."""
     if text is None:
         return "deny"
