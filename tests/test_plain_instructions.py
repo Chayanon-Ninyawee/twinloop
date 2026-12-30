@@ -179,14 +179,35 @@ def test_the_short_messages_say_what_they_must():
 
 
 def test_no_refusal_is_written_where_the_test_cannot_see_it():
-    """In gate.py a reason for the agent is one of the named texts above. What is still written in place is a label
-    that the log, `:approvals` and approvals._answer read by its first words."""
+    """In gate.py a reason for the agent is one of the named texts above, or a short sentence of its own. What else is written
+    in place is a label that the log, `:approvals` and approvals._answer read by its first words. Every text in the reason of a
+    refusal is looked at, also both sides of an `a if x else b` and each part of a sum."""
+    import ast
     import inspect
 
     labels = ("denied by rule ", "denied by user (", "policy error: ", "approval error: ", "unexpected verdict ")
-    source = inspect.getsource(gate)
-    written = [text for _, text in re.findall(r"""(?:GateResult\(False, |Verdict\.DENY, |Result\()f?(["'])(.*?)\1""", source)]
-    assert len(written) >= 20
+
+    def refuses(call: ast.Call) -> bool:
+        name, args = getattr(call.func, "id", ""), call.args
+        if name == "Decision":
+            return bool(args) and ast.unparse(args[0]) == "Verdict.DENY"
+        if name == "GateResult":
+            return bool(args) and ast.unparse(args[0]) == "False"
+        return name == "Result"
+
+    def texts(node: ast.AST) -> list[str]:
+        if isinstance(node, ast.JoinedStr):  # an f-string: its words, with a mark for each value
+            return ["".join(v.value if isinstance(v, ast.Constant) else "{}" for v in node.values)]
+        if isinstance(node, ast.Constant):
+            return [node.value] if isinstance(node.value, str) and node.value else []  # "" says nothing
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "format":
+            return texts(node.func.value)  # what fills a named text is data
+        return [t for child in ast.iter_child_nodes(node) for t in texts(child)]
+
+    calls = [n for n in ast.walk(ast.parse(inspect.getsource(gate))) if isinstance(n, ast.Call) and refuses(n)]
+    written = [t for call in calls for arg in call.args[:1] if getattr(call.func, "id", "") == "Result" for t in texts(arg)]
+    written += [t for call in calls for arg in call.args[1:2] if getattr(call.func, "id", "") != "Result" for t in texts(arg)]
+    assert len(written) >= 20 and "Only reading files is possible here." in written and "Only testing the app is possible here." in written
     for text in written:
         if not text.startswith(labels):  # a short sentence of its own, such as "There are no skills here."
             assert text[0].isupper() and text.endswith(".") and len(text.split()) <= MOST_WORDS and marks(text) == 0, text
