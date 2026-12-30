@@ -39,6 +39,7 @@ What must hold:
 - **`:restart`** (`restart.py`): only `ui.py` plans it, from what the user typed, and only `cli.main()` carries it out. The program is the path from start, never `PATH` again, never one the agent can change. Nothing is closed before the new copy's `--help` worked.
 - **Engines**: `claude_sdk.py` is the ONLY module that imports `claude_agent_sdk`. `make_engine()` is the only place that
   knows engine names.
+- **openai engine** (`engines/openai.py`): only the box's tools, each through `gate.check()` then `gate.use()`. Settings only from the user config. The key is read in `_exchange()` alone: never stored, logged, shown or in the box. A usage limit only from status 429.
 - **Memory** (`memory.py`): repo memory changed outside twinloop is left out of the prompt until trusted, and untrusted
   memory never reaches any model. Every engine must use `gate.system_prompt()`. Staleness is computed without a model.
   Cleanup (`memory_lint.py`) has a gate (`lint_rules`) that can only read and write trusted memory and never asks.

@@ -7,8 +7,10 @@ engine (SDK, own loop, local models) keeps its own default model.
     [engines.claude]
     model = "sonnet"           # alias or full id; omit for the CLI default
 
-    [engines.local]            # future engines get their own section
+    [engines.openai]           # engines/openai.py: its Settings. Only here, never in a project's file
     model = "qwen3-coder"
+    base_url = "http://localhost:11434/v1"
+    key_env = "OPENAI_API_KEY" # the NAME of the variable that holds the key
 
     [auth]
     env = "use"                # a key or token in the environment: "use" it (default) or "stop"
