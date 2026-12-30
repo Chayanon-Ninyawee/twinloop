@@ -52,19 +52,20 @@ def _schema(required: str, **props: Any) -> dict[str, Any]:
 
 # The agent's tools: name, description, inputs, only reads. Any engine can offer these.
 SPECS: tuple[tuple[str, str, dict[str, Any], bool], ...] = (
-    ("Read", "Read a file. Text comes with numbered lines (number, tab, text), up to 2000; use offset and limit for a part of a long "
-             "file. Shows pictures (png, jpg, gif, webp) and the text of PDFs (pages: \"1-5\").",
+    ("Read", "Read a file. Text comes with numbered lines, each as number, tab and text, and at most 2000 lines at once. Use offset and "
+             "limit for a part of a long file. Read also shows pictures (png, jpg, gif, webp) and the text of PDFs, where pages is a "
+             "range such as \"1-5\".",
      _schema("file_path", file_path=str, offset=int, limit=int, pages=str), True),
     ("Write", "Create a file, or replace all of it. To change part of a file use Edit.",
      _schema("file_path content", file_path=str, content=str), False),
-    ("Edit", "Replace exact text in a file. old_string must match exactly, without the line numbers Read adds, and be unique unless "
-             "replace_all is true.", _schema("file_path old_string new_string", file_path=str, old_string=str, new_string=str,
+    ("Edit", "Replace exact text in a file. old_string must match exactly, without the line numbers that Read adds. It must be unique "
+             "in the file, unless replace_all is true.", _schema("file_path old_string new_string", file_path=str, old_string=str, new_string=str,
                                              replace_all=bool), False),
     ("Glob", "Find files by name, such as **/*.py. Newest first.", _schema("pattern", pattern=str, path=str), True),
     ("Grep", "Search file contents with a ripgrep regular expression.",
      _schema("pattern", pattern=str, path=str, glob=str, output_mode={"type": "string", "enum": ["files_with_matches", "content", "count"]},
              context=int, ignore_case=bool, head_limit=int), True),
-    ("Bash", "Run a bash command in the project folder. Each call starts there again. timeout is in seconds (default 120, at most 3600). "
+    ("Bash", "Run a bash command in the project folder. Each call starts there again. The timeout is in seconds, 120 by default and at most 3600. "
              "A program started with & keeps running between calls. Use Read, Edit, Glob and Grep for files instead of cat, sed, find and grep.",
      _schema("command", command=str, timeout=int), False),
 )
