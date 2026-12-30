@@ -50,6 +50,8 @@ twinloop has no sign-in of its own. The `claude` CLI does it, and twinloop only 
   through the CLI's own [variables](https://code.claude.com/docs/en/env-vars). twinloop passes them on and names at
   start what it found, so your code never goes somewhere else without a line saying so.
 
+- **Without Claude**: `--engine openai` runs twinloop on any provider with an OpenAI-compatible chat API (OpenAI, OpenRouter, a local model), with the key in `OPENAI_API_KEY`: [other providers](docs/manual/chat.md#other-providers---engine-openai).
+
 Keys and tokens stay in your environment: twinloop has no file for them. What isn't a secret can stand in your config
 (`~/.config/twinloop/config.toml`, opened with `:config`), as a sign-in for the projects you name:
 

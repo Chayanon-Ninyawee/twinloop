@@ -32,6 +32,7 @@ twinloop -C ~/code/myproject -c                      # continue the last convers
 | `--max-steps <n>` | tool calls per task before twinloop asks whether to keep going (200; `y` allows as many again, no answer stops the task) |
 | `--max-turns <n>` | a hard limit on model turns (none) |
 | `--approval-timeout <seconds>` | how long a question waits before it counts as no (120) |
+| `--engine openai` | a provider with an OpenAI-compatible chat API instead of the `claude` CLI ([other providers](chat.md#other-providers---engine-openai)) |
 | `--engine fake` | a scripted demo without the network |
 
 ## All commands
