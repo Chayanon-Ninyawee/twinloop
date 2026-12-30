@@ -45,7 +45,7 @@ def _answer(rec: dict[str, Any]) -> str:
         if reason.startswith("approved by user for this session"):
             return "allowed for the session"
         return "allowed in the box" if reason.startswith(("approved by user, sandboxed", "approved by user, in the box")) else "allowed"
-    if reason.startswith("no answer"):
+    if reason.lower().startswith("no answer"):  # gate.NO_ANSWER, and how it began until 2026-12-30
         return "no answer"
     return "denied" if reason.startswith("denied by user") else "not run"
 
