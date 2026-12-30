@@ -297,6 +297,7 @@ twinloop: the openai engine sends its requests, with your code in them, to local
 - **The key stays in your environment.** `key_env` is the name of a variable, never the key. twinloop reads the value
   only to put it into a request, and keeps it nowhere: not in a file, a log or the box. A key written into the config
   is refused at start. If the provider repeats your key in an answer, it is taken out before it is shown or logged.
+  Commands in the box never see it. A command you approve for your own computer runs with your environment, as always.
 - **Without a key** it starts only when `base_url` is on this computer (`localhost`, `127.0.0.1`, `::1`): a local model.
 - **`http://` only for this computer.** Any other host needs `https://`, and an address with a user, a password or a
   `?` part is refused. Redirects are not followed.
