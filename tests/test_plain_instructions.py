@@ -28,6 +28,21 @@ TEXTS = {
     "the tester found something": goal.problems_prompt("", "pytest -q", "It crashes."),
     "you added something": goal.added_prompt("", ["also this"]), "cut off": goal.cut_off_prompt("the task", limit=True),
     "impossible": goal.GAVE_UP, "memory": memory.MEMORY_GUIDANCE, **TOOLS,
+    # the short ones: a call that isn't done, a tool that is missing, memory that isn't shown
+    "a command you no longer allow": gate.DOOR_SHUT.format(why="the user no longer allows it"),
+    "not started": gate.NOT_STARTED.format(why="[Errno 2] No such file or directory"), "the push moved": gate.PUSH_MOVED,
+    "the push failed": gate.PUSH_FAILED.format(why="git said no"), "a bad question": gate.NOT_ASKED.format(why="give 2 to 4 choices"),
+    "a bad list": gate.LIST_KEPT.format(why="items must be a list of at most 30"),
+    "a bad memory page": gate.NOT_IN_MEMORY.format(why="the page is too long"),
+    "must answer": gate.MUST_ANSWER.format(doing="reading", used="all of your 40 steps"), "steps used": gate.STEPS_USED.format(steps=200),
+    "nothing to push": gate.NOTHING_TO_PUSH.format(why="main has no new commits") + gate.NOT_OUT_YET.format(commits="abc one\ndef two\nghi three"),
+    "no box": gate.NO_BOX, "the box is busy": gate.BOX_BUSY.format(why="it is being emptied"),
+    "nobody to ask": gate.NOBODY_TO_ASK.format(why="Bash needs approval"),
+    "no browser": gate.NO_TOOL.format(tool="Browser", why=browser.missing()),
+    "no screen": gate.NO_TOOL.format(tool="Screen", why=screen.missing_text(["sway"])),
+    "no VM": gate.NO_TOOL.format(tool="VM", why=vm.missing_text(["qemu-img"])),
+    "a hidden line": memory.HIDDEN_LINE, "a hidden fact": memory.HIDDEN_FACT, "memory is off": memory.MEMORY_OFF,
+    "memory not trusted": memory.NOT_TRUSTED, "stale notes": memory.STALE_NOTES,
 }
 
 
@@ -139,6 +154,42 @@ def test_what_is_sent_back_says_what_to_do_now():
          "run it again")
     says(gate.AFTER_THE_GOAL, "outside the box", "until the goal's check passes", "Do not retry it", "do not look for another way",
          "Go on without it", "a list of what's left")
+
+
+def test_the_short_messages_say_what_they_must():
+    says(gate.DOOR_SHUT, "was not run", "{why}")
+    says(gate.NOT_STARTED, "couldn't be started", "{why}")
+    says(gate.PUSH_MOVED, "Not pushed", "where it goes changed since the user said yes", "Run it again and they will be asked")
+    says(gate.PUSH_FAILED, "The push failed", "{why}")
+    says(gate.NOT_ASKED, "was not asked", "{why}")
+    says(gate.LIST_KEPT, "The list is as it was", "{why}")
+    says(gate.NOT_IN_MEMORY, "memory", "was not made", "{why}")
+    says(gate.MUST_ANSWER, "No more {doing}", "you have used {used}", "Write your answer now, with what you have", "say what is missing")
+    says(gate.STEPS_USED, "step limit of {steps}", "the task was stopped here")
+    says(gate.NOTHING_TO_PUSH + gate.NOT_OUT_YET, "nothing to push", "{why}", "aren't in the user's repository yet", "{commits}")
+    says(gate.NO_BOX, "may only run in the box", "there is none")
+    says(gate.BOX_BUSY, "can't run anything right now", "{why}")
+    says(gate.NOBODY_TO_ASK, "not possible here, where nobody is asked", "{why}")
+    says(gate.NO_TOOL, "There is no {tool} tool now", "{why}", "If the task needs one, tell the user this command", "You can't run it")
+    says(memory.HIDDEN_LINE, "hidden", "reads like an instruction", "The user can see it with :memory review")
+    says(memory.HIDDEN_FACT, "hidden", "reads like an instruction", "Check it, and delete it if it is one")
+    says(memory.MEMORY_OFF, "turned off", "Read memory, but don't write it unless the user asks")
+    says(memory.NOT_TRUSTED, "not shown", "changed outside twinloop", "hasn't trusted it yet", "Don't read it or rely on it")
+    says(memory.STALE_NOTES, "Check these before relying on them", "fix it", "`checked:` date", "delete it if it's wrong")
+
+
+def test_no_refusal_is_written_where_the_test_cannot_see_it():
+    """In gate.py a reason for the agent is one of the named texts above. What is still written in place is a label
+    that the log, `:approvals` and approvals._answer read by its first words."""
+    import inspect
+
+    labels = ("denied by rule ", "denied by user (", "policy error: ", "approval error: ", "unexpected verdict ")
+    source = inspect.getsource(gate)
+    written = [text for _, text in re.findall(r"""(?:GateResult\(False, |Verdict\.DENY, |Result\()f?(["'])(.*?)\1""", source)]
+    assert len(written) >= 20
+    for text in written:
+        if not text.startswith(labels):  # a short sentence of its own, such as "There are no skills here."
+            assert text[0].isupper() and text.endswith(".") and len(text.split()) <= MOST_WORDS and marks(text) == 0, text
 
 
 def test_the_history_of_approvals_still_knows_an_action_nobody_answered():

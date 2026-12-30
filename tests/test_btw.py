@@ -366,7 +366,7 @@ async def test_it_has_no_tools(w):
     assert ANSWER in said and side.executed == [] and not (w.project / "made.txt").exists()
     assert "the secret" not in said and "[y]" not in said and "may I?" not in said, "nothing ran, and you were asked nothing"
     denied = [r["data"] for r in side_records(w.log, "decision")]
-    assert len(denied) == 6 and not any(d["allowed"] for d in denied) and all("a side question has no tools" in d["reason"] for d in denied)
+    assert len(denied) == 6 and not any(d["allowed"] for d in denied) and all("A side question has no tools" in d["reason"] for d in denied)
     assert w.gate.steps == 0 and not records(w.log, "decision"), "the main gate saw none of it"
 
 
@@ -399,7 +399,7 @@ async def nothing_offered(main, proj):  # noqa: F811
                               ("WebSearch", {"query": "x"}), ("Question", {"question": "q", "choices": ["a", "b"]}),
                               ("Subagents", {"tasks": ["t"]}), ("mcp__x__y", {}), ("Todo", {"items": []})):
                 result, asked = await check(side, tool, inp, yes=True)
-                assert not result.allowed and asked is None and "a side question has no tools" in result.reason, (tool, n)
+                assert not result.allowed and asked is None and "A side question has no tools" in result.reason, (tool, n)
     finally:
         main.todo = main.questions = None
 
