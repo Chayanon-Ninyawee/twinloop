@@ -14,7 +14,7 @@ from pathlib import Path
 from twinloop import access, limits as own_limits, projectdoors, restart, rewind, sandbox, sites
 from twinloop.auth import AuthError, notice, pick, preflight
 from twinloop.config import ConfigError, config_path, load_config
-from twinloop.engines import ENGINES, make_engine
+from twinloop.engines import ENGINES, at_start as engine_start, make_engine
 from twinloop.gate import NO_BUBBLEWRAP, PermissionGate
 from twinloop.goal import GoalConfig
 from twinloop.inputs import PlainInput, remember
@@ -205,6 +205,14 @@ async def amain(args: argparse.Namespace) -> int:
         for line in notice(signed_in.found, cli_env):  # never silent: a key is billed differently from a plan
             print(f"twinloop: {line}", file=sys.stderr)
 
+    try:  # what another engine needs: its settings, from your config alone, and where its requests go
+        engine_settings, lines = engine_start(engine_name, cfg.engines.get(engine_name), str(config_path()), boxed=not args.no_box, model=model)
+    except ValueError as exc:
+        print(f"twinloop: {exc}", file=sys.stderr)
+        return 2
+    for line in lines:  # never silent: your code goes there
+        print(f"twinloop: {line}", file=sys.stderr)
+
     boxed = not args.no_box
     if boxed:  # before anything asks you to trust files here
         why = sandbox.unusable_reason(project)
@@ -291,12 +299,12 @@ async def amain(args: argparse.Namespace) -> int:
         gate.skills = Skills(gate)
         gate.mcp = Servers(gate)
     backstop = context.compact_at_tokens + 100_000 if context.auto else None
-    engine = make_engine(engine_name, gate, project, cli_path=cli_path, cli_env=cli_env, max_turns=args.max_turns, model=model,
+    engine = make_engine(engine_name, gate, project, cli_path=cli_path, cli_env=cli_env, settings=engine_settings, max_turns=args.max_turns, model=model,
                          compact_window=backstop)
     if boxed and subs.at_once:
         def make_subagent(sgate):
             # One turn more than its steps: the one that answers.
-            return make_engine(engine_name, sgate, project, cli_path=cli_path, cli_env=cli_env, max_turns=subs.steps + 3, model=subs.model or engine.model)
+            return make_engine(engine_name, sgate, project, cli_path=cli_path, cli_env=cli_env, settings=engine_settings, max_turns=subs.steps + 3, model=subs.model or engine.model)
 
         gate.subagents = Subagents(gate, make_subagent, subs)
 
@@ -326,28 +334,28 @@ async def amain(args: argparse.Namespace) -> int:
             lrules = dataclasses.replace(lint_rules(gate.rules), memory=trusted)  # untrusted memory: protected
             lgate = gate.for_notes(lrules, max_steps=memory.lint_steps)
             lgate.prompt_sections.append(memory.prompt_section)
-            return make_engine(engine_name, lgate, project, cli_path=cli_path, cli_env=cli_env, max_turns=2 * memory.lint_steps)  # the gate's step limit ends it first
+            return make_engine(engine_name, lgate, project, cli_path=cli_path, cli_env=cli_env, settings=engine_settings, max_turns=2 * memory.lint_steps)  # the gate's step limit ends it first
 
         repl.lint_engine = make_lint_engine
 
     def make_review_engine():
-        return make_engine(engine_name, gate.for_review(goals.review_steps), project, cli_path=cli_path, cli_env=cli_env, max_turns=goals.review_steps,
+        return make_engine(engine_name, gate.for_review(goals.review_steps), project, cli_path=cli_path, cli_env=cli_env, settings=engine_settings, max_turns=goals.review_steps,
                            model=goals.review_model or engine.model)
 
     def make_draft_engine():
         dgate = gate.for_draft(goals.draft_steps)
         dgate.prompt_sections.append(lambda: instructions.prompt_section(project))
-        return make_engine(engine_name, dgate, project, cli_path=cli_path, cli_env=cli_env, max_turns=goals.draft_steps, model=engine.model)
+        return make_engine(engine_name, dgate, project, cli_path=cli_path, cli_env=cli_env, settings=engine_settings, max_turns=goals.draft_steps, model=engine.model)
 
     def make_tester_engine(tgate):
         from twinloop import tester
 
         # Some turns more than its steps: those that answer.
-        return make_engine(engine_name, tgate, project, cli_path=cli_path, cli_env=cli_env, max_turns=goals.tester_steps + 5, model=goals.tester_model or engine.model)
+        return make_engine(engine_name, tgate, project, cli_path=cli_path, cli_env=cli_env, settings=engine_settings, max_turns=goals.tester_steps + 5, model=goals.tester_model or engine.model)
 
     def make_btw_engine():
         # No box and no tools: with --no-box too. One turn answers; nothing in it can need a second.
-        return make_engine(engine_name, gate.for_side(), project, cli_path=cli_path, cli_env=cli_env, max_turns=2, model=mine.btw.model or engine.model)
+        return make_engine(engine_name, gate.for_side(), project, cli_path=cli_path, cli_env=cli_env, settings=engine_settings, max_turns=2, model=mine.btw.model or engine.model)
 
     repl.btw_engine = make_btw_engine
     repl.tester_engine = make_tester_engine
