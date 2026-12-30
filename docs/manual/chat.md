@@ -265,6 +265,91 @@ twinloop: sign-in "work" from your config sets for the claude CLI: CLAUDE_CODE_U
 Commands in the box never see any of these variables: the box starts with an empty environment. With `--no-box` a
 command you approve runs with your environment, the key included.
 
+## Other providers (`--engine openai`)
+
+twinloop can run without the `claude` CLI, on any provider that offers the chat API OpenAI documents
+(`/chat/completions`): OpenAI itself, a gateway such as OpenRouter, or a model on your own computer behind Ollama,
+llama.cpp or LM Studio. The box, the approvals, undo, goals and all of twinloop's own tools work as with Claude.
+
+```sh
+export OPENAI_API_KEY=...
+twinloop --engine openai --model <name> -C ~/code/myproject
+```
+
+Or for every start, in your config (`:config user`):
+
+```toml
+engine = "openai"
+
+[engines.openai]
+model = "qwen3-coder"                     # needed: here or with --model
+base_url = "http://localhost:11434/v1"    # default: https://api.openai.com/v1
+key_env = "OPENAI_API_KEY"                # the NAME of the variable that holds the key (this is the default)
+```
+
+```
+twinloop: the openai engine sends its requests, with your code in them, to localhost, without a key (OPENAI_API_KEY is not set)
+```
+
+- **Which providers were tried: none yet.** The engine was built and tested against a small stand-in server that
+  speaks the API as OpenAI documents it. OpenAI, OpenRouter, Ollama and every other provider are untried, so expect
+  rough edges, and a model needs to handle tool calls well to be of use.
+- **The key stays in your environment.** `key_env` is the name of a variable, never the key. twinloop reads the value
+  only to put it into a request, and keeps it nowhere: not in a file, a log or the box. A key written into the config
+  is refused at start. If the provider repeats your key in an answer, it is taken out before it is shown or logged.
+- **Without a key** it starts only when `base_url` is on this computer (`localhost`, `127.0.0.1`, `::1`): a local model.
+- **`http://` only for this computer.** Any other host needs `https://`, and an address with a user, a password or a
+  `?` part is refused. Redirects are not followed.
+- **Only your own config.** `[engines.openai]` in a project's `.twinloop.toml` or `.twinloop.local.toml` does nothing:
+  whoever can change a repository could send your code elsewhere.
+- **Only with the box.** With `--no-box` it stops at start: this engine has no file and shell tools of its own, only
+  the box's. `:btw` works, since a side question has no tools.
+- **No web tools.** Fetching a page and searching the web are tools of the `claude` CLI, so they are missing here.
+- **The Claude sign-in doesn't come into it**: no `claude` CLI is needed, `[auth] env` and the named sign-ins
+  (`[auth.<name>]`) are for the Claude engine only.
+- **Models:** `:model` lists what the provider's `/models` answers, which costs nothing, and `:model <name>` switches.
+  A provider without such a list shows `(could not list models)`, and a name you type is used as it is. The memory
+  cleanup uses a model with `haiku` in its name if the list has one: set `[memory] lint_model` to choose yourself.
+- **Tokens:** the counts are the provider's own, so token limits and `:usage` work. A provider that sends none is
+  named once, at the end of the first task, and then nothing is counted: twinloop makes up no numbers.
+- **Pictures** that a tool shows (Read on a picture, a screenshot) go to the model as pictures. If the provider refuses
+  such a request, twinloop sends it once more with a sentence in place of each picture, and tells the model so.
+
+### Conversations with this engine
+
+The conversation is kept in twinloop's memory while it runs, and at the provider not at all.
+
+- **The next task continues it**, and `:new` and `:rewind` work as always.
+- **After a new start** (`-c`, `--resume`, `:restart`, `:search continue`) the conversation is rebuilt from twinloop's
+  own logs: the model gets a record of the earlier tasks with your message, cut to a size limit, as described under
+  [a conversation the engine no longer has](conversations.md#continuing-later). One line says so.
+- **Compaction** (`:compact`, and by itself between tasks) asks the model for a summary and goes on from that summary,
+  with your own messages in front of the next task. By itself it starts at 200,000 tokens, or at 80% of the model's
+  size if the provider's list of models tells the size (OpenRouter and Groq do). **Many models take less than
+  200,000 tokens**, and for those nothing starts it in time: set a lower number yourself.
+
+  ```toml
+  [context]
+  compact_at_tokens = 60000     # about two thirds of what your model takes
+  ```
+- **A conversation that no longer fits** ends the task with an error that says so. Nothing is dropped by itself, also
+  not in the middle of a long task: `:compact`, `:rewind` or `:new` is your choice.
+
+### When the provider says no
+
+A task then ends with one line that says which it was:
+
+| It says | What it is |
+|---|---|
+| `wrong key` | the provider answered 401: the key in your variable is wrong or missing |
+| `unknown model` | it has no model of that name (404), or there is no chat API at that address |
+| `rate limit`, `usage limit` | it answered 429. A goal waits and tries again, until the time the provider names if it names one |
+| `no tool calls` | the model or the provider takes no requests with tools, or the model's tool calls can't be read five times in a row. twinloop can't work with such a model |
+| `no longer fits` | the conversation is longer than the model takes |
+| `failed`, `can't be reached` | the provider's own fault or the connection: a goal tries again later |
+
+Nothing is tried again by itself within a task.
+
 ## A side question while the agent works (`:btw`)
 
 ```
@@ -412,5 +497,5 @@ engine = "claude"
 model = "sonnet"
 ```
 
-Command-line flags override the config file. Future engines, such as your own
-loop or local models, get their own `[engines.<name>]` section.
+Command-line flags override the config file. Each engine has its own `[engines.<name>]` section: for
+`[engines.openai]` see [other providers](#other-providers---engine-openai).
