@@ -238,7 +238,7 @@ async def test_the_time_limit_the_step_limit_and_ctrl_c(gate, log, monkeypatch):
     ui, out = make(gate, log, [Say("a")], tester=True, tester_steps=2)
     Testers(ui, [[bash("true"), bash("true"), bash("echo late > late"), WORKS]])
     await reach(ui)
-    assert "goal reached" in out.getvalue() and "no more testing: you have used all of your 2 steps" in outputs(log)
+    assert "goal reached" in out.getvalue() and "No more testing, because you have used all of your 2 steps" in outputs(log)
 
     ui, out = make(gate, log, [Say("a")], tester=True)
     ts = Testers(ui, [[bash("true"), Wait(60), WORKS]])

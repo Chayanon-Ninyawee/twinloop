@@ -13,7 +13,7 @@ AGAIN = "still waits for your yes: .envrc · :waiting shows it"
 
 
 def test_the_agent_knows_the_command():
-    assert "which they give with :waiting: mention them and that command at the end" in BOX_GUIDANCE
+    assert "which they give with the command :waiting. Mention them and that command at the end." in BOX_GUIDANCE
 
 
 @needs_bwrap
