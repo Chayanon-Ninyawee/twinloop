@@ -127,7 +127,7 @@ def test_the_tester_and_a_side_question_are_told_what_they_must():
 
 
 def test_what_is_sent_back_says_what_to_do_now():
-    says(gate.NO_ANSWER, "not run", "No answer came from the user within {seconds} seconds", "Do not retry it now",
+    says(gate.NO_ANSWER, "not run", "There was no answer from the user within {seconds} seconds", "Do not retry it now",
          "Continue with the parts of the task that don't need it", "list the actions that still need the user's approval")
     says(gate.AWAY, "Not run", "they are away", "a list they will see", "Do not retry it", "do not look for another way",
          "list the actions that still need the user's approval", "you can ask again")
