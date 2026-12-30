@@ -101,6 +101,27 @@ CHANGED_MEANWHILE = (
     "{files}. Wait until your other commands and edits are finished, then run it again, and the user will see the new changes."
 )
 
+# Short messages for the agent when a call isn't done. {why} comes from the code that found the problem.
+# Not rewritten as sentences, on purpose: the labels "denied by user (...)", "denied by rule ...", "approved by user ...",
+# "policy error: ..." and "approval error: ...". They are written to the log, you read them in :approvals, and
+# approvals._answer tells them apart by their first words, also in old logs.
+DOOR_SHUT = "This command was not run, for this reason: {why}"
+NOT_STARTED = "The command couldn't be started, for this reason: {why}"
+PUSH_MOVED = "Not pushed, because where it goes changed since the user said yes. Run it again and they will be asked."
+PUSH_FAILED = "The push failed, for this reason: {why}"
+NOT_ASKED = "The question was not asked, for this reason: {why}"
+LIST_KEPT = "The list is as it was, for this reason: {why}"
+NOT_IN_MEMORY = "This change to memory was not made, for this reason: {why}"
+MUST_ANSWER = "No more {doing}, because you have used {used}. Write your answer now, with what you have, and say what is missing."
+STEPS_USED = "The step limit of {steps} was reached, so the task was stopped here."
+NOTHING_TO_PUSH = "There is nothing to push, for this reason: {why}"
+NOT_OUT_YET = "\nThese commits aren't in the user's repository yet.\n{commits}"
+NO_BOX = "This may only run in the box, and there is none."
+BOX_BUSY = "The box can't run anything right now, for this reason: {why}"
+NOBODY_TO_ASK = "This is not possible here, where nobody is asked, for this reason: {why}"
+# In the system prompt, when a program is missing. {why} ends with the command that installs it.
+NO_TOOL = "There is no {tool} tool now, because {why}. If the task needs one, tell the user this command. You can't run it."
+
 # While a goal is worked on (goal.py).
 AFTER_THE_GOAL = (
     "Not now, because this would run outside the box, and unfinished work stays in the box until the goal's check passes. Do not retry "
@@ -770,11 +791,11 @@ class PermissionGate:
             ready = commanddoor.look(commanddoor.plain(str(tool_input["command"])), self.shop.home, self.project_root,
                                      [b.project for b in self.shop.writable])
             if not isinstance(ready, commanddoor.Ready):
-                return Result(f"Not run: {ready or 'the user no longer allows it'}", True)
+                return Result(DOOR_SHUT.format(why=ready or "the user no longer allows it"), True)
             try:
                 return await on_computer(ready, self.shop.home, tool_input.get("timeout", 120))
             except OSError as exc:
-                return Result(f"it couldn't be started: {exc}", True)
+                return Result(NOT_STARTED.format(why=exc), True)
         if tool == "Bash" and not res.sandbox:
             try:
                 if res.push is not None:
@@ -824,14 +845,14 @@ class PermissionGate:
 
         try:
             if not await asyncio.to_thread(pushdoor.still, push, [b.project for b in self.shop.writable]):
-                return Result("Not pushed, because where it goes changed since the user said yes. Run it again and they will be asked.", True)
+                return Result(PUSH_MOVED, True)
             argv, env = pushdoor.ready(push)
             ans = await on_computer(argv, self.project_root, timeout, env)
             if push.upstream and not ans.error:
                 await asyncio.to_thread(pushdoor.set_upstream, push)
             return ans
         except (GitError, OSError, ValueError) as exc:
-            return Result(f"the push failed: {exc}", True)
+            return Result(PUSH_FAILED.format(why=exc), True)
 
     def for_notes(self, rules: Any, max_steps: int) -> PermissionGate:
         """A gate for the memory cleanup: it reads what this one's agent can
@@ -947,7 +968,7 @@ class PermissionGate:
         from twinloop import subagents
 
         if self.subagents is None or self.box is None:
-            return Decision(Verdict.DENY, "there are no sub-agents here")
+            return Decision(Verdict.DENY, "There are no sub-agents here.")
         for r in getattr(rules, "deny", ()):
             if r.applies_to(subagents.TOOL):
                 return Decision(Verdict.DENY, f"denied by rule {r}")
@@ -963,24 +984,24 @@ class PermissionGate:
         from twinloop.questions import problem
 
         if self.questions is None or self.box is None:
-            return Decision(Verdict.DENY, "there is nobody to ask here")
+            return Decision(Verdict.DENY, "There is nobody to ask here.")
         for r in getattr(rules, "deny", ()):
             if r.applies_to(QUESTION):
                 return Decision(Verdict.DENY, f"denied by rule {r}")
         if why := problem(tool_input):
-            return Decision(Verdict.DENY, f"not asked: {why}")
+            return Decision(Verdict.DENY, NOT_ASKED.format(why=why))
         return Decision(Verdict.ALLOW, "a question for the user, which approves nothing", sandbox=True)
 
     def _judge_todo(self, tool_input: dict[str, Any], rules: Any) -> Decision:
         from twinloop.todo import problem
 
         if self.todo is None or self.box is None:
-            return Decision(Verdict.DENY, "there is no task list here")
+            return Decision(Verdict.DENY, "There is no task list here.")
         for r in getattr(rules, "deny", ()):
             if r.applies_to(TODO):
                 return Decision(Verdict.DENY, f"denied by rule {r}")
         if why := problem(tool_input):
-            return Decision(Verdict.DENY, f"the list is as it was: {why}")
+            return Decision(Verdict.DENY, LIST_KEPT.format(why=why))
         for r in getattr(rules, "ask", ()):
             if r.applies_to(TODO):
                 return Decision(Verdict.ASK, f"rule {r} always asks", sandbox=True)
@@ -990,7 +1011,7 @@ class PermissionGate:
         from twinloop.skills import problem
 
         if self.skills is None or self.box is None:
-            return Decision(Verdict.DENY, "there are no skills here")
+            return Decision(Verdict.DENY, "There are no skills here.")
         for r in getattr(rules, "deny", ()):
             if r.applies_to(SKILL):
                 return Decision(Verdict.DENY, f"denied by rule {r}")
@@ -1004,7 +1025,7 @@ class PermissionGate:
     def _judge_mcp(self, tool: str, tool_input: dict[str, Any], rules: Any) -> Decision:
         """A rule can name one tool (mcp_x_y), a server (mcp_x) or all of them (mcp)."""
         if self.mcp is None or self.box is None:
-            return Decision(Verdict.DENY, "there are no MCP servers here")
+            return Decision(Verdict.DENY, "There are no MCP servers here.")
         for r in getattr(rules, "deny", ()):
             if r.applies_to(tool):
                 return Decision(Verdict.DENY, f"denied by rule {r}")
@@ -1018,7 +1039,7 @@ class PermissionGate:
     def _judge_own(self, tool: str, owner: Any, tool_input: dict[str, Any], rules: Any, why_fine: str) -> Decision:
         """Browser, Screen and VM: owner is what runs them (or None)."""
         if owner is None or self.box is None:
-            return Decision(Verdict.DENY, f"there is no {tool if tool == VM else tool.lower()} here")
+            return Decision(Verdict.DENY, f"There is no {tool if tool == VM else tool.lower()} here.")
         for r in getattr(rules, "deny", ()):
             if r.applies_to(tool):
                 return Decision(Verdict.DENY, f"denied by rule {r}")
@@ -1040,7 +1061,7 @@ class PermissionGate:
 
         command = str(tool_input["command"]).strip()
         if command.startswith(OUTSIDE_PREFIX):
-            return Decision(Verdict.DENY, "programs on the screen run only in the box")
+            return Decision(Verdict.DENY, "Programs on the screen run only in the box.")
         as_bash = decide_boxed("Bash", {"command": command}, self.shop, rules or Rules())
         return as_bash if as_bash.verdict is Verdict.DENY or as_bash.verdict is Verdict.ASK and as_bash.sandbox else d
 
@@ -1052,17 +1073,17 @@ class PermissionGate:
         roots = tuple(Path(m) for m in getattr(self.rules, "memory", ()))
         if tool in EDIT_TOOLS and all(memory_root_of(self.project_root / p, roots) is not None for p in _edit_paths(tool_input)):
             return None
-        return Decision(Verdict.DENY, "the memory cleanup only reads files and writes memory notes")
+        return Decision(Verdict.DENY, "The memory cleanup only reads files and writes memory notes.")
 
     def _judge(self, tool: str, tool_input: dict[str, Any], rules: Any) -> Decision:
         if self.no_tools:  # before anything else looks at the call
-            return Decision(Verdict.DENY, "a side question has no tools: answer from the record you were given")
+            return Decision(Verdict.DENY, "A side question has no tools. Answer from the record you were given.")
         d = self._judge_tool(tool, tool_input, rules)
         if self.notes_check is not None and tool in EDIT_TOOLS and d.verdict is not Verdict.DENY and (
                 why := self.notes_check(tool, tool_input)):
-            return Decision(Verdict.DENY, f"memory: {why}")
+            return Decision(Verdict.DENY, NOT_IN_MEMORY.format(why=why))
         if self.testing and d.verdict is not Verdict.DENY and not d.sandbox:  # also what you allowed the agent in your settings
-            return Decision(Verdict.DENY, "nothing outside the box can be reached here")
+            return Decision(Verdict.DENY, "Nothing outside the box can be reached here.")
         if tool == "Bash" and self.skills is not None and d.verdict is not Verdict.DENY and not d.sandbox and (
                 why := self.skills.why_not_outside(str(tool_input.get("command", "")))):  # also what your settings allow
             return Decision(Verdict.DENY, why)
@@ -1070,7 +1091,7 @@ class PermissionGate:
 
     def _judge_tool(self, tool: str, tool_input: dict[str, Any], rules: Any) -> Decision:
         if not self.offers(tool):
-            return Decision(Verdict.DENY, "only testing the app is possible here" if self.testing else "only reading files is possible here")
+            return Decision(Verdict.DENY, "Only testing the app is possible here." if self.testing else "only reading files is possible here")
         if tool == SUBAGENTS:
             return self._judge_subagents(tool_input, rules)
         if tool == QUESTION:
@@ -1384,15 +1405,15 @@ class PermissionGate:
         if self.browser is not None and not self.browser.program():
             from twinloop.browser import missing
 
-            parts.append(f"There is no Browser tool now: {missing()}. If the task needs one, tell the user this command; you can't run it.")
+            parts.append(NO_TOOL.format(tool=BROWSER, why=missing()))
         if self.screen is not None and (lacks := self.screen.missing()):
             from twinloop.screen import missing_text
 
-            parts.append(f"There is no Screen tool now: {missing_text(lacks)}. If the task needs one, tell the user this command; you can't run it.")
+            parts.append(NO_TOOL.format(tool=SCREEN, why=missing_text(lacks)))
         if self.vm is not None and (lacks := self.vm.missing()):
             from twinloop.vm import missing_text as no_vm
 
-            parts.append(f"There is no VM tool now: {no_vm(lacks)}. If the task needs one, tell the user this command; you can't run it.")
+            parts.append(NO_TOOL.format(tool=VM, why=no_vm(lacks)))
         for section in self.prompt_sections:
             try:
                 text = section()
@@ -1416,7 +1437,7 @@ class PermissionGate:
         if self.box is not None and tool_id not in self._checked:
             raise ValueError("this call wasn't checked")
         if self.box is None and result.sandbox:
-            raise ValueError("this may only run in the box, and there is none")
+            raise ValueError(NO_BOX)
         if tool_id is not None:
             self._runnable[tool_id] = tool_input
         return tool_input
@@ -1554,8 +1575,7 @@ class PermissionGate:
             return None
         self._refused += 1
         self.limit_hit = self._refused > MOST_REFUSED  # it doesn't listen
-        return (f"No more {'testing' if self.testing else 'reading'}, because you have used {self.used_up.replace('its', 'your')}. "
-                "Write your answer now, with what you have, and say what is missing.")
+        return MUST_ANSWER.format(doing="testing" if self.testing else "reading", used=self.used_up.replace("its", "your"))
 
     async def _check(self, tool_id: str, tool: str, tool_input: dict[str, Any], emit: Emit) -> GateResult:
         if tool_id in self._approved:
@@ -1567,7 +1587,7 @@ class PermissionGate:
         if (self.task_only or self.testing) and (why := self._must_answer(step)):
             return GateResult(False, why)
         if self.limit_hit or (step > self._step_limit and not await self._keep_going(tool_id, step, emit)):
-            return GateResult(False, f"The step limit of {self._step_limit} was reached, so the task was stopped here.")
+            return GateResult(False, STEPS_USED.format(steps=self._step_limit))
 
         from twinloop.pushdoor import NothingToPush
 
@@ -1588,16 +1608,16 @@ class PermissionGate:
                 try:
                     push = await asyncio.to_thread(self._plan_push, str(tool_input.get("command", "")))
                 except NothingToPush as exc:
-                    return GateResult(False, f"nothing to push: {exc}" + (
-                        f". These commits aren't in the user's repository yet: {'; '.join(waiting)}" if waiting else ""))
+                    return GateResult(False, NOTHING_TO_PUSH.format(why=exc) + (
+                        NOT_OUT_YET.format(commits="\n".join(waiting)) if waiting else ""))
         except Exception as exc:  # policy bug -> deny
             return GateResult(False, f"policy error: {exc!r}")
 
         box = bool(getattr(decision, "sandbox", False))
         if box and self.box is None:
-            return GateResult(False, "this may only run in the box, and there is none")
+            return GateResult(False, NO_BOX)
         if box and (why_not := self._why_no_box()):  # asking wouldn't help: a yes would run it on the project itself
-            return GateResult(False, f"the box can't run anything right now: {why_not}")
+            return GateResult(False, BOX_BUSY.format(why=why_not))
 
         if decision.verdict is Verdict.ALLOW:
             return GateResult(True, decision.reason, sandbox=box, door=bool(getattr(decision, "door", False)))
@@ -1607,7 +1627,7 @@ class PermissionGate:
             return GateResult(False, f"unexpected verdict {decision.verdict!r}")
 
         if self.reviewing:  # before anything that speaks of the user: nobody is there
-            return GateResult(False, f"not possible here, where nobody is asked: {decision.reason}")
+            return GateResult(False, NOBODY_TO_ASK.format(why=decision.reason))
 
         if (push is None and decision.remember and decision.remember in self.session_allowed
                 and (box or not self._lapsed(decision.remember, tool, tool_input))):
