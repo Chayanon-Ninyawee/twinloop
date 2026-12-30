@@ -216,8 +216,8 @@ def test_every_agent_whose_words_you_read_is_told_how_to_write_them(project):
 def test_a_goals_conclusion_is_asked_for_in_whole_sentences_and_shown_in_full():
     from twinloop import goal
 
-    assert "who saw none of your work" in goal.CONCLUDE and "Whole sentences in plain words" in goal.CONCLUDE
-    assert "Clear comes before short: up to 15 lines" in goal.CONCLUDE and "short conclusion" not in goal.CONCLUDE
+    assert "saw none of your work" in goal.CONCLUDE and "whole sentences in plain words" in goal.CONCLUDE
+    assert "Clear comes before short, and the conclusion may have up to 15 lines" in goal.CONCLUDE and "short conclusion" not in goal.CONCLUDE
     assert "CONCLUSION:" in goal.CONCLUDE and goal.conclusion("did it\nCONCLUSION:\nIt works.") == ("did it", "It works.")
 
 
