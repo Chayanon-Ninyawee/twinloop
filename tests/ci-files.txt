@@ -90,6 +90,7 @@ test_notify.py              bubblewrap  17 of 64 tests build a box and would ski
 test_old_attacks.py         bubblewrap  13 of 19 tests build a box and would skip
 test_openbox.py             bubblewrap  all 18 tests build a box and would skip
 test_picture_files.py       bubblewrap  18 of 61 tests build a box and would skip
+test_plain_instructions.py  nothing
 test_policy.py              nothing
 test_projectfile.py         bubblewrap  all 125 tests build a box and would skip
 test_push_door.py           bubblewrap  all 58 tests build a box and would skip
