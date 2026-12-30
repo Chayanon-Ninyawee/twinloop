@@ -1,0 +1,6 @@
+# Plain instructions for the agent
+
+- Built 2026-12-30 as a goal: the texts twinloop gives the agent are whole sentences, one thought each, with headings in the long ones; how and why is in `docs/architecture.md` (Memory section, after `gate.WRITING`). <!-- src: src/twinloop/gate.py, docs/architecture.md · seen: 2026-12-30 -->
+- `tests/test_plain_instructions.py` holds for each text the phrases it must contain, and refuses a sentence with more than 35 words, more than two colons or semicolons, or more than one pair of brackets. A new text for the agent goes into its `TEXTS`. <!-- src: tests/test_plain_instructions.py · seen: 2026-12-30 -->
+- Gotcha: `approvals._answer` reads a logged reason by its first words ("no answer", "denied by user", "approved by user ..."), also from old logs. Rewording `gate.NO_ANSWER` or the short reasons in `gate._check` must keep those beginnings. <!-- src: src/twinloop/approvals.py, src/twinloop/gate.py · seen: 2026-12-30 -->
+- Not rewritten, and not confirmed by the user: `gate.WRITING` (its last paragraph still calls twinloop's instructions dense), `memory.HANDOFF` (it must equal `.claude/commands/handoff.md`), the one-clause reasons such as "denied by user (...)", and the prompts of the reviewer and the tester in `reviewer.py` and `tester.py`. <!-- src: src/twinloop/gate.py, src/twinloop/memory.py · seen: 2026-12-30 -->

@@ -31,3 +31,4 @@
 - [[pictures]]: pictures as files, Ctrl+V into the dropped files, the note to the agent, Read's check (built): not tried with the real model or clipboard, decisions the user hasn't confirmed, two gotchas
 - [[btw]]: the `:btw` side questions (built): not tried with the real model or CLI, decisions the user hasn't confirmed, where the record builder lives now, test gotchas
 - [[memory-in-git]]: memory pages committed to git (built 2026-12-30): the file and the commit on their two ways out of the box, what waits in `:waiting`, decisions the user has not confirmed, two gotchas
+- [[plain-instructions]]: the texts for the agent in whole sentences (built 2026-12-30): the test that holds them, a gotcha with reasons read by their first words, what was not rewritten
