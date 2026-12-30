@@ -28,12 +28,14 @@ MARKS = {OPEN: "☐", DOING: "▸", DONE: "✓"}
 Items = list[dict[str, str]]  # {"text", "state"}
 
 ABOUT = (
-    "Your task list, which the user sees while you work. Use it for longer work, with three steps or more; not for a question or a small change. "
-    f"Send the whole list each time, it replaces the one before: at most {MOST} items in the order you do them, each with a short text (plain, "
-    f"one line, at most {MAX_TEXT} characters) and a state: {OPEN}, {DOING} (one at most: what you work on now) or {DONE}. Update it when you "
-    f"start or finish a step, in the same turn as your next action. Mark a step {DONE} only when it really is, and add steps you find on the way. "
-    "An empty list removes it; without items you get the list as it is. It stays when the conversation is compacted or continued later. It "
-    "is only for overview: it approves nothing, and doesn't decide whether a goal is reached."
+    "Your task list, which the user sees while you work. Use it for longer work, with three steps or more, and not for a question or a small "
+    "change. Send the whole list each time, because it replaces the one before. "
+    f"It holds at most {MOST} items, in the order you do them. Each item has a short text and a state. The text is plain, on one line, and at "
+    f"most {MAX_TEXT} characters long. The state is {OPEN}, {DOING} or {DONE}. At most one item is {DOING}, and it is what you work on now. "
+    f"Update the list when you start or finish a step, in the same turn as your next action. Mark a step {DONE} only when it really is, and add "
+    "steps you find on the way. "
+    "An empty list removes it, and a call without items gives you the list as it is. The list stays when the conversation is compacted or "
+    "continued later. It is only for overview. It approves nothing, and doesn't decide whether a goal is reached."
 )
 
 

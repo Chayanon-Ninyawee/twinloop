@@ -29,13 +29,13 @@ ANSWERING = 300.0        # you went to the question: at least this long to answe
 
 ABOUT = (
     f"Ask the user one question, with {FEWEST} to {MOST} choices. They pick one or answer in their own words, so add no choice such as \"other\". "
-    "Use it only when the answer changes what you do and neither the files nor the conversation tell you; decide small things yourself. "
-    "Put what they need to know to choose into the question, and the choice you would take first. Plain text, no markdown. "
-    "It waits for the answer. If nobody answers (they are away, a goal is worked on, or it took too long) you're told so: then choose sensibly "
-    "yourself, go on, and say in your last reply what you chose. "
-    "An answer is never an approval: don't ask for permission here. What needs approval asks the user by itself when you do it."
+    "Use it only when the answer changes what you do and neither the files nor the conversation tell you. Decide small things yourself. "
+    "Put what they need to know to choose into the question, and the choice you would take first. Write plain text, without markdown. "
+    "It waits for the answer. If nobody answers, you're told so. That happens when they are away, when a goal is worked on, or when it took "
+    "too long. Then choose sensibly yourself, go on, and say in your last reply what you chose. "
+    "An answer is never an approval, so don't ask for permission here. What needs approval asks the user by itself when you do it."
 )
-NO_APPROVAL = "(This answers your question and approves nothing: what needs approval still asks.)"
+NO_APPROVAL = "(This answers your question and approves nothing. What needs approval still asks.)"
 DECIDE = ("Choose what seems most sensible yourself and go on. In your last reply, name this question and say what you chose and why. "
           "Don't ask it again in this task, and don't take this as an approval of anything.")
 
