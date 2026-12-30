@@ -1091,7 +1091,7 @@ class PermissionGate:
 
     def _judge_tool(self, tool: str, tool_input: dict[str, Any], rules: Any) -> Decision:
         if not self.offers(tool):
-            return Decision(Verdict.DENY, "Only testing the app is possible here." if self.testing else "only reading files is possible here")
+            return Decision(Verdict.DENY, "Only testing the app is possible here." if self.testing else "Only reading files is possible here.")
         if tool == SUBAGENTS:
             return self._judge_subagents(tool_input, rules)
         if tool == QUESTION:
