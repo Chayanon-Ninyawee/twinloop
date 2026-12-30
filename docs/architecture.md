@@ -220,6 +220,57 @@ Moved out of `CLAUDE.md`, which should stay short: all of it is in every task's 
   window size (token counting is not billed). The UI answers `approval_needed` with
   `ev.approve()` or `ev.deny()`, and `question` with `ev.answer(Reply(...))`, which can't approve anything (`questions.py`).
 
+## The openai engine (`engines/openai.py`, `--engine openai`)
+
+    cli.amain -> engines.at_start(): Settings.parse([engines.openai] of YOUR config), why_not_start(), the line for the start
+    run(task) -> _work(): messages + the task -> _ask(): POST <base_url>/chat/completions (a stream) -> _Reply
+              -> for each tool call: gate.check() -> gate.use() -> gate.finished() -> the answer as a `tool` message -> _ask() again
+
+- **Its own agent loop**, written after "Adding an engine": the model's reply is read as a stream (`TextDelta` for each piece, then one
+  `Text`), its tool calls run one after the other, and the results go back until a reply has no call. It has no tools of its own. What it
+  offers is `gate.specs()`, and a call runs only with `gate.use()`, after `gate.check()` allowed it. A name that isn't offered and
+  arguments that are no JSON object never reach the gate: the model is told, and `MOST_UNUSABLE` of them in a row end the task. So there
+  are no web tools (those are the Claude CLI's), and without a box there is nothing to run: `why_not_start()` refuses `--no-box`. A side
+  question's gate (`for_side()`) has no box and no tools, and works.
+- **Settings** (`Settings`, `[engines.openai]`): `model`, `base_url`, `key_env`. Read by `cli.amain` from the user config only, through
+  `engines.at_start()`, which every engine name passes (it returns nothing for the others). `projectfile.py` reads only `permissions` and
+  `doors` of a project's file, so an `[engines]` table there is never looked at. A wrong value stops the start, and no message repeats a
+  value that could be a key (`key_env`, an unknown setting, an address with a password). `http://` only for a host that is this computer
+  by its form (`is_this_computer()`: nothing is looked up).
+- **The key** is read in `_exchange()` alone, into a local name, for the `Authorization` header of the request being sent. `Settings`
+  holds the variable's name. `has_key()` only asks whether it is set, for the start line and for the refusal without a key (allowed for
+  an address on this computer). Every piece that comes back (an error's body, each line of a stream, the headers) has the key's value
+  taken out in the same function, before the engine sees it. A key the provider cut in two between pieces isn't found. The box never has
+  it: commands there start with an environment of twinloop's own (`sandbox.KEEP_ENV`). A command you approve for your computer
+  (`TWINLOOP_OUTSIDE=1`) runs with your environment, as with every engine.
+- **Requests** use the standard library (`http.client` in a thread, `_talk()` hands the pieces to the event loop), so there is no new
+  package. Redirects are not followed. `cancel()` sets a flag, calls `gate.deny_pending()` and cancels what the task waits for (`_wait()`):
+  the request, whose connection `_hang_up()` shuts, or the running tool. The calls of that reply that are left aren't looked at, and each
+  still gets an answer in the conversation (`NOT_RUN_STOPPED`), since a provider refuses a conversation with a call that has none.
+- **The conversation** is `_messages`, in this engine's memory only, and the system prompt (`gate.system_prompt()`, with `PREFACE` and
+  `NO_WEB` for the main agent) is put in front at every request. `reset()` empties it. `resume(id)` for any other id than its own can only
+  mark it as gone: the next task ends with `Done("error", lost=True)` and the Repl goes on from twinloop's logs, as above. So `-c`,
+  `--resume`, `:restart` and `:search continue` always give the model the record (`record.py`, with its size limits), never the old messages.
+- **Tokens**: after each request one `Usage` with the task's running totals, from the provider's `usage` (`stream_options.include_usage`).
+  `prompt_tokens_details.cached_tokens` counts as read from the cache. Without numbers no `Usage` is sent, and the first `Done` after that
+  says so in its `detail`, once for an engine (`NO_COUNTS`). `context_window` is known only if the provider's list of models tells it
+  (`WINDOW_FIELDS`: `context_length` at OpenRouter, `context_window` at Groq, as far as known, both untried); it is asked once for an address (`_WINDOWS`).
+- **Compaction** (found out 2026-12-30). `compaction.py` goes by the last `Usage`: `context_tokens` against `compact_at_tokens` (200,000),
+  or against `compact_at` of the window if that is known. So for a model that takes fewer than 200,000 tokens at a provider that names no
+  size, twinloop's compaction between tasks never starts by itself, unless the user lowers `[context] compact_at_tokens`. With a provider
+  that sends no token counts it never starts either. When it runs, `compact()` sends the conversation with `SUMMARIZE` and no tools (a tool
+  call in that reply is not looked at) and replaces `_messages` by twinloop's request and the model's summary; if it fails, nothing changes.
+  The Claude CLI's own compaction in the middle of a task (`compact_window`) has no counterpart here: the engine never shortens a
+  conversation by itself. One that no longer fits ends the task with an error that says so (`context_length_exceeded`, a 413, or a reply
+  with `finish_reason: length`), and the messages stay.
+- **Errors** (`refusal()`, `ProviderError`): one `Error`, then `Done("error")`; nothing is tried again inside a task. `Done.limit` is set only
+  for the status 429, with `resets_at` from a numeric `Retry-After` header, so a goal waits as it does for Claude's limit. No text is read
+  for it. `temporary` is for 408, 5xx and a failed connection. "No tool calls" goes by the error's `param`, or by its words when a request
+  with tools got a 400, 404, 422 or 501. That is a guess, and it changes only the message.
+- **Pictures** a tool answers with (`Answer.image`) follow the tool's message as a user message with an `image_url` part. A 400 for a
+  conversation with pictures is tried once more with `NO_PICTURE` in their place; if that works they stay out, and later ones too.
+- **Not tried with a real provider**: the box has no network. All of it was run against the scripted server in `tests/test_openai_engine.py`.
+
 ## The usage limit (`Done.limit`, `goal.py`)
 
 - **What says so.** `Done.limit` and `Done.resets_at` (seconds since 1970) are the engine's. The SDK engine sets them in `_done_for()` from the SDK's own
@@ -735,11 +786,12 @@ causes. Memory pages changed during a goal come out of the box only when the goa
 | Virtual machines, their images and KVM | `test_vm.py` (a real QEMU with a tiny system from `tests/tiny_vm`, made with gcc; fails without them) |
 | MCP servers in the box, `:mcp`, what a project asks for | `test_mcp.py` (a small server made by the test, run with `python3`) |
 | Plain text in commands (`shelldata.mask()`) | `test_shelldata.py` |
+| The openai engine: a task with text and tool calls through the gate, a denied call, calls that can't run, cancel (a reply, an approval, a command in the box), streaming and the tokens (also none), three tasks in one conversation, a lost one and `-c`, compaction and a conversation that no longer fits, the settings with their defaults and wrong values, a project file that sets them, the key (no log, no event, not in the box, a provider that says it back), `--no-box`, each error of the provider, the limit never from text, `:model`, a side question, the reviewer and sub-agents | `test_openai_engine.py` (a scripted server on this computer, made by the test; no network) |
 
 ## Adding an engine
 
-- **Later, not built**: an own agent loop on the Claude API, and local-model
-  adapters. The UI, policy and log must not change. To add one:
+- **Built this way**: `engines/openai.py`, for providers with an OpenAI-compatible chat API and local models. **Later, not built**: an
+  own agent loop on the Claude API. The UI, policy and log must not change. To add one:
   1. Create `engines/<name>.py` implementing the Engine protocol. Use
      `engines/_stream.stream()` for the event stream.
   2. The engine executes its own tools. Call `await gate.check(id, tool,
@@ -759,7 +811,8 @@ causes. Memory pages changed during a goal come out of the box only when the goa
      clear it in `reset()`. Release resources in `close()`.
      A picture is a file the task names: an engine gets only text, and its Read tool shows the picture to the model.
   4. Register the engine in `make_engine()` and `ENGINES`. Users set its
-     model with `[engines.<name>] model = ...`.
+     model with `[engines.<name>] model = ...`. What must be looked at before anything starts (its settings, a refusal,
+     a line that says where your code goes) belongs in `engines.at_start()`.
   5. Add a factory with a scripted backend to
      `tests/test_engine_contract.py::ENGINE_FACTORIES`, and make the contract
      pass.
