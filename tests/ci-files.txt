@@ -54,7 +54,7 @@ test_continue_lost.py       bubblewrap  1 of 23 tests build a box and would skip
 test_ctrl_c.py              bubblewrap  21 of 31 tests build a box and would fail
 test_drop.py                bubblewrap  32 of 54 tests build a box and would skip
 test_edit_undo.py           nothing
-test_engine_contract.py     nothing
+test_engine_contract.py     bubblewrap  10 of 30 tests build a box and would fail: the openai engine has only the box's tools
 test_events.py              nothing
 test_fake_engine.py         nothing
 test_fewer_prompts.py       nothing
@@ -88,6 +88,7 @@ test_no_box_home.py         bubblewrap  1 of 56 tests build a box and would skip
 test_no_box_secrets.py      nothing
 test_notify.py              bubblewrap  17 of 64 tests build a box and would skip
 test_old_attacks.py         bubblewrap  13 of 19 tests build a box and would skip
+test_openai_engine.py       bubblewrap  52 of 74 tests build a box and would fail
 test_openbox.py             bubblewrap  all 18 tests build a box and would skip
 test_picture_files.py       bubblewrap  18 of 61 tests build a box and would skip
 test_plain_instructions.py  nothing

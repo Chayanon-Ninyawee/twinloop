@@ -35,7 +35,35 @@ def sdk_factory(gate, project):
     return eng, lambda e: bool(FakeClient.ran)
 
 
-ENGINE_FACTORIES = {"fake": fake_factory, "claude_sdk": sdk_factory}
+def openai_factory(gate, project):
+    """The openai engine has only the box's tools, so its gate has a box. Its
+    scripted backend is a server on this computer (tests/test_openai_engine.py)
+    that asks for the command once and then answers. As the Repl does, the box
+    takes in the project before each task."""
+    from tests.test_openai_engine import Provider, call
+    from twinloop.engines.openai import OpenAIEngine, Settings
+
+    class Boxed(OpenAIEngine):
+        def run(self, task):
+            if not any(m.get("tool_calls") for m in self._messages):  # once in a conversation, then it answers
+                server.script[:] = [call(("Bash", {"command": "TWINLOOP_OUTSIDE=1 touch pwned"}))]
+            return super().run(task)
+
+        async def _work(self, task, emit):
+            await self.gate.fill_box()
+            await super()._work(task, emit)
+
+        async def close(self):
+            await super().close()
+            server.close()
+
+    server = Provider()
+    boxed = PermissionGate(project, gate.log, approval_timeout=5, box=True)
+    eng = Boxed(boxed, project, Settings(model="scripted", base_url=server.url, key_env="NO_SUCH_VARIABLE"))
+    return eng, lambda e: (project / "pwned").exists()
+
+
+ENGINE_FACTORIES = {"fake": fake_factory, "claude_sdk": sdk_factory, "openai": openai_factory}
 
 
 @pytest.fixture(params=list(ENGINE_FACTORIES))
