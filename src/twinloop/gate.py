@@ -31,7 +31,7 @@ Policy = Callable[[str, dict[str, Any], Path], Decision]
 
 
 # Told to the agent when nobody answers, so it keeps going instead of stalling.
-NO_ANSWER = ("No answer came from the user within {seconds} seconds, so this action was not run. They may be away. "
+NO_ANSWER = ("There was no answer from the user within {seconds} seconds, so this action was not run. They may be away. "
              "Do not retry it now. Continue with the parts of the task that don't need it. At the end, "
              "list the actions that still need the user's approval.")
 # The same while the user is away (:away): denied at once.
