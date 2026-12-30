@@ -539,6 +539,13 @@ A rule for a tool nobody knows never matches, so `deny = ["Bsh(git push*)"]` or 
   none of the work, and puts being understood before being short: whole sentences, one thought in each, no names from the work
   unless they are needed, the result first. It holds no example sentences, because a model repeats those. A goal's conclusion
   (`goal.CONCLUDE`) asks for the same. Tests: `test_fewer_prompts.py`.
+- What twinloop tells the agent is written the way the agent should write to you, because a model takes over the style of what it
+  reads. That is the system prompts in `gate.py`, what is sent back or refused there, what a goal says (`goal.py`), the memory
+  guidance and the descriptions of twinloop's own tools. Each sentence holds one thought and is a whole sentence. The reason
+  stands next to its rule. A long text has short headings, and a tool with many actions has one line for each action.
+  `tests/test_plain_instructions.py` holds, for each text, the list of what it must say, and refuses a sentence with more than 35
+  words, more than two colons or semicolons, or more than one pair of brackets. A reason that code reads by its first words
+  (`approvals._answer`) keeps them.
 - Staleness: source fingerprints, ageing, and notes that read like instructions.
 - `memory_lint.py` runs cleanup only when `reasons()` finds work, with a throwaway engine.
   It shares the agent's box, so tasks, `:compact`, `:memory` and `:review` wait for it in `Repl._wait_lint()`: through `busy()`,
