@@ -1,0 +1,120 @@
+# The ideas behind twinloop
+
+Every change to twinloop is judged by this page. A feature that serves none of
+the four sentences below is not needed, and one that works against them is
+wrong, however useful it looks. How the parts are built is in
+[`architecture.md`](architecture.md) and [`box-design.md`](box-design.md).
+
+## The four sentences
+
+1. **The agent lives in a virtual world where it may do anything, because
+   nothing there is real.**
+2. **Something becomes real only by crossing a border, and every crossing is a
+   door that you opened in your settings.**
+3. **A door opens by your yes or by evidence, never by the agent's words.**
+4. **You never have to watch the agent. You look at its work once, when you
+   take it as your own.**
+
+## Why: an agent is not a human colleague
+
+Most tools treat an agent like a junior developer: watch each step, approve
+each command, review its pull request. Those habits were made for humans. An
+agent differs in four ways, and twinloop is built on the differences.
+
+- **Its work is cheap and your attention is not.** It redoes a day of work in
+  minutes. The scarce thing is the time you spend reading and deciding.
+- **Its words are no evidence.** It can be wrong with full confidence, and what
+  it reads can turn it against you. It has no name to lose.
+- **Its work is disposable.** An attempt can be thrown away, started again or
+  run several times at once.
+- **It forgets everything** that isn't written down.
+
+## 1. A virtual world where nothing is real
+
+The box is a private copy of the project, and inside it nothing asks. The agent
+edits, builds, tests, commits and breaks things as it likes.
+
+- **Make the world complete.** When the agent needs something from outside, the
+  first question is whether it can be brought inside, and only the second is
+  whether a door should open. The browser, the screen and the virtual machine
+  exist for this reason.
+- **Without a world there is no work.** If the box can't be built, nothing runs.
+  twinloop never falls back to the real project.
+- **The world must hold a bad model too.** Nothing about the box may depend on
+  the agent being clever or well meant, so every engine gets the same walls.
+
+## 2. Borders and doors
+
+There are three borders, and work crosses them in this order.
+
+| Border | What crosses | Who decides |
+|---|---|---|
+| The box to your project | files and commits, after each task | twinloop's rules, with an undo; what runs by itself waits for you |
+| Your project to your computer and the network | commands outside, the web, a push | a door in your settings, or your yes |
+| Your computer to what you share | a merge, a pull request, a release | you alone |
+
+- **The settings are the whole truth.** What the agent may do is exactly what
+  your settings say. Nothing is granted by a hidden default or a side effect,
+  and a project's own file opens nothing until you said yes to the line.
+- **You can always see it.** `:access` shows every door that is open now.
+- **Secrets are real things.** Keys, logins and secret files never enter the
+  world, so nothing done in it can carry them out.
+- **What you share is yours.** A pull request is your code under your name. The
+  agent makes none, merges nothing and never moves the main branch.
+
+## 3. A yes or evidence, never words
+
+- **Evidence is what twinloop measured itself.** A goal is reached by the exit
+  code of your check in a fresh box. The risk shown beside a question is
+  twinloop's own reading of the command. The reviewer and the tester hear
+  nothing from the agent and can only hold work back.
+- **About a door, the agent chooses at most when.** What is sent, where it goes
+  and which program runs are fixed by you or by twinloop.
+- **A question must be one you can judge.** It shows what will happen in full
+  and what to look at. A question you can't judge should be a rule. Questions
+  must stay rare, because people stop reading those that come often.
+- **Doubt means no.** An error, a timeout, a missing answer and an unclear
+  answer all refuse.
+
+## 4. No watching, one look
+
+- **Undo comes before asking.** Because work is disposable, a backup is worth
+  more than a question. Every change to the project can be taken back.
+- **Reading is welcome and never required for safety.** Nothing that is safe in
+  the world becomes unsafe because you didn't read it.
+- **The one look is at the last border.** Before you merge or release, the work
+  is still only a branch. twinloop's part is to make that look short: what
+  changed, which tests changed, and which files decide what runs.
+- **You can be away.** Goals run, wait for a usage limit and queue up without
+  you, and a list tells you afterwards what was decided in your absence.
+
+## Habits that keep it understandable
+
+- **One way to do a thing.** No second command, key or setting for what another
+  already does.
+- **Nothing silent.** What twinloop leaves out, holds back or decides for you is
+  said, with the reason.
+- **Limits are settings.** A number that can stop your work is yours to change.
+- **Understood comes before short**, in everything written for you.
+
+## What the ideas ask for that isn't built
+
+- **The clean test run inside the world.** Today the tests on a clean machine
+  run only at GitHub, so the agent's work has to leave to be tested there. A
+  fresh box or the virtual machine should run the same job (sentence 1).
+- **A door that opens by a setting plus evidence.** The first case is pushing a
+  branch after a reached goal, as a backup. It needs a name and one set of
+  rules, not a special case (sentence 3).
+- **A short last look.** The report of a goal names changed tests, and
+  `:review` reads the changes. Nothing yet gathers what is worth your eyes
+  before a merge into one place (sentence 4).
+- **Attention is never counted.** Nothing shows how many questions a task cost
+  you (sentence 4).
+- **Disposable work is hardly used.** One box makes one attempt at a time.
+
+## What doesn't fit
+
+- **`--no-box`** works on the real computer and asks before each change. That is
+  watching, the opposite of sentences 1 and 4. It exists for work on the system
+  itself, which no copy can stand in for. It stays an exception that you choose
+  each time. Whether it should grow at all is open.
