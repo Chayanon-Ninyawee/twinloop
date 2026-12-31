@@ -99,6 +99,7 @@ test_push_door.py           bubblewrap  all 58 tests build a box and would skip
 test_questions.py           bubblewrap  35 of 47 tests build a box and would skip
 test_release.py             nothing
 test_restart.py             bubblewrap  3 of 35 tests build a box and would skip
+test_result.py              bubblewrap  13 of 23 tests build a box and would skip
 test_review.py              nothing
 test_review_command.py      bubblewrap  24 of 84 tests build a box and would skip
 test_reviewer.py            bubblewrap  20 of 23 tests build a box and would skip
