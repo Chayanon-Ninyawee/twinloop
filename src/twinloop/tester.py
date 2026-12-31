@@ -62,6 +62,8 @@ class Test:
     temporary: bool = False  # the service failed: trying again later can help
     limit: bool = False      # the usage limit was hit: no answer, and never a no
     resets_at: float | None = None
+    # What it ran, as twinloop's gate saw it (gate.ran): tool, input, what came out, failed. Never from its words.
+    ran: tuple[tuple[str, dict[str, Any], str, bool], ...] = ()
 
     __test__ = False  # for pytest: not a class of tests
 
@@ -213,9 +215,9 @@ async def run(make_engine: Callable[[Any], Any], gate: Any, goal: str, log: Any,
         for again in (False, True):
             said, done, why = await reviewer.turn(eng, text, log, "goal_test", on_usage, tab.event, SECONDS if seconds is None else seconds)
             if why:
-                return Test(None, pictures=tuple(gate.pictures), why=why, temporary=bool(done and done.temporary),
+                return Test(None, pictures=tuple(gate.pictures), ran=tuple(gate.ran), why=why, temporary=bool(done and done.temporary),
                             limit=bool(done and done.limit), resets_at=done.resets_at if done else None)
-            got = replace(report(said, mark, len(gate.pictures), bool(gate.used_app), gate.saw_app), pictures=tuple(gate.pictures))
+            got = replace(report(said, mark, len(gate.pictures), bool(gate.used_app), gate.saw_app), pictures=tuple(gate.pictures), ran=tuple(gate.ran))
             if got.works is not None or again:
                 return got
             next_turn()
