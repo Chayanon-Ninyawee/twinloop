@@ -82,7 +82,7 @@ COMMANDS = {
     f"{PREFIX}approvals": "what asked for your approval before, and your answers (all: more)",
     f"{PREFIX}usage": "where the tokens and the time went, from twinloop's logs: this conversation, the latest goals, the last days (all: every goal and day)",
     f"{PREFIX}waiting": "changes that wait for your yes before they reach the project",
-    f"{PREFIX}goal": "work until its check passes: <goal>, with a last line check: <command> (and freeze: <files>); it waits its turn if something is before it · nothing shows the list · draft <idea> · continue [n] [your answer] · also <more> · out [n] · drop [n] · aside · move <n> <to> · remove <n>",
+    f"{PREFIX}goal": "work until a check passes: <what you want>: the agent reads the project, asks you what is open and proposes the goal with a check · with a last line check: <command> (and freeze: <files>) it is taken as written, and waits its turn if something is before it · nothing shows the list · continue [n] [your answer] · also <more> · out [n] · drop [n] · aside · move <n> <to> · remove <n>",
     f"{PREFIX}away": "deny what needs approval at once and list it for later (off: you're back)",
     f"{PREFIX}notify": "mails to you while you're away: nothing shows what is set · test (sends one now)",
     f"{PREFIX}trust": "review and trust changed CLAUDE.md / AGENTS.md / memory / skills of the project",
@@ -139,7 +139,6 @@ SUBCOMMANDS: dict[str, dict[str, str]] = {
     f"{PREFIX}approvals": {"all": "more of them"},
     f"{PREFIX}usage": {"all": "every goal and day there are logs for"},
     f"{PREFIX}goal": {
-        "draft": "<idea>: the agent writes the goal and its check, you say yes",
         "continue": "[your answer]: go on with the stopped goal, then with those that wait · <n> [your answer]: with work that was set aside",
         "also": "<more>: add to the goal",
         "out": "take the stopped goal's work out as it is · <n>: work that was set aside",
@@ -200,6 +199,19 @@ def goal_starts(text: str) -> int:
     if not GOAL_START.match(text):
         return 0
     return sum(1 for line in text.split("\n") if GOAL_START.match(line))
+
+
+EACH_HAS_ITS_CHECK = " goals, as written, each with its own check"  # the end of goalqueue.will() for several goals that are all complete
+
+
+def goal_hint(text: str) -> str:
+    """While you type a `:goal` command: what sending it will lead to
+    (goalqueue.will). Only a hint: nothing starts or is decided by it."""
+    if not (m := GOAL_START.match(text)):
+        return ""
+    from twinloop.goalqueue import will
+
+    return will(text[m.end():], short=True)
 
 
 class CommandLexer(Lexer):
@@ -325,6 +337,7 @@ HINTS = {
     "normal": f":w send · {PREFIX} command · i insert",
     "command": "Enter run · Ctrl+J new line · Tab complete · Esc cancel",
 }
+GOAL_COMMAND = "Enter run · Ctrl+J new line · Esc cancel"  # while the line says what a :goal command will do, and is too long for all keys
 LONG_COMMAND = "Enter run · Ctrl+J new line · PgUp PgDn · Esc cancel"  # it has more lines than fit
 BUSY_HINTS = {
     "insert": "Ctrl+S queue message · Ctrl+C cancel task",
@@ -1127,14 +1140,19 @@ class PromptInput:
         badge = f" {mode.upper()} "
         typing_at = mode == "insert" and self.files is not None and self._at_files.mention(self.tasks.default_buffer.document.text_before_cursor)
         place = self._cmd_place() if mode == "command" else ""
-        info = "  " + (self._message or place or (typing_at and self.files.problem) or self._toolbar())
+        goal = goal_hint(self.cmd.text) if mode == "command" else ""  # the task box sends tasks, never a command
+        info = "  " + (self._message or " · ".join(x for x in (goal, place) if x) or (typing_at and self.files.problem) or self._toolbar())
         table = BUSY_HINTS if self._busy else HINTS
         hints = LONG_COMMAND if place and self.cmd.document.line_count > self._cmd_rows() else table.get(mode, table["normal"])
         if (state := self.tasks.default_buffer.complete_state) is not None and state.completions:
             hints = CHOOSING
         app = get_app_or_none()
         width = app.output.get_size().columns if app else 80
+        if goal and mode == "command" and hints == table.get(mode) and len(info) > width - len(badge) - len(hints) - 4:
+            hints = GOAL_COMMAND  # what sending will do matters more than the keys nobody needs for it
         room = width - len(badge) - len(hints) - 4
+        if EACH_HAS_ITS_CHECK in goal and place and not self._message:  # all is well, and both count the goals: where you are matters in a long one
+            info = "  " + (place if hints == LONG_COMMAND else goal)
         if len(info) > room:  # keep the key hints visible; shorten the info instead
             info = info[: max(0, room - 1)] + "…"
         gap = width - len(badge) - len(info) - len(hints) - 2

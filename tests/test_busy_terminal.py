@@ -411,8 +411,8 @@ def test_the_words_a_command_knows_are_listed_after_it(start):
     t.box()
     t.send("\x1b")
     t.send(":goal ")
-    listed = [w for w in ("draft", "continue", "also", "out", "drop", "aside", "move", "remove") if any("".join(row).strip().startswith(w + " ") for row in t.lines)]
-    assert listed == ["draft", "continue", "also", "out", "drop", "aside", "move", "remove"], t.screen
+    listed = [w for w in ("continue", "also", "out", "drop", "aside", "move", "remove") if any("".join(row).strip().startswith(w + " ") for row in t.lines)]
+    assert listed == ["continue", "also", "out", "drop", "aside", "move", "remove"], t.screen
     t.send("as")
     t.send("\t")
     t.pump(0.3)

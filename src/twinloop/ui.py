@@ -160,6 +160,9 @@ LINT_ROUNDS = 4  # a cleanup that was stopped at a limit goes on after the next 
 LINT_FIRST = "memory cleanup has to finish first · Ctrl+C stops it, and your task starts"
 
 
+MOST_DECISIONS = 50  # of what the agent decided for you, shown at once
+
+
 class Repl:
     def __init__(self, engine: Engine, log: EventLog, input: LineInput, out: TextIO | None = None,
                  *, gate=None, notify: bool = False, notify_after: float = 10.0, memory=None):
@@ -213,6 +216,7 @@ class Repl:
         self._mcp_told: list[tuple[str, int]] = []  # the same for MCP servers
         self._skills_before: list[str] = []       # loaded in the task before, until the agent got the hint
         self._skills_shown: set[tuple[str, str]] = set()  # what _skill_notes() said already
+        self._decisions_next = ""  # the list of decisions you saw last, for the agent with your next message (questions.listed)
         self._both_news: list[str] = []           # files you and the agent both changed, until the agent heard
         self._both_told: set[str] = set()
         self._seqs: list[Any] | None = None       # skill_hints.found(), read once
@@ -249,7 +253,7 @@ class Repl:
             todo.changed = self._todo_changed
             # Not on the live line of twinloop's own steps, such as a check or a compaction.
             self.r.step = lambda: todo.step() if self._kind == "task" else ""
-        self.draft_engine = None  # () -> Engine for `:goal draft` (set by the CLI)
+        self.draft_engine = None  # () -> Engine that writes a goal down and asks you first (draft.py; set by the CLI)
         self.btw_engine = None  # () -> Engine for side questions, one that has no tools (set by the CLI); None: `:btw` can't be used
         self.btw_model = ""     # [btw] model (set by the CLI); empty: the model the main agent uses
         self.side: Any = None   # btw.Side: the side conversation, from your first `:btw` until it ends
@@ -300,6 +304,18 @@ class Repl:
             return None
         self._exit_until = 0.0  # something else was entered: the next Ctrl+C is the first again
         return result  # type: ignore[return-value]
+
+    async def read_answer(self, prompt: str) -> str | None:
+        """The answer to a question that is asked while no task runs. Ctrl+C there stops the asking, as it does in a task, and
+        doesn't leave twinloop."""
+        was, kind = self.running, self._kind
+        self.running, self._kind, self._sigints = True, "busy", 0
+        self._interrupt.clear()
+        try:
+            return await self.read_line(prompt, "question")
+        finally:
+            self.running, self._kind = was, kind
+            self._interrupt.clear()
 
     # -- typing while a task runs ------------------------------------------------------
 
@@ -797,20 +813,35 @@ class Repl:
         else:
             self.r.line("  → you leave it to the agent", "magenta")
 
-    def _show_unanswered(self) -> None:
-        """Questions nobody answered. Off the list once you've seen them."""
+    def _show_decided(self) -> None:
+        """What the agent decided for you (questions.py): questions nobody
+        answered, and what it chose without asking. Only printed: nothing
+        waits for a key. Off the list once you've seen it, and the agent gets
+        the same numbers with your next message."""
         questions = getattr(self.gate, "questions", None)
-        if questions is None or not (them := questions.unanswered):
+        if questions is None or not (them := questions.decided):
             return
-        self.r.line(f"  the agent asked {'this' if len(them) == 1 else f'these {len(them)} questions'}, nobody answered, and it decided itself:", "yellow")
-        for u in them[:50]:
-            self.r.choices(u.question, u.choices)
-            self.r.dim(f"    {u.why}" + (f" · {u.times}x" if u.times > 1 else ""))
-        if len(them) > 50:
-            self.r.dim(f"  (+{len(them) - 50} more in the log)")
-        self.r.dim("  its reply should say what it chose. Tell it if you want something else")
+        r, shown_ = self.r, questions.decided[:MOST_DECISIONS]
+        r.line(f"  the agent decided {'this' if len(them) == 1 else f'these {len(them)} things'} for you (the words after a bar are the agent's):", "yellow")
+        for n, d in enumerate(shown_, 1):
+            r.words(f"  {n}  ", d.question, "bold")
+            for k, text in enumerate(d.choices, 1):
+                r.words(f"       {k} ", text, "bold magenta" if k == d.chose else "")
+            if d.chose:
+                r.words(f"     it chose {d.chose} ", d.choices[d.chose - 1], "bold magenta")
+                r.words("     its reason ", d.why)
+            else:
+                r.dim("     it didn't note what it chose: its reply may say")
+            r.dim((f"     you were asked, and nobody answered: {shown(d.asked)}" + (f" · {d.times}x" if d.times > 1 else "")) if d.asked else
+                  "     it decided this without asking")
+        if len(them) > len(shown_):
+            r.dim(f"  (+{len(them) - len(shown_)} more in the log)")
+        r.dim("  only a list: nothing waits for you. If you want something else, say so in your next message with the number, as in "
+              "\"2 is wrong\": the agent gets this list with it")
         if not self._is_away:
-            questions.unanswered = []
+            from twinloop.questions import listed
+
+            self._decisions_next, questions.decided = listed(shown_), []
 
     async def _alert(self, title: str, body: str) -> None:
         """Ring the terminal bell now; if still unanswered after a while, send a
@@ -1054,6 +1085,7 @@ class Repl:
         self.last_usage = None
         self._pins_next = None
         self.before_next, self.tell_next = None, ""
+        self._decisions_next = ""
         self._pictures_told, self._noted = False, set()
         if self._todo is not None:
             self._todo.clear()
@@ -1765,7 +1797,7 @@ class Repl:
         elif re.fullmatch(r"remove \d+", arg):
             if (item := self._goal_numbered(word, rest)) is not None:
                 goalqueue._remove(self, goalqueue.load(folder), goalqueue.load(folder).index(item))
-        elif busy and (arg in ("continue", "out", "drop", "aside", "draft") or re.match(r"(continue|out|drop|draft)\s", arg)):
+        elif busy and (arg in ("continue", "out", "drop", "aside") or re.match(r"(continue|out|drop)\s", arg)):
             self.r.warn(f"{PREFIX}goal {word}: not while a task is running")
         elif arg == "aside":
             await goalqueue._aside(self)
@@ -1797,8 +1829,11 @@ class Repl:
             saved.over()
             saved.save(folder)
             self.r.line("  dropped: the box is a fresh copy of your project", "green")
-        elif arg == "draft" or arg.startswith("draft "):
-            await self._draft_goal(arg[5:].strip())
+        elif arg == "draft" or arg.startswith("draft "):  # the old word for it: say where it went
+            self.r.warn(f"{PREFIX}goal draft is gone: {PREFIX}goal <what you want> without a check: line does it now. The agent reads the "
+                        "project, asks you and proposes the goal with a check")
+            if rest and hasattr(self.input, "put_back_command"):
+                self.input.put_back_command(f"{PREFIX}goal {rest}")
         elif saved.goal and re.fullmatch(r"continue(\s.*)?", arg, re.DOTALL):
             await self._continue_goal(saved, arg[8:])
         elif arg == "continue":
@@ -1809,12 +1844,17 @@ class Repl:
                 await goalqueue._continue(self, item, answer.strip())
         else:
             try:
+                text, check, _ = goalqueue.split(arg)
+                if text and not check:  # the one way to a goal without a check: it is asked about first
+                    await self._ask_first(arg, busy)
+                    return
                 goal, check, freeze = await goalqueue.its_own(self, arg, fill=not busy)
             except ValueError as exc:
                 self.r.warn(f"not started: {exc}")
                 if hasattr(self.input, "put_back"):
                     self.input.put_back(arg)
                 return
+            self.r.dim(f"  {goalqueue.will(arg)}")
             await self._new_goal(goal, check, freeze)
 
     def _goal_numbered(self, word: str, number: str) -> Any:
@@ -1888,16 +1928,20 @@ class Repl:
             goalqueue.update(self.gate.box.dir, saved.queued, check=check, freeze=list(freeze))
         await goalqueue.start(self, answer=answer)
 
-    async def _draft_goal(self, idea: str) -> None:
-        """`:goal draft`: draft.py proposes, and only your yes starts it."""
+    async def _ask_first(self, idea: str, busy: bool) -> None:
+        """`:goal <what you want>` without a check: draft.py reads, asks you
+        and proposes, and only your yes starts it."""
         from twinloop.draft import Drafting
 
-        if not idea:
-            self.r.warn(f"usage: {PREFIX}goal draft <what you want, roughly>")
+        why = ("that can't be done while a task is running. Send it when the task is over" if busy else
+               "there is no agent for that here" if self.draft_engine is None else "")
+        if why:
+            self.r.warn(f"not started: without a check: line the agent reads the project and asks you first, and {why}, or end it with a "
+                        "line check: <command>")
+            if hasattr(self.input, "put_back_command"):
+                self.input.put_back_command(f"{PREFIX}goal {idea}")
             return
-        if self.draft_engine is None:
-            self.r.warn("drafts aren't available here")
-            return
+        self.r.dim(f"  {goalqueue.ASKS_FIRST}")
         await self.fill_box()
         if self._saved_goal().goal:
             self.r.dim("the work of the goal that stopped is still in the box, so the draft sees it. A new goal waits until that one is continued, brought out or dropped.")
@@ -1963,7 +2007,7 @@ class Repl:
         self.r.line(f"  {PREFIX}goal <what you want>, and below it:")
         self.r.line("    check: <a command that exits with 0 only once the goal is reached>")
         self.r.line("    freeze: <files the agent can't change>   (if you like)")
-        self.r.line(f"  or {PREFIX}goal draft <what you want, roughly>: a model proposes all of it, and you say yes")
+        self.r.line(f"  without the check: line the agent reads the project, asks you and proposes all of it, and you say yes")
 
     def tell_old_check(self) -> None:
         """Once, at start: what :check and :freeze held."""
@@ -2047,7 +2091,7 @@ class Repl:
 
     def show_put_off(self) -> None:
         """Commands for your computer and answers the goal went without."""
-        self._show_unanswered()
+        self._show_decided()
         missed = self.gate.missed
         if missed:
             self.r.line("  not run, because it needs your computer or your approval:", "yellow")
@@ -2892,7 +2936,7 @@ class Repl:
             self._show_missed(missed)
             if missed:
                 self.r.dim("  none of it ran. Tell the agent to go on, and it asks for what it still needs")
-            self._show_unanswered()
+            self._show_decided()
         elif self._is_away:
             self.r.dim(f"already away · {PREFIX}away off when you're back")
         else:
@@ -3162,6 +3206,8 @@ class Repl:
             send, self._pins_next = f"{self._pins_next}\n\n---\n\n{send or task}", None
         if kind in ("task", "goal_round") and (note := self._picture_note(send or task)):
             send = f"{note}\n\n{send or task}"
+        if kind in ("task", "goal_round") and self._decisions_next:  # so that "2 is wrong" is understood: data, once
+            send, self._decisions_next = f"{self._decisions_next}\n\n---\n\n{send or task}", ""
         told, before = self.tell_next, self.before_next
         if kind in ("task", "goal_round") and told:
             send, self.tell_next = f"{told}\n\n---\n\n{send or task}", ""
@@ -3265,9 +3311,9 @@ class Repl:
                         self.r.warn(f"{n} action{'s' * (n != 1)} needed your approval while you're away · "
                                     f"{PREFIX}away off lists {'them' if n != 1 else 'it'}")
                     if not self._is_away:
-                        self._show_unanswered()
-                    elif n := len(getattr(getattr(self.gate, "questions", None), "unanswered", ())):
-                        self.r.warn(f"the agent asked {n} question{'s' * (n != 1)} while you're away and decided itself · "
+                        self._show_decided()
+                    elif n := len(getattr(getattr(self.gate, "questions", None), "decided", ())):
+                        self.r.warn(f"the agent decided {n} thing{'s' * (n != 1)} for you while you're away · "
                                     f"{PREFIX}away off lists {'them' if n != 1 else 'it'}")
             self._memory_after(task, agent_paths)
             if kind == "task" and self.goal is None:

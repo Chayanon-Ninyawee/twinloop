@@ -52,10 +52,10 @@ def completions(text):
     ("/etc/ho", []),
     (":wat ", []),
     (":model\nso", []),
-    (":goal ", ["draft", "continue", "also", "out", "drop", "aside", "move", "remove"]),
-    (":goal d", ["draft", "drop"]),
+    (":goal ", ["continue", "also", "out", "drop", "aside", "move", "remove"]),
+    (":goal d", ["drop"]),
     (":goal always ", []),               # gone: always_continue in the settings
-    (":goal draft ", []),                # free text from here on
+    (":goal draft ", []),                # gone: a goal without a check: line is asked about first
     (":goal fix the d", []),             # a goal's own words are no sub-commands
     (":goal  d", []),
     (":goal mo", ["move"]),

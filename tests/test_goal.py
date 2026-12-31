@@ -186,7 +186,8 @@ async def test_always_continue_and_the_usage_limit(gate, proj, log):
 
 @needs_bwrap
 @pytest.mark.parametrize("typed,why", [
-    (":goal add a thing", "it has no check"), (":goal add a thing\nfreeze: src/a.py", "it has no check"),
+    (":goal add a thing", "without a check: line the agent reads the project and asks you first"),
+    (":goal add a thing\nfreeze: src/a.py", "without a check: line the agent reads the project and asks you first"),
     (":goal check: true", "there is no goal"), (":goal x\ncheck: TWINLOOP_OUTSIDE=1 true", "the check only runs in the box"),
     (":goal x\ncheck: true\ncheck: false", "there are two check: lines"), (":goal x\ncheck:", "the check: line is empty"),
     (":goal x\ncheck: true\nfreeze: nope.py", "nope.py isn't a file or folder"), (":goal x\ncheck: true\nfreeze: ../x", "../x isn't a file or folder"),
@@ -219,7 +220,7 @@ async def test_a_goal_has_its_own_check_and_frozen_files(gate, proj, log):
     assert (proj / "a.txt").exists() and not Saved.load(gate.box.dir).goal
     # The next goal has nothing of it.
     await ui.command(":goal more")
-    assert "not started: it has no check" in " ".join(out.getvalue().split())
+    assert "not started: without a check: line" in " ".join(out.getvalue().split())
 
 
 @needs_bwrap
@@ -241,7 +242,7 @@ async def test_check_and_freeze_are_gone_and_say_where_yours_went(gate, log):
     assert text.count(":check and :freeze are gone: every goal has its own") == 5 and text.count("yours were · check: make test · frozen: tests") == 4
     assert Saved.load(gate.box.dir).old_check == "make test" and not Saved.load(gate.box.dir).check
     await ui.command(":goal x")
-    assert "not started: it has no check" in " ".join(out.getvalue().split())
+    assert "not started: without a check: line" in " ".join(out.getvalue().split())
 
 
 @pytest.mark.parametrize("old,check,freeze", [
