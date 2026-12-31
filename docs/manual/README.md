@@ -56,7 +56,7 @@ Commands are typed on the command line: Esc, then `:`. `:help` lists them in twi
 | `:drop` | files and pictures you dragged in or pasted | [Dragging files in](chat.md#dragging-files-in-drop) |
 | `:todo` | the agent's task list for longer work | [The task list](chat.md#the-task-list-todo) |
 | `:show` | unfolds long output (Ctrl+O) | [While a task runs](chat.md#while-a-task-runs) |
-| `:goal` | `<what you want>`: the agent asks you first and proposes a check, then works until it passes; with a `check:` line it starts as written; several wait their turn | [Goals](goals.md#goals-goal) |
+| `:goal` | `<what you want>`: the agent asks you first and proposes a check, then works until it passes; with a `check:` line it starts as written; `show:` lines are commands whose real output the end shows; several wait their turn | [Goals](goals.md#goals-goal) |
 | `:notify` | mails to you while you're away | [Mails](goals.md#mails-while-youre-away-notify) |
 | `:access` | what the agent can reach, what asks you, what never happens | [What the agent can do](box.md#what-the-agent-can-do) |
 | `:waiting` | changes that wait for your yes before they reach the project | [The box](box.md#the-box) |

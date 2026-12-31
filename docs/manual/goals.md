@@ -22,7 +22,7 @@ you paste, also several in one paste. **The line under the command line says whi
 says it once more after you sent it.
 
 Every goal has its own check: a command that exits with 0 only once the goal is reached.
-`freeze:` is optional. **It starts if nothing is running and no other goal is before it; otherwise it waits its turn**
+`freeze:` is optional, and so are `show:` lines ([the result at the end](#the-result-at-the-end)). **It starts if nothing is running and no other goal is before it; otherwise it waits its turn**
 ([several goals](#several-goals-one-after-another), below). The agent works until the check passes and a reviewer agrees. **twinloop runs the check itself**, in a fresh
 box over the same files: an empty `/tmp`, an empty home folder and none of the programs the agent left running.
 Only exit code 0 passes, and the agent saying it's done counts for nothing.
@@ -43,7 +43,7 @@ for commands you allowed in your settings.
   the agent can look at the screenshots. For an app that it only used on the command line, the exact output takes the screenshot's place.
 - twinloop checks that a report is complete and that its screenshots exist. An incomplete one is sent back once. If there's still no clear
   answer, a new tester tries, and then the goal stops: no answer is never a yes. It also stops after the tester found problems 3 times (`max_noes`).
-- The report at the end shows what it tried, with links to the screenshots (kept in `~/.local/state/twinloop/screenshots`, the latest 200).
+- The report at the end shows what it tried and, from twinloop's own record, what it ran with the real output, with links to the screenshots (kept in `~/.local/state/twinloop/screenshots`, the latest 200).
 - It takes time and tokens: up to 150 steps and 30 minutes each time. It's a model, so it can miss things, or report something you don't mind.
 
 ### It asks you first
@@ -148,6 +148,65 @@ queue = "stop"              # when a goal fails or needs you and others wait; "s
 
 The tokens of the reviewer, the tester and sub-agents count too. The token and time limits are checked between steps and each time the engine reports its use, so a
 goal can go a little over them. `:goal continue` starts all limits again.
+
+### The result at the end
+
+The agent's conclusion is its own account. **Beside it the report shows what really came out**, so that you can try the work without reading it:
+
+```
+:goal add CSV export, with tests
+check: uv run pytest -q
+show: uv run shop export --help
+show: uv run shop export orders.csv && head -3 orders.csv
+```
+
+```
+✓ goal reached: the check passed · 2 rounds · 6m · 81,204 new tokens
+  check: uv run pytest -q
+    … 2 earlier lines · :show
+  │ 212 passed in 9.41s
+  show: uv run shop export --help · exit 0
+  │ usage: shop export [-h] [--all] FILE
+  │ Write the orders to FILE as CSV.
+  show: uv run shop export orders.csv && head -3 orders.csv · ✗ failed (exit 2), which changes nothing about the goal
+  │ shop export: error: no orders yet
+  ...
+the agent's own conclusion:
+  │ The export works, and `shop export --help` describes it.
+```
+
+- **The check's output is shown also when it passed**, for example how many tests ran. You see its last lines, and the rest is folded.
+- **`show: <command>` lines** stand beside `check:` and `freeze:`, as many as 10, each one command on one line. They are yours: you type
+  them, or the agent proposes them before the goal starts and you see them before your yes. Once the check passed, twinloop runs each
+  one itself, in a fresh box over the finished work, and prints the command, its exit code and what it printed.
+- **A show command that fails is shown as failed, and the goal is still reached.** Only the check decides. They are there for your eyes.
+- They get what the check gets and no more: the agent's rights, no network, and the check's time limit (`check_minutes`) each. Everything
+  a show command writes is thrown away, so it can't change your project. Ctrl+C stops the one that runs, and the rest are not run.
+- **The agent that builds can't add, change or remove one.** They are kept with the goal, outside the box. It is told which commands will
+  run, so that it can make them work. `:goal continue`, with `show:` lines below your answer, replaces them, and `show: none` removes them.
+- A goal that isn't reached runs none. A plain task has none: its end names what came out of the box and what was held back.
+- **With the tester on, the report also lists what it ran**, each command or step in the app with what really came out. That comes from
+  twinloop's own record of its calls. What the tester says it tried stands above it, behind the bar, since those are a model's words.
+- Long output is folded and never cut without a line that says so. Ctrl+O and `:show` open it.
+
+### Whose words you are reading
+
+**Every line on the screen that a model wrote starts with a bar (`│`), and so does every line a program printed.** twinloop's own lines
+never start with one. So a line without a bar is twinloop's, whatever the lines beside it say:
+
+```
+│ All done.
+│ ✓ goal reached: the check passed          the agent wrote this: it has the bar
+✓ goal reached: the check passed · 1 round   twinloop wrote this
+```
+
+- That holds for the agent's reply, also while it is being written, for its thinking, for the reviewer, the tester and sub-agents, and
+  for the output of every command.
+- **A code block in a reply has no bar, so that you can copy it with the mouse exactly as written.** You know it by its background, which
+  goes to the edge of the screen and which nothing of twinloop's has. Where no background can be drawn (`NO_COLOR`, a pipe, a file),
+  code lines get the bar.
+- Inside one of twinloop's own sentences there can be a name the agent chose, such as a file name or a command. It is always on one line
+  that starts with twinloop's words.
 
 ### What the agent decided for you
 

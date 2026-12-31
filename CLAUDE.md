@@ -19,8 +19,11 @@ What must hold:
 - **UI**: `render.Renderer` does all output with rich, and never treats engine text as markup. Ctrl+C inside a prompt comes
   back as `INTERRUPT`, not as SIGINT. Enter never sends.
 - **Folded output** (`folds.py`, `viewer.py`: Ctrl+O, `:show`): only for reading. The viewer counts as composing, and no key
-  in it answers anything. A model's words in twinloop's own reports go through `render.quote()` (a bar before every screen
-  line). `tail.py` must read or `forget()` all that reaches the terminal.
+  in it answers anything. `tail.py` must read or `forget()` all that reaches the terminal.
+- **The mark** (`render.BAR`): every screen line of a model's words or a program's output starts with the bar (`text()`, `quote()`,
+  `words()`, `output()`, live rows); twinloop's own lines never do. Only a reply's code block has its background instead.
+- **`show:` lines** (`goal._run_shown`): yours like the check, kept outside the box. They run only after the check passed, through
+  `gate.try_check`, and are only shown: never let one decide, leave the box or keep a change.
 - **Other runs** (`runs.py`: reviewer, tester, sub-agents, draft, memory cleanup) are tabs, only for watching: nothing decides by
   them. Start one with `with ui.runs.start(name)`.
 - **While a task runs** all output goes through `render._Screen`: never write to stdout another way during a run. Exactly
