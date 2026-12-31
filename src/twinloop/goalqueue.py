@@ -211,7 +211,43 @@ def number(ui: Any, text: str) -> Item | None:
 
 
 NO_CHECK = ("it has no check. End it with a line check: <command>, which exits with 0 only once the goal is reached (and, if you like, a line "
-            "freeze: <files>), or let a model propose one: :goal draft <what you want>")
+            "freeze: <files>). Or send it alone without a check: line: then the agent reads the project, asks you and proposes one")
+
+# What `:goal <text>` will do, said before you send it and once more after. Only words: ui.cmd_goal decides.
+ASKS_FIRST = "no check: line, so the agent reads the project, asks you and proposes the goal with a check · nothing starts before your yes"
+AS_WRITTEN = "taken as written, and nothing is asked first · check: "
+OTHER_WORD = re.compile(r"(also|draft|continue)(\s.*)?|move \d+ \d+|remove \d+|aside|(out|drop)( \d+)?|always (on|off)", re.DOTALL)
+
+
+def will(text: str, short: bool = False) -> str:
+    """One line on what the text after `:goal` leads to, or nothing for the
+    other words of the command. It reads the text as cmd_goal does, and
+    starts or decides nothing. short: for the line under the input, where
+    the first words are all that fits."""
+    text = text.strip()
+    if re.fullmatch(r"draft(\s.*)?", text, re.DOTALL):
+        return "the word draft is gone: leave it out, and the agent asks you first"
+    if not text or OTHER_WORD.fullmatch(text):
+        return ""
+    parts = blocks(text)
+    try:
+        if len(parts) == 1:
+            goal, check, _ = split(text)
+            if not goal:
+                return "not a goal yet: there is no goal above the check: line"
+            if not check:
+                return "asks you first: no check: line, so the agent reads the project and proposes one" if short else ASKS_FIRST
+            return ("as written · check: " if short else AS_WRITTEN) + shown(check)
+        for n, part in enumerate(parts, 1):
+            goal, check, _ = split(part)
+            if not goal or not check:
+                return (f"goal {n} of {len(parts)} has no {'check: line' if goal else 'text'}: sent together, each needs its own check "
+                        "(sent alone, the agent asks you first)")
+        if short:
+            return f"{len(parts)} goals, as written, each with its own check"
+        return f"{len(parts)} goals, taken as written, each with its own check, and nothing is asked first"
+    except ValueError as exc:
+        return f"not a goal yet: {exc}"
 
 
 async def its_own(ui: Any, text: str, fill: bool = True) -> tuple[str, str, list[str]]:

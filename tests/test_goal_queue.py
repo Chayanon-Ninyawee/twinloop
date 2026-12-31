@@ -114,7 +114,7 @@ async def test_nothing_is_queued_without_a_check_of_its_own(gate, proj, log):  #
     ui, out = make(gate, log, [bash("echo bad > src/a.py; echo 1 > a")])
     (gate.box.dir / "goal.json").write_text(json.dumps({"check": "test -e a", "freeze": ["src/a.py"]}))
     await add(ui, "nothing to check it with")
-    assert "not started" in out.getvalue() and "no check" in out.getvalue() and ":goal draft" in out.getvalue() and not items(gate)
+    assert "not started" in out.getvalue() and "it has no check" in out.getvalue() and "send it alone without a check: line" in out.getvalue() and not items(gate)
     await add(ui, "one\ncheck: test -e a\nfreeze: src/a.py")
     text = out.getvalue()
     assert "check: test -e a\n" in text and "frozen: src/a.py\n" in text and "a copy of" not in text
@@ -905,7 +905,7 @@ async def test_numbers_are_for_the_list_and_words_for_a_goal(gate, proj, log):  
     ui, out = make(gate, log, [Say("a")])
     await add(ui, "one\ncheck: false", "two\ncheck: false")
     await ui.command(":goal remove the old parser")
-    assert "not started" in out.getvalue() and "no check" in out.getvalue() and len(items(gate)) == 2
+    assert "not started" in out.getvalue() and "without a check: line" in out.getvalue() and len(items(gate)) == 2
     await ui.command(":goal remove 2")
     await ui.command(":goal move 9 1")
     assert [i.goal for i in items(gate)] == ["one"] and "no goal has the number 9" in out.getvalue() and not ui.engine.history

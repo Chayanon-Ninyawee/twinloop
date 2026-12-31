@@ -263,7 +263,7 @@ class Doors:
                 self.say(f"twinloop: ignoring [doors] in {pf.path}: {pf.door_error}", err=True)
             if pf.old_check and self.boxed:
                 self.say(f"twinloop: check under [doors] in {pf.path.name} does nothing any more: every goal has its own check now, as its last "
-                    "line (check: <command>), or from :goal draft")
+                    "line (check: <command>), or proposed by the agent for a goal you send without one")
             broken = broken or bool(pf.error or pf.door_error)  # rules_for said the first
             asked.update({w.same: w for w in pf.doors})
             if pf.without is not None and self.boxed and projectfile.moved(self.project):

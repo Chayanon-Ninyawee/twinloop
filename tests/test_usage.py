@@ -394,7 +394,7 @@ async def test_a_goal_that_stops_in_the_middle_still_adds_up(gate, proj, log):
 async def test_the_draft_of_a_goal_is_counted_with_it(gate, proj, log):
     started(log, proj)
     ui, out, _ = drafting(gate, log, [reply()], lines=["y"])
-    await ui.command(":goal draft double things")
+    await ui.command(":goal double things")
     [draft], [added], [began] = records(log, "goal_draft_end"), records(log, "queue_add"), records(log, "goal")
     assert draft["accepted"] and draft["tokens"] > 0 and added["draft"] == draft["tokens"] and began["id"] == added["id"]
     [goal] = read(log.path.parent, proj).goals
