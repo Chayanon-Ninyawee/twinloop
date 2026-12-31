@@ -470,6 +470,12 @@ If your answer changes what it does and the files don't say, the agent can ask y
 
 `deny = ["Question"]` under `[permissions]` turns it off. The bell and the desktop notification work as for approvals.
 
+## Whose words are on the screen
+
+Every line that a model wrote starts with a bar (`│`), and so does every line a program printed. twinloop's own lines never do, so a
+reply can't pass for one of them. A code block in a reply has a background instead of the bar, so that it copies exactly as written.
+[Whose words you are reading](goals.md#whose-words-you-are-reading) has the details.
+
 ## How the agent writes to you
 
 twinloop tells the agent how to write its messages, because you read them without having seen its work:

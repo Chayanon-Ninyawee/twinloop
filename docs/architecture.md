@@ -720,6 +720,64 @@ building starts, when an answer costs nothing.
 - **A plain task** keeps the `Question` tool as it was. `gate.BOX_GUIDANCE` ("When a task gets big") tells the agent to say when a goal would
   serve better and to name `:goal`. It is a sentence in a reply: no tool starts a goal.
 
+## Whose words are on the screen, and the result of a goal (`render.py`, `goal._report`)
+
+**What was printed at the end, before this was built** (found by reading `goal._report`, `ui.py` and `render.py`):
+
+| At the end of | The lines | Whose words |
+|---|---|---|
+| a task | `✓ completed  <model> · tokens` (`render.done`) | twinloop's |
+| a task | what came out of the box and what was held back: `changed: …`, `commits: …`, what waits (`Repl.show_changes`, `empty_box`) | twinloop's, with file names the agent chose |
+| a task | the open steps of the task list, doors used, the list of decisions | twinloop's lines, the agent's words behind a bar (`render.words`) |
+| a goal | `✓ goal reached: the check passed · rounds · time · tokens`, or `■ goal not reached: <why>` | twinloop's. `<why>` can end with the agent's `STOP:` sentence, on one line |
+| a goal | `check: <command>`, and its output **only when it failed** | yours, and the program's |
+| a goal | the reviewer's summary, what the tester says it tried, its problems | a model's, behind a bar (`render.quote`) |
+| a goal | pictures of the tester, `N files changed`, tests the agent touched, frozen files put back | twinloop's |
+| a goal | `the agent's own conclusion:` | a model's, behind a bar (`render.quote`) |
+
+**Where a model's words carried no mark.** The agent's reply (`render.text`), its running reply and its thinking in the live rows, a
+reply printed again by `transcript()`, the draft of a goal shown before the yes (`draft._show`: goal and requirements), memory notes in
+`:memory` and `:forget`, and the summary of the memory cleanup. A reply with the lines "✓ goal reached: the check passed" and
+"12 files changed" looked like twinloop's own, apart from the colour. Tool output stood behind `⎿` on its first row only.
+
+**The mark now** (`render.BAR`, `│ `): every screen line of a model's words carries it, and so does every line a program printed.
+twinloop's own lines never start with it. So a line without it is twinloop's.
+
+- **The reply** (`render.text`) is drawn by `_Marked`: the markdown is laid out for the width less the bar, and the bar goes before every
+  row, also an empty one and one the layout broke. On a terminal twinloop breaks the lines itself, so no row is left to the terminal
+  to wrap without a bar. Control characters were made visible before (`clean()`), so nothing in a reply can move the cursor back over the bar.
+- **A code block** of a reply is the one exception, because you copy it: nothing stands in front of its lines, and long lines are left to
+  the terminal to wrap, so a selection is the code as written. Its mark is its background (`look.CODE`, to the end of the row), which
+  nothing of twinloop's has. `_Code` yields `CODE_ROW` before each such row, and `_Marked` leaves the bar out only for a row that
+  starts with it and only where a background is drawn (`has_backgrounds`). Without colours, in a pipe or a file, and for code inside a
+  list or a quote, code rows get the bar like all others.
+- **Live rows** (`live_rows`): each row of the thinking and of the running reply starts with the piece `("detail", BAR)`.
+- **Program output** (`_result_rows`, `output()`): every row behind `  │ `, a failed call's first row behind `✗ │ `, wrapped rows too
+  (`_row`). twinloop's own line about an output (`  ⎿ … 97 earlier lines · :show`) has no bar. A tool call that doesn't fit one row goes
+  on behind the bar (`_call_rows`): the rest of a command is the agent's text.
+- **In reports** `quote()` (markdown, short) and `words()` (plain, all of it) draw the same bar, indented. The reviewer, the tester and
+  sub-agents are tabs of the viewer, where every row of what they say, think and run is drawn behind `  │ ` (`viewer.Viewer.text`).
+- **What has no bar although the agent chose it**: a name or a command inside one of twinloop's own sentences (`changed: a.py`,
+  `⏺ Bash  ls`, `■ goal not reached: the agent needs you: …`, a fold's title). These go through `shown()`: one line, and it starts
+  with twinloop's words. The frame of an approval box is drawn with `│` as well, as a closed box with a title.
+
+**The result of a goal** (`goal._report`). The agent's conclusion stays, and real output stands beside it:
+
+- **The check's output** is printed also when it passed: its last `CHECK_LINES` rows, the rest folded (`render.output`).
+- **`show:` lines.** `goalqueue.split_all()` reads them beside `check:` and `freeze:`, several and in order, at most `MOST_SHOWN`;
+  `usable_show()` refuses one that can't run in the box (`gate.why_not_check`, `TWINLOOP_OUTSIDE=`). They are kept with the goal
+  (`Item.show`, `Saved.show`), beside the box, where the agent sees nothing: it can't add, change or remove one. A draft may propose
+  them (`Draft.show`), and `_show()` prints them before the yes. `first_prompt` tells the agent which commands will run.
+  Once the last check passed, `GoalLoop._run_shown()` runs each through `gate.try_check(..., kind="goal_show")`: a fresh box over the
+  work, the agent's rights, no network, the check's time limit, and everything it writes thrown away. `_report_shown()` prints the
+  command, its exit code and the output, folded. A failed one is said to have failed and changes nothing: the goal was reached by the
+  check. A goal that isn't reached runs none. A plain task has none.
+- **The tester.** `gate.use()` keeps a record of every call of a testing gate (`gate.ran`: tool, input, output, failed; at most
+  `MAX_RAN` calls of `MAX_RAN_TEXT` characters, and a cut says so). `tester.run` puts it into `Test.ran`, and `_report_ran()` prints the
+  first `RAN_SHOWN` commands and app steps with the end of their output, the rest as one fold, and counts the reads. None of it comes
+  from the tester's words, which stand above it behind the bar.
+- Nothing of this decides. Only exit code 0 of the check reaches a goal; the reviewer and the tester can only hold work back.
+
 ## Several goals in one command (`goalqueue.blocks`, `Repl._new_goals`)
 
 - **Reading.** `goalqueue.blocks()` cuts what follows `:goal` at every further line that starts with `:goal` (the whole word, at the start of
@@ -815,6 +873,7 @@ causes. Memory pages changed during a goal come out of the box only when the goa
 | The tester | `test_tester.py` (also with the real Chromium and a real QEMU; fails without them) |
 | Goal drafts | `test_goal_draft.py` |
 | One way to start a goal, and it asks first: questions with choices, an own answer, a second round, none, `max_questions`, a goal with a check as written, several pasted, the line under the command line and the whole flow in a real terminal, `:goal draft` gone, an answer approves nothing, the numbered list of decisions (noted without a question, after an unanswered one), that it waits for nothing, the list reaching the agent with the next message, the sentence about `:goal` in the instructions | `test_ask_first.py` |
+| The mark on a model's words (a reply that imitates twinloop's lines, the running reply and thinking, a copied code block, twinloop's own lines without it, once in a real terminal), the passed check's output, `show:` lines (real output, a failed one, one that changes the project or reaches outside, the building agent can't change them, a draft's), the tester's commands with their output, long output folded | `test_result.py` |
 | A goal waits for the usage limit (agent, reviewer, tester, sub-agents; the setting, Ctrl+C, the mail, what the SDK engine reads) | `test_limit_wait.py` |
 | The list of goals (`:goal` starts or waits, `continue`, `aside`, `move`, `remove`; `:queue` is gone) | `test_goal_queue.py` |
 | Several goals in one command, and the command line that holds them | `test_goals_at_once.py` |

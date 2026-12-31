@@ -141,6 +141,9 @@ There are three borders, and work crosses them in this order.
   must stay rare, because people stop reading those that come often.
 - **Doubt means no.** An error, a timeout, a missing answer and an unclear
   answer all refuse.
+- **You can always tell who speaks.** Every screen line that a model wrote
+  starts with a bar, and so does every line a program printed. twinloop's own
+  lines never do, so nothing a model writes can pass for one of them.
 
 ## 5. No watching, one try
 
@@ -152,6 +155,9 @@ There are three borders, and work crosses them in this order.
   is still only a branch. You use the result and say whether it is what you
   wanted. twinloop's part is to make that short: what changed, which tests
   changed, and which files decide what runs.
+- **The result backs up the words.** The agent's summary stays, and beside it
+  the end of a goal shows what really came out: the output of your check, of
+  the commands you asked to see (`show:`), and of what the tester ran.
 - **You can be away.** Goals run, wait for a usage limit and queue up without
   you, and a list tells you afterwards what was decided in your absence.
 
@@ -172,9 +178,6 @@ There are three borders, and work crosses them in this order.
 - **A door that opens by a setting plus evidence.** The first case is pushing a
   branch after a reached goal, as a backup. It needs a name and one set of
   rules, not a special case (principle 4).
-- **A short last look.** The report of a goal names changed tests, and
-  `:review` reads the changes. Nothing yet gathers what is worth your eyes
-  before a merge into one place (principle 5).
 - **Attention is never counted.** Nothing shows how many questions a task cost
   you (principle 5).
 - **What only an agent can do is hardly used.** One box makes one attempt at a
