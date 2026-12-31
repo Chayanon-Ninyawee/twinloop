@@ -50,11 +50,12 @@ class Item:
     held: list[str] = field(default_factory=list)  # what stayed behind when it passed
     also: list[str] = field(default_factory=list)  # as in goal.Saved, for work that was set aside
     told: int = 0
+    show: list[str] = field(default_factory=list)  # your commands whose real output the report shows, once the check passed
 
 
 def _item(data: Any) -> Item:
     texts = {k: str(data.get(k, "")) for k in ("id", "goal", "check", "why")}
-    lists = {k: [str(x) for x in data.get(k, [])] for k in ("freeze", "held", "also")}
+    lists = {k: [str(x) for x in data.get(k, [])] for k in ("freeze", "held", "also", "show")}
     if not texts["id"].isalnum():
         raise ValueError("no id")
     return Item(**texts, **lists, state=str(data.get("state") or WAITING), told=int(data.get("told", 0)))
@@ -127,25 +128,59 @@ def ended(loop: Any, why: str) -> None:
 
 # -- commands --------------------------------------------------------------------------
 
-LAST_LINE = re.compile(r"[ \t]*(check|freeze):(.*)", re.IGNORECASE)
+LAST_LINE = re.compile(r"[ \t]*(check|freeze|show):(.*)", re.IGNORECASE)
+MOST_SHOWN = 10  # show: lines of one goal: each runs in a box of its own, with the check's time limit
 
 
 def split(text: str) -> tuple[str, str | None, list[str] | None]:
     """What you typed: the goal, and its own check and frozen files if the
     last lines are `check: ...` and `freeze: ...`."""
-    lines, own = text.rstrip().splitlines(), {}
+    return split_all(text)[:3]
+
+
+def split_all(text: str) -> tuple[str, str | None, list[str] | None, list[str] | None]:
+    """The same, with its `show: <command>` lines in your order: there can be
+    several. None: it has none; `show: none`: an empty list."""
+    lines, own, show = text.rstrip().splitlines(), {}, []
     while lines and (m := LAST_LINE.fullmatch(lines[-1])):
         name, value = m[1].lower(), m[2].strip()
         if name in own:
             raise ValueError(f"there are two {name}: lines")
         if not value:
-            raise ValueError(f"the {name}: line is empty" + (" (freeze: none freezes nothing)" if name == "freeze" else ""))
-        own[name] = value
+            raise ValueError(f"the {name}: line is empty" + (" (freeze: none freezes nothing)" if name == "freeze" else
+                                                             " (show: none shows nothing)" if name == "show" else ""))
+        if name == "show":
+            show.insert(0, value)
+        else:
+            own[name] = value
         lines.pop()
         while lines and not lines[-1].strip():
             lines.pop()
     freeze = own.get("freeze")
-    return "\n".join(lines).strip(), own.get("check"), None if freeze is None else [] if freeze.lower() == "none" else freeze.split()
+    none = [s for s in show if s.lower() == "none"]
+    if none and len(show) > 1:
+        raise ValueError("show: none stands alone, without other show: lines")
+    if len(show) > MOST_SHOWN:
+        raise ValueError(f"there are {len(show)} show: lines, and a goal can have at most {MOST_SHOWN}")
+    return ("\n".join(lines).strip(), own.get("check"), None if freeze is None else [] if freeze.lower() == "none" else freeze.split(),
+            None if not show else [] if none else show)
+
+
+def usable_show(ui: Any, show: list[str] | None) -> list[str]:
+    """Your show: commands as they will run. ValueError: one can't run in the
+    box. They get what a check gets: the agent's rights and no more."""
+    for command in show or []:
+        if command.startswith("TWINLOOP_OUTSIDE="):
+            raise ValueError(f"a show: command only runs in the box: {shown(command)}")
+        if why := ui.gate.why_not_check(command):
+            raise ValueError(f"the show: command {shown(command)} can't be used: {why}")
+    return list(show or [])
+
+
+def show_lines(r: Any, show: list[str], lead: str, dim: bool = False) -> None:
+    """A goal's show: commands, each on its own line: they are yours, so no bar."""
+    for command in show:
+        (r.dim if dim else r.line)(f"{lead}show: {shown(command)}")
 
 
 NEXT_GOAL = re.compile(r"^:goal(?:[ \t]+|$)", re.MULTILINE)  # as you paste it: each goal is a command of its own
@@ -159,7 +194,7 @@ def blocks(text: str) -> list[str]:
     return [part.strip() for part in NEXT_GOAL.split(text)]
 
 
-async def several(ui: Any, parts: list[str], fill: bool = True) -> list[tuple[str, str, list[str]]]:
+async def several(ui: Any, parts: list[str], fill: bool = True) -> list[tuple[str, str, list[str], list[str]]]:
     """Each with its own check and frozen files, or a ValueError that names
     the one that can't be worked on: then none of them is taken."""
     if len(parts) > MOST_AT_ONCE:
@@ -170,23 +205,24 @@ async def several(ui: Any, parts: list[str], fill: bool = True) -> list[tuple[st
         try:
             if word in ONLY_ALONE:
                 raise ValueError(f"it starts with the command word {word!r}, and only new goals can be sent together")
-            out.append(await its_own(ui, part, fill=fill and not any(f for _, _, f in out)))  # your files are taken in once
+            out.append(await its_own(ui, part, fill=fill and not any(g[2] for g in out)))  # your files are taken in once
         except ValueError as exc:
             raise ValueError(f"goal {n} of {len(parts)} ({_short(part) or 'empty'}): {exc}") from None
     return out
 
 
-def show_several(ui: Any, goals: list[tuple[str, str, list[str]]]) -> None:
+def show_several(ui: Any, goals: list[tuple[str, str, list[str], list[str]]]) -> None:
     """Each goal's first line, and its check and frozen files in full: what a yes is for."""
     ui.r.line(f"{len(goals)} goals, as twinloop read them:", "bold")
-    for n, (goal, check, freeze) in enumerate(goals, 1):
+    for n, (goal, check, freeze, show) in enumerate(goals, 1):
         lines = goal.splitlines()
         ui.r.line(f"  {n}  {_short(lines[0])}" + (f"  ({len(lines)} lines)" if len(lines) > 1 else ""))
         ui.r.line(f"      check: {shown(check)}")
         ui.r.line(f"      frozen: {ui._some(freeze, 20) or 'nothing'}")
+        show_lines(ui.r, show, "      ")
 
 
-def put_several(ui: Any, goals: list[tuple[str, str, list[str]]], starts: bool) -> list[Item]:
+def put_several(ui: Any, goals: list[tuple[str, str, list[str], list[str]]], starts: bool) -> list[Item]:
     """To the end of the list, in your order. starts: the first is worked on right away."""
     items = [put(ui, *goal, starts=True) for goal in goals]  # quiet: one line for all of them
     total = len(load(ui.gate.box.dir))
@@ -250,10 +286,10 @@ def will(text: str, short: bool = False) -> str:
         return f"not a goal yet: {exc}"
 
 
-async def its_own(ui: Any, text: str, fill: bool = True) -> tuple[str, str, list[str]]:
-    """The goal you typed, with its check and frozen files. ValueError says
-    why it can't be worked on."""
-    goal, check, freeze = split(text)
+async def its_own(ui: Any, text: str, fill: bool = True) -> tuple[str, str, list[str], list[str]]:
+    """The goal you typed, with its check, frozen files and show: commands.
+    ValueError says why it can't be worked on."""
+    goal, check, freeze, show = split_all(text)
     if not goal:
         raise ValueError("there is no goal. Write what you want, and below it a line check: <command> and, if you like, a line freeze: <files>")
     if not check:
@@ -264,10 +300,10 @@ async def its_own(ui: Any, text: str, fill: bool = True) -> tuple[str, str, list
         if fill:
             await ui.fill_box()  # also makes it, before the first task
         freeze = ui.frozen_names(freeze)
-    return goal, check, freeze or []
+    return goal, check, freeze or [], usable_show(ui, show)
 
 
-def put(ui: Any, goal: str, check: str, freeze: list[str], starts: bool = False, draft: int = 0) -> Item:
+def put(ui: Any, goal: str, check: str, freeze: list[str], show: list[str] | tuple[str, ...] = (), starts: bool = False, draft: int = 0) -> Item:
     """A goal with its check goes to the end of the list. Only for what you
     typed, or said yes to. starts: it's worked on right away, so nothing is said.
     draft: the new tokens its draft took (0: you typed it); only the log keeps them, for `:usage`."""
@@ -275,10 +311,10 @@ def put(ui: Any, goal: str, check: str, freeze: list[str], starts: bool = False,
     items = load(folder)
     if not any(i.state in (WAITING, RUNNING) or i.id == ui._saved_goal().queued for i in items):  # those before are all over
         items = [i for i in items if aside.kept(folder, i.id)]
-    item = Item(str(time.time_ns()), goal, check, list(freeze))
+    item = Item(str(time.time_ns()), goal, check, list(freeze), show=list(show))
     items.append(item)
     save(folder, items)
-    ui.log.write("queue_add", {"id": item.id, "goal": goal, "check": check, "frozen": item.freeze, "draft": draft})
+    ui.log.write("queue_add", {"id": item.id, "goal": goal, "check": check, "frozen": item.freeze, "show": item.show, "draft": draft})
     if starts:
         return item
     r.line(f"  it waits its turn, as {len(items)}: {_short(goal)}", "green")
@@ -286,6 +322,7 @@ def put(ui: Any, goal: str, check: str, freeze: list[str], starts: bool = False,
         r.dim("  goals that wait can't keep files you dropped: each starts a new conversation. Copy what they need into the project")
     r.line(f"    check: {shown(check)}")
     r.line(f"    frozen: {ui._some(item.freeze, 20) or 'nothing'}")
+    show_lines(r, item.show, "    ")
     ui.hint_unfrozen(item.freeze)
     if ui.queue_run is None:
         if ui._saved_goal().goal:
@@ -340,6 +377,7 @@ def show(ui: Any) -> None:
         if item.state != EARLIER:
             r.dim(f"      check: {shown(item.check)}")
             r.dim(f"      frozen: {ui._some(item.freeze, 20) or 'nothing'}")
+            show_lines(r, item.show, "      ", dim=True)
     if ui.queue_run is None:
         if any(i.state == WAITING or _in_box(ui, i) for i in items):
             r.dim("  :goal continue works on them · :goal move <n> <to> · :goal remove <n>")
@@ -449,7 +487,7 @@ async def _continue(ui: Any, item: Item, answer: str) -> None:
     await ui.new_conversation()  # the one so far is about other goals
     saved = ui._saved_goal()
     if saved.check:
-        update(ui.gate.box.dir, item.id, check=saved.check, freeze=list(saved.freeze))
+        update(ui.gate.box.dir, item.id, check=saved.check, freeze=list(saved.freeze), show=list(saved.show))
     await start(ui, answer=answer)
 
 
@@ -503,7 +541,7 @@ async def _put_away(ui: Any, key: str) -> bool:
         item = update(folder, key, also=saved.also, told=saved.told)
         if item is not None and item.state not in UNFINISHED:  # twinloop ended in the middle of it
             item = update(folder, key, state=STOPPED, why=saved.why)
-        about = asdict(item or Item(key, saved.goal, saved.check, saved.freeze, FAILED, saved.why, also=saved.also, told=saved.told))
+        about = asdict(item or Item(key, saved.goal, saved.check, saved.freeze, FAILED, saved.why, also=saved.also, told=saved.told, show=saved.show))
     else:
         about = next((asdict(i) for i in load(folder) if i.id == key), {"id": key})
     try:
@@ -529,7 +567,8 @@ async def start(ui: Any, here: Item | None = None, answer: str = "") -> None:
     items = load(folder)
     first = next((i for i in items if i.id == saved.queued), None) if saved.goal else None
     if saved.goal and first is None:  # stopped before goals were a list: it joins, as the first
-        first = Item(str(time.time_ns()), saved.goal, saved.check, list(saved.freeze), STOPPED, saved.why, also=list(saved.also), told=saved.told)
+        first = Item(str(time.time_ns()), saved.goal, saved.check, list(saved.freeze), STOPPED, saved.why, also=list(saved.also), told=saved.told,
+                     show=list(saved.show))
         save(folder, [first, *items])
         saved.queued = first.id
         saved.save(folder)
@@ -646,11 +685,14 @@ class Run:
         if not here:
             await ui.gate.hold_notes()
         loop = GoalLoop(ui, item.goal, item.check, cfg=ui.goal_config, folder=self.folder,
-                        also=[*saved.also, *([answer] if answer else [])] if again else [], told=saved.told if again else 0, frozen=item.freeze)
+                        also=[*saved.also, *([answer] if answer else [])] if again else [], told=saved.told if again else 0, frozen=item.freeze,
+                        show=item.show)
         loop.queued, loop.hints = item.id, self.single
         ui.r.dim(f"check: {shown(loop.check)}")
         if loop.frozen:
             ui.r.dim(f"frozen: {ui._some(loop.frozen)}")
+        show_lines(ui.r, loop.show, "", dim=True)
+        if loop.frozen:
             if here:
                 ui.hint_unfrozen(loop.frozen)
         if here:

@@ -116,6 +116,7 @@ class Saved:
     also: list[str] = field(default_factory=list)  # what you added to that goal since
     told: int = 0       # how many of those the agent has been told
     queued: str = ""    # it is this one of the queue (goalqueue.py)
+    show: list[str] = field(default_factory=list)  # its own show: commands
     # From before every goal had its own: what :check and :freeze held, until you were told (ui.py).
     old_check: str = ""
     old_freeze: list[str] = field(default_factory=list)
@@ -126,7 +127,7 @@ class Saved:
         try:
             data = json.loads((folder / "goal.json").read_text())
             texts = {k: str(data.get(k, "")) for k in ("check", "goal", "why", "queued", "old_check")}
-            lists = {k: [str(x) for x in v] if isinstance(v := data.get(k), list) else [] for k in ("also", "freeze", "old_freeze")}
+            lists = {k: [str(x) for x in v] if isinstance(v := data.get(k), list) else [] for k in ("also", "freeze", "old_freeze", "show")}
             told = data.get("told")
             if data.get("v") != 2:  # then check and freeze were the project's, for every goal
                 theirs = bool(texts["queued"])
@@ -141,7 +142,7 @@ class Saved:
     def over(self) -> None:
         """No goal is stopped here any more."""
         self.goal = self.why = self.queued = self.check = ""
-        self.also, self.told, self.freeze = [], 0, []
+        self.also, self.told, self.freeze, self.show = [], 0, [], []
 
     def save(self, folder: Path) -> None:
         folder.mkdir(parents=True, exist_ok=True, mode=0o700)  # before the first task there's no box yet
@@ -178,8 +179,15 @@ def _frozen(frozen: list[str]) -> str:
             "puts them back before each check.") if frozen else ""
 
 
-def first_prompt(goal: str, check: str, frozen: list[str] | None = None) -> str:
-    return f"{goal}\n\n---\n\ntwinloop: this is a goal. {RULES}\n{CONCLUDE}{_frozen(frozen or [])}\n{WITH_CHECK.format(check=check)}"
+def _to_show(show: list[str]) -> str:
+    return ("\nOnce the check passed, twinloop also runs these commands of the user, each in a fresh box over your files, and shows the "
+            "user what really came out, beside your conclusion. They decide nothing, and you can't change them:\n"
+            + "\n".join(show)) if show else ""
+
+
+def first_prompt(goal: str, check: str, frozen: list[str] | None = None, show: list[str] | None = None) -> str:
+    return (f"{goal}\n\n---\n\ntwinloop: this is a goal. {RULES}\n{CONCLUDE}{_frozen(frozen or [])}\n{WITH_CHECK.format(check=check)}"
+            f"{_to_show(show or [])}")
 
 
 def _go_on(goal: str, said: str, frozen: list[str] | None) -> list[str]:
@@ -338,17 +346,21 @@ clock = time.monotonic  # for what took how long, and `max_minutes`
 now = time.time         # the time of day, as the engine tells when a limit resets
 sleep = asyncio.sleep
 MAX_LINKS = 12  # to the tester's pictures, in the report
+CHECK_LINES = 5  # of a passed check's output in the report: its end, where test runners sum up. The rest is folded
+SHOW_LINES = 12  # of each show: command's output
 
 
 class GoalLoop:
     def __init__(self, ui: Any, goal: str, check: str, *, cfg: GoalConfig, folder: Path, also: list[str] | None = None,
-                 told: int = 0, frozen: list[str] | None = None):
+                 told: int = 0, frozen: list[str] | None = None, show: list[str] | None = None):
         if not check.strip():
             raise ValueError("a goal needs a check")
         self.ui, self.goal, self.check = ui, goal, check
         self.cfg, self.folder = cfg, folder
         self.also, self.told = list(also or []), told
         self.frozen = list(frozen or [])
+        self.show = list(show or [])       # your commands, run after the check passed: the report shows what really came out
+        self.shown: list[tuple[str, Any]] = []  # each with how it ended (workshop.Checked), or why it didn't run
         self.round = 0
         self.last: Any = None              # how the latest check ended
         self.changed: dict[str, str] = {}  # what the agent changed, as of the latest check
@@ -444,7 +456,7 @@ class GoalLoop:
         subs = getattr(gate, "subagents", None)
         if subs is not None:
             subs.on_limit = self._sub_limit
-        self.ui.log.write("goal", {"goal": self.goal, "also": self.also, "check": self.check, "frozen": self.frozen,
+        self.ui.log.write("goal", {"goal": self.goal, "also": self.also, "check": self.check, "frozen": self.frozen, "show": self.show,
                                    "again": again, "id": self.queued})
         try:
             why = await self._rounds(again)
@@ -472,13 +484,13 @@ class GoalLoop:
         saved.over()
         if why:
             saved.goal, saved.why, saved.also, saved.told = self.goal, why, list(self.also), self.told
-            saved.check, saved.freeze, saved.queued = self.check, list(self.frozen), self.queued
+            saved.check, saved.freeze, saved.queued, saved.show = self.check, list(self.frozen), self.queued, list(self.show)
         saved.save(self.folder)
 
     async def _rounds(self, again: bool) -> str:
         """Why it stopped; empty: the goal is reached."""
         ui = self.ui
-        send = None if again else first_prompt(whole(self.goal, self.also), self.check, self.frozen)
+        send = None if again else first_prompt(whole(self.goal, self.also), self.check, self.frozen, self.show)
         if send is None:  # the first check runs before any task: take in what you changed meanwhile
             await ui.fill_box()
         while True:
@@ -780,6 +792,8 @@ class GoalLoop:
         from twinloop.ui import _short_time
 
         ui, r, whole = self.ui, self.ui.r, True
+        if not why:
+            await self._run_shown()
         facts = [f"{self.round} round{'s' * (self.round != 1)}", _short_time(seconds)]
         if self.tokens:
             facts.append(f"{self.tokens:,} new tokens")
@@ -789,8 +803,10 @@ class GoalLoop:
         else:
             r.line(f"✓ goal reached: the check passed · {' · '.join(facts)}", "bold green")
         r.line(f"  check: {shown(self.check)}")
-        if why and self.last is not None and not self.last.passed:
-            r.output(f"check  {self.check}", COLOUR.sub("", self.last.output))
+        if self.last is not None and (self.last.passed if not why else not self.last.passed):
+            # Also when it passed: what the check really printed, for example how many tests ran.
+            r.output(f"check  {self.check}", COLOUR.sub("", self.last.output), **({} if why else {"most": CHECK_LINES}))
+        self._report_shown()
         if not why and self.review is not None and self.review.met:
             r.line("  a reviewer who saw only the goal and the project agrees:")
             r.quote("the reviewer", self.review.summary, 6, whole=self.review.text)
@@ -818,6 +834,37 @@ class GoalLoop:
             self._report_conclusion()
         ui.mail.goal(outcome(self, why)[0], self.goal, why, seconds, self.tokens, whole)
         await ui.tell(f"goal {'not reached' if why else 'reached'}")
+
+    async def _run_shown(self) -> None:
+        """Your show: commands, once the check passed: each in a fresh box
+        over the work, with the agent's rights and the check's time limit,
+        and all it writes thrown away (gate.try_check). Whatever comes of
+        one is only shown: the goal is reached, the check said so."""
+        ui, self.shown = self.ui, []
+        for n, command in enumerate(self.show):
+            ui.r.line(f"showing: {shown(command)}", "bold")
+            try:
+                got = await ui.busy("a show command", ui.gate.try_check(command, self.cfg.check_minutes * 60, kind="goal_show"))
+            except (OSError, ValueError) as exc:
+                got = str(exc) or "it couldn't run"
+            if got is None:  # Ctrl+C: the others aren't run either
+                self.shown += [(c, "you stopped it") for c in self.show[n:]]
+                return
+            self.shown.append((command, got))
+
+    def _report_shown(self) -> None:
+        """Each with its exit code and what really came out, folded."""
+        r = self.ui.r
+        for command, got in self.shown:
+            if isinstance(got, str):
+                r.line(f"  show: {shown(command)} · ✗ not run: {shown(got)}", "yellow")
+                continue
+            how = f"exit {got.code}" if got.code is not None else f"stopped, {got.why}"
+            if got.passed:
+                r.line(f"  show: {shown(command)} · exit 0")
+            else:
+                r.line(f"  show: {shown(command)} · ✗ failed ({shown(how)}), which changes nothing about the goal", "yellow")
+            r.output(f"show  {command}", COLOUR.sub("", got.output), SHOW_LINES)
 
     def _report_conclusion(self) -> None:
         if self.conclusion:
