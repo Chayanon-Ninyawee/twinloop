@@ -262,7 +262,8 @@ def test_the_tools_name_what_they_must():
     says(TOOLS["Read"], "numbered lines", "2000", "offset and limit", "png, jpg, gif, webp", "PDFs", '"1-5"')
     says(TOOLS["Edit"], "old_string must match exactly", "without the line numbers", "unique", "replace_all")
     says(TOOLS["Question"], "one question", "2 to 4 choices", 'no choice such as "other"', "Decide small things yourself", "the choice you would take first",
-         "without markdown", "choose sensibly yourself", "say in your last reply what you chose", "never an approval", "don't ask for permission here")
+         "without markdown", "choose sensibly yourself and note what you chose", "chose, the number of the choice you took", "That asks nobody",
+         "the user might have chosen differently, even if you never asked", "never an approval", "don't ask for permission here")
     says(TOOLS["Todo"], "the user sees", "three steps or more", "Send the whole list each time", "replaces the one before", "at most 30 items",
          "200 characters", "open, doing or done", "At most one item is doing", "in the same turn as your next action", "only when it really is",
          "An empty list removes it", "compacted", "approves nothing", "doesn't decide whether a goal is reached")

@@ -215,7 +215,12 @@ BOX_GUIDANCE = (
     "with TWINLOOP_OUTSIDE=1. Such a command runs on the user's real computer, for the network or their login, such as git push. "
     "Avoid all of these unless the task needs them, and keep them short, one step per call.\n\n"
     "# Git\n"
-    "Commit only if the user or the project's instructions want commits. Never push unless asked."
+    "Commit only if the user or the project's instructions want commits. Never push unless asked.\n\n"
+    "# When a task gets big\n"
+    "A plain task has no check that says when it is done. A task is large when it takes many steps, or when only tests "
+    "can show its result. When a task turns out to be large, say so in your reply, and tell the user that a goal would serve them "
+    "better. They start one with :goal and what they want. twinloop then has them asked what is open before the work starts, and the work goes on until a check passes. "
+    "You can only say this, because you can't start a goal. Say nothing of the kind while you already work on a goal."
 )
 BOX_GUIDANCE += TO_COPY + WRITING
 
