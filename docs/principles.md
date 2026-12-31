@@ -55,7 +55,9 @@ attention, stop reading questions that come often, and are sometimes away.
 **So:** twinloop asks you only for what only you can give, which is the
 purpose, the unwritten knowledge, a look at the real thing, a judgement of
 worth, and your name under what is shared. It never asks you for reading work,
-which the agent does better. And it should use what only an agent can do:
+which the agent does better. It asks before the building starts, when an
+answer costs nothing: a goal begins with the agent's questions to you, and what
+it decides for you later is listed in full. And it should use what only an agent can do:
 being copied, rewound and given chosen knowledge.
 
 ## Who does what
