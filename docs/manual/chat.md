@@ -459,8 +459,13 @@ If your answer changes what it does and the files don't say, the agent can ask y
   allowed by it: what needs your yes still asks for it. A bar (`│`) marks the agent's words, shown exactly as it wrote them.
 - **If nobody answers**, the agent is told so, chooses sensibly itself, and is told to say in its reply what it chose. That happens after
   `approval_timeout` (going to the question gives you at least 5 minutes), and at once while you're `:away` or during a goal.
-  Those questions are listed when the task or goal ends, or at `:away off`. If you want something else, just tell the agent.
-- Only the main agent can ask, one question at a time. Sub-agents, the reviewer, the tester and drafts can't. It works with every engine, but only in the
+  Those questions are listed with numbers when the task or goal ends, or at `:away off`, each with what the agent chose and why. The agent
+  also notes there what it decided without asking, when you might have chosen differently. The list is only printed: if you want something else,
+  say so in your next message ("2 is wrong"), and the agent gets the list with it ([more](goals.md#what-the-agent-decided-for-you)).
+- **When a task gets big**, the agent is told to say so and to name `:goal`: a goal asks you everything first and works until a check passes.
+  That is only a sentence to you. The agent can't start a goal.
+- Only the main agent can ask, one question at a time. Sub-agents, the reviewer and the tester can't. The agent that proposes a goal asks in its own way,
+  before the goal starts ([Goals](goals.md#it-asks-you-first)). It works with every engine, but only in the
   box: with `--no-box` the agent can only ask in its reply.
 
 `deny = ["Question"]` under `[permissions]` turns it off. The bell and the desktop notification work as for approvals.

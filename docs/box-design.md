@@ -102,7 +102,7 @@ screen with `:access` (replaces `:perms`), and the doors used in the final repor
 ## The goal loop
 
 1. You give a goal and its check command, as the goal's last line (`check:`). Without a
-   check no goal starts: `:goal draft` proposes one, and you say yes to it.
+   check no goal starts: the agent first reads the project, asks you and proposes one, and you say yes to it.
 2. The agent works and commits as it likes.
 3. When it says it's done, **twinloop** runs the check in a fresh box over the
    same files. The agent's word doesn't count.
@@ -125,7 +125,7 @@ progress). Then the work stays in the box: continue, bring out, or drop.
 `always_continue` under `[goal]` skips the no-progress stop. The limits still hold.
 Errors of the service are tried again after a wait (`Done.temporary`).
 
-`:goal draft <idea>` (`draft.py`) writes the goal down first. Its engine has the
+`:goal <what you want>` without a `check:` line (`draft.py`) has the goal written down first, after questions to you (`docs/architecture.md`, "Starting a goal"). Its engine has the
 reviewer's kind of gate and box, so it only reads. Its check is tried with
 `gate.try_check`: a fresh box where everything the box could write to is a
 throwaway layer, so neither the project, its git nor a stopped goal's work changes.
@@ -216,7 +216,7 @@ See "Mails" in `architecture.md`.
 
 ## Questions
 
-`questions.py`, one tool: `Question(question, choices)`. The main agent asks the user, and waits.
+`questions.py`, one tool: `Question(question, choices)`. The main agent asks the user, and waits. With `chose` and `why` the same tool notes a decision and asks nobody.
 
 - **Kept apart from approvals.** `check()` allows the call, `gate.use()` asks. The event is `QuestionAsked`, the answer a `Reply`; the gate's approvals only
   accept an `events.Answer`, and the two wait in different places. So no mistake in the UI can turn one into the other. What the agent gets says it approves nothing.
@@ -225,7 +225,8 @@ See "Mails" in `architecture.md`.
 - **The keyboard.** While the box is open, only Tab leads to the answer, also after a pause in typing: stricter than an approval, because an answer may be any
   text. Then one digit picks a choice, but only as the first key. Keys in the first 0.3 s are dropped, as for approvals.
 - **Its look.** `render.question()`: no frame, magenta, and `render.words()` puts a bar before every line of the agent's text. Not markdown, which can hide text.
-- **Nobody answers**: away, a goal, or no answer in time. The agent is told why and to decide, and the question goes on `Questions.unanswered` until it was shown.
+- **Nobody answers**: away, a goal, or no answer in time. The agent is told why and to decide, and the question goes on `Questions.decided` until it was shown. What the agent then notes with `chose` and `why` joins that entry (`_same()`: the same words), and a decision
+  without a question before it is an entry of its own. `Repl._show_decided` prints them with numbers and waits for nothing; `questions.listed()` is the same list as data, which `run_one` puts before the user's next message, once.
 - One at a time (a lock), so the next one's time starts when it's asked. Ctrl+C ends the one that waits and those behind it.
 
 ## The task list

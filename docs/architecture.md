@@ -671,6 +671,55 @@ next `git commit -a` removed its own bullets. (2) After a branch change outside,
 had only the empty mount point, and its git showed every page as deleted. Also found: a deleted page was deleted in your folder
 without a question, so `git checkout` of an older branch in the box deleted every page of the project.
 
+## Starting a goal: it asks first (`draft.py`, `questions.py`, `goalqueue.will`)
+
+Principle 1 (`docs/principles.md`): only the user knows what they want and what isn't written down, so twinloop asks for that before the
+building starts, when an answer costs nothing.
+
+**What there was before (found 2027-01-01).**
+
+- `:goal <text>` (`Repl.cmd_goal`) needed a line `check:`. Without one it refused (`goalqueue.NO_CHECK`), put the text back and named
+  `:goal draft`. With one, `goalqueue.its_own()` read it, and `_new_goal()` started it or let it wait (`goalqueue.put`).
+- `:goal draft <idea>` (`Repl._draft_goal`, `draft.Drafting`) was a second command. An engine with `gate.for_draft` (it only reads) wrote
+  a goal as JSON: requirements, a check, files to freeze, and `questions` as plain strings, at most 5, with the advice "usually none". The
+  questions were only printed under the draft. To answer, the user pressed `a` and typed one free text for all of them.
+- In a task the `Question` tool (`questions.py`) asked one question with 2 to 4 choices and waited. Away, during a goal, or with no answer in
+  time, nobody was asked: the agent was told to decide, and the question went on `Questions.unanswered`.
+- `Repl._show_unanswered` printed that list after the task or goal: the question, its choices, why nobody answered. It had no numbers, and
+  it didn't show what the agent chose, because nothing recorded that. A decision the agent made without calling the tool was in no list.
+
+**How it works now.**
+
+- **One command.** `cmd_goal` reads the text with `goalqueue.split()`. A `check:` line: as before, and `goalqueue.will()` says in one line
+  that it is taken as written. No `check:` line: `Repl._ask_first()`, which is the old drafting. The word `draft` is no command: it warns
+  where it went and puts `:goal <the rest>` back into the command line. Several goals in one command each need their own check, and so
+  does a goal sent while something runs, because the asking needs the keyboard and a moment when nothing runs.
+- **The line under the command line** (`inputs.goal_hint`, in `PromptInput._status`) is `goalqueue.will(text, short=True)` for what is typed
+  so far: asks first, as written with the check it found, how many goals, or what is missing. It reads the text with the same functions
+  as `cmd_goal` (`blocks`, `split`), and nothing starts or is decided by it. The important words come first, because the line is cut when
+  the screen is narrow (for several complete goals in a command longer than its window, "line n of m · k goals" stays instead: there the place matters more), and `GOAL_COMMAND` leaves out the hint for Tab to make room. The box for tasks shows none: text there is a task.
+- **The questions** come in the draft's JSON, `questions: [{question, choices}]`, checked by `questions.problem()` like a call of the tool
+  (2 to 4 choices, plain text). They are not a tool, so the drafting engine keeps having none that could wait for a person.
+  `Drafting._questions()` asks them one by one with `render.question()` and `Repl.read_answer()`: one digit picks, other text is the
+  user's own answer, Enter alone leaves it to the agent, Ctrl+C or the end of input throws the draft away. Before the first one,
+  `ui.when_free()` keeps the box open while the user types, so only Tab leads to a question, as in a task.
+- **Rounds.** `answers_prompt()` sends the answers back, and the next draft may hold new questions (`FORM` says: only if an answer opened
+  one). `Drafting.asked` counts them for the whole goal against `GoalConfig.max_questions` (`[goal]` in the user config, 20; 0 asks
+  nothing). At the limit twinloop says so, and one more turn tells the engine to decide the rest (`NO_MORE`). `_asked_of` remembers which
+  draft's questions were asked, so a failed reply never asks the same ones twice.
+- **An answer approves nothing.** It is a string in the next prompt of an engine that can only read. The goal is saved and started only by
+  the `y` to the whole draft, which shows the requirements, the check and "you answered" with each question and answer.
+- **Later decisions.** `Question` has two more inputs, `chose` and `why`. With them the call asks nobody: `Questions._note()` records a
+  `Decided` (question, choices, what was chosen, why, and `asked`: the reason nobody answered, or empty for "without asking"). A note
+  for a question that nobody answered joins that entry (`_same()`). The tool's text (`ABOUT`) says when: whenever it chose something the
+  user might have chosen differently. The list is the agent's own account, so it can miss things, and the manual says so.
+- **The list** (`Repl._show_decided`): numbered, every word of the agent behind a bar (`render.words`), at most `MOST_DECISIONS`. It is
+  printed with `render` only: no prompt, no key. `questions.listed()` builds the same list as data (`FOR_AGENT` before it), kept in
+  `Repl._decisions_next` and put before the user's next message by `run_one`, once, for a task or a goal round. While the user is away the
+  list waits for `:away off`. `:new` drops it.
+- **A plain task** keeps the `Question` tool as it was. `gate.BOX_GUIDANCE` ("When a task gets big") tells the agent to say when a goal would
+  serve better and to name `:goal`. It is a sentence in a reply: no tool starts a goal.
+
 ## Several goals in one command (`goalqueue.blocks`, `Repl._new_goals`)
 
 - **Reading.** `goalqueue.blocks()` cuts what follows `:goal` at every further line that starts with `:goal` (the whole word, at the start of
@@ -765,6 +814,7 @@ causes. Memory pages changed during a goal come out of the box only when the goa
 | Goals and the reviewer | `test_goal.py`, `test_goal_limits.py`, `test_reviewer.py` |
 | The tester | `test_tester.py` (also with the real Chromium and a real QEMU; fails without them) |
 | Goal drafts | `test_goal_draft.py` |
+| One way to start a goal, and it asks first: questions with choices, an own answer, a second round, none, `max_questions`, a goal with a check as written, several pasted, the line under the command line and the whole flow in a real terminal, `:goal draft` gone, an answer approves nothing, the numbered list of decisions (noted without a question, after an unanswered one), that it waits for nothing, the list reaching the agent with the next message, the sentence about `:goal` in the instructions | `test_ask_first.py` |
 | A goal waits for the usage limit (agent, reviewer, tester, sub-agents; the setting, Ctrl+C, the mail, what the SDK engine reads) | `test_limit_wait.py` |
 | The list of goals (`:goal` starts or waits, `continue`, `aside`, `move`, `remove`; `:queue` is gone) | `test_goal_queue.py` |
 | Several goals in one command, and the command line that holds them | `test_goals_at_once.py` |

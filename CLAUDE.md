@@ -176,9 +176,12 @@ What must hold:
      - Tester (`tester.py`): off by default, only after check and reviewer, and only holds work back; no clear answer is never a yes.
        It hears only the goal: no notes, git or check. Its box throws all changes away (`Workshop.for_tester`); `gate.for_test`
        allows nothing outside it.
-     - Goal drafts (`draft.py`, `:goal draft`): the engine only reads (`gate.for_draft`), its check is tried only with
+     - Goal drafts (`draft.py`, `:goal` without a `check:` line): the engine only reads (`gate.for_draft`), its check is tried only with
        `gate.try_check` (the agent's rights, `gate.why_not_check`, all changes thrown away). Show all of a draft; save or start
        nothing before the user's yes.
+     - Asking first (`draft.Drafting._questions`): its questions come as text in the draft, never as a tool. An answer is text for the model: it
+       goes into the next draft, and approves, saves and starts nothing. `max_questions` only from the user config.
+     - One command: `:goal` with a `check:` line starts as written, without one it asks first. The line under the input (`goalqueue.will`) is a hint.
      - List of goals (`goalqueue.py`, `aside.py`): only a goal the user typed or `:goal continue` starts it. Unfinished or held work
        is set aside whole; never pick files, and never delete it without the user.
      - One way to do a thing: no second command or key for what another already does (`:queue` went into `:goal`).
@@ -190,6 +193,7 @@ What must hold:
        example sentences: a model repeats them. Understood comes before short.
      - Questions (`questions.py`): only the boxed main agent asks. An answer (`Reply`) is text for the model and never approves anything. It must not look
        like an approval, and with the box open only Tab leads there. Away, in a goal or too late: the agent decides, and the user gets a list.
+     - That list (`Questions.decided`, `Repl._show_decided`) is only printed: no key answers it. The agent gets it once with the next message, as data.
      - Task list (`todo.py`): only the boxed main agent has it. It's only shown: nothing decides by it, never a goal, and the reviewer and
        tester don't get it. Item text goes through `shown()`.
      - Skills (`skills.py`): text without rights; `allowed-tools` counts for nothing. A project's needs trust in its exact files, and

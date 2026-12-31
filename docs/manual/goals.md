@@ -6,12 +6,22 @@ One goal, several goals one after another, and mails while you're away. Part of 
 
 ```
 :goal add CSV export, with tests
+```
+
+There is one way to start a goal: `:goal` and what you want. **The agent then reads the project, asks you what it would otherwise
+guess, and proposes the goal with a check** ([it asks you first](#it-asks-you-first), below). Nothing starts before your yes.
+
+```
+:goal add CSV export, with tests
 check: uv run pytest -q
 freeze: tests/conftest.py pyproject.toml
 ```
 
-Every goal has its own check, as its last line: a command that exits with 0 only once the goal is reached. A goal without one
-doesn't start, and your text goes back into the input box. If you don't know a good check, `:goal draft` (below) proposes one.
+If your text ends with a line `check:`, it is taken as written and nothing is asked first. That is for a goal you wrote down before, or one
+you paste, also several in one paste. **The line under the command line says which of the two will happen while you type**, and twinloop
+says it once more after you sent it.
+
+Every goal has its own check: a command that exits with 0 only once the goal is reached.
 `freeze:` is optional. **It starts if nothing is running and no other goal is before it; otherwise it waits its turn**
 ([several goals](#several-goals-one-after-another), below). The agent works until the check passes and a reviewer agrees. **twinloop runs the check itself**, in a fresh
 box over the same files: an empty `/tmp`, an empty home folder and none of the programs the agent left running.
@@ -36,13 +46,38 @@ for commands you allowed in your settings.
 - The report at the end shows what it tried, with links to the screenshots (kept in `~/.local/state/twinloop/screenshots`, the latest 200).
 - It takes time and tokens: up to 150 steps and 30 minutes each time. It's a model, so it can miss things, or report something you don't mind.
 
-**A draft first:** `:goal draft <idea>` is for when you have an idea but not yet a goal with a good check.
-A separate model run reads the project (only reads: no commands, edits, web or approvals) and proposes the goal as a short list
-of requirements, a check, files to freeze, and questions where your answer would change the result. twinloop then tries the check once, in a
+### It asks you first
+
+Only you know what you want and what isn't written down, and before the building starts an answer costs nothing. So for `:goal <what you want>`
+without a `check:` line, a separate model run reads the project (only reads: no commands, edits, web or approvals) and then asks you
+everything whose answer changes what gets built, and nothing it can find out by reading:
+
+```
+? The agent asks you
+  │ Should the export also work for archived orders?
+  1 │ only open orders
+  2 │ archived ones too
+  question 1 of 2 before the goal starts · 1 to 2, or your own answer and Enter · Enter alone leaves it to the agent
+  the words after a bar are the agent's · an answer approves nothing
+```
+
+- Each question is one sentence with 2 to 4 choices, and the one the agent would take comes first. **A number picks a choice, or you type your
+  own answer** and Enter sends it. Enter alone leaves it to the agent. They look and work like [the questions of a task](chat.md#when-the-agent-asks-you-something):
+  if you typed something meanwhile, they wait for Tab.
+- After your answers the agent may ask again, if an answer opened a new question. It asks at most 20 questions for one goal
+  (`max_questions` below; 0: none). twinloop says when that is reached, and the agent decides the rest itself.
+- **Your answers go into the goal's requirements**, and the goal you are shown lists what you answered, so you can see that they say the same.
+  An answer is text for the agent and approves nothing.
+- Ctrl+C at a question throws the draft away.
+
+Then it proposes the goal as a short list of requirements, a check and files to freeze. twinloop tries the check once, in a
 fresh box whose changes are thrown away, and shows how it ends now. A check that passes already proves nothing, and the draft says so.
 
-- `y` makes it a goal, which starts or waits its turn like one you typed. `e` opens it in your `$EDITOR`, `a` answers the questions or
-  asks for changes, `n` or Enter throws it away. If a change brings another check, that one is tried too.
+- `y` makes it a goal, which starts or waits its turn like one you typed. `e` opens it in your `$EDITOR`, `a` asks for changes
+  (and answers what is still open), `n` or Enter throws it away. If a change brings another check, that one is tried too.
+- It needs a moment when nothing runs: while a task or a goal works, such a goal doesn't start, and your text goes back into the command line.
+  A goal with a `check:` line waits its turn instead.
+- `:goal draft` was the name of this until 2027: the word is gone, and typing it says so.
 - Nothing is saved or started before `y`. The check and the frozen files are this goal's own, and nothing of them stays for later goals.
 - What you type while it works goes into the next version of the draft. Its tokens don't count toward the goal's limit.
 - The files it reads can mislead it, so read the requirements and the check before you say yes: the goal is built on them.
@@ -71,6 +106,7 @@ fresh box whose changes are thrown away, and shows how it ends now. A check that
   A task that isn't a goal doesn't wait: it ends, and says when the limit resets.
 - Then the work **stays in the box**: `:goal continue`, `:goal out` (bring it to your project
   anyway) or `:goal drop`. It's still there after a restart. An ordinary task also brings it out.
+- **What the agent decided for you is listed** when the goal ends ([below](#what-the-agent-decided-for-you)).
 - The report ends with **the agent's own conclusion**: what works now, how to try it, and what is missing. The agent writes it, so
   it proves nothing; a bar (`│`) marks a model's words. The reviewer's answer is a short summary, and Ctrl+O unfolds all of it.
 - One report at the end: the check, what changed, what is still open on the agent's [task list](chat.md#the-task-list-todo), what went through a door,
@@ -103,7 +139,8 @@ tester = false              # true: after that, a tester uses the finished app
 tester_model = ""           # empty: the agent's model
 tester_steps = 150          # tool calls of one test; at the last one it is told to answer
 tester_minutes = 30         # for one test
-draft_steps = 60            # tool calls for one answer of :goal draft
+max_questions = 20          # the most the agent asks you before one goal starts; 0: it asks nothing
+draft_steps = 60            # tool calls for one answer of the agent that proposes a goal
 draft_minutes = 20          # for one such answer
 limit_wait_hours = 6        # the longest a goal waits, in all, for your plan's usage limit to reset; 0: it stops instead
 queue = "stop"              # when a goal fails or needs you and others wait; "skip": go on with the next one
@@ -112,10 +149,39 @@ queue = "stop"              # when a goal fails or needs you and others wait; "s
 The tokens of the reviewer, the tester and sub-agents count too. The token and time limits are checked between steps and each time the engine reports its use, so a
 goal can go a little over them. `:goal continue` starts all limits again.
 
+### What the agent decided for you
+
+Once the building has started, the agent decides by itself: during a goal nobody is asked. When the goal ends you get every such decision in one list:
+
+```
+  the agent decided these 2 things for you (the words after a bar are the agent's):
+  1  │ Should the old command stay as an alias?
+       1 │ no
+       2 │ yes, for one release
+     it chose 1 │ no
+     its reason │ The project's rule is one way to do a thing.
+     it decided this without asking
+  2  │ Which separator should the export use?
+       1 │ a comma
+       2 │ a semicolon
+     it chose 1 │ a comma
+     its reason │ The existing import reads commas.
+     you were asked, and nobody answered: the user isn't asked while a goal is worked on
+  only a list: nothing waits for you. If you want something else, say so in your next message with the number, as in "2 is wrong": the agent gets this list with it
+```
+
+- Each entry has a number and shows the question, the choices, what the agent chose and why, and whether it asked you or decided without asking.
+  The agent is told to note a decision whenever it chose something you might have chosen differently. It writes the entries, so the list can
+  miss a decision it didn't think worth noting.
+- **The list is only printed.** No key answers it and nothing waits. If you want something else, say it in your own words in your next message.
+  twinloop gives the agent the numbered list together with that message, once, so that "2 is wrong" is understood.
+- Nothing in the list approves anything, and neither does your answer to it: what needs your yes still asks for it.
+- The same list comes after a plain task, for a question nobody answered in time or a decision the agent noted, and at `:away off`.
+
 ## Several goals, one after another
 
 There is one command and one list. `:goal <goal>` adds a goal to it, and the list mostly holds that one goal. To line up several and
-go away, type the first, and the others while it runs:
+go away, type the first, and the others while it runs. A goal that waits needs its `check:` line, because nobody can be asked about it then:
 
 ```
 :goal add a --json option, documented in the README
