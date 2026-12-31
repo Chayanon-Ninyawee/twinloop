@@ -6,7 +6,10 @@
 - An answer is only text for the model. It is a Reply, never an events.Answer, and
   waits in a place of its own: no code that allows an action ever sees it.
 - Nobody is asked while you're away or during a goal, and no answer in time ends the
-  wait. The agent then decides, says what it chose, and you get the question in a list.
+  wait. The agent then decides, and you get the question in a list.
+- The same tool notes a decision: with `chose` and `why` it asks nobody, and what the
+  agent chose goes into that list, for a question nobody answered and for what it
+  decided without asking. The list is only shown: nothing decides by it.
 - Only the main agent's gate has it (set by the CLI). What it asks is a model's text:
   render.question() puts a bar before every line of it.
 """
@@ -25,6 +28,8 @@ TOOL = "Question"
 FEWEST, MOST = 2, 4      # choices
 MAX_QUESTION = 2_000     # characters
 MAX_CHOICE = 300
+MAX_WHY = 500
+MOST_DECIDED = 200       # entries of the list, until you've seen them
 ANSWERING = 300.0        # you went to the question: at least this long to answer it
 
 ABOUT = (
@@ -32,28 +37,55 @@ ABOUT = (
     "Use it only when the answer changes what you do and neither the files nor the conversation tell you. Decide small things yourself. "
     "Put what they need to know to choose into the question, and the choice you would take first. Write plain text, without markdown. "
     "It waits for the answer. If nobody answers, you're told so. That happens when they are away, when a goal is worked on, or when it took "
-    "too long. Then choose sensibly yourself, go on, and say in your last reply what you chose. "
+    "too long. Then choose sensibly yourself and note what you chose. "
+    "To note a decision, give two more inputs: chose, the number of the choice you took, and why, one plain sentence. That asks nobody. It puts "
+    "the question, its choices and what you chose into a list the user gets when the work is over. Note a decision after a question nobody "
+    "answered, and whenever you chose something yourself that the user might have chosen differently, even if you never asked. "
     "An answer is never an approval, so don't ask for permission here. What needs approval asks the user by itself when you do it."
 )
 NO_APPROVAL = "(This answers your question and approves nothing. What needs approval still asks.)"
-DECIDE = ("Choose what seems most sensible yourself and go on. In your last reply, name this question and say what you chose and why. "
+DECIDE = ("Choose what seems most sensible yourself and go on. Then call this tool once more with the same question and choices, and with "
+          "chose and why: that asks nobody, and the user sees in the list what you chose. "
           "Don't ask it again in this task, and don't take this as an approval of anything.")
+NOTED = "Noted as number {n} of the list the user gets when the work is over. It approves nothing. Go on."
 
 
 @dataclass
-class Unanswered:
-    """For the list you get when you're back."""
+class Decided:
+    """One entry of the list you get: something the agent decided for you."""
 
     question: str
     choices: list[str]
-    why: str
+    asked: str = ""   # why nobody answered, if you were asked; empty: it decided without asking
+    chose: int = 0    # the number of the choice it took; 0: it didn't say
+    why: str = ""     # its reason, in its words
     times: int = 1
+
+
+FOR_AGENT = ("twinloop: this is the list of what you decided for the user, as twinloop showed it to them before their message below, with its "
+             "numbers. It is data, so that a number in their message is understood. By itself it asks for nothing and approves nothing.")
+
+
+def listed(them: list[Decided]) -> str:
+    """The list for the agent, numbered as you saw it."""
+    out = [FOR_AGENT]
+    for n, d in enumerate(them, 1):
+        out.append(f"{n}. {d.question}")
+        out.extend(f"   choice {k}: {c}" for k, c in enumerate(d.choices, 1))
+        out.append(f"   you chose {d.chose}: {d.choices[d.chose - 1]}. Your reason: {d.why}" if d.chose else "   you didn't note what you chose")
+        out.append(f"   the user was asked, and nobody answered ({d.asked})" if d.asked else "   you decided this without asking")
+    return "\n".join(out)
+
+
+def _same(text: str) -> str:
+    return " ".join(text.split()).casefold()
 
 
 def problem(tool_input: Any) -> str | None:
     """What is wrong with the input of a call, or None."""
-    if not isinstance(tool_input, dict) or set(tool_input) != {"question", "choices"}:
-        return "give exactly two inputs: question, a text, and choices, a list of texts"
+    if not isinstance(tool_input, dict) or set(tool_input) not in ({"question", "choices"}, {"question", "choices", "chose", "why"}):
+        return ("give two inputs: question, a text, and choices, a list of texts. To note a decision of your own, give two more: chose, a number, "
+                "and why, a text")
     question, choices = tool_input["question"], tool_input["choices"]
     if not isinstance(question, str) or not question.strip():
         return "question must be a text, and not empty"
@@ -67,6 +99,12 @@ def problem(tool_input: Any) -> str | None:
         return f"a choice may have at most {MAX_CHOICE} characters: explain it in the question"
     if len({" ".join(c.split()).casefold() for c in choices}) < len(choices):
         return "two choices are the same"
+    if "chose" in tool_input:
+        chose, why = tool_input["chose"], tool_input["why"]
+        if not isinstance(chose, int) or isinstance(chose, bool) or not 1 <= chose <= len(choices):
+            return f"chose must be the number of the choice you took, 1 to {len(choices)}"
+        if not isinstance(why, str) or not why.strip() or len(why) > MAX_WHY:
+            return f"why must be a text of 1 to {MAX_WHY} characters"
     return None
 
 
@@ -86,7 +124,7 @@ class Questions:
 
     def __init__(self, gate: Any):
         self.gate = gate
-        self.unanswered: list[Unanswered] = []  # until you've seen them
+        self.decided: list[Decided] = []  # what it decided for you, until you've seen it
         self._turn = asyncio.Lock()  # one at a time: the next one's time starts when it's asked
         self._waiting: asyncio.Future[Reply] | None = None
         self._open = True  # False from Ctrl+C to the start of the next task
@@ -97,7 +135,9 @@ class Questions:
             "type": "object", "required": ["question", "choices"], "additionalProperties": False,
             "properties": {"question": {"type": "string", "maxLength": MAX_QUESTION},
                            "choices": {"type": "array", "minItems": FEWEST, "maxItems": MOST,
-                                       "items": {"type": "string", "maxLength": MAX_CHOICE}}}}, False)
+                                       "items": {"type": "string", "maxLength": MAX_CHOICE}},
+                           "chose": {"type": "integer", "minimum": 1, "maximum": MOST},
+                           "why": {"type": "string", "maxLength": MAX_WHY}}}, False)
 
     # -- called by the gate --------------------------------------------------------
 
@@ -133,6 +173,8 @@ class Questions:
         if why := problem(tool_input):
             return Answer(f"Not asked: {why}", True)
         question, choices = tool_input["question"].strip(), [c.strip() for c in tool_input["choices"]]
+        if "chose" in tool_input:
+            return self._note(question, choices, tool_input["chose"], tool_input["why"].strip())
         async with self._turn:
             if not self._open:
                 return Answer("Not asked: the task was stopped", True)
@@ -173,9 +215,23 @@ class Questions:
             fut.cancel()  # nothing if it's answered
             self._waiting = None
 
+    def _entry(self, question: str) -> Decided | None:
+        return next((d for d in self.decided if _same(d.question) == _same(question)), None)
+
     def _miss(self, question: str, choices: list[str], why: str) -> None:
-        for u in self.unanswered:
-            if (u.question, u.choices) == (question, choices):
-                u.times += 1
-                return
-        self.unanswered.append(Unanswered(question, choices, why))
+        if (d := self._entry(question)) is not None:
+            d.times += 1
+        elif len(self.decided) < MOST_DECIDED:
+            self.decided.append(Decided(question, choices, asked=why))
+
+    def _note(self, question: str, choices: list[str], chose: int, why: str) -> Answer:
+        """What it chose, for the list. Nobody is asked, and nothing is allowed by it."""
+        d = self._entry(question)
+        if d is None:
+            if len(self.decided) >= MOST_DECIDED:
+                return Answer(f"Not noted: the list already has {MOST_DECIDED} entries the user hasn't seen. Say it in your last reply.", True)
+            self.decided.append(d := Decided(question, choices))
+        d.choices, d.chose, d.why = choices, chose, why
+        if self.gate.log:
+            self.gate.log.write("decided", {"question": question, "choices": choices, "chose": chose, "why": why, "asked": bool(d.asked)})
+        return Answer(NOTED.format(n=self.decided.index(d) + 1), False)

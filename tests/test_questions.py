@@ -111,7 +111,7 @@ async def test_the_answers_the_agent_gets(asking):
     said = [await asking.use(TOOL, DB, user) for _ in range(3)]
     assert "chose 2: PostgreSQL" in said[0].text and "own words: use files" in said[1].text and "leaves this to you" in said[2].text
     assert not any(a.error for a in said) and "approves nothing" in said[0].text and "approves nothing" in said[1].text
-    assert asking.questions.unanswered == [] and not user.approvals
+    assert asking.questions.decided == [] and not user.approvals
 
 
 # -- it can never approve anything -----------------------------------------------------------
@@ -225,7 +225,7 @@ async def test_the_command_line_sets_it_up(proj, tmp_path, monkeypatch):  # noqa
 
 
 def told_to_decide(text):
-    return "Nobody answered" in text and "Choose what seems most sensible" in text and "say what you chose" in text
+    return "Nobody answered" in text and "Choose what seems most sensible" in text and "with chose and why" in text
 
 
 @needs_bwrap
@@ -239,7 +239,7 @@ async def test_no_answer_in_time(asking, log):
     assert "no answer in time" in text
     late = text[text.index("I chose SQLite."):]  # the list comes last, where you look when you're back
     assert "nobody answered" in late and "Which database?" in late and "PostgreSQL" in late
-    assert asking.questions.unanswered == []  # you've seen it
+    assert asking.questions.decided == []  # you've seen it
 
 
 @needs_bwrap
@@ -248,7 +248,7 @@ async def test_away_asks_nobody_and_lists_it_when_you_are_back(asking, log):
     await asyncio.wait_for(ui.loop(), 20)
     gone, back, again = out.getvalue().split("welcome back")
     assert all(told_to_decide(t) and "away" in t for t in results(ui))
-    assert "The agent asks you" not in gone and "asked 1 question while you're away" in gone and "decides itself" in gone
+    assert "The agent asks you" not in gone and "decided 1 thing for you while you're away" in gone and "decides itself" in gone
     assert "Which database?" in back and "2x" in back and "Which database?" not in again
 
 
@@ -261,7 +261,7 @@ async def test_leaving_while_it_waits(asking):
     asking.set_away(True)
     user.seen[0].answer(Reply("chose", choice=1))  # too late
     assert told_to_decide((await asyncio.wait_for(asked, 2)).text) and user.seen[0].over
-    assert [u.question for u in asking.questions.unanswered] == ["Which database?"]
+    assert [u.question for u in asking.questions.decided] == ["Which database?"]
     asking.set_away(False)
     user.replies = [Reply("chose", choice=1)]
     assert "chose 1" in (await asking.use(TOOL, DB, user)).text
@@ -276,7 +276,7 @@ async def test_a_goal_asks_nobody_and_lists_it_at_the_end(asking, log):
     assert "goal reached" in text and "The agent asks you" not in text
     assert told_to_decide(results(ui)[0]) and "goal" in results(ui)[0]
     assert "nobody answered" in text[text.index("goal reached"):] and "Which database?" in text[text.index("goal reached"):]
-    assert asking.questions.unanswered == []
+    assert asking.questions.decided == []
 
 
 @needs_bwrap
@@ -290,7 +290,7 @@ async def test_stopping_the_task_ends_the_question_and_those_behind_it(asking):
     asking.deny_pending()
     said = await asyncio.wait_for(asyncio.gather(*asked), 2)
     assert all(a.error and "stopped" in a.text for a in said) and len(user.seen) == 1
-    assert asking.questions.unanswered == []
+    assert asking.questions.decided == []
     asking.start_run()
     user.replies = [Reply("left")]
     assert not (await asking.use(TOOL, DB, user)).error
@@ -402,7 +402,7 @@ async def test_messages_and_away_work_while_it_waits(asking, log):
 @needs_bwrap
 async def test_ctrl_c_while_it_waits(asking, log):
     ui, out = await play(asking, log, Asked(["go"], [INTERRUPT], ["1"]), UseTool(TOOL, DB), Say("never"))
-    assert "cancelled" in out and "never" not in out and "you chose" not in out and asking.questions.unanswered == []
+    assert "cancelled" in out and "never" not in out and "you chose" not in out and asking.questions.decided == []
 
 
 @pytest.fixture
