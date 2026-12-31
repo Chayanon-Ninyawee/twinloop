@@ -336,18 +336,18 @@ def test_live_rows_show_thinking_tool_and_queue():
     assert "Thinking…" in rows(r)[-1] and len(rows(r)) == 2
     r.thinking_delta("one\ntwo\n**three** \x1b[2J\n\nfour\nfive\nsix\n")
     got = rows(r)
-    assert got[1:6] == ["  two", "  three \\x1b[2J", "  four", "  five", "  six"] and "Thinking…" in got[6]
+    assert got[1:6] == ["│ two", "│ three \\x1b[2J", "│ four", "│ five", "│ six"] and "Thinking…" in got[6]
     r.tool_request(ToolRequest("1", "Bash", {"command": "pytest -q"}))
-    assert "  four" in rows(r) and "Running Bash pytest -q…" in rows(r)[-1]  # it stays readable meanwhile
+    assert "│ four" in rows(r) and "Running Bash pytest -q…" in rows(r)[-1]  # it stays readable meanwhile
     r.tool_result(ToolResult("1", "ok"))
     r.thinking_delta("")
-    assert "  four" in rows(r) and "Thinking…" in rows(r)[-1]  # until there's new text
+    assert "│ four" in rows(r) and "Thinking…" in rows(r)[-1]  # until there's new text
     r.thinking_delta("new")
-    assert "  new" in rows(r) and "  four" not in rows(r)
+    assert "│ new" in rows(r) and "│ four" not in rows(r)
     r.text_delta("Hello")
-    assert "  new" in rows(r) and "Hello" in rows(r) and "Working…" in rows(r)[-1]
+    assert "│ new" in rows(r) and "│ Hello" in rows(r) and "Working…" in rows(r)[-1]
     r.text("Hello")
-    assert "  new" in rows(r) and "Hello" not in rows(r)
+    assert "│ new" in rows(r) and "│ Hello" not in rows(r)
     r.queued = ["first\nline", "b", "c", "d"]
     assert [x.strip() for x in rows(r)[-5:]] == ["you ↳ queued 1 of 4: first", "line", "you ↳ queued 2 of 4: b",
                                                    "you ↳ queued 3 of 4: c", "you ↳ queued 4 of 4: d"]
@@ -390,15 +390,15 @@ def test_repeated_edits_become_one_line_with_a_count(parallel):
     r.tool_request(edit(9, "b.md"))  # another file: the first line is final
     assert out.getvalue() == "⏺ Edit  a.md  ×3\n" and rows(r)[0] == "⏺ Edit  b.md"
     r.text("Done.")
-    assert out.getvalue().split() == "⏺ Edit a.md ×3 ⏺ Edit b.md Done.".split()
+    assert out.getvalue().split() == "⏺ Edit a.md ×3 ⏺ Edit b.md │ Done.".split()
 
 
 def test_a_failed_edit_is_never_hidden_in_a_count():
     r, out = live([edit(0), ToolResult("0", "ok"), edit(1), ToolResult("1", "no match", is_error=True),
                    edit(2), ToolResult("2", "fine")])
     r.stop_activity()
-    assert out.getvalue().splitlines() == ["⏺ Edit  a.md", "  ⎿ ok", "⏺ Edit  a.md", "  ⎿ ✗ no match",
-                                           "⏺ Edit  a.md", "  ⎿ fine"]
+    assert out.getvalue().splitlines() == ["⏺ Edit  a.md", "  │ ok", "⏺ Edit  a.md", "✗ │ no match",
+                                           "⏺ Edit  a.md", "  │ fine"]
 
 
 def test_repeated_commands_count_only_with_the_same_output():
@@ -406,10 +406,10 @@ def test_repeated_commands_count_only_with_the_same_output():
         return [ToolRequest(str(i), "Bash", {"command": "make"}), ToolResult(str(i), text)]
 
     r, out = live(sh(0, "busy") + sh(1, "busy") + sh(2, "ready"))
-    assert out.getvalue() == "⏺ Bash  make  ×2\n  ⎿ busy\n"
-    assert rows(r)[:2] == ["⏺ Bash  make", "  ⎿ ready"]  # its output is on the screen right away
+    assert out.getvalue() == "⏺ Bash  make  ×2\n  │ busy\n"
+    assert rows(r)[:2] == ["⏺ Bash  make", "  │ ready"]  # its output is on the screen right away
     r.line("next")
-    assert out.getvalue().endswith("⏺ Bash  make\n  ⎿ ready\nnext\n")
+    assert out.getvalue().endswith("⏺ Bash  make\n  │ ready\nnext\n")
 
 
 def test_repeats_in_a_continued_conversation_are_counted_too():
