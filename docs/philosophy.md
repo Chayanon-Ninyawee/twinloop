@@ -15,6 +15,41 @@ wrong, however useful it looks. How the parts are built is in
 4. **You never have to watch the agent. You look at its work once, when you
    take it as your own.**
 
+## Who does what
+
+There are three parties, and each has one role. **The agent acts, twinloop
+carries, you decide.**
+
+| | The agent | twinloop | You |
+|---|---|---|---|
+| Role | acts, inside the world only | carries things across a border, by fixed rules | decide what the rules are, and say yes |
+| Trusted? | no: neither its words nor its work | yes: it is a program you installed, and it uses no model to decide | yes |
+
+**The agent may, without asking:** read, change and delete anything in its copy
+of the project; run any program there; install packages from the known
+registries; commit in the copy's git; use the browser, the screen and a virtual
+machine inside; read the documentation sites; write memory notes; start
+sub-agents that only read.
+
+**The agent may ask for:** another web page or a search, a command on your
+computer, a push, and an answer to a question. It may use what you opened
+(a folder, a program, one exact command, an MCP server) and chooses only when.
+
+**The agent never:** opens or closes a door, changes a setting, sees a key or a
+secret file, works on your real files, decides that a goal is reached, changes
+the check or a frozen file, answers a question in your place, makes a pull
+request, merges, or moves the main branch.
+
+**twinloop, by itself:** copies the project in and the work out, with a backup;
+holds back what would run by itself; runs your check in a fresh box; starts the
+reviewer and the tester; waits for a usage limit; sends the commit you said yes
+to. It never chooses what the work is.
+
+**Only you:** set a goal, its check and its frozen files; open and close doors;
+say yes or no; undo and rewind; start a review and pick what gets fixed; trust
+a skill, a project's instructions or memory changed elsewhere; take what waits;
+merge, make a pull request and release; install a new twinloop.
+
 ## Why: an agent is not a human colleague
 
 Most tools treat an agent like a junior developer: watch each step, approve
