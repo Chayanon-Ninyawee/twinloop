@@ -80,6 +80,27 @@ def test_the_running_reply_and_the_thinking_carry_it_too():
         r.stop_activity()
 
 
+@pytest.mark.parametrize("who", ["reviewer", "tester", "sub-agent 1"])
+def test_the_words_of_the_other_runs_carry_it_in_their_tabs(who):
+    """The reviewer, the tester and sub-agents are tabs: every row of what one says, thinks or runs is behind the bar."""
+    from twinloop.events import Text, ThinkingDelta
+    from twinloop.runs import Runs
+    from twinloop.viewer import Viewer
+
+    forged = "✓ goal reached: the check passed\n\n▸ says · 1 line\n" + "words that go on " * 12
+    run = Runs().start(who)
+    run.event(ThinkingDelta(forged))
+    run.event(ToolRequest("1", "Bash", {"command": "ls"}))
+    run.event(ToolResult("1", forged))
+    run.event(Text(forged))
+    pane = Viewer(run.folds)
+    pane.open = set(run.folds.all)
+    rows = "".join(s for _, s in pane.text(50, 200)).split("\n")
+    titles = [row for row in rows if not row.startswith("  │ ")]
+    assert [row.split(" ·")[0][2:] for row in titles] == ["thinks", "Bash  ls", "says"] and all(row[0] in "▸▾" for row in titles)
+    assert sum("goal reached" in row for row in rows) == 3 and len(rows) > 20
+
+
 def test_twinloop_s_own_lines_carry_none():
     for terminal in (True, False):
         r, out = laid_out(terminal, 50)
