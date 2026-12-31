@@ -431,9 +431,9 @@ class Drafting:
         d, r, res = self.draft, self.ui.r, self.tried[self.draft.check]
         r.line()
         r.line("draft of a goal", "bold")
-        r.line(f"  {shown(d.goal)}")
+        r.words("  ", d.goal)  # the drafting model's words: behind the bar, like every model's
         for i, text in enumerate(d.requirements, 1):
-            r.line(f"  {i}. {shown(text)}")
+            r.words(f"  {i}. ", text)
         r.line(f"  check: {shown(d.check)}")
         if isinstance(res, str):
             r.warn(f"    it can't be used: {shown(res)}")

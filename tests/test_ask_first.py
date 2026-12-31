@@ -48,7 +48,7 @@ async def test_two_questions_with_choices_and_the_answers_are_in_the_goal_i_am_s
     assert "The user chose: whole numbers only" in dr.asked[1] and "The user chose: check_double.py" in dr.asked[1]
     assert "belongs in the requirements" in dr.asked[1] and len(dr.asked) == 2
     shown = text[text.index("draft of a goal"):]
-    assert "1. double() takes whole numbers only" in shown and "2. its test is in check_double.py" in shown and "check: test -e ok" in shown
+    assert "  1. │ double() takes whole numbers only" in shown and "  2. │ its test is in check_double.py" in shown and "check: test -e ok" in shown
     assert "you answered (see that the requirements say the same)" in shown and "→ check_double.py" in shown and "still open" not in shown
     assert text.index("you chose 2") < text.index("trying the draft") and len(records(log, "check_tried")) == 1, "the check is tried once, after the answers"
     assert "goal reached" in text and "1. double() takes whole numbers only" in ui.engine.history[0]

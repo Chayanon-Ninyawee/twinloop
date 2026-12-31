@@ -1297,9 +1297,9 @@ class Repl:
                 self._notes.append(self._lint_stopped(how, len(changes)))
             elif changes:
                 self._notes.append(f"memory cleanup: {len(changes)} file{'s' * (len(changes) != 1)} changed"
-                                   + (f" · {summary}" if summary else "") + f" · {PREFIX}memory undo reverts")
+                                   + (f" · {shown(summary)}" if summary else "") + f" · {PREFIX}memory undo reverts")
             else:
-                self._notes.append("memory cleanup: nothing changed" + (f" · {summary}" if summary else ""))
+                self._notes.append("memory cleanup: nothing changed" + (f" · {shown(summary)}" if summary else ""))
             self._notes += self._after_cleanup(changes)
 
         self._lint = asyncio.ensure_future(go())
@@ -1489,8 +1489,7 @@ class Repl:
                     text = mem.index_text(s).strip()
                     if text and s.name not in mem.untrusted:
                         self.r.line(f"{s.name} index:", "bold")
-                        for line in text.splitlines()[:40]:
-                            self.r.line(f"  {line}")
+                        self.r.words("  ", "\n".join(text.splitlines()[:40]))  # mostly the agent's words
                 self.r.dim(f"  {PREFIX}memory undo · {PREFIX}memory edit [page] · {PREFIX}remember · {PREFIX}forget"
                            " · or edit the files directly")
             elif arg == "review":
@@ -1523,7 +1522,7 @@ class Repl:
         for n, item in enumerate(queue, 1):
             f = item.fact
             self.r.line(f"\n  [{n}/{len(queue)}] {f.scope}:{f.page}", "bold")
-            self.r.line(f"  {f.text[:300]}")
+            self.r.words("  ", f.text[:300])
             self.r.dim(f"  {item.why}" + (f" · src: {', '.join(f.src)}" if f.src else ""))
             ans = await self.read_line("  k keep · d delete · e edit · s skip · q stop ", "approval")
             key = (ans or "q").strip().lower()[:1]
@@ -1562,7 +1561,8 @@ class Repl:
             return
         picks = []
         for s, rel, i, line in hits[:30]:
-            self.r.line(f"  {s.name}:{rel}: {line.strip()[:200]}")
+            self.r.line(f"  {s.name}:{rel}:")
+            self.r.words("  ", line.strip()[:200])
             ans = await self.read_line("  d delete · k keep · q stop ", "approval")
             key = (ans or "q").strip().lower()[:1]
             if key == "d":
