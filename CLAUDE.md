@@ -10,7 +10,7 @@ cli.py ──> ui.Repl ──> session.run_task ──> Engine.run(task) -> asyn
   └─ auth.preflight, log.EventLog, projectdoors (asks for doors), engines.make_engine
 ```
 
-The ideas every change is judged by are in `docs/philosophy.md`: read it before designing a feature.
+The ideas every change is judged by are in `docs/principles.md`: read it before designing a feature.
 How each part works is in `docs/architecture.md` (also "Which tests cover what"), and the box in `docs/box-design.md`: read the
 part you change. A new rule or door gets tests.
 Keep a new rule here under 300 characters: only what must hold. How it works goes into `docs/`.

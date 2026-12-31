@@ -1,19 +1,62 @@
-# The ideas behind twinloop
+# The principles of twinloop
 
 Every change to twinloop is judged by this page. A feature that serves none of
-the four sentences below is not needed, and one that works against them is
+the five principles below is not needed, and one that works against them is
 wrong, however useful it looks. How the parts are built is in
 [`architecture.md`](architecture.md) and [`box-design.md`](box-design.md).
 
-## The four sentences
+## The five principles
 
-1. **The agent lives in a virtual world where it may do anything, because
+1. **Each side does the work that only it can do.**
+2. **The agent lives in a virtual world where it may do anything, because
    nothing there is real.**
-2. **Something becomes real only by crossing a border, and every crossing is a
+3. **Something becomes real only by crossing a border, and every crossing is a
    door that you opened in your settings.**
-3. **A door opens by your yes or by evidence, never by the agent's words.**
-4. **You never have to watch the agent. You look at its work once, when you
-   take it as your own.**
+4. **A door opens by your yes or by evidence, never by the agent's words.**
+5. **You never have to watch the agent. You try its work once, when you take it
+   as your own.**
+
+## What each side is able to do
+
+This is about ability, not about what is allowed. The rights in the next part
+follow from it.
+
+**You can, and the agent cannot:**
+
+- **Know what you want.** You are the only source of the purpose, and only you
+  can tell whether a result is what you meant.
+- **Know what is not written down:** who uses the software, what comes next,
+  what was tried before and why it was dropped.
+- **See the real thing:** the real program on your real computer, with your
+  real accounts, and whether it is pleasant to use.
+- **Judge what is worth it:** what matters, what is good enough, when to stop.
+- **Carry the consequences.** The name, the account and the money are yours.
+- **Be trusted.** You can hold a key. The agent can be turned by any text it
+  reads.
+- **Stay the same person over time,** and notice after weeks that a project
+  drifts.
+
+**The agent can, and you cannot:**
+
+- **Read everything,** the whole code and long logs, in minutes and without
+  getting bored.
+- **Work without getting tired,** at night and in several copies at once.
+- **Try and throw away:** write a thing three ways and keep one.
+- **Be rewound, copied and restarted.**
+- **Do the tedious part completely,** every test and every case, each time.
+- **Be given exactly the knowledge you choose,** such as a reviewer that has
+  heard nothing from the author.
+- **Be recorded completely.**
+
+**Where each is weak.** The agent is wrong with full confidence, doesn't know
+what it doesn't know, and has nothing to lose. You are slow, have little
+attention, stop reading questions that come often, and are sometimes away.
+
+**So:** twinloop asks you only for what only you can give, which is the
+purpose, the unwritten knowledge, a look at the real thing, a judgement of
+worth, and your name under what is shared. It never asks you for reading work,
+which the agent does better. And it should use what only an agent can do:
+being copied, rewound and given chosen knowledge.
 
 ## Who does what
 
@@ -50,21 +93,7 @@ say yes or no; undo and rewind; start a review and pick what gets fixed; trust
 a skill, a project's instructions or memory changed elsewhere; take what waits;
 merge, make a pull request and release; install a new twinloop.
 
-## Why: an agent is not a human colleague
-
-Most tools treat an agent like a junior developer: watch each step, approve
-each command, review its pull request. Those habits were made for humans. An
-agent differs in four ways, and twinloop is built on the differences.
-
-- **Its work is cheap and your attention is not.** It redoes a day of work in
-  minutes. The scarce thing is the time you spend reading and deciding.
-- **Its words are no evidence.** It can be wrong with full confidence, and what
-  it reads can turn it against you. It has no name to lose.
-- **Its work is disposable.** An attempt can be thrown away, started again or
-  run several times at once.
-- **It forgets everything** that isn't written down.
-
-## 1. A virtual world where nothing is real
+## 2. A virtual world where nothing is real
 
 The box is a private copy of the project, and inside it nothing asks. The agent
 edits, builds, tests, commits and breaks things as it likes.
@@ -78,7 +107,7 @@ edits, builds, tests, commits and breaks things as it likes.
 - **The world must hold a bad model too.** Nothing about the box may depend on
   the agent being clever or well meant, so every engine gets the same walls.
 
-## 2. Borders and doors
+## 3. Borders and doors
 
 There are three borders, and work crosses them in this order.
 
@@ -97,7 +126,7 @@ There are three borders, and work crosses them in this order.
 - **What you share is yours.** A pull request is your code under your name. The
   agent makes none, merges nothing and never moves the main branch.
 
-## 3. A yes or evidence, never words
+## 4. A yes or evidence, never words
 
 - **Evidence is what twinloop measured itself.** A goal is reached by the exit
   code of your check in a fresh box. The risk shown beside a question is
@@ -111,15 +140,16 @@ There are three borders, and work crosses them in this order.
 - **Doubt means no.** An error, a timeout, a missing answer and an unclear
   answer all refuse.
 
-## 4. No watching, one look
+## 5. No watching, one try
 
 - **Undo comes before asking.** Because work is disposable, a backup is worth
   more than a question. Every change to the project can be taken back.
 - **Reading is welcome and never required for safety.** Nothing that is safe in
   the world becomes unsafe because you didn't read it.
-- **The one look is at the last border.** Before you merge or release, the work
-  is still only a branch. twinloop's part is to make that look short: what
-  changed, which tests changed, and which files decide what runs.
+- **The one try is at the last border.** Before you merge or release, the work
+  is still only a branch. You use the result and say whether it is what you
+  wanted. twinloop's part is to make that short: what changed, which tests
+  changed, and which files decide what runs.
 - **You can be away.** Goals run, wait for a usage limit and queue up without
   you, and a list tells you afterwards what was decided in your absence.
 
@@ -132,24 +162,25 @@ There are three borders, and work crosses them in this order.
 - **Limits are settings.** A number that can stop your work is yours to change.
 - **Understood comes before short**, in everything written for you.
 
-## What the ideas ask for that isn't built
+## What the principles ask for that isn't built
 
 - **The clean test run inside the world.** Today the tests on a clean machine
   run only at GitHub, so the agent's work has to leave to be tested there. A
-  fresh box or the virtual machine should run the same job (sentence 1).
+  fresh box or the virtual machine should run the same job (principle 2).
 - **A door that opens by a setting plus evidence.** The first case is pushing a
   branch after a reached goal, as a backup. It needs a name and one set of
-  rules, not a special case (sentence 3).
+  rules, not a special case (principle 4).
 - **A short last look.** The report of a goal names changed tests, and
   `:review` reads the changes. Nothing yet gathers what is worth your eyes
-  before a merge into one place (sentence 4).
+  before a merge into one place (principle 5).
 - **Attention is never counted.** Nothing shows how many questions a task cost
-  you (sentence 4).
-- **Disposable work is hardly used.** One box makes one attempt at a time.
+  you (principle 5).
+- **What only an agent can do is hardly used.** One box makes one attempt at a
+  time, and nothing tries a task several ways and keeps the best (principle 1).
 
 ## What doesn't fit
 
 - **`--no-box`** works on the real computer and asks before each change. That is
-  watching, the opposite of sentences 1 and 4. It exists for work on the system
+  watching, the opposite of principles 2 and 5. It exists for work on the system
   itself, which no copy can stand in for. It stays an exception that you choose
   each time. Whether it should grow at all is open.
