@@ -330,7 +330,7 @@ def test_reply_lines_stay_separate():
     out = io.StringIO()
     Renderer(out).text("roses are red\nviolets are blue\n\n- one\n- two")
     lines = [l.strip() for l in out.getvalue().splitlines() if l.strip()]
-    assert lines[:2] == ["roses are red", "violets are blue"]
+    assert lines[:2] == ["│ roses are red", "│ violets are blue"]
 
 
 def test_escape_sequences_in_tool_output_are_shown_not_sent():
@@ -384,8 +384,10 @@ def test_on_a_terminal_lines_break_between_words():
     r.line("  twinloop says " + WIDE, "dim")
     rows = plain(out).split("\n")
     assert len(rows) > 12 and all(len(row) <= 40 for row in rows)
-    assert all(part in ("word", "end.", "•", "twinloop", "says") for row in rows for part in row.split()), "no word is cut"
-    paragraph = rows[:rows.index("")]
+    assert all(part in ("word", "end.", "•", "twinloop", "says", "│") for row in rows for part in row.split()), "no word is cut"
+    theirs = rows[:next(n for n, row in enumerate(rows) if "twinloop" in row)]
+    assert theirs and all(row.startswith("│") for row in theirs) and not any(row.startswith("│") for row in rows[len(theirs):]), "the bar is before every row of the reply, and before none of twinloop's"
+    paragraph = rows[:rows.index("│")]
     assert all(row == row.rstrip() for row in paragraph), "and no spaces of ours at the end, which you would copy"
 
 
@@ -393,7 +395,7 @@ def test_a_file_or_a_pipe_gets_a_paragraph_as_one_line():
     r, out = laid_out(False)
     r.text(WIDE)
     r.line("  twinloop says " + WIDE)
-    assert out.getvalue() == WIDE + "\n  twinloop says " + WIDE + "\n"
+    assert out.getvalue() == "│ " + WIDE + "\n  twinloop says " + WIDE + "\n"
 
 
 def test_a_code_block_copies_as_it_was_written():
@@ -403,17 +405,17 @@ def test_a_code_block_copies_as_it_was_written():
     r, out = laid_out(True)
     r.text("Before.\n\n```python\n" + code + "\n```\n\nAfter.")
     raw = out.getvalue()
-    assert plain(out) == "Before.\n\n" + code.expandtabs(4) + "\n\nAfter.\n", "nothing in front, no line breaks or spaces of ours"
+    assert plain(out) == "│ Before.\n│\n" + code.expandtabs(4) + "\n│\n│ After.\n", "nothing in front of the code, no line breaks or spaces of ours"
     red, green, blue = (int(look.CODE[1][i:i + 2], 16) for i in (1, 3, 5))
     behind = f"48;2;{red};{green};{blue}m"
-    block = raw[raw.index("Before.") + 9:raw.index("After.") - 1]
+    block = raw[raw.index("\n", raw.index("\n", raw.index("Before.")) + 1) + 1:raw.rindex("\n", 0, raw.rindex("\n", 0, raw.index("After.")))]
     assert block.count(behind + render.ERASE_TO_END) == 3, "each line's background goes on to the edge, without spaces"
     assert all(behind in part for part in block.split("\x1b[0m") if part.strip("\n")), "all of it has the background"
     assert render.ERASE_TO_END not in raw.replace(block, "")
 
     r, out = laid_out(False)
     r.text("```\n" + code + "\n```")
-    assert out.getvalue() == code.expandtabs(4) + "\n", "a file gets no codes at all"
+    assert out.getvalue() == "".join(f"│ {row}".rstrip() + "\n" for row in code.expandtabs(4).split("\n")), "a file gets no codes at all, so the bar is the mark there"
 
     r, out = laid_out(True)
     r.console.no_color = True

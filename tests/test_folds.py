@@ -31,23 +31,23 @@ def shown(tool, output, error=False, inp=None):
 
 def test_a_command_shows_its_end_and_a_file_only_its_size():
     lines, r = shown("Bash", ROWS)
-    assert lines == ["  ⎿ … 97 earlier lines · :show", "    row 98", "    row 99", "    row 100"]
+    assert lines == ["  ⎿ … 97 earlier lines · :show", "  │ row 98", "  │ row 99", "  │ row 100"]
     assert r.folds.items[0].text == ROWS and r.folds.items[0].title == "Bash  x"
     lines, r = shown("Read", ROWS, inp={"file_path": "a.py"})
     assert lines == ["  ⎿ 100 lines · :show"] and r.folds.items[0].title == "Read  a.py"
     lines, _ = shown("WebFetch", ROWS)
-    assert lines == ["  ⎿ row 1", "    row 2", "    row 3", "    … 97 more lines · :show"]
+    assert lines == ["  │ row 1", "  │ row 2", "  │ row 3", "    … 97 more lines · :show"]
 
 
 def test_an_error_shows_more():
     lines, r = shown("Bash", ROWS, error=True)
-    assert len(lines) == 9 and lines[-1] == "    row 100" and r.folds.items[0].error
-    assert "    row 1" not in lines and shown("Read", ROWS, error=True)[0][0] == "  ⎿ ✗ row 1"
+    assert len(lines) == 9 and lines[-1] == "  │ row 100" and r.folds.items[0].error
+    assert "  │ row 1" not in lines and shown("Read", ROWS, error=True)[0][0] == "✗ │ row 1"
 
 
 def test_short_output_is_not_folded_and_a_cut_line_says_so():
     lines, r = shown("Bash", "a\nb\nc\nd")
-    assert lines == ["  ⎿ a", "    b", "    c", "    d"] and not r.folds.items
+    assert lines == ["  │ a", "  │ b", "  │ c", "  │ d"] and not r.folds.items
     lines, r = shown("Bash", "x" * 5000 + "END")
     assert "long lines are cut · :show" in lines[0] and r.folds.items[0].text.endswith("END")
 

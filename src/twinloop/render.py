@@ -31,7 +31,7 @@ from twinloop.browser import SAVED
 from twinloop.engines.base import ModelInfo
 from twinloop.events import (ApprovalNeeded, Done, Error, Event, MessageRead, QuestionAsked, Text as TextEv, ToolRequest, ToolResult,
                              Usage, reset_time)
-from twinloop.folds import Fold, Folds
+from twinloop.folds import Fold, Folds, wrapped
 from twinloop.policy_paths import shown as shown_name
 from twinloop.review import HIDDEN as HIDES_TEXT
 from twinloop.tail import Tail
@@ -157,6 +157,73 @@ def _drawn(style: Any) -> bool:
 
 
 ERASE_TO_END = "\x1b[K"  # in the color that is on: the block reaches the edge without spaces that would be copied
+BAR = "│ "  # the mark: before every screen line of text that isn't twinloop's own (a model's words, a program's output)
+CODE_ROW = Segment("", Style(meta={"twinloop": "code"}))  # before a line of a code block that is shown as typed: nothing visible
+
+
+def has_backgrounds(console: Console) -> bool:
+    """Can a code block be told by its background here? Else its lines get the bar too."""
+    return bool(console.is_terminal and not console.no_color and console.color_system is not None)
+
+
+class _Marked:
+    """A model's words: the bar before every line on the screen, so that none
+    of it can pass for a line of twinloop's own. A code block keeps nothing in
+    front of its lines, so that what you copy is what was written: there the
+    mark is its background, which reaches from edge to edge and which no line
+    of twinloop's has. Where no background can be drawn, its lines get the bar
+    too, broken by us so that every row has one."""
+
+    def __init__(self, inner: Any, lead: str = ""):
+        self.inner, self.lead = inner, lead
+
+    def __rich_console__(self, console: Console, options: Any) -> Any:
+        bar = Segment(self.lead + BAR, Style(dim=True))
+        room = max(12, options.max_width - len(self.lead + BAR))
+        backgrounds = has_backgrounds(console)
+        lines = list(Segment.split_lines(console.render(self.inner, options.update(width=room))))
+        while lines and not "".join(s.text for s in lines[-1] if not s.control).strip():
+            lines.pop()
+        for line in lines:
+            code = any(s is CODE_ROW for s in line)
+            whole = bool(line) and line[0] is CODE_ROW  # not inside a list or a quote, which put something before it
+            line = [s for s in line if s is not CODE_ROW]
+            if whole and backgrounds:
+                yield from line
+                yield Segment.line()
+                continue
+            rows = [line]
+            if code and console.is_terminal:  # no background to tell it by: every row of a long line needs the bar
+                rows = _folded(line, room)
+            for row in rows:
+                yield bar if any(s.text.strip() for s in row if not s.control) else Segment((self.lead + BAR).rstrip(), Style(dim=True))
+                yield from row
+                yield Segment.line()
+
+
+def _folded(line: list[Segment], width: int) -> list[list[Segment]]:
+    """One long line as rows of at most this width, cut anywhere: nothing is lost."""
+    from rich.cells import cell_len
+
+    rows: list[list[Segment]] = [[]]
+    used = 0
+    for seg in line:
+        if seg.control:
+            continue
+        text = seg.text
+        while text:
+            if used >= width:
+                rows.append([])
+                used = 0
+            part = Segment(text, seg.style).split_cells(width - used)[0] if cell_len(text) > width - used else Segment(text, seg.style)
+            if not part.text:  # a wide character that doesn't fit the rest of the row
+                rows.append([])
+                used = 0
+                continue
+            rows[-1].append(part)
+            used += cell_len(part.text)
+            text = text[len(part.text):]
+    return rows
 
 
 class _Code(CodeBlock):
@@ -181,9 +248,10 @@ class _Code(CodeBlock):
         text = Syntax(code, self.lexer_name, theme=look.CODE[0], background_color=look.CODE[1]).highlight(code)
         text.expand_tabs(4)
         text.rstrip()
-        colors = console.is_terminal and not console.no_color and console.color_system is not None
+        colors = has_backgrounds(console)
         for row in text.split("\n", allow_blank=True):
             row.end = ""
+            yield CODE_ROW
             yield from row.render(console)
             if colors:
                 yield Segment(ERASE_TO_END, text.style if isinstance(text.style, Style) else None, [(ControlType.ERASE_IN_LINE, 0)])
@@ -296,14 +364,23 @@ def preview(text: str, most: int, end: bool = False, prefix: str = "    ") -> tu
     return [prefix + (s if len(s) <= 200 else s[:200] + "…") for s in few], note
 
 
+OUT = "  " + BAR      # before each row of an output
+OUT_FAILED = "✗ " + BAR  # before the first row of one that failed
+OURS = "  ⎿ "          # before a line of twinloop's own about an output: how long it is, that there is none
+
+
 def _result_rows(name: str, ev: ToolResult) -> tuple[list[str], str]:
-    text = ev.output.rstrip() or "(no output)"
+    """The rows of an output, each behind the bar, and what to say about the
+    rest. No rows: the note is all there is to show."""
+    text = ev.output.rstrip()
+    if not text:
+        return [], "✗ failed, without output" if ev.is_error else "(no output)"
     if name in COUNT_ONLY and not ev.is_error and (n := len(text.splitlines())) > 1:
-        return ["  ⎿ "], f"{n} lines"
+        return [], f"{n} lines"
     if name in ("Browser", "Screen", "VM") and not ev.is_error and any(x.startswith(SAVED) for x in text.splitlines()):
-        return ["  ⎿ " + text.splitlines()[0]], "the picture"  # Ctrl+O has where it is
-    rows, note = preview(text, MAX_PREVIEW_LINES if ev.is_error else FEW_LINES, name in ENDS_MATTER)
-    return [("  ⎿ ✗ " if ev.is_error else "  ⎿ ") + rows[0][4:], *rows[1:]], note
+        return [OUT + cut(text.splitlines()[0], 200)], "the picture"  # Ctrl+O has where it is
+    rows, note = preview(text, MAX_PREVIEW_LINES if ev.is_error else FEW_LINES, name in ENDS_MATTER, OUT)
+    return [(OUT_FAILED if ev.is_error else OUT) + rows[0][len(OUT):], *rows[1:]], note
 
 
 LIVE_STYLE = {"reply": "", "thinking": "dim italic", "activity": "cyan", "detail": "dim",
@@ -352,7 +429,7 @@ class Renderer:
         self._partial = ""  # the finished text replaces the live preview
         self._thinking_over()
         self.flush()
-        self.console.print(_Markdown(keep_line_breaks(clean(text)), code_as_typed=True))
+        self.console.print(_Marked(_Markdown(keep_line_breaks(clean(text)), code_as_typed=True)))
 
     def text_over(self) -> None:
         """Reply text ended that isn't printed."""
@@ -436,12 +513,8 @@ class Renderer:
             self._print_calls(run)
 
     def _print_calls(self, run: "list[_Call]") -> None:
-        t = Text("⏺ ", style="cyan")
-        t.append(run[0].name, style="bold cyan")
-        t.append("  " + run[0].what, style="cyan")
-        if len(run) > 1:
-            t.append(f"  ×{len(run)}", style="bold")
-        self.console.print(t)
+        for t in self._call_rows(run[0].name, run[0].what, f"  ×{len(run)}" if len(run) > 1 else ""):
+            self.console.print(t, soft_wrap=True)
         if (result := _result_of(run)) is not None:
             self._print_result(run[0], result)
         for c in run:
@@ -450,30 +523,58 @@ class Renderer:
 
     def _print_result(self, call: _Call, ev: ToolResult) -> None:
         rows, note = _result_rows(call.name, ev)
-        t = Text()
         for row in self._with_note(call.name, rows, note):
-            t.append(row + "\n", style="red" if ev.is_error else "dim")
-        self.console.print(t, end="")
-        if note:
+            self._row(row, "red" if ev.is_error else "dim")
+        if note and rows or note.endswith(" lines"):
             self.folds.add(f"{call.name}  {call.what}".strip(), ev.output, ev.is_error)
 
+    def _row(self, row: str, style: str) -> None:
+        """One row of an output or one line about it. An output's row that is
+        wider than the screen goes on behind the bar, so no screen line of it
+        is without one."""
+        lead = next((x for x in (OUT, OUT_FAILED) if row.startswith(x)), "")
+        if not lead or not self.console.is_terminal:
+            self.console.print(Text(row, style=style), soft_wrap=not self.console.is_terminal)
+            return
+        parts = wrapped(row[len(lead):], max(12, self.console.width - len(OUT) - 1))
+        for n, part in enumerate(parts):
+            self.console.print(Text((lead if n == 0 else OUT) + part, style=style), soft_wrap=True)
+
+    def _call_rows(self, name: str, what: str, count: str = "", dim: bool = False) -> list[Text]:
+        """A tool call: twinloop's line with the tool's name, and what the
+        agent called it with. What doesn't fit goes on behind the bar, because
+        those words are the agent's, and a row of them alone could say anything."""
+        look_ = ("dim cyan", "cyan", "dim cyan") if dim else ("cyan", "bold cyan", "cyan")
+        head = Text("⏺ ", style=look_[0]).append(name, style=look_[1])
+        room = self.console.width - len(OUT) - 1
+        if not self.console.is_terminal or len(name) + 4 + len(what) + len(count) <= self.console.width - 1:
+            return [head.append("  " + what, style=look_[2]).append(count, style="bold")]
+        first = max(8, self.console.width - 1 - len(name) - 4)
+        start = wrapped(what, first)[0]
+        parts = [start, *wrapped(what[len(start):], max(12, room))]
+        rows = [head.append("  " + parts[0], style=look_[2])] + [Text(OUT, style="dim").append(part, style=look_[2]) for part in parts[1:]]
+        if count:
+            rows[-1].append(count, style="bold")
+        return rows
+
     def _with_note(self, name: str, rows: list[str], note: str) -> list[str]:
+        """The rows with twinloop's own line about them: before them if the end is shown, else after."""
         if not note:
             return rows
-        if rows == ["  ⎿ "]:
-            return [f"  ⎿ {note} · {self.unfold}"]
+        if not rows:
+            return [OURS + note + (f" · {self.unfold}" if note.endswith(" lines") else "")]
         note = f"{note} · {self.unfold}"
-        lead = "  ⎿ ✗ " if rows[0].startswith("  ⎿ ✗ ") else "  ⎿ "
-        return [lead + note, "    " + rows[0][len(lead):], *rows[1:]] if name in ENDS_MATTER else [*rows, "    " + note]
+        return [OURS + note, *rows] if name in ENDS_MATTER else [*rows, "    " + note]
 
     def output(self, title: str, text: str, most: int = MAX_PREVIEW_LINES) -> None:
         """The end of a command's output, for a report. The rest is folded."""
-        rows, note = preview(clean(text).strip(), most, end=True)
+        self.flush()
+        rows, note = preview(clean(text).strip() or "(no output)", most, end=True, prefix=OUT)
         if note:
             self.dim(f"    {note} · {self.unfold}")
             self.folds.add(title, text)
         for row in rows:
-            self.dim(row)
+            self._row(row, "dim")
 
     def quote(self, title: str, text: str, most: int = MAX_PREVIEW_LINES, whole: str = "") -> None:
         """What a model says, inside a report of twinloop's own: a bar in
@@ -723,10 +824,10 @@ class Renderer:
         above: list[LiveRow] = []
         if self._thinking.strip() and room > 0:
             text = "\n".join(s for s in self._thinking.replace("**", "").splitlines() if s.strip())
-            above = [[("thinking", "  " + s)] for s in self._tail(text, width - 2, min(room, THINKING_LINES))]
+            above = [[("detail", BAR), ("thinking", s)] for s in self._tail(text, width - len(BAR), min(room, THINKING_LINES))]
             room -= len(above)
         if self._partial and room > 0:
-            above += [[("reply", s)] for s in self._tail(self._partial, width, room)] + [[("", "")]]
+            above += [[("detail", BAR), ("reply", s)] for s in self._tail(self._partial, width - len(BAR), room)] + [[("", "")]]
         return [*held, [("", "")], *above, *below]
 
     def _queued_rows(self, width: int) -> list[str]:
@@ -802,12 +903,12 @@ class Renderer:
         for turn in turns[hidden:]:
             self.line()
             self.user_message(turn.task)
-            last: tuple[Text, int] | None = None  # the latest tool line and how often it came
+            last: tuple[tuple[str, str, bool], int] | None = None  # the latest tool call and how often it came
             for ev in [*turn.events, None]:
                 ev = safe_event(ev) if ev is not None else None  # logs hold untrusted text too
                 if isinstance(ev, ToolRequest):
                     t = self._past_call(ev, turn.approvals.get(ev.id))
-                    if last is not None and last[0] == t and last[0].spans == t.spans:
+                    if last is not None and last[0] == t:
                         last = (t, last[1] + 1)
                         continue
                 elif isinstance(ev, (ToolResult, Usage, ApprovalNeeded, QuestionAsked)):
@@ -815,9 +916,12 @@ class Renderer:
                 else:
                     t = None
                 if last is not None:
-                    if last[1] > 1:
-                        last[0].append(f"  ×{last[1]}", style="bold")
-                    self.console.print(last[0])
+                    (name, what, denied), times = last
+                    rows = self._call_rows(name, what, f"  ×{times}" if times > 1 else "", dim=True)
+                    if denied:
+                        rows[-1].append("  denied", style="red")
+                    for row in rows:
+                        self.console.print(row, soft_wrap=True)
                 last = (t, 1) if t is not None else None
                 if isinstance(ev, TextEv):
                     self.text(ev.text)
@@ -843,13 +947,8 @@ class Renderer:
             self.line(f"■ goal not reached: {cut(why, 500)} · {' · '.join(facts)}", "bold yellow")
 
     @staticmethod
-    def _past_call(ev: ToolRequest, ok: bool | None) -> Text:
-        t = Text("⏺ ", style="dim cyan")
-        t.append(ev.name, style="cyan")
-        t.append("  " + summarize_input(ev.name, ev.input, 120), style="dim cyan")
-        if ok is False:
-            t.append("  denied", style="red")
-        return t
+    def _past_call(ev: ToolRequest, ok: bool | None) -> tuple[str, str, bool]:
+        return ev.name, summarize_input(ev.name, ev.input, 120), ok is False
 
     # -- models ------------------------------------------------------------------
 

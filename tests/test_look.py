@@ -144,7 +144,7 @@ def test_my_messages_are_blocks_and_nothing_else_is(start):
     for other in ("I am not you", "me neither", "quoted", "A heading", "you ❯ │ cell" if "you ❯ │ cell" in t.screen else "cell"):
         assert not marked(line(t, other)), other
     # A code block has a background of its own, up to the edge, and nothing in front of its text.
-    assert text(code) == "you ❯ nor me"
+    assert text(code) == ("│ " if t.plain else "") + "you ❯ nor me", "without colors there is no background to tell it by, so it has the bar"
     behind = {dict(getattr(c, "look", ())).get("bg") for c in code}
     assert behind == {None} if t.plain else len(behind) == 1 and behind != {None} and behind != {look_of_mine["bg"]}
     check_plain(t)

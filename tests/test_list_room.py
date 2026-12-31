@@ -97,7 +97,7 @@ def test_a_command_from_the_list_prints_after_what_was_covered(start):
     rows = t.everything.split("\n")
     asked = [n for n, row in enumerate(rows) if row.startswith(" you ❯ again ")]
     assert [rows[n] for n in asked] == [f" you ❯ again {i}" for i in range(8)], "each once, in their order"
-    assert rows[asked[-1] + 1:asked[-1] + 5] == ["Hi.", "✓ completed  fake-small · 1.6k in · 1 out", "", ":help"]
+    assert rows[asked[-1] + 1:asked[-1] + 5] == ["│ Hi.", "✓ completed  fake-small · 1.6k in · 1 out", "", ":help"]
     assert len(t.screen.split("\n")) == ROWS
 
 
@@ -118,9 +118,9 @@ def test_output_that_comes_while_the_list_is_open(start):
     t.send("\x1b")
     t.box()
     rows = [row for row in t.everything.split("\n")]
-    for once in ("Looking.", "All finished.", "  :help      list commands", "  :exit      quit"):
+    for once in ("│ Looking.", "│ All finished.", "  :help      list commands", "  :exit      quit"):
         assert sum(row.startswith(once) for row in rows) == 1, once
-    order = [next(n for n, row in enumerate(rows) if row.startswith(what)) for what in ("  :exit      quit", "Looking.", "All finished.")]
+    order = [next(n for n, row in enumerate(rows) if row.startswith(what)) for what in ("  :exit      quit", "│ Looking.", "│ All finished.")]
     assert order == sorted(order)
     assert "" not in rows[order[0]:order[2]], "no empty rows between them"
 
@@ -227,9 +227,9 @@ def test_the_box_stays_in_the_last_rows_when_the_lines_above_it_go_away(start):
     t.send("next\x13")
     t.until(" you ❯ next")
     t.box(times=6)
-    said = [row for row in t.everything.split("\n") if row.strip() and not row.startswith((" INSERT", "╭", "│", "╰", "  thought", "⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"))]
+    said = [row for row in t.everything.split("\n") if row.strip() and not (row.startswith("│") and row.endswith("│")) and not row.startswith((" INSERT", "╭", "╰", "  thought", "⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"))]
     at = said.index(" you ❯ again 0")
-    one = [" you ❯ again {}", "⏺ Read  a.py", "  ⎿ ok", "Short."]
+    one = [" you ❯ again {}", "⏺ Read  a.py", "  │ ok", "│ Short."]
     for i in range(4):
         assert said[at + 5 * i:at + 5 * i + 4] == [s.format(i) for s in one], "every row once, in order"
         assert said[at + 5 * i + 4].startswith("✓ completed")
