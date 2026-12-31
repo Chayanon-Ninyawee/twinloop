@@ -137,7 +137,7 @@ async def test_yes_saves_and_starts(gate, proj, log):
     ui, out, dr = drafting(gate, log, [UseTool("Read", {"file_path": "src/a.py"}), reply()], lines=["y"])
     await ui.command(":goal double things")
     text = out.getvalue()
-    for part in ("Add double()", "1. double(2) is 4", "2. it has a test", "check: test -e ok", "it fails now (exit 1)", "freeze: run.sh", "goal reached"):
+    for part in ("  │ Add double()", "  1. │ double(2) is 4", "  2. │ it has a test", "check: test -e ok", "it fails now (exit 1)", "freeze: run.sh", "goal reached"):
         assert part in text, part
     assert "double things" in dr.asked[0] and len(dr.asked) == 1
     assert "2. it has a test" in ui.engine.history[0] and "test -e ok" in ui.engine.history[0] and "froze these files: run.sh" in ui.engine.history[0]
