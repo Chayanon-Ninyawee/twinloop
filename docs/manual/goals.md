@@ -205,7 +205,7 @@ never start with one. So a line without a bar is twinloop's, whatever the lines 
 - **A code block in a reply has no bar, so that you can copy it with the mouse exactly as written.** You know it by its background, which
   goes to the edge of the screen and which nothing of twinloop's has. Where no background can be drawn (`NO_COLOR`, a pipe, a file),
   code lines get the bar.
-- Inside one of twinloop's own sentences there can be a name the agent chose, such as a file name or a command. It is always on one line
+- Inside one of twinloop's own sentences there can be a name the agent chose, such as a file name or a command. It stays on one line
   that starts with twinloop's words.
 
 ### What the agent decided for you
