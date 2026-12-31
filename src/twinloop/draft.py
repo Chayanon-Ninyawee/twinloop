@@ -1,6 +1,8 @@
-"""`:goal draft <idea>`: a goal is written down before anyone works on it.
+"""`:goal <what you want>` without a `check:` line: a goal is written down before anyone works on it.
 
-    you: idea -> an engine that only reads proposes: goal, check, files to freeze, questions
+    you: idea -> an engine that only reads proposes: goal, check, files to freeze, and asks what it would have to guess
+              -> you answer each question: a choice, your own words, or Enter to leave it to the agent
+              -> it writes the draft again with your answers, and may ask what an answer opened
               -> twinloop tries the check once and shows how it ends now
               -> you: make it a goal · edit it · answer or ask for changes · throw it away
 
@@ -9,6 +11,9 @@
   the draft is shown, and only your yes makes anything of it.
 - The check runs in a fresh box whose changes are thrown away
   (gate.try_check), with no more rights than the agent's own commands.
+- An answer to a question is text for the engine, like what you say to a
+  draft. It approves nothing, and the most questions for one goal is yours to
+  set ([goal] max_questions).
 - Until your yes nothing is saved or started. The check and the frozen files
   are this goal's own, as every goal has its own (goal.py).
 """
@@ -26,12 +31,21 @@ from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
+from twinloop import questions as asking
 from twinloop import reviewer
 from twinloop.events import Usage
 from twinloop.policy_paths import shown
 
-MOST = {"requirements": 30, "freeze": 50, "questions": 5}
+MOST = {"requirements": 30, "freeze": 50, "questions": 20}  # questions: in one reply; for one goal it's [goal] max_questions
 MAX_ITEM = 1000  # characters: all of it is shown, so it has to stay readable
+
+
+@dataclass(frozen=True)
+class Ask:
+    """A question for you, as the agent of a task asks them (questions.py)."""
+
+    question: str
+    choices: list[str]
 
 
 @dataclass(frozen=True)
@@ -40,7 +54,7 @@ class Draft:
     requirements: list[str]
     check: str
     freeze: list[str] = field(default_factory=list)
-    questions: list[str] = field(default_factory=list)
+    questions: list[Ask] = field(default_factory=list)
 
     def text(self) -> str:
         """What the agent and the reviewer get as the goal."""
@@ -60,15 +74,26 @@ def _line(value: Any, name: str, most: int = MAX_ITEM) -> str:
     return value
 
 
+def _ask(value: Any) -> Ask:
+    """A question with its choices, held to what a question of a task is held to."""
+    if isinstance(value, Ask):
+        value = asdict(value)
+    if isinstance(value, dict) and set(value) != {"question", "choices"}:
+        value = None  # also not what notes a decision: here it asks
+    if why := asking.problem(value):
+        raise ValueError(f"each of questions must be {{\"question\": \"...\", \"choices\": [\"...\", \"...\"]}}: {why}")
+    return Ask(_line(value["question"], "each question"), [_line(c, "each choice", asking.MAX_CHOICE) for c in value["choices"]])
+
+
 def build(data: Any) -> Draft:
     if not isinstance(data, dict):
         raise ValueError("it must be one JSON object")
-    lists = {}
+    lists: dict[str, Any] = {}
     for name, most in MOST.items():
         items = data.get(name) or []
         if not isinstance(items, list) or len(items) > most:
             raise ValueError(f"{name} must be a list of at most {most}")
-        lists[name] = [_line(x, f"each of {name}") for x in items]
+        lists[name] = [_ask(x) if name == "questions" else _line(x, f"each of {name}") for x in items]
     if not lists["requirements"]:
         raise ValueError("it has no requirements")
     check = data.get("check")
@@ -90,16 +115,29 @@ def parse(text: str) -> Draft:
 # -- what the engine is told ----------------------------------------------------------
 
 FORM = """Reply with exactly one ```json block, and nothing after it:
-{"goal": "one sentence", "requirements": ["..."], "check": "one shell command", "freeze": ["path"], "questions": ["..."]}
+{"goal": "one sentence", "requirements": ["..."], "check": "one shell command", "freeze": ["path"], "questions": [{"question": "...", "choices": ["...", "..."]}]}
 - requirements: a short list. Each is one thing that can be seen to be done or not, in the user's sense, with nothing they didn't ask for.
 - check: one command on one line that exits with 0 only once the goal is reached. It should fail now, for the right reason: for example, name the new test file the agent has to write, and run the project's other tests too, but no test twice: `pytest tests/test_new.py tests` does both, `pytest tests/test_new.py && pytest` runs the new ones twice. It runs in a sandbox without network.
 - freeze: files or folders that exist and decide what the check proves, but that this goal has no reason to change (shared test setup, test settings, existing tests). Never a folder the agent has to add files to.
-- questions: only where the user's answer changes the result and the files don't answer it. Usually none, at most 5."""
+- questions: ask everything where the user's answer changes what gets built and that reading the project doesn't tell you. A wrong guess costs a whole round of work, and an answer now costs nothing. Don't ask what the files answer, and don't ask where every answer leads to the same work. Each question is one plain sentence that the user understands without knowing the code, with 2 to 4 choices, and the choice you would take comes first. The user picks one, answers in their own words, or leaves it to you. An empty list when nothing is open."""
 
 
 def first_prompt(idea: str) -> str:
     return "\n\n".join(["Write a draft of a goal for the user's idea. First read what you need to know in the project: what exists already, "
                         "its conventions, how its tests run.", f"The idea, in the user's words:\n{idea}", FORM])
+
+
+def answers_prompt(answered: list[tuple[Ask, str]], no_more: bool) -> str:
+    """What you answered, as data for the engine: none of it approves anything."""
+    lines = [f"{n}. {q.question}\n   {said}" for n, (q, said) in enumerate(answered, 1)]
+    more = (NO_MORE if no_more else "Ask a new question only if an answer opened one, and never one the user has answered.")
+    return "\n\n".join(["The user answered your questions (what follows from an answer belongs in the requirements, and an answered question "
+                         "goes away):\n" + "\n".join(lines), more, "Write the whole draft again.", FORM])
+
+
+NO_MORE = ("No more questions can be asked for this goal. Decide what is still open yourself, say in the requirements what you chose, and "
+           "leave questions empty.")
+LEFT = "The user leaves this to you: decide it, and say in a requirement what you chose."
 
 
 def change_prompt(said: str, tried: str) -> str:
@@ -154,6 +192,8 @@ async def edit(text: str) -> str:
         return path.read_text(errors="replace")
 
 
+READY = "the agent has questions before the goal starts: Tab shows them (your text is kept)"
+
 # -- from the idea to your answer -----------------------------------------------------------
 
 
@@ -165,6 +205,10 @@ class Drafting:
         self.tried: dict[str, Any] = {}  # check -> how it ended, or why it can't be used
         self._fresh = False              # the engine just wrote it: you may have been typing
         self.missing: list[str] = []     # what it wanted to freeze and isn't there
+        self.asked = 0                   # questions you were asked, against [goal] max_questions
+        self.answers: list[tuple[Ask, str]] = []  # what you answered, in twinloop's words: shown with the draft
+        self._no_more = False            # the engine was told that the limit is reached
+        self._asked_of: Draft | None = None  # the draft whose questions you have seen: never the same ones twice
         self._spent = self._now = 0      # tokens, as in goal.GoalLoop
         self.tokens = 0                  # all of them, once it's over
 
@@ -188,6 +232,10 @@ class Drafting:
         await self._ask(first_prompt(self.idea))
         mine = ""  # what you wrote in the editor, if it can't be used yet
         while self.draft is not None and not ui.exit_requested:
+            if self.draft.questions and self.draft is not self._asked_of and (step := await self._questions()) is not True:
+                if step is None:
+                    return None
+                continue
             if not await self._try():
                 return None
             if said := self._typed():
@@ -213,6 +261,57 @@ class Drafting:
             elif key != "y":
                 return None
         return None
+
+    async def _questions(self) -> bool | None:
+        """Its questions, before the check is tried: the draft changes with
+        your answers. True: nothing more to ask, so the draft is shown. False:
+        it writes the draft again. None: you stopped."""
+        ui, r, most = self.ui, self.ui.r, self.ui.goal_config.max_questions
+        self._asked_of = self.draft  # if no new draft comes of it, this one is shown with what is still open
+        if self.asked < most and not await ui.busy("its questions", ui.when_free(asyncio.sleep(0, True), READY)):
+            return None  # the box was open while you typed in it, so that no letter meant for it answers a question
+        if said := self._typed():  # what you sent while it worked comes first
+            await self._ask(change_prompt(said, ""))
+            return False
+        if self.asked >= most:
+            if self._no_more or not most:
+                return True  # they are shown with the draft, as what it decides itself
+            self._no_more = True
+            r.warn(f"  the limit of {most} questions for one goal is reached (max_questions under [goal] in your settings): "
+                   "the agent decides the rest itself")
+            await self._ask(answers_prompt([], True))
+            return False
+        answered: list[tuple[Ask, str]] = []
+        them = self.draft.questions[:most - self.asked]
+        for n, q in enumerate(them, 1):
+            k = len(q.choices)
+            r.question(q.question, q.choices, f"question {n} of {len(them)} before the goal starts · 1 to {k}, or your own answer and Enter · "
+                                              "Enter alone leaves it to the agent")
+            ui.input.choices = k
+            text = await ui.read_answer(f"1 to {k}, or your own answer: ")
+            if text is None or ui.exit_requested:
+                return None
+            self.asked += 1
+            reply = asking.read(text, q.choices)
+            if reply.how == "chose":
+                r.words(f"  → you chose {reply.choice} ", q.choices[reply.choice - 1], "magenta")
+                said, mine = f"The user chose: {q.choices[reply.choice - 1]}", q.choices[reply.choice - 1]
+            elif reply.how == "said":
+                r.line("  → you answered: " + shown(reply.words), "magenta")
+                said, mine = f"The user answered in their own words: {reply.words}", reply.words
+            else:
+                r.line("  → you leave it to the agent", "magenta")
+                said, mine = LEFT, "left to the agent"
+            answered.append((q, said))
+            self.answers.append((q, mine))
+        ui.log.write("goal_draft_answers", {"answers": [{"question": q.question, "choices": q.choices, "said": said} for q, said in answered]})
+        over = self.asked >= most
+        if over and len(them) < len(self.draft.questions):
+            self._no_more = True
+            r.warn(f"  the limit of {most} questions for one goal is reached (max_questions under [goal] in your settings): "
+                   "the agent decides the rest itself")
+        await self._ask(answers_prompt(answered, self._no_more))
+        return False
 
     async def _key(self, prompt: str) -> str:
         """Empty for Enter, Ctrl+C and the end of the input."""
@@ -350,7 +449,12 @@ class Drafting:
         r.line(f"  freeze: {', '.join(shown(f) for f in d.freeze)}" if d.freeze else "  freeze: nothing")
         if self.missing:
             r.warn(f"    left out, not in the project: {', '.join(shown(f) for f in self.missing)}")
+        if self.answers:
+            r.line("  you answered (see that the requirements say the same):")
+            for q, mine in self.answers:
+                r.words("    ", q.question)
+                r.line(f"      → {shown(mine)}", "magenta")
         if d.questions:
-            r.line("  questions (the agent decides these itself if you don't answer):")
-            for i, text in enumerate(d.questions, 1):
-                r.line(f"    {i}. {shown(text)}", "yellow")
+            r.line("  still open, and not asked (the agent decides these itself; a answers them):")
+            for q in d.questions:
+                r.words("    ", q.question, "yellow")
