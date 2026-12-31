@@ -569,7 +569,10 @@ class Renderer:
     def output(self, title: str, text: str, most: int = MAX_PREVIEW_LINES) -> None:
         """The end of a command's output, for a report. The rest is folded."""
         self.flush()
-        rows, note = preview(clean(text).strip() or "(no output)", most, end=True, prefix=OUT)
+        if not clean(text).strip():
+            self.dim("    it printed nothing")  # twinloop's own words: no bar
+            return
+        rows, note = preview(clean(text).strip(), most, end=True, prefix=OUT)
         if note:
             self.dim(f"    {note} · {self.unfold}")
             self.folds.add(title, text)

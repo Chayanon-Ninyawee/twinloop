@@ -94,6 +94,8 @@ NUDGE = (
 # (gate.max_reading). The defaults; yours are under [approvals].
 READING = 300.0
 MAX_READING = 1800.0
+MAX_RAN = 500  # calls of one tester that are kept for the goal's report
+MAX_RAN_TEXT = 200_000  # characters of what one of them printed
 
 # You said yes to code that changed while you were reading it.
 CHANGED_MEANWHILE = (
@@ -371,6 +373,7 @@ class PermissionGate:
         self.testing = False  # except the tester, which uses the app too: see for_test()
         self.pictures: list[Path] = []  # those it took; it names them by number, from 1
         self.used_app = self.saw_app = False  # a command, browser, screen or VM of its worked; one of the last three
+        self.ran: list[tuple[str, dict[str, Any], str, bool]] = []  # the tester's calls as they ran here: tool, input, what came out, failed
         self.task_only = False  # a sub-agent: engines add nothing of their own to its task either
         self.no_tools = False  # a side question (btw.py): engines offer no tool at all, and every call is refused: see for_side()
         self.guidance = ""  # what such an engine is told instead of BOX_GUIDANCE
@@ -766,7 +769,17 @@ class PermissionGate:
     async def use(self, tool: str, tool_input: dict[str, Any], emit: Emit) -> Any:
         """Run one of the box's tools (workshop.SPECS) for an engine. Only
         runs a call that check() allowed, once each; any other is checked
-        here first."""
+        here first. Of the tester's calls twinloop keeps its own record
+        (self.ran): a goal's report shows that, never the tester's account."""
+        ans = await self._use(tool, tool_input, emit)
+        if self.testing and len(self.ran) < MAX_RAN:
+            text = str(getattr(ans, "text", ""))
+            if len(text) > MAX_RAN_TEXT:
+                text = f"[twinloop kept only the last {MAX_RAN_TEXT:,} of {len(text):,} characters]\n" + text[-MAX_RAN_TEXT:]
+            self.ran.append((tool, dict(tool_input), text, bool(getattr(ans, "error", True))))
+        return ans
+
+    async def _use(self, tool: str, tool_input: dict[str, Any], emit: Emit) -> Any:
         from twinloop import commanddoor, installs
         from twinloop.boxed import in_memory
         from twinloop.openbox import Answer as Result

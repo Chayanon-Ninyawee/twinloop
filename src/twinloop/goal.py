@@ -348,6 +348,9 @@ sleep = asyncio.sleep
 MAX_LINKS = 12  # to the tester's pictures, in the report
 CHECK_LINES = 5  # of a passed check's output in the report: its end, where test runners sum up. The rest is folded
 SHOW_LINES = 12  # of each show: command's output
+READS = ("Read", "Grep", "Glob")  # of the tester: counted, not listed
+RAN_SHOWN = 8  # of the tester's commands, in the report: each with the end of its output. The rest is one fold
+RAN_LINES = 3
 
 
 class GoalLoop:
@@ -884,6 +887,7 @@ class GoalLoop:
         r.line("  a tester who knew only the goal and the project used the app" + (f", in round {self._tested}" if self._tested != self.round else "")
                + (", and it works. It tried:" if test.works else f", and found {n} problem{'s' * (n != 1)}. It tried:"))
         r.quote("what the tester tried", "\n".join(f"- {t}" for t in test.tried), 10)
+        self._report_ran(test)
         if not test.works:
             r.line("  what didn't work:")
             r.quote("the tester's problems", tester.describe(test, lambda k: f"picture {k}"), 12)
@@ -893,6 +897,28 @@ class GoalLoop:
             r.line(f"  picture {k}: {path.as_uri() if path.exists() else 'deleted since, as one of too many'}")
         if len(test.pictures) > len(named[:MAX_LINKS]):
             r.dim(f"  all {len(test.pictures)} are in {test.pictures[0].parent.as_uri()}")
+
+    def _report_ran(self, test: tester.Test) -> None:
+        """What the tester ran, with what really came out, from the gate's
+        own record of its calls: the lines above are only what it says."""
+        from twinloop.render import summarize_input
+
+        r = self.ui.r
+        ran = [(tool, summarize_input(tool, given, 2000), out, failed) for tool, given, out, failed in test.ran if tool not in READS]
+        reads = len(test.ran) - len(ran)
+        if not test.ran:
+            r.dim("  twinloop saw it run nothing")
+            return
+        r.line(f"  what it ran, as twinloop saw it: {len(ran)} command{'s' * (len(ran) != 1)} or step{'s' * (len(ran) != 1)} in the app"
+               + (f", and it read files {reads} time{'s' * (reads != 1)}" if reads else "") + (". The real output of each:" if ran else ""))
+        for tool, what, out, failed in ran[:RAN_SHOWN]:
+            r.line(f"  ran: {tool}  {shown(what)}" + (" · ✗ failed" if failed else ""), "yellow" if failed else "")
+            r.output(f"the tester ran  {tool}  {what}", COLOUR.sub("", out), RAN_LINES)
+        if rest := ran[RAN_SHOWN:]:
+            r.dim(f"    … {len(rest)} more, each with its output · {r.unfold}")
+            r.folds.add(f"the tester's other {len(rest)} commands, each with its output",
+                        "\n\n".join(f"{'✗ failed: ' if failed else ''}{tool}  {what}\n{COLOUR.sub('', out).strip() or '(no output)'}"
+                                    for tool, what, out, failed in rest))
 
     def _report_changes(self) -> None:
         r, n = self.ui.r, len(self.changed)
