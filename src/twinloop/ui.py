@@ -1848,14 +1848,14 @@ class Repl:
                 if text and not check:  # the one way to a goal without a check: it is asked about first
                     await self._ask_first(arg, busy)
                     return
-                goal, check, freeze = await goalqueue.its_own(self, arg, fill=not busy)
+                goal, check, freeze, show = await goalqueue.its_own(self, arg, fill=not busy)
             except ValueError as exc:
                 self.r.warn(f"not started: {exc}")
                 if hasattr(self.input, "put_back"):
                     self.input.put_back(arg)
                 return
             self.r.dim(f"  {goalqueue.will(arg)}")
-            await self._new_goal(goal, check, freeze)
+            await self._new_goal(goal, check, freeze, show=show)
 
     def _goal_numbered(self, word: str, number: str) -> Any:
         item = goalqueue.number(self, number)
@@ -1863,13 +1863,13 @@ class Repl:
             self.r.warn(f"{PREFIX}goal {word}: no goal has the number {shown(number)} · {PREFIX}goal shows the list")
         return item
 
-    async def _new_goal(self, goal: str, check: str, freeze: list[str], draft: int = 0) -> None:
+    async def _new_goal(self, goal: str, check: str, freeze: list[str], draft: int = 0, show: list[str] | tuple[str, ...] = ()) -> None:
         """A goal you typed, or said yes to. It starts if nothing runs and
         nothing is before it; else it waits its turn. draft: the new tokens
         its draft took, for the log."""
         busy = self.running or self.goal is not None or self.queue_run is not None
         before = self._saved_goal().goal or any(i.state == goalqueue.WAITING for i in goalqueue.load(self.gate.box.dir))
-        item = goalqueue.put(self, goal, check, freeze, starts=not busy and not before, draft=draft)
+        item = goalqueue.put(self, goal, check, freeze, show, starts=not busy and not before, draft=draft)
         if not busy and not before:
             await goalqueue.start(self, here=item)
 
@@ -1904,10 +1904,11 @@ class Repl:
 
     async def _continue_goal(self, saved: Saved, more: str) -> None:
         """`:goal continue`, with your answer (the reviewer sees it too), and
-        with another check or other frozen files if its last lines say so.
-        Then the goals that wait."""
+        with another check, other frozen files or other show: commands if its
+        last lines say so. Then the goals that wait."""
         try:
-            answer, check, freeze = goalqueue.split(more)
+            answer, check, freeze, show = goalqueue.split_all(more)
+            show = saved.show if show is None else goalqueue.usable_show(self, show)
             if check and check.startswith("TWINLOOP_OUTSIDE="):
                 raise ValueError("the check only runs in the box")
             if freeze:
@@ -1922,10 +1923,10 @@ class Repl:
             return
         if answer:
             self.r.dim(f"going on with: {cut(shown(" ".join(saved.goal.split())), 200)}")
-        saved.check, saved.freeze = check, list(freeze)
+        saved.check, saved.freeze, saved.show = check, list(freeze), list(show)
         saved.save(self.gate.box.dir)
         if saved.queued:
-            goalqueue.update(self.gate.box.dir, saved.queued, check=check, freeze=list(freeze))
+            goalqueue.update(self.gate.box.dir, saved.queued, check=check, freeze=list(freeze), show=list(show))
         await goalqueue.start(self, answer=answer)
 
     async def _ask_first(self, idea: str, busy: bool) -> None:
@@ -1951,7 +1952,7 @@ class Repl:
         if accepted is None:
             self.r.dim("  nothing was saved or started")
         else:
-            await self._new_goal(accepted.text(), accepted.check, accepted.freeze, drafting.tokens)
+            await self._new_goal(accepted.text(), accepted.check, accepted.freeze, drafting.tokens, show=accepted.show)
 
     def freezable(self, raw: str) -> str | None:
         """The name of a file or folder in the project that the agent sees, or None."""
@@ -2007,6 +2008,7 @@ class Repl:
         self.r.line(f"  {PREFIX}goal <what you want>, and below it:")
         self.r.line("    check: <a command that exits with 0 only once the goal is reached>")
         self.r.line("    freeze: <files the agent can't change>   (if you like)")
+        self.r.line("    show: <a command whose real output you want to see at the end>   (if you like, and as many as you like)")
         self.r.line(f"  without the check: line the agent reads the project, asks you and proposes all of it, and you say yes")
 
     def tell_old_check(self) -> None:
@@ -2028,6 +2030,7 @@ class Repl:
             self.r.line(f"  goal: {cut(shown(" ".join(saved.goal.split())), 300)}")
             self.r.line(f"  check: {shown(saved.check) or 'none'} · frozen: {self._some(saved.freeze) or 'nothing'}"
                         )
+            goalqueue.show_lines(self.r, saved.show, "  ")
             for text in saved.also:
                 self.r.line(f"  also: {cut(shown(text), 300)}")
             self.r.line(f"  its work is in the box: {PREFIX}goal continue · {PREFIX}goal out brings it to your project · {PREFIX}goal drop")

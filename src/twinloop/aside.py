@@ -132,6 +132,7 @@ def _finish(box_dir: Path) -> bool:
         saved.over()
         saved.goal, saved.why, saved.queued = str(about.get("goal", "?")), str(about.get("why", "")), key
         saved.check, saved.freeze = str(about.get("check", "")), [str(x) for x in about.get("freeze", [])]
+        saved.show = [str(x) for x in about.get("show", [])]
         saved.also, saved.told = [str(x) for x in about.get("also", [])], int(about.get("told", 0))
         saved.save(box_dir)
     if todo["clear"]:

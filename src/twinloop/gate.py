@@ -608,16 +608,18 @@ class PermissionGate:
             self.log.write("check", {"command": command, "exit": res.code, "why": res.why, "put_back": [p for p, _ in res.put_back], "seconds": round(res.seconds, 1)})
         return res, changed
 
-    async def try_check(self, command: str, seconds: float) -> Any:
+    async def try_check(self, command: str, seconds: float, kind: str = "check_tried") -> Any:
         """How a check that is only proposed (draft.py) ends now. Like any
         check the agent proposed it gets no more than the agent's own
-        commands, and what it writes is thrown away. ValueError: it can't be used."""
+        commands, and what it writes is thrown away. ValueError: it can't be used.
+        kind="goal_show": a goal's show: command (goal.py), run the same way
+        once the check passed. What comes of it is only shown."""
         if why := self.why_not_check(command):
             raise ValueError(why)
         async with self.on_box, self.shop.shut():
             res = await self.shop.run_check(command, seconds, keep=False)
         if self.log:
-            self.log.write("check_tried", {"command": command, "exit": res.code, "why": res.why, "seconds": round(res.seconds, 1)})
+            self.log.write(kind, {"command": command, "exit": res.code, "why": res.why, "seconds": round(res.seconds, 1)})
         return res
 
     async def goal_work(self) -> list[tuple[str, str, list[str] | None]]:

@@ -36,7 +36,7 @@ from twinloop import reviewer
 from twinloop.events import Usage
 from twinloop.policy_paths import shown
 
-MOST = {"requirements": 30, "freeze": 50, "questions": 20}  # questions: in one reply; for one goal it's [goal] max_questions
+MOST = {"requirements": 30, "freeze": 50, "questions": 20, "show": 10}  # questions: in one reply; for one goal it's [goal] max_questions
 MAX_ITEM = 1000  # characters: all of it is shown, so it has to stay readable
 
 
@@ -55,6 +55,7 @@ class Draft:
     check: str
     freeze: list[str] = field(default_factory=list)
     questions: list[Ask] = field(default_factory=list)
+    show: list[str] = field(default_factory=list)  # commands whose real output the report shows: yours by your yes, like the check
 
     def text(self) -> str:
         """What the agent and the reviewer get as the goal."""
@@ -115,10 +116,11 @@ def parse(text: str) -> Draft:
 # -- what the engine is told ----------------------------------------------------------
 
 FORM = """Reply with exactly one ```json block, and nothing after it:
-{"goal": "one sentence", "requirements": ["..."], "check": "one shell command", "freeze": ["path"], "questions": [{"question": "...", "choices": ["...", "..."]}]}
+{"goal": "one sentence", "requirements": ["..."], "check": "one shell command", "freeze": ["path"], "show": ["one shell command"], "questions": [{"question": "...", "choices": ["...", "..."]}]}
 - requirements: a short list. Each is one thing that can be seen to be done or not, in the user's sense, with nothing they didn't ask for.
 - check: one command on one line that exits with 0 only once the goal is reached. It should fail now, for the right reason: for example, name the new test file the agent has to write, and run the project's other tests too, but no test twice: `pytest tests/test_new.py tests` does both, `pytest tests/test_new.py && pytest` runs the new ones twice. It runs in a sandbox without network.
 - freeze: files or folders that exist and decide what the check proves, but that this goal has no reason to change (shared test setup, test settings, existing tests). Never a folder the agent has to add files to.
+- show: at most 3 commands, each on one line, whose real output lets the user see the result without reading code: for example the new command run on an example. twinloop runs each after the check passed, in a sandbox without network, and shows the user what came out. They prove nothing and decide nothing. An empty list when the check's own output says it all.
 - questions: ask everything where the user's answer changes what gets built and that reading the project doesn't tell you. A wrong guess costs a whole round of work, and an answer now costs nothing. Don't ask what the files answer, and don't ask where every answer leads to the same work. Each question is one plain sentence that the user understands without knowing the code, with 2 to 4 choices, and the choice you would take comes first. The user picks one, answers in their own words, or leaves it to you. An empty list when nothing is open."""
 
 
@@ -149,8 +151,9 @@ def change_prompt(said: str, tried: str) -> str:
 # -- editing it by hand -----------------------------------------------------------------
 
 HEAD = ("# Change what you like, then save and close. Lines that start with # don't count.\n"
-        "# Goal and Check are one line each; Requirements and Freeze are lists.\n")
-HEADINGS = {"goal:": "goal", "requirements:": "requirements", "check:": "check", "freeze:": "freeze"}
+        "# Goal and Check are one line each; Requirements, Freeze and Show are lists.\n")
+HEADINGS = {"goal:": "goal", "requirements:": "requirements", "check:": "check", "freeze:": "freeze", "show:": "show"}
+LISTS = ("requirements", "freeze", "show")
 
 
 def to_file(d: Draft) -> str:
@@ -158,7 +161,7 @@ def to_file(d: Draft) -> str:
     def items(xs: list[str]) -> str:
         return "".join(f"- {x}\n" for x in xs)
 
-    return f"{HEAD}\nGoal:\n  {d.goal}\n\nRequirements:\n{items(d.requirements)}\nCheck:\n  {d.check}\n\nFreeze:\n{items(d.freeze)}"
+    return f"{HEAD}\nGoal:\n  {d.goal}\n\nRequirements:\n{items(d.requirements)}\nCheck:\n  {d.check}\n\nFreeze:\n{items(d.freeze)}\nShow:\n{items(d.show)}"
 
 
 def from_file(text: str, before: Draft) -> Draft:
@@ -172,12 +175,12 @@ def from_file(text: str, before: Draft) -> Draft:
             at = name
         elif at is None:
             raise ValueError(f"this line is above the first heading: {line.strip()[:80]}")
-        elif at in ("requirements", "freeze") and not line.startswith("-") and line[0].isspace() and parts[at]:
+        elif at in LISTS and not line.startswith("-") and line[0].isspace() and parts[at]:
             parts[at][-1] += " " + line.strip()  # a long one goes on
         else:
-            parts[at].append(re.sub(r"^-\s*", "", line).strip() if at in ("requirements", "freeze") else line.strip())
+            parts[at].append(re.sub(r"^-\s*", "", line).strip() if at in LISTS else line.strip())
     return build({"goal": " ".join(parts["goal"]), "check": "\n".join(parts["check"]), "requirements": parts["requirements"],
-                  "freeze": parts["freeze"], "questions": before.questions})
+                  "freeze": parts["freeze"], "show": parts["show"], "questions": before.questions})
 
 
 async def edit(text: str) -> str:
@@ -251,6 +254,9 @@ class Drafting:
                 try:
                     mine = await edit(mine or to_file(self.draft))
                     new = from_file(mine, self.draft)
+                    from twinloop import goalqueue
+
+                    goalqueue.usable_show(ui, new.show)
                     self.draft, mine = self._with_real_files(new), ""
                 except (OSError, ValueError) as exc:
                     r.warn(f"  not taken over: {shown(str(exc))}" + (" · e opens it again as you left it" if mine else ""))
@@ -363,6 +369,9 @@ class Drafting:
                 draft = parse(said)
                 if problem := ui.gate.why_not_check(draft.check):
                     raise ValueError(f"the check can't be used: {problem}")
+                for command in draft.show:
+                    if problem := ui.gate.why_not_check(command):
+                        raise ValueError(f"the show command {command} can't be used: {problem}")
                 self.draft, self._fresh = self._with_real_files(draft), True
                 return
             except ValueError as exc:
@@ -449,6 +458,10 @@ class Drafting:
         r.line(f"  freeze: {', '.join(shown(f) for f in d.freeze)}" if d.freeze else "  freeze: nothing")
         if self.missing:
             r.warn(f"    left out, not in the project: {', '.join(shown(f) for f in self.missing)}")
+        for command in d.show:
+            r.line(f"  show: {shown(command)}")
+        if d.show:
+            r.dim("    run once the check passed, in a box that is thrown away: the end shows you what really came out")
         if self.answers:
             r.line("  you answered (see that the requirements say the same):")
             for q, mine in self.answers:

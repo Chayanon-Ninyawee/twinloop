@@ -82,7 +82,7 @@ COMMANDS = {
     f"{PREFIX}approvals": "what asked for your approval before, and your answers (all: more)",
     f"{PREFIX}usage": "where the tokens and the time went, from twinloop's logs: this conversation, the latest goals, the last days (all: every goal and day)",
     f"{PREFIX}waiting": "changes that wait for your yes before they reach the project",
-    f"{PREFIX}goal": "work until a check passes: <what you want>: the agent reads the project, asks you what is open and proposes the goal with a check · with a last line check: <command> (and freeze: <files>) it is taken as written, and waits its turn if something is before it · nothing shows the list · continue [n] [your answer] · also <more> · out [n] · drop [n] · aside · move <n> <to> · remove <n>",
+    f"{PREFIX}goal": "work until a check passes: <what you want>: the agent reads the project, asks you what is open and proposes the goal with a check · with a last line check: <command> (and freeze: <files>, show: <a command whose output the end shows>) it is taken as written, and waits its turn if something is before it · nothing shows the list · continue [n] [your answer] · also <more> · out [n] · drop [n] · aside · move <n> <to> · remove <n>",
     f"{PREFIX}away": "deny what needs approval at once and list it for later (off: you're back)",
     f"{PREFIX}notify": "mails to you while you're away: nothing shows what is set · test (sends one now)",
     f"{PREFIX}trust": "review and trust changed CLAUDE.md / AGENTS.md / memory / skills of the project",
@@ -191,7 +191,7 @@ class SlashCompleter(Completer):
 
 
 GOAL_START = re.compile(re.escape(PREFIX) + r"goal(?=\s|$)")  # at the start of a line: a pasted command can hold several goals
-GOAL_LINE = re.compile(r"[ \t]*(check|freeze):", re.IGNORECASE)
+GOAL_LINE = re.compile(r"[ \t]*(check|freeze|show):", re.IGNORECASE)
 
 
 def goal_starts(text: str) -> int:
