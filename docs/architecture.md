@@ -492,15 +492,15 @@ form in `CLAUDE.md` still binds, and nothing here loosens it.
 
 ## Protected branches (`protected.py`, `[git] protected`)
 
-- The setting is a list of branch names under `[git]`, in the user config, `.twinloop.toml` and `.twinloop.local.toml`. `protected.parse()`
-  reads one file's list (None: it doesn't say), `protected.Reader.now()` reads all three and adds the names up into a `Protected`: `names`,
+- The setting is a list of branch names under `[git]`, in `.twinloop.toml` and `.twinloop.local.toml`: a project's setting, since a
+  branch belongs to one repository. The user config refuses `[git]` at start and in `:config` (`protected.not_for_all()`). `protected.parse()`
+  reads one file's list (None: it doesn't say), `protected.Reader.now()` reads both and adds the names up into a `Protected`: `names`,
   `decided` (the line stands somewhere, also as `[]`), `where` and `errors`. No file can take a name of another away. A file that can't be
-  read keeps what it last said in this run; a mistake in the user config stops the start (`cli.amain`), and one in a project file makes
+  read keeps what it last said in this run; a mistake in a project file makes
   `projectfile.parsed()` report the file as broken. The shared file's names are in `ProjectFile.stricter`, so the start names them; they
   are no `Want` and ask nothing.
-- **Where it holds.** `cli.amain` gives the gate a `Reader` with the user config; a gate made without one reads only the project's two
-  files. `gate._make_box()` hands `Reader.now` to each `Box` (a folder opened to change gets `Reader.elsewhere()`: your settings and its
-  own files). `Box._bring_repo()` calls it when commits come out, so it reads your real files, outside the box, at that moment, and passes
+- **Where it holds.** The gate makes a `Reader` for the project's two files. `gate._make_box()` hands `Reader.now` to each `Box` (a folder
+  opened to change gets `Reader.elsewhere()`: its own two files). `Box._bring_repo()` calls it when commits come out, so it reads your real files, outside the box, at that moment, and passes
   `Protected.holds` to `box_git.bring_commits()`. There a branch whose name is protected is skipped before anything is packed, with
   `box_git.PROTECTED` as the reason in `waiting`: not moved and not made. A branch of yours that is a symbolic ref to a protected one is
   held too (`_leads_to`), and your HEAD is never moved to a protected branch. `holds()` compares names without case. If the reader fails,
@@ -900,7 +900,7 @@ causes. Memory pages changed during a goal come out of the box only when the goa
 | Limits as settings in the user config (`limits.py`): `[undo]` keep_days, keep_runs, run_gib, project_gib; `[drop]` max_files, max_gib; `[subagents]` minutes, answer_chars; `[search]` results, lines, line_chars. For each: the default, a changed value at work and read at start, a wrong value (the message, the stop at start), and that neither project file sets it | `test_limit_settings.py` |
 | Rules for a tool twinloop doesn't know (a misspelt name, the wrong case, each kind of known name, MCP names by form, the message, the stop at start for each of the three files), and the file of each rule in `:access` | `test_rule_names.py` |
 | Repositories inside the project | `test_box_repos.py` |
-| Protected branches (`[git] protected`): the setting in each of the three files and their sum, a project file that can't remove a name, a commit that stays in the box, a branch never made or followed to, the attacks (the project file changed in the box, a rename, a branch made anew, symbolic refs on both sides, a link among the refs, a packed ref, upper and lower case, slash tricks), what `:waiting` and the agent are told, the push question, `:access`, and the reminder (each sign, none, another branch, every task, silent once a line is written) | `test_protected_branch.py` |
+| Protected branches (`[git] protected`): the setting in each of the two project files and their sum, the user config that refuses it, a project file that can't remove a name, a commit that stays in the box, a branch never made or followed to, the attacks (the project file changed in the box, a rename, a branch made anew, symbolic refs on both sides, a link among the refs, a packed ref, upper and lower case, slash tricks), what `:waiting` and the agent are told, the push question, `:access`, and the reminder (each sign, none, another branch, every task, silent once a line is written) | `test_protected_branch.py` |
 | `[box]` in the user config (deleted files that wait, memory, processes, disk), and a file both of you changed: the choice in `:waiting` | `test_box_limits.py` |
 | What waits is said again before the next task and at start (`gate.waits()`, only a look), the count in the status line, one answer for many deleted files, `v` in `:waiting`, waiting commits and a no to a file they hold, a held file that is secret by name once it is yours | `test_waiting_reminder.py` |
 | Goals and the reviewer | `test_goal.py`, `test_goal_limits.py`, `test_reviewer.py` |
