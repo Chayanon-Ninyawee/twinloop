@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from twinloop import browser, catchup, gate, goal, mainline, memory, protected, questions, screen, skills, subagents, todo, together, topics, vm, workshop
+from twinloop import again, browser, catchup, gate, goal, mainline, memory, protected, questions, screen, skills, subagents, todo, together, topics, vm, workshop
 
 MOST_WORDS = 35   # in one sentence
 MOST_MARKS = 2    # colons and semicolons in one sentence
@@ -80,6 +80,19 @@ TEXTS = {
         [], together.CLASH, clash=("feat/other", "feat/list", "d" * 40, "feat: another list", []))),
     "a goal with the goals before it": goal.first_prompt("", "pytest -q", topics=topics.text(
         [topics.Before(1, "Add a list of goals.", "feat/list", ("src/a.py",))], mainline.Base("upstream/trunk", "a" * 40, True), can_note=False)),
+    # a goal worked again: what its agent is told below the goal, and when its new version is not what it must be
+    "a goal worked again": again.text(
+        "feat/list", "origin/main", "a" * 40,
+        catchup.WHY_COMMIT.format(sha="b" * 12, line="feat: a list of goals") + "\n" + again.WHY_AGENT.format(bad="it made no branch catch-up/feat/list"),
+        [("b" * 40, "feat: a list of goals"), ("c" * 40, "test: the list")], [("d" * 40, "feat: the start")], [("e" * 40, "feat: more lists")],
+        [("f" * 40, "docs: the list")], [("9" * 40, "fix: a typo")], ["run.sh", "tests/conftest.py"], "pytest -q tests/test_more.py"),
+    "a goal worked again, alone on its branch": again.text(
+        "feat/list", "main", "a" * 40, catchup.WHY_CHECK.format(how="exit code 1", output="1 failed"), [("b" * 40, "feat: a list of goals")],
+        [], [], [], [], []),
+    "a goal worked again, as it starts": goal.first_prompt("", "pytest -q", topics=again.text(
+        "feat/list", "main", "a" * 40, catchup.WHY_MERGE.format(sha="b" * 12, line="Merge branch x"), [("b" * 40, "Merge branch x")], [], [], [], [], [])),
+    "the new version is not complete": again.NOT_RUN.format(work="again/feat/list", why="there is no such branch in the box"),
+    "the check of the later work": again.LATER.format(check="pytest -q tests/test_more.py"),
 }
 
 
@@ -375,6 +388,40 @@ def test_the_text_on_catching_up_names_what_it_must():
     assert "so leave them out" not in failed and "frozen files are" not in failed and "said that the goal" not in failed
     says(TEXTS["a merge is not replayed"], "is a merge, which twinloop doesn't replay")
     says(TEXTS["a commit is gone"], "The commit bbbbbbbbbbbb is gone from the repository.")
+
+
+def test_the_text_on_a_goal_worked_again_names_what_it_must():
+    t = TEXTS["a goal worked again"]
+    says(t, "this goal was reached before, and its work is on the branch feat/list", "origin/main moved, and that work no longer fits on it",
+         "The commit bbbbbbbbbbbb (feat: a list of goals) does not replay on it.",
+         "An attempt to bring the commits over one by one did not come through: it made no branch catch-up/feat/list.",
+         "the goal is open again", "build it once more on origin/main as it is now", "The version from before is at hand in the box's git",
+         "Read it first", "reuse the code and the tests it wrote wherever they still fit",
+         "`git show <commit>` shows each of them:\n- bbbbbbbbbbbb feat: a list of goals\n- cccccccccccc test: the list\n",
+         "Start a new branch named again/feat/list at the commit " + "a" * 40 + ", which is origin/main as the box has it.",
+         "holds other work before this goal's", "first bring these commits over in this order, each as one commit with its message unchanged:\n"
+         "- dddddddddddd feat: the start\n", "Only what is committed on again/feat/list counts, so commit all of it",
+         "holds later work that builds on this goal", "after your own commits", "so that the work of each is kept:\n- eeeeeeeeeeee feat: more lists\n",
+         "are in origin/main already, so leave them out:\n- ffffffffffff docs: the list\n",
+         "The user said that the goal of these commits is merged, so leave them out too:\n- 999999999999 fix: a typo\n",
+         "Don't change the branch feat/list itself", "which stays until the new one passed", "Make no merge commit",
+         "Leave the files the user froze as origin/main or the version from before has them. The frozen files are run.sh, tests/conftest.py.",
+         "takes the files of the branch again/feat/list as they are committed", "runs the check on them alone in a fresh box",
+         "Files that you didn't commit are not part of it", "Then it runs the check of the later work on them too: pytest -q tests/test_more.py",
+         "Only a version that passes replaces the one from before", "twinloop alone decides under which branch name",
+         "Nothing else that you change here is kept")
+    alone = TEXTS["a goal worked again, alone on its branch"]
+    says(alone, "Every commit replays, but the check of the branch fails on the result", "1 failed", "Start a new branch named again/feat/list")
+    for part in ("other work before", "later work", "so leave them out", "frozen files are", "said that the goal", "did not come through", "Then it runs"):
+        assert part not in alone, part
+    whole = TEXTS["a goal worked again, as it starts"]
+    assert whole.index("twinloop: this is a goal.") < whole.index("this check itself, in a fresh box over your files: pytest -q") < whole.index(
+        "twinloop: this goal was reached before")                                               # the goal as ever, and below it what is new
+    assert "opens" not in t and "Question" not in t and "CLAUDE.md" not in t                    # it opens nothing, asks nothing, loosens no rule
+    says(TEXTS["the new version is not complete"], "twinloop did not run the check", "the branch again/feat/list is not what it must be",
+         "there is no such branch in the box", "Put that right on the branch again/feat/list, and commit it there")
+    says(TEXTS["the check of the later work"], "the check of the later work on the same branch", "must pass on your version too",
+         "pytest -q tests/test_more.py")
 
 
 def test_the_text_on_all_work_together_names_what_it_must():
