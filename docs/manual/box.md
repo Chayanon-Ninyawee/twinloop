@@ -36,6 +36,9 @@ running. After each task twinloop brings the work to your project by itself:
   history, tags and stashes stay in the box, and so do commits on a branch you have open in
   another worktree or are rebasing. Your git hooks don't run for this, because they could
   start a script the agent changed.
+- While commits of the agent's are still in the box, your own new commits don't go in, and twinloop says so: the box's
+  git would lose them. That ends by itself once no branch in the box holds a commit of its own, also when the agent
+  only changed to another branch.
 - `:undo` takes back the files and the commits of a task together. A branch where you
   committed since, or any branch while you have staged changes, stays as it is, and it says so.
 - Files that run by themselves (`.envrc`, `.vscode`, `.claude`, git hooks ...),
