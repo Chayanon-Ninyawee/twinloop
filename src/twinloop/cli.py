@@ -236,6 +236,7 @@ async def amain(args: argparse.Namespace) -> int:
     timeout = args.approval_timeout or rules.approval_timeout
     log.write("start", {"project": str(project), "engine": engine_name, "model": model, "max_steps": args.max_steps,
                         "rules": rules.describe(), "rule_sources": list(rules.sources)})
+    from twinloop import protected
     from twinloop.openbox import BoxConfig
     from twinloop.rules import Approvals
 
@@ -245,12 +246,14 @@ async def amain(args: argparse.Namespace) -> int:
         mine = own_limits.load(own, str(config_path()))
         mine.use()  # [undo], [drop], [search], [skills]: before anything is backed up, dropped or searched
         approvals = Approvals.parse(own.get("approvals"), str(config_path()))
+        protected.parse(own.get("git"), str(config_path()))  # [git] protected: a mistake stops the start, like the others
     except (RulesError, ValueError) as exc:
         print(f"twinloop: {exc}", file=sys.stderr)
         log.close()
         return 2
     try:
-        gate = PermissionGate(project, log, approval_timeout=timeout, max_steps=args.max_steps, rules=rules, box=boxed, box_config=limits, approvals=approvals)
+        gate = PermissionGate(project, log, approval_timeout=timeout, max_steps=args.max_steps, rules=rules, box=boxed, box_config=limits, approvals=approvals,
+                              protected=protected.Reader(project, config_path()))
         await gate.fill_box()  # before the engine starts in it
         for line in await asyncio.to_thread(access.secrets_in_git, gate):
             print(clean(f"twinloop: {line}"), file=sys.stderr)
