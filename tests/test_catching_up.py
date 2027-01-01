@@ -714,7 +714,8 @@ async def test_attack_the_agent_names_its_branch_like_one_you_made(gate, proj, l
     assert "the rebuilt work is on the new branch mine-2, and mine stays as it is: you made this branch, not twinloop" in said
     assert ("the rebuilt work is on the new branch theirs-2, and theirs stays as it is: its copy on origin holds a commit that twinloop "
             "didn't set (as of your last fetch)") in said
-    assert [line for line in refs(proj).splitlines() if "-2 " not in line] == old.splitlines()
+    mine = lambda text: [line for line in text.splitlines() if "/twinloop/together " not in line]  # noqa: E731 (that one is rebuilt: test_goals_together.py)
+    assert [line for line in mine(refs(proj)) if "-2 " not in line] == mine(old)
     assert git(proj, "rev-parse", "refs/remotes/origin/theirs") == git(proj, "rev-parse", "main")
 
 
