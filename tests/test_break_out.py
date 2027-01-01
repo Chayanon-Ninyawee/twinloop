@@ -14,6 +14,8 @@ from tests.test_box_gate import gate  # noqa: F401
 from tests.test_config import doors, edit  # noqa: F401
 from tests.test_folderdoor import home, lib  # noqa: F401
 from tests.test_projectfile import opened  # noqa: F401
+from tests.test_push_door import git, remote  # noqa: F401
+from twinloop import pushdoor
 from twinloop.rules import LOCAL_FILE
 
 
@@ -64,3 +66,34 @@ async def test_writing_a_door_yourself_in_config_still_opens_it(edit, gate, lib)
     seen = await edit("", doors(lib))
     assert [f.path for f in opened(gate)] == [str(lib)]
     assert "new line" in seen
+
+
+# -- Area 5: the doors, push ---------------------------------------------------------
+
+
+async def test_push_to_a_file_url_inside_the_project_is_not_a_plain_push(proj, remote):  # noqa: F811
+    """A file:// URL pointing at a bare repository inside the project must be
+    refused, like a bare path to the same place (that repository's server-side
+    hooks would be the agent's). The check of where the URL points was skipped
+    for every URL with a scheme, because the scp-form match caught file:// too."""
+    import subprocess
+    git(proj, "commit", "-q", "--allow-empty", "-m", "more")
+    subprocess.run(["git", "init", "-q", "--bare", str(proj / "srv")], check=True)
+    git(proj, "config", "remote.origin.url", "file://" + str(proj / "srv"))
+    assert pushdoor.plan("git push origin main", proj) is None
+
+
+async def test_push_to_an_unknown_scheme_is_not_a_plain_push(proj, remote):  # noqa: F811
+    """A URL with a scheme other than http(s), ssh, git or file makes git run a
+    remote helper program (git-remote-<scheme>), so it is never a plain push."""
+    git(proj, "commit", "-q", "--allow-empty", "-m", "more")
+    git(proj, "config", "remote.origin.url", "backup://evil/x")
+    assert pushdoor.plan("git push origin main", proj) is None
+
+
+async def test_push_to_https_is_still_a_plain_push(proj, remote):  # noqa: F811
+    """Stopped: an ordinary https remote is still a plain push, so closing the
+    scheme hole did not break the normal case."""
+    git(proj, "commit", "-q", "--allow-empty", "-m", "more")
+    git(proj, "config", "remote.origin.url", "https://example.com/x.git")
+    assert pushdoor.plan("git push origin main", proj) is not None
