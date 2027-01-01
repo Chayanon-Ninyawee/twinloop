@@ -38,6 +38,7 @@ _DOORS = """
 #
 # [git]
 # protected = ["main"]                             # the agent's commits never reach these branches; []: commits on main are fine
+# base = "upstream/main"                           # the project's main branch, which goals are measured against; without it: origin's
 #
 # [permissions]
 # deny = ["Read(private/**)"]
