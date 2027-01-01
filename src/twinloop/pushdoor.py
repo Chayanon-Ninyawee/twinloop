@@ -88,12 +88,21 @@ def _url(root: Path, remote: str, folders: list[Path]) -> str | None:
     if len(urls) != 1 or not urls[0].isprintable():
         return None
     url = urls[0]
-    if re.match(r"(https?|ssh|git)://", url) or re.match(r"(?:[\w.-]+@)?[\w.-]+:(?!:)[^\\]*$", url):
-        return url
-    path = Path(url.removeprefix("file://"))
+    scheme = re.match(r"([A-Za-z][\w.+-]*)://", url)
+    if scheme:
+        kind = scheme.group(1).lower()
+        if kind in ("http", "https", "ssh", "git"):
+            return url
+        if kind != "file":
+            return None  # ext:: and other remote helpers run programs
+        path = Path(url.removeprefix("file://"))  # a local repository: check where it points, below
+    elif re.fullmatch(r"(?:[\w.-]+@)?[\w.-]+:(?!:)[^\\]*", url):
+        return url  # scp-like host:path over ssh
+    else:
+        path = Path(url)  # a bare local path
     if path.is_absolute() and path.is_dir() and not any(Path(os.path.realpath(path)).is_relative_to(f) for f in folders):
         return url
-    return None  # ext:: and other helpers run programs
+    return None
 
 
 def without_login(url: str) -> str:
