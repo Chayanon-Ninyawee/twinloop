@@ -879,7 +879,7 @@ twinloop's own lines never start with it. So a line without it is twinloop's.
   is a folder next to the box (`<box.dir>/catchup/<time>`, `mainline._argv(scratch=)`), so the result outlives the sandbox and is
   thrown away after the pass. All commits `base..tip` are replayed with `merge-tree` and `commit-tree`, with message, author,
   committer and dates kept, so the same input gives the same commits. First the whole range and each goal's run at once (a squash),
-  then one by one: an empty one is left out (`E`), a made one is `M old new`, a conflict is `C`, a merge is `X`, a missing one `G`.
+  then one by one: an empty one is left out (`E`), a made one is `L old new`, a conflict is `C`, a merge is `M`, a missing one `G`.
   Commits of a goal you called merged are skipped.
 - **The check** (`Pass._check`). `catchup.checkout()` writes the rebuilt tree into the scratch folder, in the sandbox.
   `gate.check_rebuilt()` runs `Workshop.check_on(tree, command, seconds)`: `run_check()` on a copy of the `Box` whose tree is that
@@ -913,6 +913,43 @@ twinloop's own lines never start with it. So a line without it is twinloop's.
   branch fitting when every commit replays, and runs no check for that. A branch without a finished goal that has a check is
   left alone. A merge commit on the branch always goes to the agent. Nested repositories and folders opened to change are not
   caught up.
+
+## The together branch (`together.py`, `[git] together`)
+
+- **What.** When the unmerged goals are on more than one branch, `refs/heads/twinloop/together` is the base plus all of them, and
+  it only ever holds a version on which every unmerged goal's check passed.
+- **When.** `GoalLoop._rounds()` calls `_together()` after the goal's own check passed and before `_passed()`, which holds the
+  reviewer and the tester. `together.refresh()` runs after `catchup.run()` at its three places: before a goal, before a plain
+  task, and for `:goal catch up` (`asked=True`).
+- **Which branches** (`together.parts`). Those of `catchup.jobs()`, without the base branch itself. In a goal also the branches
+  whose commits wait in the box (`together.pending`: the box's refs against yours and against `git_seen`, without protected
+  ones and `catch-up/...`). They are ordered by when the last unmerged goal on each finished, and the waiting ones come last.
+- **The build** (`together.built`). For each branch `catchup.listed(base, tip)` and `catchup.rebuilt()` on the tip so far, in the
+  sandbox of `mainline._argv` with a scratch object folder `<box.dir>/together/<time>`. In a goal the box's objects are mounted
+  read only (`more`). A commit that changes nothing is left out, so a branch stacked on another adds only its own. If fewer
+  than two branches add a commit, there is nothing to test (`NONE`).
+- **The test** (`together._tested`). `catchup.checkout()` writes the tree, and `gate._check_rebuilt(kind="together")` runs
+  `Workshop.check_on()` for each command of `together.checks()`: the checks of the passed unmerged goals on these branches in
+  the order they finished, then the finishing goal's own, each distinct command once. It stops at the first that is not exit 0.
+- **What comes of it.** `PASSED`: the goal goes on, and the scratch folder is kept. `FAILED` (an exit code) or `CLASH` on a branch
+  of the finishing goal: `_rounds()` takes the failure path of a failed check with `together.told()` as the text (held by
+  `test_plain_instructions.py`), so `Progress`, `rounds`, `max_rounds` and the limits count as ever. `HELD` (a check without an
+  exit code, an exception, a merge or a gone commit, a clash between older branches, no check at all): `_together()` returns the
+  reason and the goal stops like a failed one. `together.for_goal()` runs under `ui.busy`, so Ctrl+C stops it.
+- **The door** (`together.out`, through `gate.together_out` and `Box.together_branch`, under the box's lock). In a goal it opens
+  only in `_report()`, after `empty_box()` brought the goal's own commits out, and only if each branch is at the commit the
+  version was built from (`together.bring`). The branch is made if there is none. It is replaced if it is at one of the tips in
+  `together.json` and `catchup.why_not_replaced()` finds nothing. Else it is left alone, with no new name. Protection, a tip that
+  isn't twinloop's and uncommitted changes are checked before any object comes in (`catchup.take_in`). The `undo.Backup` is
+  written first, within the goal's own undo step, or a step of its own in `refresh()`.
+- **The notes.** `together.json` next to the box: `tips` and `last` (a key over base, branches with tips and checks, the state, the
+  reason, the checks that ran). `refresh()` does nothing while the key is the same, so a goal's version is not tested again after
+  it came out. `together.said()` makes the lines for `:goal` from it and from the branches as they are now.
+- **The setting.** `protected.Reader.together()` reads `[git] together` like `catch_up`: the local file first, `true` without a
+  line. `projectfile.parsed()` shows it at the start, so it is no `Want`.
+- **Limits.** The version holds committed work only, and the checks see tracked files only, as in catching up. The agent's own
+  commit on `twinloop/together` in the box would come out like any commit, and the branch would then count as changed and be left
+  alone. Outside a goal a failure is only noted. Nested repositories are not part of it.
 
 ## Several goals in one command (`goalqueue.blocks`, `Repl._new_goals`)
 
@@ -1017,6 +1054,7 @@ causes. Memory pages changed during a goal come out of the box only when the goa
 | What a goal made and where it is: the note for commits on one branch and on two, none, a plain task, a branch twinloop made and one of yours, every tip, a commit that waited, a damaged note; `[git] base` in each file, yours winning, wrong values, the user config refusing it, origin's main branch, no remote, read as text; the replay after a rebase and a squash, not merged, a part, changed work, gone commits, no hook and nothing changed; what `:goal` shows, `:goal merged`, that the agent can do neither | `test_goal_commits.py` |
 | One branch per topic: what the agent is told at a goal's start (the unmerged goals before it with first line, branch and files, none for a first goal, merged ones and gone branches left out, many files, hostile names, nothing changed in your repository), a goal that continues, a goal on its own, two branches, your words in the goal's text, that the list goes by the branch and never by words, the note on the list of decisions, a base on another remote, a project without a remote or without a main branch, no repository, protected branches | `test_goal_topics.py` |
 | Catching up: a base that did not move, someone else's work in it, a part or all merged, a squash, two branches, a rebuild without a model and its check, a conflict and a failed check that go to the agent, a branch replaced and `:undo` of it, each reason for a new name, the note on the forced push, `catch_up` with both values, a wrong one and the own file winning, `:goal catch up`, a goal that runs during the merge, the notes after a rebuild, what `:goal` shows, no hook of yours, and the attacks (work called merged that isn't, a rebuild without a commit or with empty ones, onto a protected branch, a branch named like yours, a branch you or someone else added to) | `test_catching_up.py` |
+| The together branch: two branches that pass together and the branch that comes out, no model and before the reviewer, two that fail together and the agent's round, a failure counted like a failed check, two that don't replay and the goal that moves, one branch only, an old branch named, the checks of two goals each once, the first failure stops it, the order, nothing else leaving the throwaway box, a goal whose own check failed, a timeout and an error, after catching up and `:undo`, after you merged it (also as one commit), a branch you committed on or made, a protected name, `together` with both values, a wrong one and the own file winning, what `:goal` shows | `test_goals_together.py` |
 | Several goals in one command, and the command line that holds them | `test_goals_at_once.py` |
 | Mails, `:notify` | `test_notify.py` (with a fake mail program) |
 | Sub-agents | `test_subagents.py` |
