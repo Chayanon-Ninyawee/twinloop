@@ -4,12 +4,15 @@
 [doors]
 # folders  = [{ name = "library", access = "read" }]   # folders the agent can read, or change too
 # tools    = ["rg"]                                # programs of yours outside /usr, to use in the box
-# commands = ["git fetch origin"]                  # run on your computer without asking, exactly these words
+commands = ["git fetch origin"]                    # run on your computer without asking, exactly these words
 # sites    = ["docs.example.org"]                  # pages that open without asking
 # mcp      = [{ name = "db", command = "uv run db-server" }]   # MCP servers, started in the box
 #
 [git]
 protected = ["main"]                               # the agent's commits never reach these branches: work comes in by pull request
+base = "origin/main"                               # what the goals' branches are built on and measured against
+catch_up = "always"                                # a goal's branch is rebuilt as soon as the main branch moved; "needed": only when it no longer fits
+together = true                                    # all unmerged branches are also kept and tested as one branch, twinloop/together
 
 [permissions]
 # deny = ["Read(private/**)"]
