@@ -129,3 +129,22 @@ def test_a_fifo_in_the_box_git_refs_does_not_hang_the_mark(tmp_path):
     threading.Thread(target=run, daemon=True).start()
     assert done.wait(10), "reading a named pipe in the refs hung the mark"
     assert isinstance(result["mark"], str)
+
+
+# -- Area 3: twinloop's own git must read only the box's repository ------------------
+
+
+def test_a_symlinked_refs_heads_does_not_read_another_repository(tmp_path):
+    """The agent replaces the box's refs/heads with a link to another git
+    directory. twinloop reads branches outside the box, as the user: it must
+    not follow such a link and take another repository's refs for the agent's
+    (os.walk follows its top even when that is a symlink)."""
+    from twinloop.box_git import branches
+
+    other = tmp_path / "other" / "refs" / "heads"
+    other.mkdir(parents=True)
+    (other / "secret").write_text("0" * 40 + "\n")
+    box = tmp_path / "box"
+    (box / "refs").mkdir(parents=True)
+    (box / "refs" / "heads").symlink_to(other)
+    assert branches(box) == {}
