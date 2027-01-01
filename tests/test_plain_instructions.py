@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from twinloop import browser, gate, goal, memory, protected, questions, screen, skills, subagents, todo, vm, workshop
+from twinloop import browser, gate, goal, mainline, memory, protected, questions, screen, skills, subagents, todo, topics, vm, workshop
 
 MOST_WORDS = 35   # in one sentence
 MOST_MARKS = 2    # colons and semicolons in one sentence
@@ -49,6 +49,15 @@ TEXTS = {
     "no branch is protected": protected.news(protected.Protected((), True)),
     "the reminder": protected.REMINDER.format(branch="main", signs="Its tests run on pull requests (.github/workflows/test.yml). "
                                                                      "Its remote has other branches (origin/feat/x and 3 more)."),
+    # one branch per topic: what a goal's agent is told at its start about the goals before it and the base
+    "goals before this one": topics.text([topics.Before(1, "Add a list of goals.", "feat/list", ("src/a.py", "tests/test_a.py")),
+                                          topics.Before(2, "Make it faster.", "feat/list", tuple(f"f{n}" for n in range(25))),
+                                          topics.Before(3, "Another one.", "feat/other", (), True)],
+                                         mainline.Base("origin/main", "a" * 40, True)),
+    "no goal before this one": topics.text([], mainline.Base("main", "a" * 40)),
+    "no main branch": topics.text([], None, can_note=False),
+    "a goal with the goals before it": goal.first_prompt("", "pytest -q", topics=topics.text(
+        [topics.Before(1, "Add a list of goals.", "feat/list", ("src/a.py",))], mainline.Base("upstream/trunk", "a" * 40, True), can_note=False)),
 }
 
 
@@ -307,3 +316,21 @@ def test_the_reminder_says_what_it_must():
                  "`protected = []`", "Ask nothing", "carry on with the task", "every task until one of the two lines is written"):
         assert part in text, part
     assert "Work on a branch of your own" in TEXTS["protected branches"] and "never merge into a protected one" in TEXTS["protected branches"]
+
+
+def test_the_text_on_branches_names_what_it_must():
+    base = mainline.Base("origin/main", "a" * 40, True)
+    t = topics.text([topics.Before(2, "Add a list.\nMore.", "feat/list", ("src/a.py", "b.py"))], base)
+    says(t, "matter only if you commit", "One branch holds one topic", "one pull request",
+         "- Goal 2 in the user's list began with this line: Add a list.\n", "Its commits are on the branch feat/list.",
+         "It changed these files: src/a.py, b.py\n", "Decide before your first commit", "stays on the branch of that work, on top of its commits",
+         "starts a new branch from origin/main, which is the project's main branch as of the user's last fetch",
+         "follow that and choose nothing", '"continues the goal before"', '"on its own"', "naming a branch",
+         "choose yourself", "In doubt, continue the earlier work", "Question tool", "chose and why", "list of decisions",
+         "You can't fetch", "never from what you say", "A protected branch stays protected")
+    assert "More." not in t
+    alone = topics.text([], mainline.Base("main", "a" * 40))
+    says(alone, "No goal before this one", "this goal stands alone", "starts a new branch from main, which is the user's own main branch",
+         "follow that and choose nothing", "stay on the branch you find", "Question tool", "A protected branch stays protected")
+    assert "fetch" not in alone and "Decide before your first commit" not in alone
+    says(topics.text([], None, can_note=False), "the commit you find, because twinloop found no main branch", "in your conclusion")
