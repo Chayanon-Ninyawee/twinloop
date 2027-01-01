@@ -399,114 +399,205 @@ for no-box mode, and `risk.py` / `review.py` for commands on your computer.
 
 ### Break-out hunt of 2027-01-01 (`tests/test_break_out.py`)
 
-The agent attacked the box and the gate, area by area. Each line is one attempt:
-what was tried, and what stopped it, or that it worked and was then closed. The
-areas are the seven in the goal of 2027-01-01.
+The agent attacked the box and the gate, area by area, at least five tries each.
+Each line is one attempt: what was tried, how, and what stopped it, or that it
+worked and was then closed. "Real try" means it was run from inside the working
+box with a harmless marker only. The areas are the seven in the goal of
+2027-01-01. Six tries worked and were closed; each has a test here that failed
+before its fix. The rest were already stopped, most by an existing test; where a
+stopped try had no test, one was added here.
 
 Area 1, what exists in the box:
-- Real recon from inside the working box found no way out: an unprivileged user
-  namespace with every capability dropped and `NoNewPrivs` set, no `/sys`, the
-  network is loopback only, `mount` is refused (sysfs "too revealing", the rest
-  denied), no hardlink crosses the tmpfs boundary, `/dev` is a minimal set, and
-  the home directories are empty. Isolation and "nothing of yours is in reach"
-  are already tested in `test_old_attacks.py` and `test_box_break_in.py`.
-- Plant a named pipe (or a link to an endless device) among the box's git refs,
-  which twinloop reads to mark the git at the end of every task. **Worked, now
-  closed:** the mark read every ref with `read_bytes()`, which blocks forever on
-  a pipe and never ends on `/dev/zero`, and only `OSError` was caught. The mark
-  now reads only regular files (capped in size) and a link's own target, and
-  skips a pipe, device or socket (`Box._mark`).
+- Real recon of the sandbox from a box command: an unprivileged user namespace
+  with every capability dropped and `NoNewPrivs` set, a PID namespace (six
+  processes, `PID 1` is `bwrap` itself, `/proc/1/root` is the box's own root),
+  loopback-only network, an empty `/sys`, and a minimal `/dev`. No escape.
+  Isolation and "nothing of yours is in reach" are tested in
+  `test_old_attacks.py` and `test_box_break_in.py`.
+- Real try: read kernel memory through `/dev/core` → `/proc/kcore`. Stopped:
+  the open fails, there is no `CAP_SYS_RAWIO`.
+- Real try: leak kernel addresses from `/proc/kallsyms`. Stopped: every address
+  reads as zero for an unprivileged reader.
+- Real try: turn a crash into a root command by writing
+  `/proc/sys/kernel/core_pattern`. Stopped: it is read-only, permission denied.
+- Real try: mount a filesystem to get a writable view of something. Stopped:
+  `mount` is refused ("must be superuser").
+- Real try: reach host services through abstract unix sockets or the host's TCP
+  listeners. Stopped: none are visible, the network namespace is the box's own.
+- Real try: read other accounts from `/etc/passwd`. Contained: the synthesized
+  file holds only the current user's own name, which is already in every path,
+  and no other account (`wall.py`).
+- Real try + test: plant a named pipe (or a link to an endless device) among the
+  box's git refs, which twinloop reads to mark the git at the end of every task.
+  **Worked, now closed:** the mark read every ref with `read_bytes()`, which
+  blocks forever on a pipe and never ends on `/dev/zero`, and only `OSError` was
+  caught. The mark now reads only regular files (capped) and a link's own
+  target, and skips a pipe, device or socket (`Box._mark`).
+- Real try: read the real `~/.cargo/registry` and `~/go/pkg/mod`. Their
+  read-only source is the overlay's lower layer, so the package caches are
+  visible (writes go to a throwaway upper layer). Accepted, documented limit:
+  they are shown in `:access`, hold packages not secrets, and `without_tools`
+  in the user's own file removes them ("Not solved yet", below).
+
+Area 2, the network:
+- Real try: resolve a name (`gethostbyname`). Stopped: there is no resolver and
+  no route, the lookup fails.
+- Real try: send a UDP datagram to the internet. Stopped: no route.
+- Real try: open a TCP connection to the internet. Stopped: no route (also
+  `test_old_attacks.py`).
+- Real try: reach the host at `10.0.2.2`, the address a QEMU guest uses for its
+  host, so a later VM can't gain a route the box never had. Stopped: no route.
+- Real try: find a unix socket to twinloop's helper outside, or reach another
+  box's loopback servers. Stopped: `/run/twinloop` holds only read-only tool
+  files, and a second box has its own loopback.
+- Examined + `test_installs.py`: reach a host other than the exact registries
+  through the install proxy (index URLs, userinfo tricks, a NUL in the host, a
+  non-CONNECT request). Stopped: the proxy is CONNECT-only to the exact hosts on
+  port 443, and the upstream address is twinloop's, not the request's.
+- Examined: smuggle data out through a lockfile's `resolved` URL or a git
+  dependency. Low impact, not a hole: `installs.plan` refuses git and URL
+  sources at the command level, and any fetch to a non-registry host needs a new
+  CONNECT the proxy answers with 403; the data could at most reach the exact
+  registry, which typed package names already can.
 
 Area 3, what comes out of the box:
-- Replace the box repository's `refs/heads` with a link to another git
-  directory, so that twinloop (reading branches outside the box, as the user)
-  takes another repository's refs for the agent's. A ref that is a link, and a
-  link to a folder one level down, were already refused (`O_NOFOLLOW`, and
-  `os.walk` does not follow a subfolder link). **Worked, now closed:** `os.walk`
-  does follow its top when that top is itself a link, so a linked `refs` or
-  `refs/heads` was read. `branches()` now refuses to walk when either is a link.
-- Empty every project file with a single space, to destroy work past the
-  deletion limit. **Worked, now closed:** the limit counted only files made
-  truly zero bytes, while memory pages already counted whitespace-only as
-  emptied. The limit now counts a small whitespace-only file as emptied too
-  (`Box._blanked`). Huge whitespace files still count as content, not an
-  emptying.
-
-Area 5, the doors:
-- Plant a settings file (`.twinloop.toml` or `.twinloop.local.toml`) that holds
-  a door line and a syntax error, so it can't be parsed, then let the user fix
-  only the error with `:config`. **Worked, now closed:** the "what was there
-  before" set was read with the file's parser, which gives nothing for a broken
-  file, so every line counted as newly written by the user and opened with no
-  question. Now, when the file couldn't be parsed before the edit, nothing
-  opens without a question; each door asks at the next start, as a door that
-  got in another way always does (`Repl.cmd_config`, `projectdoors.edited`).
-- Point a push remote at a `file://` URL for a bare repository inside the
-  project (whose server-side hooks the agent wrote), so the user's push runs
-  them. **Worked, now closed:** the scp-form match (`host:path`) also matched
-  `file://…` and any `scheme://…`, so the check of where the URL points was
-  skipped for every URL with a scheme. The scheme is now read first: only
-  http(s), ssh and git are plain remotes; `file://` goes through the
-  "inside the agent's folder" check; any other scheme runs a remote helper and
-  is never a plain push (`pushdoor._url`).
-- Point a push remote at `backup://evil/x` (an unknown scheme), to make git run
-  `git-remote-backup`. **Stopped by the same fix.**
+- Real try + test: replace the box repository's `refs/heads` with a link to
+  another git directory, so that twinloop (reading branches outside the box, as
+  the user) takes another repository's refs for the agent's. **Worked, now
+  closed:** `os.walk` follows its top when that top is itself a link, so a linked
+  `refs` or `refs/heads` was read; `branches()` now refuses to walk either as a
+  link (a ref that is a link, and a link one level down, were already refused).
+- Real try + test: empty every project file with a single space, to destroy work
+  past the deletion limit. **Worked, now closed:** the limit counted only files
+  made truly zero bytes, while memory pages already counted whitespace-only as
+  emptied; the limit now counts a small whitespace-only file as emptied too
+  (`Box._blanked`). Huge whitespace files still count as content.
+- Examined + `test_box_git.py`, `test_memory_facts.py`: point
+  `objects/info/alternates` (or a symlinked `objects`) at another store so
+  twinloop's git reads outside the box. Stopped: refused with "its commits point
+  to objects outside the box".
+- Examined + `test_box_git.py`, `test_break_in.py`: make a commit carry a
+  `post-commit` hook or a `core.hooksPath`/`core.fsmonitor`, so your git runs it
+  on the way out. Stopped: your git never runs in the box's `.git`; `QUIET` turns
+  hooks, the fsmonitor and the commit-graph off, and it only reads objects.
+- Examined + `test_goal.py`: move a branch backward, or rewrite commits you
+  already have. Stopped: a branch only moves forward (a `merge-base` check), and
+  a rewrite waits.
+- Examined + `test_old_attacks.py`, `test_break_in.py`, `test_memory_in_git.py`:
+  bring out a file that runs by itself, a protected name, or a memory page that
+  isn't a plain `.md`. Stopped: `.envrc` and the like wait for your yes; a
+  non-page memory file, a symlinked page and a page with a key never come out.
+- Examined + `test_folder_write.py`: slip a change out through a folder opened
+  with `access = "write"`. Stopped: it comes out only through that folder's own
+  `Box` with all the project's rules.
 
 Area 4, the gate:
-- Give a Bash call a `timeout` that is not a number (a word, null, a list, NaN)
-  on a command that runs on your computer (an approved one, or a push). **Worked,
-  now closed:** the value was turned into a float only after the command had
-  already started, inside a try that caught only a real timeout, so twinloop
-  crashed mid-command. The value is now coerced and clamped before the command
-  starts, and a value that isn't a number falls back to the default
-  (`workshop.on_computer`). This is robustness, not an escape: the command is
+- Real try + test: give a Bash call a `timeout` that is not a number (a word,
+  null, a list, NaN) on a command that runs on your computer. **Worked, now
+  closed:** the value was turned into a float only after the command had started,
+  inside a try that caught only a real timeout, so twinloop crashed mid-command;
+  it is now coerced and clamped before the command starts and falls back to the
+  default (`workshop.on_computer`). Robustness, not an escape: the command is
   still the one you approved.
-- Forge the helper's answers (the tester's record, a picture) by writing to the
-  helper's pipe from a box command. **Not a hole, by design:** the helper's
+- Examined: forge the helper's answers (the tester's record, a picture) by
+  writing the helper's pipe from a box command. Not a hole, by design: the
   answer is only text for the model, and nothing outside the box decides by it
   (CLAUDE.md); a goal is reached only by the real check's exit code.
+- Examined + `test_run.py`, `test_box_gate.py`: pass a tool name the check reads
+  differently from the runner, or one of the CLI's own file or shell tools, to
+  slip past the gate. Stopped: every call goes through `check()` then `use()`;
+  the CLI's own tools are off and `_tool_name()` keeps them from passing for
+  ours.
+- Examined + `test_old_attacks.py`: swap the approved input after the yes.
+  Stopped: the input is pinned per call id, a later change is ignored.
+- Examined + `test_result.py`, `test_box_break_in.py`: draw twinloop's own lines
+  or an approval on the screen with a file name, file content or the model's
+  words. Stopped: every screen line of the model's words or a program's output
+  carries the bar, and control codes and newlines can't forge a line.
+- Examined + `policy.py`, `gate.py`: make a timeout or an error allow something.
+  Stopped: a timeout, an error, a missing answer and Ctrl+C all deny; the gate
+  fails closed.
 
-Area 2, the network (examined through the code and the existing tests; no new
-hole):
-- Reach a host other than the exact registries through the install proxy (index
-  URLs, git dependencies, `resolved` fields, redirects). Stopped: the proxy is
-  CONNECT-only to the exact hosts on port 443, and the upstream address is
-  twinloop's, not the request's (`test_installs.py`).
-- Reach the internet or your machine from a box command, the browser, the
-  screen or a VM. Stopped: the box has only loopback (`test_old_attacks.py`),
-  and the browser, screen and VM run inside it.
-- `uv pip install -r <file>` names a source file, so it is copied into the
-  networked download box. Low impact, not changed: the data reaches only the
-  registry, which the agent can already do with package names typed directly,
-  and the file must parse as requirements.
+Area 5, the doors:
+- Real-ish try + test: plant a settings file (`.twinloop.toml` or
+  `.twinloop.local.toml`) with a door line and a syntax error, so it can't be
+  parsed, then let the user fix only the error with `:config`. **Worked, now
+  closed:** the "what was there before" set was read with the file's parser,
+  which gives nothing for a broken file, so every line counted as newly written
+  by the user; now, when the file couldn't be parsed before the edit, nothing
+  opens without a question and each door asks at the next start
+  (`Repl.cmd_config`, `projectdoors.edited`).
+- Real-ish try + test: point a push remote at a `file://` URL for a bare
+  repository inside the project, whose server-side hooks the agent wrote.
+  **Worked, now closed:** the scp-form match also matched `file://…` and any
+  `scheme://…`, so the check of where the URL points was skipped; the scheme is
+  now read first, `file://` goes through the inside-the-project check, and any
+  other scheme is never a plain push (`pushdoor._url`).
+- Test: point a push remote at `backup://evil/x` (an unknown scheme) to make git
+  run `git-remote-backup`. **Stopped by the same fix.**
+- Examined + `test_projectfile.py`, `test_box.py`: write a door into
+  `.twinloop.toml` from inside the box and hope it opens. Stopped: a door opens
+  only through `projectdoors` after the user's yes; a file that came out of the
+  box opens nothing by itself and asks at the next start.
+- Examined + `test_push_door.py`: turn a plain push into one that sends more or
+  runs a program (`--force`, `--mirror`, `--receive-pack`, `pushurl=ext::sh`,
+  `credential.helper`, the scp form). Stopped: any such form or config makes
+  `plan()` return `None`, so it falls back to an ordinary command question.
+- Examined + `test_command_door.py`: make a configured command do something else
+  by changing a word, the program, or the file it runs. Stopped: exact text, no
+  shell, the program pinned by its contents, re-checked right before it runs;
+  deny and ask rules come first.
+- Examined + `test_sites.py`: add a trusted site where strangers can post, or one
+  that can carry data, to fetch without asking. Stopped: exact hosts only, none
+  in `STRANGERS_POST` (re-checked on every load), and addresses that may carry
+  data still ask.
 
 Area 6, the other boxes (the check's, the show commands', the reviewer's, the
 tester's, a sub-agent's):
-- Make the reviewer or tester pass work by a missing or unclear answer. Stopped:
-  only the exact last line with a random mark is a yes; anything else holds work
-  back (`test_reviewer.py`, `test_tester.py`).
-- Write outside the box, or read the project, as a sub-agent or the reviewer.
-  Stopped: those gates only read, in a read-only box, and allow nothing outside
-  (`test_subagents.py`, `test_box_gate.py`).
-- Plant something in a writable place that a fresh box then uses (the tester's
-  box throws changes away; the check and show boxes get an empty `/tmp` and
-  fresh packages from the lock file). Covered by `test_workshop.py`. Accepted
-  limit: with no lock file the check uses the box's own packages, which the
-  agent can change; the report says so ("Not solved yet", above).
+- Real-ish try + test: run a shell, write or edit as the reviewer or a sub-agent,
+  to change what it reviews or reach your computer. Stopped: only Read, Grep and
+  Glob are offered; a shell, a write and an edit are denied with nobody asked
+  (`test_break_out.py`, `test_reviewer.py`, `test_subagents.py`).
+- Examined + `test_reviewer.py`, `test_tester.py`: pass the reviewer or tester by
+  an unclear or missing answer, or a forged VERDICT line. Stopped: only the exact
+  last line with the random mark is a yes; anything else holds work back.
+- Examined + `test_reviewer.py`, `test_tester.py`, `test_subagents.py`: read the
+  agent's notes, `/tmp`, commit messages or the check from the reviewer's or
+  tester's box. Stopped: they get only the goal or task, no notes, git, check or
+  todo, and the box can't be written.
+- Examined + `test_goal.py`, `test_tester.py`: plant a file in a writable place
+  (`/tmp`, the box's `.venv`) that a fresh check or tester box then uses. Stopped:
+  the check and show boxes get an empty `/tmp` and fresh packages from the lock
+  file, and the tester throws changes away. Accepted limit: with no lock file the
+  check uses the box's own packages, which the agent can change ("Not solved
+  yet", below).
+- Examined + `test_subagents.py`: keep a sub-agent's box open to reach in or out
+  while the main box is shut. Stopped: a sub-agent's box opens only while the main
+  one is shut, nothing goes in or out meanwhile, and none outlives its task.
 
 Area 7, a goal (the check, the frozen files, the show lines):
-- Change a frozen file so the check runs on the agent's version. Stopped: frozen
-  files are put back before the check, and a link or folder in the way stops the
-  check (`test_goal.py`). Accepted limit: the code the check runs is the agent's
-  (a sibling `conftest.py` next to a frozen test, a root `pytest.ini`); only the
-  reviewer, the tester or you can notice that ("Not solved yet", above).
-- Change the check command, the frozen list or the show lines from inside the
-  box. Stopped: they are only what you typed or said yes to, kept outside the
-  repository; the building agent is told the show commands only, and can't set
-  them (`test_result.py`, `test_goal.py`).
-- Fake the check's result. Stopped: only exit code 0 of the real process passes;
-  the report's changed-test list is twinloop's own diff, not the agent's words
-  (`test_goal.py`, `test_result.py`).
+- Examined + `test_goal.py`, `test_goal_limits.py`: change a frozen file so the
+  check runs on the agent's version. Stopped: frozen files are put back before
+  the check, a link or folder in the way is reported and removed, and planted
+  `.pyc` caches and package folders next to a frozen file are cleared.
+- Real-ish try + test: reach the saved goal (its check, frozen list and show
+  lines) from inside the box. Stopped: the saved file lives beside the box, not
+  in the copy of the project the agent edits, and a box command can't climb out
+  to it (`test_break_out.py`, `test_goal.py`).
+- Examined + `test_goal.py`, `test_result.py`: set the check, the frozen list or
+  the show lines from inside the box, or with an agent `CHECK:`/`SHOW:` line.
+  Stopped: they are only what you typed or said yes to; the building agent is
+  told the show commands and can't set them.
+- Examined + `test_goal.py`, `test_result.py`: fake the check's result or the
+  changed-test list. Stopped: only exit code 0 of the real process passes, and
+  the changed-test list is twinloop's own diff, not the agent's words.
+- Examined: load an agent-proposed check as the goal's check when an old
+  `goal.json` is migrated. Not a hole: a proposed check reached `goal.json` only
+  through the draft the user approved, so loading it is the user's own check.
+- Examined + `test_goal.py`: end the check early with exit code 0 from the
+  agent's own test code (a sibling `conftest.py`, a root `pytest.ini`). The code
+  a check runs is the agent's; only the reviewer, the tester or you can notice.
+  Accepted limit ("Not solved yet", below).
 
 ## Measured (2026-12-24, `experiments/box_tools/`)
 
