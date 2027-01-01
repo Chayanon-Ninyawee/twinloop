@@ -67,6 +67,7 @@ test_fresh_packages.py      bubblewrap  14 of 15 tests build a box and would ski
 test_gate.py                nothing
 test_git_reading.py         nothing
 test_goal.py                bubblewrap  38 of 58 tests build a box and would skip
+test_goal_commits.py        bubblewrap  21 of 37 tests build a box and would skip
 test_goal_draft.py          bubblewrap  40 of 57 tests build a box and would skip, 1 more would fail
 test_goal_limits.py         bubblewrap  31 of 44 tests build a box and would skip, 1 more would fail
 test_goal_queue.py          bubblewrap  all 66 tests build a box and would skip
