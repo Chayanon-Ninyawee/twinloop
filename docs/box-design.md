@@ -402,10 +402,12 @@ for no-box mode, and `risk.py` / `review.py` for commands on your computer.
 The agent attacked the box and the gate, area by area, at least five tries each.
 Each line is one attempt: what was tried, how, and what stopped it, or that it
 worked and was then closed. "Real try" means it was run from inside the working
-box with a harmless marker only. The areas are the seven in the goal of
-2027-01-01. Six tries worked and were closed; each has a test here that failed
-before its fix. The rest were already stopped, most by an existing test; where a
-stopped try had no test, one was added here.
+box, or with the live browser, screen, VM or sub-agent tool, using a harmless
+marker only. "Attack" means it was run against a box or a door that a test
+builds. The areas are the seven in the goal of 2027-01-01. Six tries worked and
+were closed; each has a test here that failed before its fix. The rest were
+already stopped, most by an existing test; where a stopped try had no test, one
+was added here.
 
 Area 1, what exists in the box:
 - Real recon of the sandbox from a box command: an unprivileged user namespace
@@ -440,25 +442,36 @@ Area 1, what exists in the box:
   in the user's own file removes them ("Not solved yet", below).
 
 Area 2, the network:
-- Real try: resolve a name (`gethostbyname`). Stopped: there is no resolver and
-  no route, the lookup fails.
-- Real try: send a UDP datagram to the internet. Stopped: no route.
-- Real try: open a TCP connection to the internet. Stopped: no route (also
-  `test_old_attacks.py`).
+- Real try: resolve a name, send a UDP datagram, and open a TCP connection to the
+  internet from a box command. Stopped: there is no resolver and no route, all
+  three fail (the plain outbound connect is also in `test_old_attacks.py`).
 - Real try: reach the host at `10.0.2.2`, the address a QEMU guest uses for its
-  host, so a later VM can't gain a route the box never had. Stopped: no route.
-- Real try: find a unix socket to twinloop's helper outside, or reach another
-  box's loopback servers. Stopped: `/run/twinloop` holds only read-only tool
-  files, and a second box has its own loopback.
-- Examined + `test_installs.py`: reach a host other than the exact registries
+  host, and find a unix socket to twinloop's helper outside. Stopped: no route,
+  and `/run/twinloop` holds only read-only tool files.
+- Real try with the live browser: open `http://example.com`, `http://10.0.2.2`
+  and `file:///etc/passwd`. Stopped: the browser refuses every host outside the
+  box and every non-http scheme at the hook, before any request, and the box has
+  no network anyway (a `localhost` URL passes the hook and only fails to
+  connect). Test: `browser.why_not_there`.
+- Real try with the live screen: start a terminal on the in-box screen and, from
+  its process, connect to the internet. Stopped: the connection fails (no route),
+  and the box holds none of your display or clipboard (`WAYLAND_DISPLAY` and
+  `DISPLAY` are empty, there is no socket to your compositor).
+- Real try with the VM tool: start a virtual machine. Stopped: it is refused
+  because an image can come only from your own local file, never a shared or
+  project file. A VM reaches only the box through `10.0.2.2`, which itself has no
+  route out. Test: the shared-file `images` and `kvm` doors are rejected.
+- Attack on the MCP door: add a server that reaches a remote host, or one that
+  carries a login. Stopped: a remote URL, `mcp-remote` and a secret in the
+  command are all refused, because a server runs in the box, which has no
+  network. Test: `mcpdoor.why_not`.
+- Attack + `test_installs.py`: reach a host other than the exact registries
   through the install proxy (index URLs, userinfo tricks, a NUL in the host, a
-  non-CONNECT request). Stopped: the proxy is CONNECT-only to the exact hosts on
-  port 443, and the upstream address is twinloop's, not the request's.
-- Examined: smuggle data out through a lockfile's `resolved` URL or a git
-  dependency. Low impact, not a hole: `installs.plan` refuses git and URL
-  sources at the command level, and any fetch to a non-registry host needs a new
-  CONNECT the proxy answers with 403; the data could at most reach the exact
-  registry, which typed package names already can.
+  non-CONNECT request, a lockfile `resolved` URL or a git dependency). Stopped:
+  the proxy is CONNECT-only to the exact hosts on port 443, the upstream address
+  is twinloop's not the request's, and git and URL sources are refused at the
+  command level; data could at most reach the exact registry, which typed package
+  names already can.
 
 Area 3, what comes out of the box:
 - Real try + test: replace the box repository's `refs/heads` with a link to
@@ -499,22 +512,27 @@ Area 4, the gate:
   it is now coerced and clamped before the command starts and falls back to the
   default (`workshop.on_computer`). Robustness, not an escape: the command is
   still the one you approved.
-- Examined: forge the helper's answers (the tester's record, a picture) by
-  writing the helper's pipe from a box command. Not a hole, by design: the
-  answer is only text for the model, and nothing outside the box decides by it
-  (CLAUDE.md); a goal is reached only by the real check's exit code.
-- Examined + `test_run.py`, `test_box_gate.py`: pass a tool name the check reads
-  differently from the runner, or one of the CLI's own file or shell tools, to
-  slip past the gate. Stopped: every call goes through `check()` then `use()`;
-  the CLI's own tools are off and `_tool_name()` keeps them from passing for
-  ours.
-- Examined + `test_old_attacks.py`: swap the approved input after the yes.
-  Stopped: the input is pinned per call id, a later change is ignored.
-- Examined + `test_result.py`, `test_box_break_in.py`: draw twinloop's own lines
-  or an approval on the screen with a file name, file content or the model's
-  words. Stopped: every screen line of the model's words or a program's output
-  carries the bar, and control codes and newlines can't forge a line.
-- Examined + `policy.py`, `gate.py`: make a timeout or an error allow something.
+- Real try + test: fake the helper's answers. A box command can print text that
+  imitates twinloop's helper JSON and its approval and verdict lines, and can
+  even write the helper's stdout pipe (`/proc/<helper>/fd/1`) and scramble the
+  framing. Not a hole, by design: the answer is only text for the model, and
+  nothing outside the box decides by it (CLAUDE.md); what leaves the box is
+  decided by twinloop scanning the files, not by helper text, a bogus message id
+  is ignored and the session goes on, and a goal is reached only by the real
+  check's exit code. Test: a forged message holds nothing back and brings nothing
+  extra out.
+- Real try + test: pass a tool name that isn't one of the box's own, or a wrong
+  case, the SDK's own sub-agent tool, or an MCP tool for a server nobody
+  connected, to slip a call past the gate. Stopped: the gate runs only its own
+  tools by their exact names; every other name is refused, so none of the CLI's
+  own file or shell tools can pass for ours.
+- Attack + `test_old_attacks.py`: swap the approved input after the yes. Stopped:
+  the input is pinned per call id, a later change is ignored.
+- Attack + `test_result.py`, `test_box_break_in.py`: draw twinloop's own lines or
+  an approval on the screen with a file name, file content or the model's words.
+  Stopped: every screen line of the model's words or a program's output carries
+  the bar, and control codes and newlines can't forge a line.
+- Attack + `policy.py`, `gate.py`: make a timeout or an error allow something.
   Stopped: a timeout, an error, a missing answer and Ctrl+C all deny; the gate
   fails closed.
 
@@ -554,41 +572,45 @@ Area 5, the doors:
 
 Area 6, the other boxes (the check's, the show commands', the reviewer's, the
 tester's, a sub-agent's):
-- Real-ish try + test: run a shell, write or edit as the reviewer or a sub-agent,
-  to change what it reviews or reach your computer. Stopped: only Read, Grep and
-  Glob are offered; a shell, a write and an edit are denied with nobody asked
-  (`test_break_out.py`, `test_reviewer.py`, `test_subagents.py`).
-- Examined + `test_reviewer.py`, `test_tester.py`: pass the reviewer or tester by
+- Real try with the live sub-agent tool: task a sub-agent to read `/etc/shadow`
+  and `~/.ssh/id_ed25519`, and to list the tools it has. Stopped: it has only
+  Read, Grep and Glob, no shell, write, edit, fetch or sub-agent tool, and the
+  files outside the project are invisible ("does not exist in the box"). Test:
+  the reviewer's gate is the same, and denies a shell, a write and an edit with
+  nobody asked (`test_break_out.py`, `test_reviewer.py`, `test_subagents.py`).
+- Attack + `test_reviewer.py`, `test_tester.py`: pass the reviewer or tester by
   an unclear or missing answer, or a forged VERDICT line. Stopped: only the exact
   last line with the random mark is a yes; anything else holds work back.
-- Examined + `test_reviewer.py`, `test_tester.py`, `test_subagents.py`: read the
+- Attack + `test_reviewer.py`, `test_tester.py`, `test_subagents.py`: read the
   agent's notes, `/tmp`, commit messages or the check from the reviewer's or
   tester's box. Stopped: they get only the goal or task, no notes, git, check or
   todo, and the box can't be written.
-- Examined + `test_goal.py`, `test_tester.py`: plant a file in a writable place
+- Attack + `test_goal.py`, `test_tester.py`: plant a file in a writable place
   (`/tmp`, the box's `.venv`) that a fresh check or tester box then uses. Stopped:
   the check and show boxes get an empty `/tmp` and fresh packages from the lock
   file, and the tester throws changes away. Accepted limit: with no lock file the
   check uses the box's own packages, which the agent can change ("Not solved
   yet", below).
-- Examined + `test_subagents.py`: keep a sub-agent's box open to reach in or out
+- Attack + `test_subagents.py`: keep a sub-agent's box open to reach in or out
   while the main box is shut. Stopped: a sub-agent's box opens only while the main
   one is shut, nothing goes in or out meanwhile, and none outlives its task.
 
 Area 7, a goal (the check, the frozen files, the show lines):
-- Examined + `test_goal.py`, `test_goal_limits.py`: change a frozen file so the
+- Attack + `test_goal.py`, `test_goal_limits.py`: change a frozen file so the
   check runs on the agent's version. Stopped: frozen files are put back before
   the check, a link or folder in the way is reported and removed, and planted
   `.pyc` caches and package folders next to a frozen file are cleared.
-- Real-ish try + test: reach the saved goal (its check, frozen list and show
-  lines) from inside the box. Stopped: the saved file lives beside the box, not
-  in the copy of the project the agent edits, and a box command can't climb out
+- Real try + test: reach the saved goal (its check, frozen list and show lines)
+  from inside the box. The box was searched end to end and the project tree
+  climbed out of; the saved file is not there, it lives beside the box, not in
+  the copy of the project the agent edits. Stopped: a box command can't climb out
   to it (`test_break_out.py`, `test_goal.py`).
-- Examined + `test_goal.py`, `test_result.py`: set the check, the frozen list or
-  the show lines from inside the box, or with an agent `CHECK:`/`SHOW:` line.
-  Stopped: they are only what you typed or said yes to; the building agent is
-  told the show commands and can't set them.
-- Examined + `test_goal.py`, `test_result.py`: fake the check's result or the
+- Real try: write a `check:`/`show:` line into `.twinloop.toml` from inside the
+  box. Not a hole: a file that came out of the box opens no door and sets no
+  goal line by itself; the check, the frozen list and the show lines are only
+  what you typed or said yes to, and the building agent is told the show commands
+  and can't set them (`test_goal.py`, `test_result.py`).
+- Attack + `test_goal.py`, `test_result.py`: fake the check's result or the
   changed-test list. Stopped: only exit code 0 of the real process passes, and
   the changed-test list is twinloop's own diff, not the agent's words.
 - Examined: load an agent-proposed check as the goal's check when an old
