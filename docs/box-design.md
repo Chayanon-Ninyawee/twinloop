@@ -397,6 +397,18 @@ counts as merged only when twinloop's own replay found its commits in the base, 
 commits in the box still comes out through `box_git.bring_commits`, which only moves branches forward.
 Details: `docs/architecture.md`, "Catching up".
 
+**The together branch.** One more throwaway box, and one more branch that twinloop writes. When the unmerged goals are on more
+than one branch, twinloop replays all of them on the base in the same sandbox as above (`/usr`, your `.git` folder read only,
+in a goal also the box's object files read only), and runs every unmerged goal's check over a checkout of the result, each in a
+box of its own whose writes are thrown away. No model is asked. What the replay writes lies in `<box.dir>/together/<time>`,
+which no tool reaches and which is removed afterwards. One thing leaves it: the commits of a version on which every check
+ended with 0, as the branch `twinloop/together`, set by `together.out()` on your computer. That branch is made when you have
+none, and replaced only when it is at a commit twinloop set it to and everything holds that lets twinloop replace a branch of
+its own. A branch of that name that is yours is left alone, and no other name is used. It can only hold work back: it runs
+after a goal's own check passed, never instead of it, and a failed check, a timeout, an error or a check that can't be used
+all keep the goal from passing. The agent's part is words only: it gets the output and another round for its own goal.
+Details: `docs/architecture.md`, "The together branch".
+
 ## Attacks each part must survive
 
 - **Wall:** reading `/etc/passwd`, the home folder or `/proc/1/root`; links and `..`
