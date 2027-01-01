@@ -473,3 +473,44 @@ async def test_the_saved_goal_is_outside_the_box_the_agent_works_in(gate):  # no
     assert not gate.box.dir.resolve().is_relative_to(gate.box.tree.resolve())
     _, _, out = await sh(gate, "cat ../goal.json 2>&1; cat ../../goal.json 2>&1; find / -name goal.json 2>/dev/null | head")
     assert "SENTINEL_CHECK" not in (out or "")
+
+
+@needs_bwrap
+def test_a_frozen_file_swapped_for_a_link_is_restored_without_writing_through_it(proj, tmp_path):
+    """The agent changes a frozen file and points it at a file outside the box,
+    hoping that putting your version back writes through the link and changes
+    your file outside, or that the check then runs on the agent's version.
+    Stopped: your version is put back in place (not a link), and nothing is
+    written through the link, so the file outside is untouched (`Box._put`)."""
+    from twinloop import sandbox
+    from twinloop.box import Box
+
+    out = tmp_path / "out"
+    out.mkdir()
+    (out / "secret").write_text("SECRET")
+    box = Box(proj, sandbox.state_dir(create=True))
+    assert box.refresh() == []
+    (box.tree / "src/a.py").unlink()
+    (box.tree / "src/a.py").symlink_to(out / "secret")
+    done, stuck = box.put_back(["src/a.py"])
+    assert "src/a.py" in done and not (box.tree / "src/a.py").is_symlink()
+    assert (box.tree / "src/a.py").read_text() == "x = 1\n"  # your version is back
+    assert (out / "secret").read_text() == "SECRET"  # nothing written through the link
+
+
+@needs_bwrap
+def test_a_frozen_file_the_agent_deleted_or_changed_comes_back_for_the_check(proj):
+    """The agent edits and deletes frozen files so the check runs on its own
+    version of them. Stopped: every frozen file is your version again before the
+    check, whether the agent changed it or removed it."""
+    from twinloop import sandbox
+    from twinloop.box import Box
+
+    box = Box(proj, sandbox.state_dir(create=True))
+    assert box.refresh() == []
+    (box.tree / "src/a.py").write_text("x = 999  # agent\n")
+    (box.tree / "run.sh").unlink()
+    done, stuck = box.put_back(["src/a.py", "run.sh"])
+    assert not stuck and set(done) == {"src/a.py", "run.sh"}
+    assert (box.tree / "src/a.py").read_text() == "x = 1\n"
+    assert (box.tree / "run.sh").read_text() == "echo hi\n"
