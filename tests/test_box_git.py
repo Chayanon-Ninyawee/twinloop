@@ -273,3 +273,33 @@ def test_programs_in_the_box_s_git_config_never_run(proj, box, tmp_path):
     out(box)
     git(proj, "status")
     assert not mark.exists()
+
+
+def test_a_box_git_with_no_commit_of_its_own_is_not_stuck(proj):
+    """The agent only changed to another branch, which you deleted since (its
+    work went into main). No commit of the agent's is left to come out. Then
+    your next commit must go in, instead of "the agent has commits of its own
+    that didn't come out" for good, with nothing waiting and no command that
+    ends it."""
+    git(proj, "branch", "side")
+    box = make(proj)
+    assert sh("git switch -q side", proj)[0] == 0
+    git(proj, "branch", "-D", "side")
+    _, moved, waiting = out(box)
+    assert (moved, waiting) == ([], [])
+    git(proj, "commit", "-q", "--allow-empty", "-m", "yours")
+    box.refresh()
+    assert not box.git_behind and not box.left_behind()
+    assert "yours" in sh("git log --oneline -1 main", proj)[1]
+
+
+def test_a_commit_on_no_branch_still_counts_as_the_agents_own(proj, box):
+    """HEAD on no branch, with a commit no branch names: nothing can bring it
+    out, so it is still the agent's own work, and the box's git is not replaced
+    by yours."""
+    assert sh("git switch -q --detach && echo a > agent.txt && git add -A && git commit -qm hanging", proj)[0] == 0
+    _, moved, waiting = out(box)
+    assert not moved
+    git(proj, "commit", "-q", "--allow-empty", "-m", "yours")
+    box.refresh()
+    assert box.git_behind and "hanging" in sh("git log --oneline -1", proj)[1]
