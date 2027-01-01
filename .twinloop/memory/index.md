@@ -32,3 +32,6 @@
 - [[btw]]: the `:btw` side questions (built): not tried with the real model or CLI, decisions the user hasn't confirmed, where the record builder lives now, test gotchas
 - [[memory-in-git]]: memory pages committed to git (built 2026-12-30): the file and the commit on their two ways out of the box, what waits in `:waiting`, decisions the user has not confirmed, two gotchas
 - [[plain-instructions]]: the texts for the agent in whole sentences (built 2026-12-30): the test that holds them, a gotcha with reasons read by their first words, what was not rewritten
+- [[openai-engine]]: the openai engine for OpenAI-compatible providers (built 2026-12-30): tried with no real provider, decisions the user has not confirmed, what is open, test gotchas
+- [[ask-first]]: one way to start a goal, the questions before it, the numbered list of decisions (built 2027-01-01): not tried with a real model, decisions the user has not confirmed, terminal and test gotchas, what comes next
+- [[result]]: the bar on every line of a model's words, `show:` lines, the passed check's output and the tester's commands in a goal's report (built 2027-01-01): decisions the user has not confirmed, the known limits, test gotchas
