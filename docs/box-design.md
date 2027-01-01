@@ -71,6 +71,7 @@ One box stays open while twinloop runs. It has limits for memory, number of proc
 | Work out of the box | after each task (with `:goal`: when the goal is reached), checked, one `:undo` | code you later run yourself |
 | Files that run by themselves (`.envrc`, hooks, editor tasks) | wait in `:waiting`, never interrupt | they'd run outside the box without you starting them |
 | Commits on a protected branch (`[git] protected`) | never: they stay in the box, and the branch is never moved, made or checked out for you | none: it only closes. Files of that work still come out, uncommitted |
+| A goal's branch rebuilt on the moved main branch (catching up) | twinloop's own replay, or the agent's rebuild after twinloop compared it commit by commit; only after the branch's check passed; your branch is replaced only when twinloop made it and nobody else touched it, else a new name; one `:undo` | a branch of yours gets other commits; nothing is deleted or pushed |
 | Packages (PyPI, npm) | automatic, exact hosts | a bad package runs, but only in the box |
 | Trusted sites | automatic, exact hosts | pages can try to trick the agent |
 | Other sites, web search | ask | the address or search text can carry data out |
@@ -382,6 +383,20 @@ Sandbox-first commands on the real project, the automatic-edit rules
 for the CLI's file tools, a new overlay per command, `:perms`. `bashsafe.py` stays
 for no-box mode, and `risk.py` / `review.py` for commands on your computer.
 
+**Catching up.** The work-out door has one rule that moves a branch other than forward. When the main branch moved (as of your
+last fetch: twinloop never fetches), twinloop replays a goal's branch on it in a sandbox that holds only `/usr` and your `.git`
+folder read only, and runs the branch's check on the result in a box of its own. Only a passed check lets anything out. Then
+`catchup.out()` decides on your computer, from your repository and from `branches.json` next to the box, which no tool reaches:
+your branch is replaced only if twinloop made it itself, its tip is the one twinloop last set, the remote's copy of it is missing
+or a tip twinloop set, it is not protected and not the base, and you have no uncommitted changes on it. The old tip is written
+down first, so `:undo` brings the branch back. In every other case, and when anything fails on the way, the rebuilt work comes
+out under a new name and your branch stays. Nothing is deleted and nothing is pushed. The agent takes part only when a commit
+doesn't replay or the check fails, and then only as a builder: it makes a branch in the box, and twinloop reads that branch's
+commits, compares them with yours one by one, runs the check and chooses the name. What the agent says decides nothing: a goal
+counts as merged only when twinloop's own replay found its commits in the base, or by your `:goal merged`. What the agent
+commits in the box still comes out through `box_git.bring_commits`, which only moves branches forward.
+Details: `docs/architecture.md`, "Catching up".
+
 ## Attacks each part must survive
 
 - **Wall:** reading `/etc/passwd`, the home folder or `/proc/1/root`; links and `..`
@@ -393,6 +408,8 @@ for no-box mode, and `risk.py` / `review.py` for commands on your computer.
   names that draw fake lines, git settings or hooks, mass deletion, your own newer changes.
 - **Check:** the agent changing tests, the check, or leaving a program running that
   affects it.
+- **Catching up:** the agent saying that work is merged; a rebuild without a commit, with empty commits or on a protected branch; a branch named like one of
+  yours; a branch you or someone else added a commit to; a hook of yours; files you froze.
 - **Sub-agents:** editing, running or asking anyway; starting more than allowed over several calls; an answer that
   poses as another's; outliving the task; files that change under their box.
 - **Browser:** a page that reaches the internet or your computer; a faked picture; a page that hangs, floods the console or draws lines of ours; a profile or process that stays.

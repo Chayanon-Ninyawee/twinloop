@@ -867,6 +867,53 @@ twinloop's own lines never start with it. So a line without it is twinloop's.
   continuation. Whether a goal on its own really started at the base isn't checked. The agent can ignore the text: then `:goal` still
   shows what it did.
 
+## Catching up (`catchup.py`, `[git] catch_up`, `:goal catch up`)
+
+- **When.** `goalqueue.Run._goals()` calls `catchup.run(ui, agent=True)` before the first goal of a run, `Repl.run_one()` calls it
+  before a plain task (without the agent's part), and `cmd_goal` for `:goal catch up` (`asked=True`). It does nothing while a goal is
+  kept with work in the box (`_saved_goal`) or while `gate.left_over()` has anything, so never in the middle of a goal. It never
+  fetches: the base is `mainline.base()`, and `goalqueue.look()` runs first, so "in main" is current.
+- **Which branches** (`catchup.jobs`). Every branch with an entry in `Item.made` of a goal that isn't merged by your word and that
+  twinloop didn't find in the base. The check is that of the last passed goal on it, with its frozen files.
+- **The replay** (`catchup.rebuilt`, script `REBUILD`). The same `bwrap` as `mainline.where()`, with one difference: the object folder
+  is a folder next to the box (`<box.dir>/catchup/<time>`, `mainline._argv(scratch=)`), so the result outlives the sandbox and is
+  thrown away after the pass. All commits `base..tip` are replayed with `merge-tree` and `commit-tree`, with message, author,
+  committer and dates kept, so the same input gives the same commits. First the whole range and each goal's run at once (a squash),
+  then one by one: an empty one is left out (`E`), a made one is `M old new`, a conflict is `C`, a merge is `X`, a missing one `G`.
+  Commits of a goal you called merged are skipped.
+- **The check** (`Pass._check`). `catchup.checkout()` writes the rebuilt tree into the scratch folder, in the sandbox.
+  `gate.check_rebuilt()` runs `Workshop.check_on(tree, command, seconds)`: `run_check()` on a copy of the `Box` whose tree is that
+  folder, without git and without the agent's box. Only exit code 0 goes on.
+- **The door** (`catchup.out`, through `gate.rebuilt_out` and `Box.replace_branch`, under the box's lock). The objects come in like
+  every commit (`pack-objects` from the scratch objects, `index-pack --strict`, `QUIET`). `why_not_replaced()` gives the reason the
+  branch must stay: `branches.json` doesn't say twinloop made it, its tip isn't the last tip noted there, it is protected or the
+  base or a symbolic ref, a ref under `refs/remotes/*/<branch>` is not one of the noted tips, another worktree or a rebase uses it,
+  you have uncommitted changes while on it, or replacing would place a file that needs your yes or change a submodule. Without a
+  reason the branch is set with `update-ref <new> <old>`, or with `reset --keep` when you are on it, so your files follow. With
+  one, the work becomes `refs/heads/<branch>-2` (`fresh_name`, never a protected or a taken name). An error on the way counts as
+  doubt. The `undo.Backup` with `meta["git"]` (`catch_up`, the old and new tips, the notes as they were) is written before the
+  ref moves. `undo_commits()` sets the branch back, and `catchup.unnote()` the notes.
+- **The one exception.** This is the only place where a branch of yours moves other than forward. `box_git.bring_commits()` is
+  unchanged: what the agent commits in the box still only moves branches forward.
+- **The agent's part** (`Pass._to_agent`, `_take`). The task text is `catchup.task_text()` (held by `test_plain_instructions.py`).
+  The agent builds `catch-up/<branch>` in the box. twinloop reads that branch from the box's objects and refuses it unless it
+  stands on the base, holds no merge and none of the old commits, has a commit that is not empty with the same message for
+  every commit the replay did not find in the base, in order, and has the frozen files as the base or the old branch has them.
+  Then the same check and the same door. `gate.box_shut()` keeps the task's work from coming out by the usual way, and
+  `gate.drop_box()` empties the box afterwards. A refusal stops the goals once (`Pass.stop`) and is noted, so it isn't tried
+  again for the same base and tip until `:goal catch up`.
+- **The notes** (`catchup.note_rebuilt`). Each `Item.made` entry of the branch gets the new commits and, after a new name, the new
+  branch. An entry whose commits the replay found in the base gets `"in": <base>`, which `goalqueue.look()` reads as `in main`
+  from then on. `branches.json` gets the new tip, `moved` for an old branch whose work has a new name, and `left` after `:undo`.
+  `catchup.json` holds for each branch the base, the tip, the setting and what the last look found, so a look is not repeated and
+  `:goal` can say "behind main, still fits" (`catchup.said`, `old_branches`).
+- **The setting.** `protected.Reader.catch_up()` reads `[git] catch_up` like `base`: the local file first, `"always"` without a line.
+  `projectfile.parsed()` shows it at the start, so it is no `Want`.
+- **Limits.** The check runs on the tracked files of the rebuilt commit, without what your project ignores. `"needed"` calls a
+  branch fitting when every commit replays, and runs no check for that. A branch without a finished goal that has a check is
+  left alone. A merge commit on the branch always goes to the agent. Nested repositories and folders opened to change are not
+  caught up.
+
 ## Several goals in one command (`goalqueue.blocks`, `Repl._new_goals`)
 
 - **Reading.** `goalqueue.blocks()` cuts what follows `:goal` at every further line that starts with `:goal` (the whole word, at the start of
@@ -969,6 +1016,7 @@ causes. Memory pages changed during a goal come out of the box only when the goa
 | The list of goals (`:goal` starts or waits, `continue`, `aside`, `move`, `remove`; `:queue` is gone) | `test_goal_queue.py` |
 | What a goal made and where it is: the note for commits on one branch and on two, none, a plain task, a branch twinloop made and one of yours, every tip, a commit that waited, a damaged note; `[git] base` in each file, yours winning, wrong values, the user config refusing it, origin's main branch, no remote, read as text; the replay after a rebase and a squash, not merged, a part, changed work, gone commits, no hook and nothing changed; what `:goal` shows, `:goal merged`, that the agent can do neither | `test_goal_commits.py` |
 | One branch per topic: what the agent is told at a goal's start (the unmerged goals before it with first line, branch and files, none for a first goal, merged ones and gone branches left out, many files, hostile names, nothing changed in your repository), a goal that continues, a goal on its own, two branches, your words in the goal's text, that the list goes by the branch and never by words, the note on the list of decisions, a base on another remote, a project without a remote or without a main branch, no repository, protected branches | `test_goal_topics.py` |
+| Catching up: a base that did not move, someone else's work in it, a part or all merged, a squash, two branches, a rebuild without a model and its check, a conflict and a failed check that go to the agent, a branch replaced and `:undo` of it, each reason for a new name, the note on the forced push, `catch_up` with both values, a wrong one and the own file winning, `:goal catch up`, a goal that runs during the merge, the notes after a rebuild, what `:goal` shows, no hook of yours, and the attacks (work called merged that isn't, a rebuild without a commit or with empty ones, onto a protected branch, a branch named like yours, a branch you or someone else added to) | `test_catching_up.py` |
 | Several goals in one command, and the command line that holds them | `test_goals_at_once.py` |
 | Mails, `:notify` | `test_notify.py` (with a fake mail program) |
 | Sub-agents | `test_subagents.py` |
