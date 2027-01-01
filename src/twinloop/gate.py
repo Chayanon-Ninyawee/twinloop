@@ -149,7 +149,9 @@ AGENT_GUIDANCE = (
     "change a setting of the system, say in one line what it does and how to turn it back. Files that may hold passwords or keys, "
     "such as .env and *.pem, ask even for reading. Leave them alone unless the task needs them.\n\n"
     "# Git\n"
-    "Commit only if the user or the project's instructions want commits. Never push unless asked."
+    "Commit only if the user or the project's instructions want commits. When they do, commit every change you made before you stop, "
+    "also memory pages that git tracks, so that the user finds nothing of yours uncommitted. If you leave a file uncommitted on purpose, "
+    "name it at the end and say why. Never push unless asked."
 )
 
 # Only a code block is shown so that it copies exactly: no line breaks or spaces of twinloop's own (render._Code).
@@ -217,7 +219,9 @@ BOX_GUIDANCE = (
     "with TWINLOOP_OUTSIDE=1. Such a command runs on the user's real computer, for the network or their login, such as git push. "
     "Avoid all of these unless the task needs them, and keep them short, one step per call.\n\n"
     "# Git\n"
-    "Commit only if the user or the project's instructions want commits. Never push unless asked.\n\n"
+    "Commit only if the user or the project's instructions want commits. When they do, commit every change you made before you stop, "
+    "also memory pages that git tracks, so that the user finds nothing of yours uncommitted. If you leave a file uncommitted on purpose, "
+    "name it at the end and say why. Never push unless asked.\n\n"
     "# When a task gets big\n"
     "A plain task has no check that says when it is done. A task is large when it takes many steps, or when only tests "
     "can show its result. When a task turns out to be large, say so in your reply, and tell the user that a goal would serve them "

@@ -103,7 +103,8 @@ def test_the_box_text_names_what_it_must():
          "real, well-known one")
     says(t, "Only what leaves the box asks the user", "other than documentation sites", "web search", "TWINLOOP_OUTSIDE=1",  # what asks you
          "real computer", "git push", "unless the task needs them", "one step per call")
-    says(t, "Commit only if the user or the project's instructions want commits", "Never push unless asked")    # commit and push
+    says(t, "Commit only if the user or the project's instructions want commits", "Never push unless asked",    # commit and push
+         "commit every change you made before you stop", "also memory pages that git tracks", "uncommitted on purpose", "say why")
     says(t, "fenced code block (```)", "a block of its own", "without anything else in it")
 
 
@@ -115,7 +116,8 @@ def test_the_text_without_a_box_names_what_it_must():
          "find -exec", "Run the inner command first", "sent back to you to split")
     says(t, "with your edit tools, not with shell commands", "can undo them", "a setting of the system", "how to turn it back",
          ".env", "*.pem", "ask even for reading", "Leave them alone unless the task needs them")
-    says(t, "Commit only if the user or the project's instructions want commits", "Never push unless asked", "fenced code block (```)")
+    says(t, "Commit only if the user or the project's instructions want commits", "Never push unless asked", "fenced code block (```)",
+         "commit every change you made before you stop", "also memory pages that git tracks", "uncommitted on purpose", "say why")
 
 
 def test_those_who_only_read_are_told_so_and_that_files_are_data():
