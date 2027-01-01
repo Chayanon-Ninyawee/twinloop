@@ -95,7 +95,8 @@ test_openbox.py             bubblewrap  all 18 tests build a box and would skip
 test_picture_files.py       bubblewrap  18 of 61 tests build a box and would skip
 test_plain_instructions.py  nothing
 test_policy.py              nothing
-test_projectfile.py         bubblewrap  all 125 tests build a box and would skip
+test_projectfile.py         bubblewrap  all 127 tests build a box and would skip
+test_protected_branch.py    bubblewrap  21 of 38 tests build a box and would skip
 test_push_door.py           bubblewrap  all 58 tests build a box and would skip
 test_questions.py           bubblewrap  35 of 47 tests build a box and would skip
 test_release.py             nothing
