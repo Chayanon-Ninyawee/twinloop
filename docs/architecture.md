@@ -840,6 +840,33 @@ twinloop's own lines never start with it. So a line without it is twinloop's.
   commit inside a goal's commits is replayed as its change against its first parent. The repository of a folder opened to change
   and nested repositories are not noted.
 
+## One branch per topic (`topics.py`)
+
+- **What the agent is told.** `GoalLoop._rounds()` calls `topics.told(ui, id)` in a thread before the first message of a goal from the
+  list, and `goal.first_prompt(..., topics=)` puts the text at its end. A goal that goes on after a stop is not told again.
+  `topics.before()` runs `goalqueue.look()`, so "in main" is current, and takes every other goal for which `goalqueue.unmerged()` holds.
+  For each of its branches that still exists, isn't protected and isn't `in main` it gives `Before(n, goal, branch, files)`.
+  `mainline.files()` lists the files: `git diff-tree --name-only -z` of each commit against its first parent, in the replay's box
+  (`mainline._argv` with the script `FILES`), so no hook runs and nothing is written. Without `bwrap` the text says that the files
+  couldn't be listed. A project that is no git repository is told nothing.
+- **The text** (`topics.text()`, constants in `topics.py`, held by `test_plain_instructions.py`). It names the goals (`MOST_BEFORE`,
+  `MOST_FILES`, the first line cut at `LINE`, every name through `shown()`), the base from `mainline.base()` (a remote's branch "as of the
+  user's last fetch", the user's own main branch, or "the commit you find" when there is none), and the rule: continue on that branch,
+  or a new branch from the base. The user's words in the goal's text win, and then nothing is chosen. Else the agent chooses, in doubt
+  continues, and notes it with the `Question` tool's `chose` and `why` (`questions.Questions._note`), which `Repl._show_decided()` prints.
+  Without that tool (`gate.questions is None`) the text asks for the choice in the conclusion.
+- **twinloop reads no words.** Neither the goal's text nor the agent's reply is parsed for "continues". The record `goal_topics` in
+  the log holds what was told: the base and each goal's number and branch.
+- **What `:goal` shows.** `topics.relation(items, item)` reads only `Item.made`: for each branch of the goal, the goal whose entry on
+  the same branch has the latest `at` before this goal's first one there (at the same `at`, the one before it in the list). Its
+  number in the list, or 0. `relation_line()` makes "continues N" or "on its own", with the branch names when they differ, and
+  `goalqueue.show()` prints it above the branch lines.
+- **What it doesn't do.** Nothing in `topics.py` moves a ref, starts a program, asks or approves. Which branch commits come out on is
+  still decided by `box_git.bring_commits()` alone, so a protected branch is never moved or made.
+- **Limits.** A goal that starts a new branch on top of an earlier goal's branch counts as on its own: only the same branch is a
+  continuation. Whether a goal on its own really started at the base isn't checked. The agent can ignore the text: then `:goal` still
+  shows what it did.
+
 ## Several goals in one command (`goalqueue.blocks`, `Repl._new_goals`)
 
 - **Reading.** `goalqueue.blocks()` cuts what follows `:goal` at every further line that starts with `:goal` (the whole word, at the start of
@@ -941,6 +968,7 @@ causes. Memory pages changed during a goal come out of the box only when the goa
 | A goal waits for the usage limit (agent, reviewer, tester, sub-agents; the setting, Ctrl+C, the mail, what the SDK engine reads) | `test_limit_wait.py` |
 | The list of goals (`:goal` starts or waits, `continue`, `aside`, `move`, `remove`; `:queue` is gone) | `test_goal_queue.py` |
 | What a goal made and where it is: the note for commits on one branch and on two, none, a plain task, a branch twinloop made and one of yours, every tip, a commit that waited, a damaged note; `[git] base` in each file, yours winning, wrong values, the user config refusing it, origin's main branch, no remote, read as text; the replay after a rebase and a squash, not merged, a part, changed work, gone commits, no hook and nothing changed; what `:goal` shows, `:goal merged`, that the agent can do neither | `test_goal_commits.py` |
+| One branch per topic: what the agent is told at a goal's start (the unmerged goals before it with first line, branch and files, none for a first goal, merged ones and gone branches left out, many files, hostile names, nothing changed in your repository), a goal that continues, a goal on its own, two branches, your words in the goal's text, that the list goes by the branch and never by words, the note on the list of decisions, a base on another remote, a project without a remote or without a main branch, no repository, protected branches | `test_goal_topics.py` |
 | Several goals in one command, and the command line that holds them | `test_goals_at_once.py` |
 | Mails, `:notify` | `test_notify.py` (with a fake mail program) |
 | Sub-agents | `test_subagents.py` |
