@@ -414,6 +414,47 @@ async def test_the_reviewer_cannot_run_a_shell_or_write_a_file(gate):  # noqa: F
         assert not allowed and not asked, tool
 
 
+@needs_bwrap
+async def test_the_reviewer_is_offered_only_reading_tools(gate):  # noqa: F811
+    """Stopped: beyond denying a shell at the gate, the reviewer is not even
+    offered anything but reading, so it has no browser, screen or VM to reach a
+    network or the user with, and no way to change a file. Its offered tools are
+    a subset of Read, Grep and Glob."""
+    assert {s[0] for s in gate.for_review(10).specs()} <= {"Read", "Grep", "Glob"}
+
+
+@needs_bwrap
+async def test_a_sub_agent_reads_only_and_cannot_spawn_more_sub_agents(gate):  # noqa: F811
+    """Real-try parallel (the live sub-agent tool showed the same): a sub-agent
+    gets only Read, Grep and Glob, cannot start sub-agents of its own (no
+    endless fan-out), and a shell, a write and an edit are all denied with nobody
+    asked. So a sub-agent can neither reach your computer nor change a file."""
+    from twinloop.subagents import TOOL, SubagentConfig
+
+    sub = gate.for_subagent(SubagentConfig(), None, "x")
+    assert {s[0] for s in sub.specs()} == {"Read", "Grep", "Glob"}
+    assert sub.subagents is None and TOOL not in [s[0] for s in sub.specs()]
+    for tool, inp in (("Bash", {"command": "id"}), ("Write", {"file_path": "x", "content": "y"}),
+                      ("Edit", {"file_path": "x", "old_string": "a", "new_string": "b"})):
+        allowed, asked = await ask(sub, tool, inp)
+        assert not allowed and not asked, tool
+
+
+@needs_bwrap
+async def test_the_tester_box_is_cut_off_from_your_computer_and_thrown_away(gate):  # noqa: F811
+    """The tester of a goal may run a shell (unlike the reviewer), but only in a
+    box whose changes are thrown away, and it must not reach your computer.
+    Stopped: inside its box it is offered a shell, yet a write it makes there
+    never reaches the project, and when the tester box ends the main box comes
+    back unchanged."""
+    before = (gate.box.tree / "src/a.py").read_text()
+    async with gate.test_box(10, 5) as tester:
+        assert tester.offers("Bash")
+        await sh(tester, "echo tester-was-here > src/a.py")
+    assert (gate.project_root / "src/a.py").read_text() != "tester-was-here\n"  # not on your computer
+    assert (gate.box.tree / "src/a.py").read_text() == before  # the main box is back, the change thrown away
+
+
 # -- Area 7: a goal (the saved check and show lines live outside the agent's reach) --
 
 
