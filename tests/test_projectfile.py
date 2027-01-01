@@ -68,6 +68,23 @@ def test_only_what_is_stricter_counts_without_a_yes(project, text, stricter):
     assert (without.describe() != Rules().describe()) is stricter and with_it.describe() != Rules().describe()
 
 
+def test_protected_branches_count_without_a_yes_and_ask_nothing(project):
+    """`[git] protected` only keeps commits back, so it needs no question: not a want, not a door."""
+    pf = rules(project, '[git]\nprotected = ["main", "release/1"]\n\n[permissions]\nweb = "deny"\n')
+    assert pf.stricter == ("web = deny", "protected branches: main, release/1") and not pf.wants and not pf.doors and not pf.error
+    pf = rules(project, "[git]\nprotected = []\n")              # "commits on main are fine here": the project's choice, nothing stricter
+    assert pf.stricter == () and not pf.wants and not pf.error
+    for bad in ('[git]\nprotected = "main"\n', "[git]\nprotected = ['refs/heads/main']\n", "[git]\nunprotected = ['main']\n", "git = 1\n"):
+        assert "git" in rules(project, bad).error                 # a mistake is said, and nothing of the file counts
+
+
+async def test_the_start_names_the_branches_a_project_protects(start):
+    said = await start('[git]\nprotected = ["main"]\n', local='[git]\nprotected = ["mine"]\n')
+    assert ".twinloop.toml makes twinloop stricter in this project: protected branch: main" in said
+    assert ".twinloop.local.toml makes twinloop stricter in this project: protected branch: mine" in said
+    assert "ignoring" in await start('[git]\nprotected = "main"\n')
+
+
 def test_stricter_is_measured_against_your_own_settings(project):
     text = '[permissions]\nweb = "docs"\nsecrets = "hide"\nallow = ["WebSearch"]\n'
     pf = rules(project, text, Rules(web="deny", secrets="show"))
