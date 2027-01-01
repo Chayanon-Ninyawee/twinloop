@@ -70,6 +70,7 @@ One box stays open while twinloop runs. It has limits for memory, number of proc
 | Project into the box | automatic, no secrets | secrets are recognised by name only, so one can slip in |
 | Work out of the box | after each task (with `:goal`: when the goal is reached), checked, one `:undo` | code you later run yourself |
 | Files that run by themselves (`.envrc`, hooks, editor tasks) | wait in `:waiting`, never interrupt | they'd run outside the box without you starting them |
+| Commits on a protected branch (`[git] protected`) | never: they stay in the box, and the branch is never moved, made or checked out for you | none: it only closes. Files of that work still come out, uncommitted |
 | Packages (PyPI, npm) | automatic, exact hosts | a bad package runs, but only in the box |
 | Trusted sites | automatic, exact hosts | pages can try to trick the agent |
 | Other sites, web search | ask | the address or search text can carry data out |
@@ -93,6 +94,15 @@ writing the line yourself with `:config`, where twinloop hands your editor a cop
 only what is new when it closes as yours. A line the agent, a `git pull` or a zip put there
 was in the file before, so it asks. `docs/manual/approvals.md`, "Settings in files"; `docs/architecture.md`,
 "Settings in files".
+
+**Protected branches.** The work-out door has one rule that only you set: `protected = ["main"]` under `[git]`, in your
+settings or in either project file. It is read outside the box, from your files, at the moment commits come out
+(`Box._bring_repo`), and `box_git.bring_commits` skips a protected name before it packs anything. So it doesn't matter what
+the box's git says or what the agent wrote into its copy of `.twinloop.toml`: that file is protected, its change waits for
+your yes, and until then your file is the one that is read. Names only add up across the three files, which is why the
+shared file's line needs no yes: it can close and never open. `protected = []` closes nothing and ends the reminder, so
+it needs no yes either. The reminder itself is words for the agent, found from files without a model (`protected.reminder`).
+Details: `docs/architecture.md`, "Protected branches".
 
 ## What you see (`:access`)
 

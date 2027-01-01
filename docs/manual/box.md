@@ -167,6 +167,44 @@ come out by the rules above. A commit that moves a submodule comes out if you ha
   a `deny` rule too, if it was ever committed. A repository inside a folder the rule covers is left out completely.
 - Tags, stashes and new submodules stay in the box.
 
+#### Protected branches
+
+Many projects take work only through pull requests: nothing is committed on `main` directly. One line makes twinloop keep to that:
+
+```toml
+[git]
+protected = ["main"]
+```
+
+It can stand in your settings (`~/.config/twinloop/config.toml`, for all your projects), in the project's `.twinloop.toml` (for
+everyone who works on it) and in your own `.twinloop.local.toml`. The names of all three count together. A project's file can add
+names and can never take one of yours away, so its line counts at once, without a question.
+
+- twinloop never moves a protected branch, never makes one, and never moves your checkout to one. A commit the agent makes on
+  one stays in the box. You're told after the task and in `:waiting`, and the agent hears it with your next message.
+- The agent is told which branches are protected, so it works on a branch of its own. That branch comes out as always, and
+  your checkout follows it: you push it and open the pull request yourself.
+- This is decided where commits come out of the box, from your files outside it. Nothing the agent does in the box changes it:
+  a change it makes to `.twinloop.toml` waits for your yes like every change to that file, and counts only after it.
+- Upper and lower case count as the same name (`Main` is `main`): on many disks they are the same file.
+- The question for a `git push` says in red when it goes to a protected branch. `:access` lists the branches.
+- The files the agent changed still come into your project as uncommitted changes, as for every commit that waits.
+- It holds for the box. With `--no-box` every commit is a command that asks you anyway.
+
+**The reminder.** While none of the three files has the line, twinloop looks for signs that a project works by pull
+requests: tests that run on pull requests (`.github/workflows`, `.gitlab-ci.yml`), release-please, or other branches on the
+remote as of your last fetch. If it finds one and you are on the main branch, the agent is asked to tell you before it commits
+there, once in each task, with both lines to copy. It asks nothing and goes on with the work.
+
+```toml
+[git]
+protected = []
+```
+
+This says that commits on the main branch are fine here. It protects nothing, takes no name of another file away, and ends the
+reminder. It can stand in any of the three files, also in the project's, because that is the project's choice. You can also
+ask the agent to write either line into `.twinloop.toml`: that change waits for your yes in `:waiting`.
+
 #### Where there's no box
 
 twinloop refuses to start, and says why, when a box can't protect you: the project is `/` or your home folder
