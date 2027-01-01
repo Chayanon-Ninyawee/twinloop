@@ -49,8 +49,8 @@ What must hold:
   Cleanup (`memory_lint.py`) has a gate (`lint_rules`) that can only read and write trusted memory and never asks.
 - **Memory in git** (`notes.py`, `Box._note_waits`): a page leaves only through `Notes.bring_out`; what stays is in `Notes.left` with a
   reason and is told. Deleting or emptying a page needs a yes to both versions shown; a commit that does so waits. twinloop itself never commits: the agent may.
-- **Protected branches** (`protected.py`, `[git] protected`): read from your files outside the box when commits come out; names only
-  add up. `box_git.bring_commits` never moves, makes or follows to one. The reminder is words only. Tests: `test_protected_branch.py`.
+- **Protected branches** (`protected.py`, `[git] protected`): only in the two project files, read outside the box when commits come
+  out; names only add up. `box_git.bring_commits` never moves, makes or follows to one. The reminder is words only. Tests: `test_protected_branch.py`.
 - **Shared, outside engines**: `policy.py` is a pure function returning allow, ask or deny. `gate.py` runs policy, then
   approval, then the final verdict, plus the step limit (it asks "keep going?", and anything but yes sets `limit_hit`). It
   fails closed. `log.py` is the JSONL log, written by `session.run_task` and the gate.

@@ -95,11 +95,11 @@ only what is new when it closes as yours. A line the agent, a `git pull` or a zi
 was in the file before, so it asks. `docs/manual/approvals.md`, "Settings in files"; `docs/architecture.md`,
 "Settings in files".
 
-**Protected branches.** The work-out door has one rule that only you set: `protected = ["main"]` under `[git]`, in your
-settings or in either project file. It is read outside the box, from your files, at the moment commits come out
+**Protected branches.** The work-out door has one rule that only you set: `protected = ["main"]` under `[git]`, in either
+project file and never in the user config: a branch belongs to one repository. It is read outside the box, from your files, at the moment commits come out
 (`Box._bring_repo`), and `box_git.bring_commits` skips a protected name before it packs anything. So it doesn't matter what
 the box's git says or what the agent wrote into its copy of `.twinloop.toml`: that file is protected, its change waits for
-your yes, and until then your file is the one that is read. Names only add up across the three files, which is why the
+your yes, and until then your file is the one that is read. Names only add up across the two files, which is why the
 shared file's line needs no yes: it can close and never open. `protected = []` closes nothing and ends the reminder, so
 it needs no yes either. The reminder itself is words for the agent, found from files without a model (`protected.reminder`).
 Details: `docs/architecture.md`, "Protected branches".

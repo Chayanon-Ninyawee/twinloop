@@ -176,9 +176,11 @@ Many projects take work only through pull requests: nothing is committed on `mai
 protected = ["main"]
 ```
 
-It can stand in your settings (`~/.config/twinloop/config.toml`, for all your projects), in the project's `.twinloop.toml` (for
-everyone who works on it) and in your own `.twinloop.local.toml`. The names of all three count together. A project's file can add
-names and can never take one of yours away, so its line counts at once, without a question.
+It is a setting of one project, because a branch belongs to one repository. It can stand in the project's `.twinloop.toml`, for
+everyone who works on it, and in your own `.twinloop.local.toml`, for a project whose shared file you can't or don't want to
+change. The names of both count together. The shared file can add names and can never take one of yours away, so its line counts
+at once, without a question. Your settings for all projects (`~/.config/twinloop/config.toml`) don't take this line: twinloop
+stops at the start and says where it belongs.
 
 - twinloop never moves a protected branch, never makes one, and never moves your checkout to one. A commit the agent makes on
   one stays in the box. You're told after the task and in `:waiting`, and the agent hears it with your next message.
@@ -192,7 +194,7 @@ names and can never take one of yours away, so its line counts at once, without 
 - The files the agent changed still come into your project as uncommitted changes, as for every commit that waits.
 - It holds for the box. With `--no-box` every commit is a command that asks you anyway.
 
-**The reminder.** While none of the three files has the line, twinloop looks for signs that a project works by pull
+**The reminder.** While neither of the two files has the line, twinloop looks for signs that a project works by pull
 requests: tests that run on pull requests (`.github/workflows`, `.gitlab-ci.yml`), release-please, or other branches on the
 remote as of your last fetch. If it finds one and you are on the main branch, the agent is asked to tell you before it commits
 there, once in each task, with both lines to copy. It asks nothing and goes on with the work.
@@ -203,7 +205,7 @@ protected = []
 ```
 
 This says that commits on the main branch are fine here. It protects nothing, takes no name of another file away, and ends the
-reminder. It can stand in any of the three files, also in the project's, because that is the project's choice. You can also
+reminder. It can stand in either of the two files, also in the shared one, because that is the project's choice. You can also
 ask the agent to write either line into `.twinloop.toml`: that change waits for your yes in `:waiting`.
 
 #### Where there's no box
