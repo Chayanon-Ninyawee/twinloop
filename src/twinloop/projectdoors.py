@@ -106,11 +106,13 @@ def keys(project: Path, base: Rules, name: str) -> set[str]:
     return set()
 
 
-async def edited(project: Path, gate: Any, log: Any, base: Rules, name: str, before: set[str], say: Callable[..., None]) -> list[str]:
+async def edited(project: Path, gate: Any, log: Any, base: Rules, name: str, before: set[str] | None, say: Callable[..., None]) -> list[str]:
     """You changed this file with `:config`. What is new in it since `before`
     (keys()) was written by you, so it opens without a question; what is gone
-    closes; the rest is as at start. Only ui.py calls this. Returns what is new."""
-    new = keys(project, base, name) - before
+    closes; the rest is as at start. `before` is None when the file couldn't be
+    parsed before your edit: then nothing is proven new, so nothing opens
+    without a question. Only ui.py calls this. Returns what is new."""
+    new = set() if before is None else keys(project, base, name) - before
     for key in new:  # a no from before was to a line that was there: you wrote this one now
         a = projectfile.answers(project).get(key)
         if a is not None and not a.yes:

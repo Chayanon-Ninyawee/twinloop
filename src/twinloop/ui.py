@@ -2412,7 +2412,11 @@ class Repl:
         except (OSError, ValueError, RulesError) as exc:
             self.r.warn(clean(str(exc)))
             return
-        before = projectdoors.keys(project, base, name)
+        before: set[str] | None = projectdoors.keys(project, base, name)
+        if old is not None:
+            pf_old = projectfile.parsed(old, project / name, base, name)
+            if pf_old.error or pf_old.door_error:
+                before = None  # couldn't parse what was there: prove no line new, so open nothing; it asks at the next start
         start = text = configfile.TEMPLATES[name] if old is None else old.decode("utf-8", errors="replace")
         while True:
             try:

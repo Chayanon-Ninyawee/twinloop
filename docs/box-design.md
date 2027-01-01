@@ -411,6 +411,16 @@ Area 3, what comes out of the box:
   (`Box._blanked`). Huge whitespace files still count as content, not an
   emptying.
 
+Area 5, the doors:
+- Plant a settings file (`.twinloop.toml` or `.twinloop.local.toml`) that holds
+  a door line and a syntax error, so it can't be parsed, then let the user fix
+  only the error with `:config`. **Worked, now closed:** the "what was there
+  before" set was read with the file's parser, which gives nothing for a broken
+  file, so every line counted as newly written by the user and opened with no
+  question. Now, when the file couldn't be parsed before the edit, nothing
+  opens without a question; each door asks at the next start, as a door that
+  got in another way always does (`Repl.cmd_config`, `projectdoors.edited`).
+
 ## Measured (2026-12-24, `experiments/box_tools/`)
 
 Three small tasks, three runs each, real Claude (claude-opus-5-5):
