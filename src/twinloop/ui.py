@@ -2510,7 +2510,7 @@ class Repl:
     @staticmethod
     def _user_rules(user: Path) -> Any:
         """Your own rules, read again. RulesError, ValueError: a mistake in the file."""
-        from twinloop import limits
+        from twinloop import limits, protected
         from twinloop.openbox import BoxConfig
         from twinloop.rules import Approvals, Rules, load_toml, parse_rules
         from twinloop.subagents import SubagentConfig
@@ -2519,6 +2519,7 @@ class Repl:
             return Rules()
         data = load_toml(user)
         BoxConfig.parse(data.get("box"), str(user))
+        protected.parse(data.get("git"), str(user))
         Approvals.parse(data.get("approvals"), str(user))
         limits.load(data, str(user))  # checked only: they count from the next start
         SubagentConfig.parse(data.get("subagents"), str(user))
@@ -3095,6 +3096,23 @@ class Repl:
         finally:
             await self.gate.close_box()
 
+    def _branch_news(self) -> list[str]:
+        """For the agent, only words: the protected branches when they changed since it last heard, and the reminder
+        while no file says whether commits belong on the main branch (protected.py). Nothing decides by either."""
+        from twinloop import protected
+
+        try:
+            state = self.gate.protected.now()
+            news = []
+            if state.names != (self.gate.protected_told or ()):
+                self.gate.protected_told = state.names
+                news.append(protected.news(state))
+            if note := protected.reminder(self.gate.project_root, state):
+                news.append(note)
+            return news
+        except Exception:
+            return []
+
     def _door_news(self) -> str:
         """For the agent, when you opened or closed a folder, allowed a
         command, or registered an image, since it last heard."""
@@ -3139,6 +3157,7 @@ class Repl:
                         "in it that didn't come out. The user has commits that you can't see here, so the branches in the box can be "
                         "older than theirs. Say so where your answer depends on the state of their repository.]")
             self._behind_news = False
+        news += self._branch_news()
         scope = self.memory.scope("project") if self.memory is not None else None
         away = scope is not None and scope.needs_trust and scope.name in self.memory.untrusted and scope.root.is_dir()
         if away and not self._memory_away_told:  # only words: Box._note_waits keeps such a commit in the box

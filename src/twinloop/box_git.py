@@ -299,19 +299,23 @@ def empty_blob(sha_len: int) -> str:
 
 HOLDS = "a commit holds {}, which waits for your yes"
 GONE = "a commit deletes or empties the memory page {}, which you still have"
+PROTECTED = "it is a protected branch ([git] protected in the settings), so commits on it stay in the box"
 NOT_THERE = "a commit changes the memory page {}, but your memory notes were not in the box (they aren't trusted now)"
 
 
 def bring_commits(repo: Repo, box_git: Path, base: dict[str, str], base_head: str | None,
                   why_held: Callable[[str], str | None], record: dict | None = None,
                   have: Callable[[str, str], bool] = lambda rel, commit: False,
-                  note: Callable[[str, bool], str | None] | None = None) -> tuple[list[str], list[str]]:
+                  note: Callable[[str, bool], str | None] | None = None,
+                  protected: Callable[[str], str | None] = lambda name: None) -> tuple[list[str], list[str]]:
     """Move your branches forward to the agent's commits. `base`: your
     branches when the box last took them in. Returns (moved, waiting), each
     as text to show. `record` gets what undo_commits() needs. `have`: is
     this commit in your repository at that path (a submodule)? `note`: why
     a commit waits that changes this memory page (and deletes or empties
-    it: True), or None."""
+    it: True), or None. `protected`: the protected branch this name is, or
+    None (protected.Protected.holds). Such a branch is never moved or made,
+    and your checkout never follows the agent to it."""
     record = {} if record is None else record
     moved: list[str] = []
     waiting: list[str] = []
@@ -329,6 +333,9 @@ def bring_commits(repo: Repo, box_git: Path, base: dict[str, str], base_head: st
         short = name.removeprefix("refs/heads/")
         if new == old or new == ours.get(name):
             continue
+        if kept := protected(name):
+            waiting.append(f"{short}: {_why_protected(short, kept, ours.get(name))}")
+            continue
         try:
             if ours.get(name) != old:
                 waiting.append(f"{short}: you changed this branch too")
@@ -345,6 +352,9 @@ def bring_commits(repo: Repo, box_git: Path, base: dict[str, str], base_head: st
                 continue
             if old and git(root, "merge-base", old, new, objects=objects, ok=(0, 1)).decode().strip() != old:
                 waiting.append(f"{short}: it rewrites commits you already have")
+                continue
+            if (leads := _leads_to(root, name)) and (kept := protected(leads)):  # yours is only a name for another branch
+                waiting.append(f"{short}: in your repository it is another name for {kept}, which is protected ([git] protected in the settings)")
                 continue
             if why := _waiting_file(root, new, objects, why_held, have, note):
                 waiting.append(f"{short}: {why}")
@@ -364,7 +374,7 @@ def bring_commits(repo: Repo, box_git: Path, base: dict[str, str], base_head: st
         except GitError as exc:
             waiting.append(f"{short}: {exc}")
     # The agent started a branch or changed to one: follow, if you didn't move.
-    if wanted and wanted != now and wanted not in busy and now == base_head and theirs.get(wanted) == branches(repo.common).get(wanted) is not None:
+    if wanted and wanted != now and not protected(wanted) and wanted not in busy and now == base_head and theirs.get(wanted) == branches(repo.common).get(wanted) is not None:
         try:
             if not git(root, "diff-index", "--cached", "--name-only", "HEAD", "--"):
                 git(root, "symbolic-ref", "-m", "twinloop: from the box", "HEAD", wanted)
@@ -374,6 +384,18 @@ def bring_commits(repo: Repo, box_git: Path, base: dict[str, str], base_head: st
         except GitError as exc:
             waiting.append(str(exc))
     return moved, waiting
+
+
+def _why_protected(short: str, kept: str, yours: str | None) -> str:
+    other = "" if kept == short else f" (it is {kept} but for upper and lower case)"
+    where = f". Yours is at {yours[:12]}" if yours else ". You have no such branch, and it isn't made"
+    return PROTECTED + other + where
+
+
+def _leads_to(root: Path, name: str) -> str | None:
+    """The branch that this one of yours is only another name for (a symbolic ref), or None."""
+    out = git(root, "symbolic-ref", "-q", name, ok=(0, 1, 128)).decode("utf-8", "replace").strip()
+    return out if NAME.fullmatch(out) else None
 
 
 def undo_commits(root: Path, record: dict) -> tuple[list[str], list[str]]:

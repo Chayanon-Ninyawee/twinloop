@@ -17,7 +17,7 @@ import os
 import re
 import shlex
 import shutil
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -118,9 +118,11 @@ def _hook(root: Path) -> str | None:
         return "?"
 
 
-def plan(command: str, project: Path, writable: Iterable[Path] = ()) -> Push | None:
+def plan(command: str, project: Path, writable: Iterable[Path] = (),
+         protected: Callable[[str], str | None] = lambda name: None) -> Push | None:
     """What this push would send. None: not a plain push. Raises
-    NothingToPush, and GitError when git can't tell."""
+    NothingToPush, and GitError when git can't tell. `protected`: the
+    protected branch a name is, or None (protected.Protected.holds)."""
     words = _words(command)
     repo = find(project)
     if words is None or not isinstance(repo, Repo):
@@ -155,7 +157,11 @@ def plan(command: str, project: Path, writable: Iterable[Path] = ()) -> Push | N
         raise NothingToPush(f"{name} has no commits that {remote} doesn't have, as of the last fetch")
     if count > MAX_COMMITS:
         return None
-    return _describe(Push(project, remote, name, sha, upstream, url), was, new, count, hook is not None)
+    p = _describe(Push(project, remote, name, sha, upstream, url), was, new, count, hook is not None)
+    if kept := protected(name):
+        p.about.insert(1, f"{shown(kept)} is a branch you protect ([git] protected): this sends commits straight to it on {remote}")
+        p.notes.insert(0, ("high", f"goes to the protected branch {shown(kept)}"))
+    return p
 
 
 def _describe(p: Push, was: str, new: list[str], count: int, hook: bool) -> Push:
