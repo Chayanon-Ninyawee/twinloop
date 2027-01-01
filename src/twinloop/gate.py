@@ -626,6 +626,38 @@ class PermissionGate:
             self.log.write("check", {"command": command, "exit": res.code, "why": res.why, "put_back": [p for p, _ in res.put_back], "seconds": round(res.seconds, 1)})
         return res, changed
 
+    # -- catching up (catchup.py). Only catchup.py calls these, from ui.py and goalqueue.py: never a tool of the agent's.
+
+    @contextlib.asynccontextmanager
+    async def box_shut(self) -> AsyncIterator[None]:
+        """The box is closed inside: what the agent left in its git can't change while twinloop reads it."""
+        async with self.on_box, self.shop.shut():
+            yield
+
+    async def check_rebuilt(self, tree: Path, command: str, seconds: float) -> Any:
+        """The check of a branch's last finished goal, over the files of the rebuilt branch, in a box of its own."""
+        async with self.box_shut():
+            return await self._check_rebuilt(tree, command, seconds)
+
+    async def _check_rebuilt(self, tree: Path, command: str, seconds: float) -> Any:
+        if why := self.why_not_check(command):
+            raise ValueError(f"its check can't be used: {why}")
+        res = await self.shop.check_on(tree, command, seconds)
+        if self.log:
+            self.log.write("check", {"command": command, "exit": res.code, "why": res.why, "put_back": [], "seconds": round(res.seconds, 1),
+                                     "catch_up": True})
+        return res
+
+    async def rebuilt_out(self, *about: Any) -> Any:
+        """A rebuilt branch whose check passed reaches your repository (Box.replace_branch)."""
+        async with self.box_shut():
+            return await self._rebuilt_out(*about)
+
+    async def _rebuilt_out(self, *about: Any) -> Any:
+        import functools
+
+        return await _to_the_end(functools.partial(self.box.replace_branch, *about, session=self.started_ns, task=self.task_ns))
+
     async def try_check(self, command: str, seconds: float, kind: str = "check_tried") -> Any:
         """How a check that is only proposed (draft.py) ends now. Like any
         check the agent proposed it gets no more than the agent's own

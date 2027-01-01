@@ -397,6 +397,16 @@ class Workshop:
         finally:
             await asyncio.to_thread(sandbox.remove_tree, place)
 
+    async def check_on(self, tree: Path, command: str, seconds: float) -> Checked:
+        """The same kind of check over other files than the box's: those of a
+        rebuilt branch (catchup.py). Nothing of the agent's box is in it, and
+        what it writes is thrown away. Only while the agent's box is closed."""
+        import copy
+
+        other = copy.copy(self.copy)
+        other.tree, other.gits = tree, dict  # the files to check, and no repository of the box's
+        return await Workshop(other, self.session, self.open.limits).run_check(command, seconds, keep=False)
+
     async def _fresh(self, place: Path, seconds: float) -> tuple[dict[str, Mount | None], tuple[tuple[str, str], ...], Checked | None]:
         """Packages for one check, installed from the lock file: (what goes
         where, what that is, or how it failed). They're made anew each time,
