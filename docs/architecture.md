@@ -509,7 +509,8 @@ form in `CLAUDE.md` still binds, and nothing here loosens it.
   through `_commit_news`. `gate.system_prompt()` adds `protected.prompt_section()` for the main agent and notes the names in
   `gate.protected_told`; `Repl._branch_news()` (part of `_door_news()`) sends `protected.news()` when the names differ from those. Words only.
 - **The push question.** `gate._plan_push()` passes `holds` to `pushdoor.plan()`, which adds a line to `Push.about` and a high note when
-  the branch pushed is protected. The push itself is as before.
+  the branch pushed is protected. The push itself is as before. For every other command that asks, the gate adds a medium note when
+  `protected.named_in()` finds a git command that names a protected branch: a reading aid that can miss, and never a decision.
 - **`:access`.** `abilities.doors()` gets the names from `access.screen()`: a line under "Never" for the commits, and a push line whose
   place `gate.preview()` decides from a push to each name.
 - **The reminder.** `protected.reminder()` gives the note for the agent while `decided` is false, your HEAD is on `default_branch()`
