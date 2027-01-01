@@ -39,6 +39,7 @@ _DOORS = """
 # [git]
 # protected = ["main"]                             # the agent's commits never reach these branches; []: commits on main are fine
 # base = "upstream/main"                           # the project's main branch, which goals are measured against; without it: origin's
+# catch_up = "always"                              # the goals' branches are rebuilt when that branch moved; "needed": only when they no longer fit
 #
 # [permissions]
 # deny = ["Read(private/**)"]
