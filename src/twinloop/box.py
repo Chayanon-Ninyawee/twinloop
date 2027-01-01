@@ -395,9 +395,12 @@ class Box:
         h = hashlib.sha256()
         common = common or own
         files = [(n, (own if n in ("HEAD", "index") else common) / n) for n in names]
-        for folder, dirs, found in os.walk(common / "refs"):
-            dirs.sort()
-            files += [(os.path.relpath(os.path.join(folder, n), common), Path(folder, n)) for n in sorted(found)]
+        if os.path.islink(common / "refs"):  # a link in place of refs: os.walk would follow its top
+            files.append(("refs", common / "refs"))  # hash its target string, never walk the tree behind it
+        else:
+            for folder, dirs, found in os.walk(common / "refs"):
+                dirs.sort()
+                files += [(os.path.relpath(os.path.join(folder, n), common), Path(folder, n)) for n in sorted(found)]
         for name, f in files:
             try:
                 st = os.lstat(f)
