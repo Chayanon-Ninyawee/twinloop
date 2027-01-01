@@ -147,6 +147,8 @@ def test_the_agent_has_no_way_to_call_it():
     # projectdoors.command_key writes the line of a command when you press `t` and then `y` at its question (ui.py).
     # `:restart` (restart.py): ui.py makes the plan from what you typed, and cli.py carries it out once everything is closed.
     # `:btw` (btw.py): a side question starts an engine and spends tokens, so only what you typed starts one (ui.py).
+    # Catching up (catchup.py): twinloop itself empties the box after the agent's rebuild came out or was refused, so that
+    # nothing of that task stays in it. The agent's part in it is a task like any other.
     doors = {"tooldoor.add", "tooldoor.take_back", "tooldoor.without", "folderdoor.open_", "folderdoor.close", "commanddoor.allow", "commanddoor.forget",
              "mcpdoor.add", "mcpdoor.remove", "vmdoor.add", "vmdoor.remove", "vmdoor.set_kvm", "projectfile.set_moved"}
     for name in (".user_command", ".user_packages", ".drop_box", "drop.bring_in", "drop.put_in", "projectdoors.Doors", "projectdoors.move",
@@ -155,7 +157,7 @@ def test_the_agent_has_no_way_to_call_it():
         allowed = {"projectdoors.Doors": {"cli.py"}, "projectdoors.move": {"cli.py"}, "projectdoors.edited": {"ui.py"},
                    "sites.set_here": {"projectdoors.py", "gate.py"}, "configfile.write": {"ui.py"}, "configfile.add": {"projectdoors.py", "ui.py"},
                    "drop.bring_in": {"dropping.py"}, "drop.put_in": {"dropping.py"},
-                   "restart.go": {"cli.py"}}.get(name, {"projectdoors.py"} if name in doors else {"ui.py"})
+                   "restart.go": {"cli.py"}, ".drop_box": {"ui.py", "catchup.py"}}.get(name, {"projectdoors.py"} if name in doors else {"ui.py"})
         assert {n for n, text in files.items() if name + "(" in text or name + "," in text} == allowed, name
 
 
