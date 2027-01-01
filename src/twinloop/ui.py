@@ -1688,8 +1688,8 @@ class Repl:
         self._still_both = list(both)
         if behind := self.gate.shop.git_behind():
             where = self._some([b for b in behind if b])
-            self.r.dim(f"your new commits{f' ({where})' if where else ''} aren't in the box: the agent has commits of its own that "
-                       "didn't come out")
+            self.r.dim(f"your new commits{f' ({where})' if where else ''} aren't in the box yet: commits of the agent's are still in "
+                       f"it, and taking yours in would lose them · {PREFIX}waiting says why they didn't come out")
 
     @staticmethod
     def _some(names: list[str], most: int = 6) -> str:
