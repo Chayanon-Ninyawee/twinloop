@@ -561,7 +561,23 @@ class Box:
             if not waiting:  # nothing of the agent's is left behind: may be replaced later
                 # "" is no mark: after a switch the next refresh() takes your git in again, with your branch.
                 seen.update(yours="" if switched else self._mark(repo.own, repo.common), box=self._own_mark(rel))
+        elif not waiting and self._holds_no_commit_of_its_own(there, repo, seen):
+            # It only changed to another branch, or moved one and put it back. Its mark differs, yet nothing
+            # is left to come out: without this your later commits stayed out of the box for good.
+            seen["box"] = self._own_mark(rel)
         return moved, waiting
+
+    @staticmethod
+    def _holds_no_commit_of_its_own(there: Path, repo: box_git.Repo, seen: dict) -> bool:
+        """Is every branch of the box's git where yours is, or where it was when the box took it in?
+        Not when HEAD is on no branch: then commits can hang on it that no branch names."""
+        try:
+            theirs, yours = box_git.branches(there), box_git.branches(repo.common)
+        except OSError:
+            return False
+        if os.path.islink(there / "refs") or os.path.islink(there / "refs" / "heads") or box_git.head(there) not in theirs:
+            return False
+        return all(sha in (seen["branches"].get(name), yours.get(name)) for name, sha in theirs.items())
 
     # -- box -> project --------------------------------------------------------------
 
