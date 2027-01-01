@@ -21,6 +21,9 @@
   branches twinloop made itself and every place it set them to. `:goal` shows
   for each whether its work is in the project's main branch (mainline.py);
   `:goal merged <n>` is how you say so yourself. All of it is only shown.
+- One branch per topic (topics.py): a goal's agent is told the unmerged goals
+  before it, and `:goal` shows "continues N" or "on its own" for each goal,
+  found from the branch its commits came out on.
 """
 
 from __future__ import annotations
@@ -35,7 +38,7 @@ from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 from typing import Any
 
-from twinloop import aside, box_git, mainline
+from twinloop import aside, box_git, mainline, topics
 from twinloop.policy_paths import shown
 
 WAITING, RUNNING, PASSED, FAILED, NEEDS_YOU, STOPPED = "not started", "running", "passed", "failed", "needs you", "stopped"
@@ -583,6 +586,8 @@ def show(ui: Any, main: mainline.Base | None = None) -> None:
     known = own_branches(folder) if made else {}
     for n, item in enumerate(items, 1):
         _show_one(ui, n, item)
+        if made and item.made:  # from the branches its commits came out on, never from what the agent said (topics.py)
+            r.line(f"      {topics.relation_line(items, item)}")
         for line, style in (_made_lines(ui, item, now, known) if made else []):
             r.line(line, style)
         if item.state != EARLIER:
