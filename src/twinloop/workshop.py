@@ -579,12 +579,17 @@ async def on_computer(command: str | Ready, folder: Path, timeout: float = 120, 
     """Run a command on your computer itself: one you approved, in the
     project, or a Ready one (a command from your settings, a push), without a shell."""
     argv, program = (["/bin/bash", "-c", command], None) if isinstance(command, str) else (command.argv, command.program)
+    try:
+        seconds = float(timeout)
+        seconds = min(max(seconds, 1), 3600) if seconds == seconds else 120  # seconds == seconds is False for NaN
+    except (TypeError, ValueError):
+        seconds = 120  # a value that isn't a number: the default, never a crash after the command has started
     with tempfile.TemporaryFile() as out:
         proc = await asyncio.create_subprocess_exec(*argv, executable=program, cwd=folder, env=env, stdin=asyncio.subprocess.DEVNULL,
                                                     stdout=out, stderr=asyncio.subprocess.STDOUT, start_new_session=True)
         late = False
         try:
-            await asyncio.wait_for(proc.wait(), min(max(float(timeout), 1), 3600))
+            await asyncio.wait_for(proc.wait(), seconds)
         except TimeoutError:
             late = True
         finally:
@@ -596,7 +601,7 @@ async def on_computer(command: str | Ready, folder: Path, timeout: float = 120, 
         text = out.read(8 << 20).decode("utf-8", "replace").strip("\n")
     text = box_helper.cut(text, box_helper.MAX_SHELL, "Send the output to a file and read parts of it.")
     if late:
-        return Answer(f"{text}\n[stopped after {timeout:g} seconds]", True)
+        return Answer(f"{text}\n[stopped after {seconds:g} seconds]", True)
     if proc.returncode:
         return Answer(f"Exit code {proc.returncode}\n{text}", True)
     return Answer(text or "[no output]", False)

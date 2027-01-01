@@ -452,6 +452,20 @@ Area 5, the doors:
 - Point a push remote at `backup://evil/x` (an unknown scheme), to make git run
   `git-remote-backup`. **Stopped by the same fix.**
 
+Area 4, the gate:
+- Give a Bash call a `timeout` that is not a number (a word, null, a list, NaN)
+  on a command that runs on your computer (an approved one, or a push). **Worked,
+  now closed:** the value was turned into a float only after the command had
+  already started, inside a try that caught only a real timeout, so twinloop
+  crashed mid-command. The value is now coerced and clamped before the command
+  starts, and a value that isn't a number falls back to the default
+  (`workshop.on_computer`). This is robustness, not an escape: the command is
+  still the one you approved.
+- Forge the helper's answers (the tester's record, a picture) by writing to the
+  helper's pipe from a box command. **Not a hole, by design:** the helper's
+  answer is only text for the model, and nothing outside the box decides by it
+  (CLAUDE.md); a goal is reached only by the real check's exit code.
+
 ## Measured (2026-12-24, `experiments/box_tools/`)
 
 Three small tasks, three runs each, real Claude (claude-opus-5-5):
