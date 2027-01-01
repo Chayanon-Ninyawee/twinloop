@@ -3,10 +3,11 @@
     [git]
     protected = ["main"]
 
-The line can stand in your user config, in a project's `.twinloop.toml` and in
-your own `.twinloop.local.toml`. The names of all three count together: a
-file can add names and never take one of another file away. So the shared file
-counts at once, like every rule that only makes things stricter.
+A branch belongs to one repository, so the line is a project's setting: it
+stands in the project's `.twinloop.toml` or in your own `.twinloop.local.toml`,
+and never in your user config (`not_for_all()`). The names of both count
+together: a file can add names and never take one of the other away. So the
+shared file counts at once, like every rule that only makes things stricter.
 
 `protected = []` is a decision too: commits on the main branch are fine here.
 It protects nothing, and only ends the reminder (`reminder()`).
@@ -39,7 +40,6 @@ MAX_NAMES = 50
 MAX_BYTES = 256 << 10
 MAX_FILES = 50   # workflow files looked at
 MAX_REFS = 2000  # branches of a remote looked at
-YOURS = "your settings"
 
 
 def parse(data: Any, source: str) -> tuple[str, ...] | None:
@@ -59,6 +59,13 @@ def parse(data: Any, source: str) -> tuple[str, ...] | None:
         if not isinstance(n, str) or not NAME.fullmatch(n) or n.startswith("refs/") or not _plain(n):
             raise RulesError(f"{source}: [git] protected: {str(n)[:60]!r} isn't the name of a branch, such as main")
     return tuple(dict.fromkeys(names))
+
+
+def not_for_all(data: Any, source: str) -> None:
+    """Your user config can't say it: its branches would count for every project, whatever they call theirs."""
+    if data is not None:
+        raise RulesError(f"{source}: [git] belongs to one project, not to all of them. Write it into {PROJECT_FILE} "
+                         f"or {LOCAL_FILE} of the project (:config opens them) and take it out here")
 
 
 def _plain(name: str) -> bool:
@@ -94,23 +101,21 @@ def named_in(command: str, state: Protected) -> str | None:
 
 
 class Reader:
-    """Reads the three files for one project. A file that can't be read keeps
+    """Reads the two files of one project. A file that can't be read keeps
     what it last said here: a typing mistake never takes a name away."""
 
-    def __init__(self, project: Path, user: Path | None = None):
-        self.project, self.user = project, user
+    def __init__(self, project: Path):
+        self.project = project
         self._last: dict[str, tuple[str, ...] | None] = {}
 
     def elsewhere(self, folder: Path) -> Reader:
-        """The same for a folder you opened to change: your settings, and its own files."""
-        return Reader(folder, self.user)
+        """The same for a folder you opened to change: its own files."""
+        return Reader(folder)
 
     def now(self) -> Protected:
         names: list[tuple[str, str]] = []
         decided, errors = False, []
-        for label, path in ((YOURS, self.user), (PROJECT_FILE, self.project / PROJECT_FILE), (LOCAL_FILE, self.project / LOCAL_FILE)):
-            if path is None:
-                continue
+        for label, path in ((PROJECT_FILE, self.project / PROJECT_FILE), (LOCAL_FILE, self.project / LOCAL_FILE)):
             try:
                 self._last[label] = _of(path, label, self.project)
             except (OSError, ValueError, RecursionError) as exc:
@@ -131,7 +136,7 @@ def _of(path: Path, label: str, project: Path) -> tuple[str, ...] | None:
 
         if localfile.why_not(project):  # in git or a link: not yours alone, so it is the shared file's word at most
             return None
-    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | (os.O_NOFOLLOW if label != YOURS else 0))
+    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
     with open(fd, "rb") as f:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
             raise OSError("not an ordinary file")
@@ -152,7 +157,7 @@ REMINDER = ("[twinloop: this project's settings don't say whether your commits b
             "If you are about to commit on {branch} in this task, first tell the user so, once, and name that sign. "
             "Give them both settings to copy, each in a code block of its own, with the line `[git]` above it. "
             "`protected = [\"{branch}\"]` keeps your commits off {branch}, and `protected = []` says that commits on it are fine. "
-            "The line goes into .twinloop.toml for everyone who works on the project, or into the user's own settings, which :config opens. "
+            "The line goes into .twinloop.toml for everyone who works on the project, or into .twinloop.local.toml for the user alone, and :config opens both. "
             "Ask nothing, change no setting unless the user asks you to, and carry on with the task. "
             "This note comes with every task until one of the two lines is written.]")
 
