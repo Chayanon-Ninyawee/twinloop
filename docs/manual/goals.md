@@ -384,7 +384,146 @@ It can stand in the project's `.twinloop.toml`, for everyone, and in your own `.
 It opens nothing, so the shared file's line counts at once, and the start names it. Your settings for all projects don't take this
 line, like `protected`. A name that isn't in your repository is said in the list, with nothing measured.
 
-All of this is only shown. Nothing decides by it, and it starts, moves or deletes nothing.
+The list itself is only shown. What twinloop does when the main branch moved is the next part.
+
+## Catching up: when the main branch moved
+
+While a goal's branch waits to be merged, other work lands in the main branch. Before a new goal or a task starts, twinloop
+looks at every branch that holds unmerged work of a goal, and rebuilds the ones the main branch has moved away from.
+
+- **It compares with the main branch as of your last fetch.** twinloop never fetches by itself. So `git fetch` after a merge.
+- **twinloop does the plain work itself, without a model.** In a small throwaway box it replays the branch's commits on the new
+  main branch, one by one, with message, author and date unchanged. A commit whose change is in the main branch already is left
+  out. Then it runs the check of the last finished goal on that branch, on the rebuilt files, in a box of its own. None of your
+  hooks runs, and your repository is only read until the check has passed.
+- **Only a rebuild whose check passed comes out.** Until then your branch and your files are as they were.
+- **The agent gets a branch only when that fails**: a commit doesn't replay, or the check fails on the result. It is told which
+  commits are in the main branch already and which are not, and it rebuilds the branch in the box. twinloop then compares its
+  rebuild with your branch: it must stand on the main branch, hold one commit with the same message for every commit that was
+  not merged, leave the files you froze as they are, and pass the same check. If it doesn't, your branch stays as it is, the
+  goals stop, and twinloop says why. `:goal catch up` tries again. This happens before a goal and with `:goal catch up`. Before a
+  plain task twinloop only does what needs no model, and says that a branch waits for the agent.
+- **No commit is dropped silently.** Every commit of the branch that is not in the main branch is in the rebuild, also one you
+  made there yourself. The agent can't leave one out, and its word that something is merged counts for nothing.
+- **Never in the middle of a goal.** A goal that runs while you merge finishes on the old main branch, and its branch is moved
+  before the next one starts. A goal that stopped with its work in the box is finished first.
+- **When all of a branch is in the main branch**, nothing is rebuilt. Its goals show "in main", and the next work starts from
+  the main branch.
+
+```
+catching up: branch feat/json is behind origin/main · its 3 commits replay on it · checking: pytest -q
+  ✓ the check passed · branch feat/json is rebuilt on origin/main · :undo brings the old one back
+  feat/json was pushed to origin before, so its next push must be forced. The command for it:
+    git push --force-with-lease origin feat/json
+```
+
+**Your branch is replaced only when that is safe.** A rebuilt branch has new commits in place of the old ones, so this is the
+one case where twinloop moves a branch of yours other than forward. It does so only if all of this holds, checked on your
+computer when the commits come out, from notes the agent can't reach:
+
+- twinloop made the branch itself, in a goal.
+- Its tip is the one twinloop last set. So you added no commit to it, and nobody else did.
+- The remote's copy of it, as of your last fetch, is missing or is a tip twinloop set. So nobody else pushed to it.
+- It is not [a protected branch](box.md#protected-branches) and not the main branch.
+- You have no uncommitted changes on it.
+
+The old tip is written down first, so `:undo` brings the branch back as it was. If you are on the branch, your files follow it.
+
+**In every other case, and in any doubt, your branch stays as it is** and the rebuilt work comes out under a new name, such as
+`feat/json-2`. twinloop says which reason it was, and `:goal` then says that the old branch holds nothing new any more.
+twinloop never deletes a branch: delete the old one yourself when you have looked. `:undo` takes the new branch away again.
+
+**When a replaced branch was pushed before**, the remote still has the old commits, so a plain `git push` is refused. twinloop
+says so and prints the command to copy, as above. It never pushes itself. `--force-with-lease` pushes only if the remote still
+has what your last fetch saw, so it can't overwrite what someone pushed in between.
+
+**The notes follow the work.** After a rebuild each goal points to its commits on the rebuilt branch, so "in main", "continues"
+and the next catching up go on from there. A goal leaves the unmerged ones only when twinloop itself found its work in the main
+branch or you said `:goal merged <n>`.
+
+### Always, or only when needed (`catch_up`)
+
+```toml
+[git]
+catch_up = "needed"
+```
+
+- `"always"`, which holds without the line: a branch is rebuilt as soon as the main branch moved.
+- `"needed"`: twinloop only looks whether the branch still fits, which means that every commit replays. A branch that fits is
+  left as it is, and `:goal` says "behind main, still fits". It is rebuilt only when it no longer fits, or when you say so with
+  `:goal catch up`. This is for projects where every rebuild costs something: a long test run on each push, or reviewers who
+  lose their place after a forced push.
+
+The line can stand in the project's `.twinloop.toml`, for everyone, and in your own `.twinloop.local.toml`, which wins when both
+say it. It opens nothing, so the shared file's line counts at once, and the start names it. Another value is a mistake that the
+start says, and your settings for all projects don't take this line.
+
+**`:goal catch up`** does it now, for every branch that is behind, also with `"needed"` and also one that twinloop left alone
+before. It says what it did for each branch, or that there was nothing to do. It needs a moment in which no task runs.
+
+A branch stays as it is, with the reason in `:goal`, when no finished goal on it has a check: then nothing could say whether
+the rebuilt branch works.
+
+### The whole flow in your own project
+
+1. Type the goals. Each comes out on a branch: a new one from the main branch, or the branch of the work it continues.
+2. Push the branch and open a pull request. twinloop doesn't push by itself:
+
+```
+git push -u origin feat/json
+```
+
+3. Merge it on GitHub, with any of the three buttons: twinloop finds the work after a merge commit, "Rebase and merge" and
+   "Squash and merge".
+4. Fetch, so that your repository knows the new main branch:
+
+```
+git fetch
+```
+
+5. Type the next goal, or `:goal catch up`. twinloop finds which goals are in the main branch now and rebuilds the branches that
+   are not. A branch it replaced and that was pushed before needs the forced push it prints. The pull request of that branch
+   then shows the rebuilt commits.
+
+### The whole flow in someone else's project
+
+You work in a fork: `origin` is your fork, and the project's own repository is another remote, here `upstream`.
+
+1. Say once where the work goes, in your own `.twinloop.local.toml`, so the shared file stays untouched:
+
+```toml
+[git]
+base = "upstream/main"
+protected = ["main"]
+catch_up = "needed"
+```
+
+   `"needed"` is the polite choice here: a forced push onto an open pull request makes reviewers read it again.
+2. Fetch the project before a goal:
+
+```
+git fetch upstream
+```
+
+3. Type the goals, then push the branch to your fork and open the pull request against the project:
+
+```
+git push -u origin feat/json
+```
+
+4. When a maintainer merged it, or asks you to rebase, fetch `upstream` again and type `:goal catch up`. If the maintainer changed
+   your work while merging, twinloop can't find it and says "can't tell". Then `:goal merged <n>` says it.
+
+### Two settings on GitHub that matter here
+
+Both are in the repository's settings on GitHub, and twinloop changes neither.
+
+- **"Automatically delete head branches"** deletes the branch on GitHub after its pull request was merged. That fits twinloop:
+  the remote's copy is then missing, your own branch stays, and `:goal` says that it holds nothing new any more. Delete it
+  yourself with `git branch -d`.
+- **"Require branches to be up to date before merging"**, in the rules of the main branch, lets a pull request be merged only
+  when its branch holds the newest main branch. With it, keep `catch_up = "always"`, fetch before you go on, and push the
+  rebuilt branch with the forced push twinloop prints.
 
 ## Mails while you're away (`:notify`)
 
