@@ -17,6 +17,10 @@ that counts as the project's main branch (mainline.py). It opens nothing
 either, and there your own file wins: it only says what your agent's work is
 measured against.
 
+`catch_up = "always"` or `"needed"` stands there too, and your own file wins
+again: whether the goals' branches are rebuilt as soon as that main branch
+moved, or only once they no longer fit on it (catchup.py).
+
 The setting is read here, from your files outside the box, each time commits
 come out (`Box.bring_commits`): never from the box's copy, and never from what
 the agent says. `box_git.bring_commits` is what holds the commits back.
@@ -47,7 +51,8 @@ MAX_FILES = 50   # workflow files looked at
 MAX_REFS = 2000  # branches of a remote looked at
 
 
-KEYS = ("protected", "base")
+KEYS = ("protected", "base", "catch_up")
+CATCH_UP = ("always", "needed")  # the first is what counts when no file says
 
 
 def base_of(data: Any, source: str) -> str | None:
@@ -60,6 +65,17 @@ def base_of(data: Any, source: str) -> str | None:
     return name
 
 
+def catch_up_of(data: Any, source: str) -> str | None:
+    """`catch_up` under [git] of one file. None: it doesn't say."""
+    if not isinstance(data, dict) or "catch_up" not in data:
+        return None
+    value = data["catch_up"]
+    if not isinstance(value, str) or value not in CATCH_UP:
+        raise RulesError(f'{source}: [git] catch_up: {str(value)[:60]!r} isn\'t "always" (a branch is rebuilt as soon as the main branch '
+                         'moved) or "needed" (only when it no longer fits on it)')
+    return value
+
+
 def parse(data: Any, source: str) -> tuple[str, ...] | None:
     """The names under [git] of one file. None: it doesn't say."""
     if data is None:
@@ -69,6 +85,7 @@ def parse(data: Any, source: str) -> tuple[str, ...] | None:
     if unknown := set(data) - set(KEYS):
         raise RulesError(f"{source}: unknown git setting(s): {', '.join(sorted(map(str, unknown)))} (there is: {', '.join(KEYS)})")
     base_of(data, source)  # a wrong base is a mistake in the file too
+    catch_up_of(data, source)
     if "protected" not in data:
         return None
     names = data["protected"]
@@ -127,6 +144,7 @@ class Reader:
         self.project = project
         self._last: dict[str, tuple[str, ...] | None] = {}
         self._base: dict[str, str | None] = {}
+        self._catch: dict[str, str | None] = {}
 
     def elsewhere(self, folder: Path) -> Reader:
         """The same for a folder you opened to change: its own files."""
@@ -139,6 +157,7 @@ class Reader:
             try:
                 table = _of(path, label, self.project)
                 self._last[label], self._base[label] = parse(table, str(path)), base_of(table, str(path))
+                self._catch[label] = catch_up_of(table, str(path))
             except (OSError, ValueError, RecursionError) as exc:
                 errors.append(f"{label}: {str(exc) or type(exc).__name__}")
             found = self._last.get(label)
@@ -151,6 +170,12 @@ class Reader:
         """(`base` under [git], the file that says it), or ("", ""): no file says. Your own file wins."""
         self.now()
         return next(((found, label) for label in (LOCAL_FILE, PROJECT_FILE) if (found := self._base.get(label))), ("", ""))
+
+
+    def catch_up(self) -> tuple[str, str]:
+        """(`catch_up` under [git], the file that says it). No file says: ("always", ""). Your own file wins."""
+        self.now()
+        return next(((found, label) for label in (LOCAL_FILE, PROJECT_FILE) if (found := self._catch.get(label))), (CATCH_UP[0], ""))
 
 
 def _of(path: Path, label: str, project: Path) -> Any:

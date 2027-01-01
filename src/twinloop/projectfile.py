@@ -292,6 +292,8 @@ def parsed(raw: bytes, path: Path, base: Rules, name: str = PROJECT_FILE) -> Pro
             shown += (f"protected branch{'es' * (len(branches) != 1)}: {', '.join(branches)}",)
         if main := protected.base_of(data.get("git"), str(path)):  # it opens nothing: only what work is measured against
             shown += (f"its main branch is {main}",)
+        if how := protected.catch_up_of(data.get("git"), str(path)):  # it opens nothing either: when the goals' branches are rebuilt
+            shown += ("its goals' branches are rebuilt " + ("as soon as the main branch moved" if how == "always" else "only when they no longer fit"),)
     except UnknownTool as exc:
         return ProjectFile(path, error=str(exc), stops=True)
     except (UnicodeDecodeError, tomllib.TOMLDecodeError, RecursionError, RulesError) as exc:
