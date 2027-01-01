@@ -133,7 +133,7 @@ git -c core.bare=false read-tree "$tip" || exit 8
 git -c core.bare=false checkout-index -a -f || exit 8
 """
 
-# I <commit> <the hash of its message> <its first line>, and after a word "--": F <number> same|other for each path, whether
+# I <commit> <the hash of its message> <empty: it changes nothing against its parent, else full> <its first line>, and after a word "--": F <number> same|other for each path, whether
 # the first commit holds it as the second or the third does.
 INFO = r"""
 shift
@@ -143,7 +143,8 @@ while [ $# -gt 0 ] && [ "$1" != -- ]; do
   git cat-file -e "$c^{commit}" 2>/dev/null || continue
   m=$(git cat-file commit "$c" | sed '1,/^$/d' | git hash-object --stdin)
   s=$(git cat-file commit "$c" | sed '1,/^$/d' | head -n 1)
-  printf 'I %s %s %s\n' "$c" "$m" "$s"
+  e=full; [ "$(git rev-parse -q --verify "$c^{tree}")" = "$(git rev-parse -q --verify "$c^1^{tree}" 2>/dev/null)" ] && e=empty
+  printf 'I %s %s %s %s\n' "$c" "$m" "$e" "$s"
 done
 [ "$1" = -- ] || exit 0
 new=$2; one=$3; two=$4; shift 4; n=0
@@ -249,9 +250,9 @@ def info(common: Path, commits: list[str], scratch: Path, more: Path | None = No
     other: list[str] = []
     for line in _sandboxed(common, "-", words, INFO, scratch, more).splitlines():
         kind, _, rest = line.partition(" ")
-        w = rest.split(" ", 2)
-        if kind == "I" and len(w) >= 2 and box_git.SHA.fullmatch(w[0]):
-            found[w[0]] = (w[1], w[2] if len(w) > 2 else "")
+        w = rest.split(" ", 3)
+        if kind == "I" and len(w) >= 3 and box_git.SHA.fullmatch(w[0]):
+            found[w[0]] = (w[1] if w[2] == "full" else "", w[3] if len(w) > 3 else "")  # an empty commit stands for no other
         elif kind == "F" and frozen and len(w) == 2 and w[0].isdigit() and w[1] == "other" and 1 <= int(w[0]) <= len(frozen[3]):
             other.append(frozen[3][int(w[0]) - 1])
     return found, other
@@ -306,11 +307,16 @@ def why_not_replaced(repo: box_git.Repo, branch: str, old: str, new: str, about:
 
 
 def remote_copies(root: Path, branch: str) -> list[tuple[str, str]]:
-    """(remote, commit) for each remote that has a branch of this name, as of your last fetch."""
+    """(remote, commit) for each remote that has a branch of this name, as of
+    your last fetch. Read from the refs themselves: a remote that is no longer
+    in your settings counts too."""
+    remotes = sorted(git(root, "remote").decode("utf-8", "replace").split(), key=len, reverse=True)
     out = []
-    for remote in git(root, "remote").decode("utf-8", "replace").split():
-        sha = git(root, "rev-parse", "-q", "--verify", f"refs/remotes/{remote}/{branch}", ok=(0, 1, 128)).decode().strip()
-        if box_git.SHA.fullmatch(sha):
+    for line in git(root, "for-each-ref", "--format=%(objectname) %(refname)", "refs/remotes").decode("utf-8", "replace").splitlines():
+        sha, _, ref = line.partition(" ")
+        name = ref.removeprefix("refs/remotes/")
+        remote = next((r for r in remotes if name.startswith(r + "/")), name.partition("/")[0])
+        if name[len(remote) + 1:] == branch and box_git.SHA.fullmatch(sha):
             out.append((remote, sha))
     return out
 
@@ -425,7 +431,10 @@ def note_rebuilt(folder: Path, branch: str, target: str, base: str, tip: str, ma
         elif commits and all(c in inside for c in commits):
             for e in mine:
                 e["in"] = base
-            item.where = {}
+            n = sum(len(e["commits"]) for e in item.made if e["branch"] == branch)
+            parts = dict(item.where.get("parts") or {}) if isinstance(item.where.get("parts"), dict) else {}
+            keys = {k: v for k, v in (item.where.get("keys") or {}).items() if k != branch} if isinstance(item.where.get("keys"), dict) else {}
+            item.where = {"parts": {**parts, branch: [mainline.IN, n, n]}, "keys": keys}  # twinloop found it: the list says so at once
     goalqueue.save(folder, items)
     if tip != base:
         about = known.setdefault(target, {"own": True, "tips": []})
@@ -729,6 +738,8 @@ class Pass:
             if any(len(parents) != 1 for _, parents in ahead):
                 return f"its branch {work} holds a merge"
             new = [c for c, _ in ahead]
+            if job.tip in new or set(new) & set(need):
+                return f"its branch {work} holds the old commits, not new ones on {base.name}"
             theirs, changed = await asyncio.to_thread(info, common, new, scratch, objects, (tip, base.sha, job.tip, job.frozen) if job.frozen else None)
             if changed:
                 return f"it changed files you froze: {', '.join(changed[:6])}"
