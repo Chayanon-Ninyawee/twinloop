@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from twinloop import browser, gate, goal, mainline, memory, protected, questions, screen, skills, subagents, todo, topics, vm, workshop
+from twinloop import browser, catchup, gate, goal, mainline, memory, protected, questions, screen, skills, subagents, todo, topics, vm, workshop
 
 MOST_WORDS = 35   # in one sentence
 MOST_MARKS = 2    # colons and semicolons in one sentence
@@ -56,6 +56,18 @@ TEXTS = {
                                          mainline.Base("origin/main", "a" * 40, True)),
     "no goal before this one": topics.text([], mainline.Base("main", "a" * 40)),
     "no main branch": topics.text([], None, can_note=False),
+    # catching up: what the agent is told when twinloop could not rebuild a branch on the moved main branch by itself
+    "a commit does not replay": catchup.task_text(
+        "feat/list", "origin/main", "a" * 40, catchup.WHY_COMMIT.format(sha="b" * 12, line="feat: a list of goals"),
+        [("b" * 40, "feat: a list of goals"), ("c" * 40, "test: the list")], [("d" * 40, "docs: the list")], [("e" * 40, "fix: a typo")],
+        "pytest -q", ["run.sh", "tests/conftest.py"]),
+    "the check fails on the rebuild": catchup.task_text(
+        "feat/list", "main", "a" * 40, catchup.WHY_CHECK.format(how="exit code 1", output="1 failed"), [("b" * 40, "feat: a list of goals")], [], [],
+        "pytest -q", []),
+    "a merge is not replayed": catchup.task_text("feat/list", "main", "a" * 40, catchup.WHY_MERGE.format(sha="b" * 12, line="Merge branch x"),
+                                                 [("b" * 40, "Merge branch x")], [], [], "true", []),
+    "a commit is gone": catchup.task_text("feat/list", "main", "a" * 40, catchup.WHY_GONE.format(sha="b" * 12), [("c" * 40, "feat: more")], [], [],
+                                          "true", []),
     "a goal with the goals before it": goal.first_prompt("", "pytest -q", topics=topics.text(
         [topics.Before(1, "Add a list of goals.", "feat/list", ("src/a.py",))], mainline.Base("upstream/trunk", "a" * 40, True), can_note=False)),
 }
@@ -334,3 +346,22 @@ def test_the_text_on_branches_names_what_it_must():
          "follow that and choose nothing", "stay on the branch you find", "Question tool", "A protected branch stays protected")
     assert "fetch" not in alone and "Decide before your first commit" not in alone
     says(topics.text([], None, can_note=False), "the commit you find, because twinloop found no main branch", "in your conclusion")
+
+
+def test_the_text_on_catching_up_names_what_it_must():
+    t = TEXTS["a commit does not replay"]
+    says(t, "the branch feat/list is behind origin/main", "could not rebuild it on origin/main by itself",
+         "The commit bbbbbbbbbbbb (feat: a list of goals) does not replay on it.", "Start a new branch named catch-up/feat/list at the commit " + "a" * 40,
+         "each as one commit with its message unchanged", "- bbbbbbbbbbbb feat: a list of goals\n- cccccccccccc test: the list\n",
+         "are in origin/main already, so leave them out:\n- dddddddddddd docs: the list\n",
+         "The user said that the goal of these commits is merged, so leave them out too:\n- eeeeeeeeeeee fix: a typo\n",
+         "the work of every commit is kept", "Don't leave a commit out and don't join two of them", "refuses a rebuild that misses one",
+         "stop and say so in your reply", "Only the user can say that work is merged", "Don't change the branch feat/list itself",
+         "leave the files the user froze as they are. The frozen files are run.sh, tests/conftest.py.",
+         "twinloop then runs this check on its files in a fresh box: pytest -q", "Only a rebuild that passes it reaches the user",
+         "twinloop alone decides under which branch name", "Nothing else that you change in this task is kept")
+    failed = TEXTS["the check fails on the rebuild"]
+    says(failed, "Every commit replays, but the check of the branch fails on the result", "It ended with exit code 1", "1 failed")
+    assert "so leave them out" not in failed and "frozen files are" not in failed and "said that the goal" not in failed
+    says(TEXTS["a merge is not replayed"], "is a merge, which twinloop doesn't replay")
+    says(TEXTS["a commit is gone"], "The commit bbbbbbbbbbbb is gone from the repository.")

@@ -104,6 +104,25 @@ async def test_the_start_names_the_main_branch_a_project_sets(start):
     assert "ignoring" in await start('[git]\nbase = "refs/heads/main"\n')
 
 
+def test_when_a_project_s_branches_catch_up_counts_without_a_yes_and_opens_nothing(project):
+    """`[git] catch_up` only says when the goals' branches are rebuilt on the main branch: it is shown, so it is no want and no door."""
+    pf = rules(project, '[git]\ncatch_up = "needed"\n')
+    assert pf.stricter == ("its goals' branches are rebuilt only when they no longer fit",) and not pf.wants and not pf.doors and not pf.error
+    pf = rules(project, '[git]\nprotected = ["main"]\nbase = "main"\ncatch_up = "always"\n')
+    assert pf.stricter == ("protected branch: main", "its main branch is main", "its goals' branches are rebuilt as soon as the main branch moved")
+    assert not pf.wants and not pf.doors and pf.with_yes(Rules(), ()).describe() == Rules().describe()  # no rule of yours changes by it
+    for bad in ('catch_up = 3', 'catch_up = ""', 'catch_up = ["always"]', 'catch_up = "never"', 'catch_up = "Always"', 'catch_up = true'):
+        pf = rules(project, f"[git]\n{bad}\n")
+        assert "[git] catch_up" in pf.error and not pf.stricter, bad  # a mistake is said, and nothing of the file counts
+
+
+async def test_the_start_names_when_a_project_s_branches_catch_up(start):
+    said = await start('[git]\ncatch_up = "always"\n', local='[git]\ncatch_up = "needed"\n')
+    assert ".twinloop.toml makes twinloop stricter in this project: its goals' branches are rebuilt as soon as the main branch moved" in said
+    assert ".twinloop.local.toml makes twinloop stricter in this project: its goals' branches are rebuilt only when they no longer fit" in said
+    assert "ignoring" in await start('[git]\ncatch_up = "sometimes"\n')
+
+
 def test_stricter_is_measured_against_your_own_settings(project):
     text = '[permissions]\nweb = "docs"\nsecrets = "hide"\nallow = ["WebSearch"]\n'
     pf = rules(project, text, Rules(web="deny", secrets="show"))
