@@ -603,6 +603,30 @@ class Box:
 
             return catchup.out(repo, objects, branch, old, new, about, base, self._protected(), held, write)
 
+    def together_branch(self, objects: Path, new: str, base: Any, tips: list[str], *,
+                        session: int | None = None, task: int | None = None) -> str:
+        """The branch twinloop/together is made, or replaced if it is still
+        where twinloop last set it (together.out). Why it stays as it is, or
+        "". What undo needs is written before the branch moves."""
+        from twinloop import together
+
+        with locked(self.tree, self.state), locked(self.project, self.state):
+            repo = box_git.find(self.project)
+            if not isinstance(repo, box_git.Repo):
+                raise box_git.GitError("the project is no git repository any more")
+            secret, here = self._not_for_the_agent(), Entry("file", "")
+            cb = CopyBack(self.tree, self.project, **self.kept)
+
+            def held(name: str) -> str | None:
+                return None if self._is_note(name) else self._why_held(cb, name, here, secret)
+
+            def write(record: dict) -> None:
+                backup = Backup(self.project, self.state, f"the branch {together.NAME}", session, task=task, by=self.by)
+                backup.meta["git"] = {**record, "repo": ""}
+                backup.write()
+
+            return together.out(repo, objects, new, tips, base, self._protected(), held, write)
+
     def _protected(self) -> Callable[[str], str | None]:
         """Your protected branches, read now from your files outside the box. Unreadable: every branch counts as one."""
         if self.protected is None:

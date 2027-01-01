@@ -639,14 +639,26 @@ class PermissionGate:
         async with self.box_shut():
             return await self._check_rebuilt(tree, command, seconds)
 
-    async def _check_rebuilt(self, tree: Path, command: str, seconds: float) -> Any:
+    async def _check_rebuilt(self, tree: Path, command: str, seconds: float, kind: str = "catch_up") -> Any:
+        """kind: "together" for the test of all unmerged work as a whole (together.py)."""
         if why := self.why_not_check(command):
             raise ValueError(f"its check can't be used: {why}")
         res = await self.shop.check_on(tree, command, seconds)
         if self.log:
             self.log.write("check", {"command": command, "exit": res.code, "why": res.why, "put_back": [], "seconds": round(res.seconds, 1),
-                                     "catch_up": True})
+                                     kind: True})
         return res
+
+    async def together_out(self, *about: Any, shut: bool = False) -> Any:
+        """The version of all unmerged work that passed reaches your repository as the branch twinloop/together
+        (Box.together_branch). Only together.py calls this. shut: the caller holds the box shut already."""
+        import functools
+
+        work = functools.partial(self.box.together_branch, *about, session=self.started_ns, task=self.task_ns)
+        if shut:
+            return await _to_the_end(work)
+        async with self.box_shut():
+            return await _to_the_end(work)
 
     async def rebuilt_out(self, *about: Any) -> Any:
         """A rebuilt branch whose check passed reaches your repository (Box.replace_branch)."""
