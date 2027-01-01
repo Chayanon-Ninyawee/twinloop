@@ -1806,9 +1806,10 @@ class Repl:
             if busy:
                 self.r.warn(f"{PREFIX}goal catch up: not while a task is running")
             else:
-                from twinloop import catchup
+                from twinloop import catchup, together
 
-                await catchup.run(self, asked=True, agent=True)
+                if not await catchup.run(self, asked=True, agent=True):
+                    await together.refresh(self, asked=True)
         elif re.fullmatch(r"merged \d+", arg):  # only what you typed: the agent has no way to say that work is merged
             if (item := self._goal_numbered(word, rest)) is not None:
                 goalqueue.said_merged(self, item, int(rest))
@@ -3265,6 +3266,9 @@ class Repl:
             from twinloop import catchup  # the base may have moved: what twinloop can rebuild by itself, it does before the task
 
             await catchup.run(self)
+            from twinloop import together
+
+            await together.refresh(self)
         self.running = True
         self._sigints = 0
         self._interrupt.clear()

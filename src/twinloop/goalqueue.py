@@ -27,6 +27,9 @@
 - One branch per topic (topics.py): a goal's agent is told the unmerged goals
   before it, and `:goal` shows "continues N" or "on its own" for each goal,
   found from the branch its commits came out on.
+- Together (together.py): when the unmerged goals are on more than one
+  branch, all of it is tested as a whole after a goal's own check, and the
+  version that passed is the branch twinloop/together.
 """
 
 from __future__ import annotations
@@ -41,7 +44,7 @@ from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 from typing import Any
 
-from twinloop import aside, box_git, catchup, mainline, topics
+from twinloop import aside, box_git, catchup, mainline, together, topics
 from twinloop.policy_paths import shown
 
 WAITING, RUNNING, PASSED, FAILED, NEEDS_YOU, STOPPED = "not started", "running", "passed", "failed", "needs you", "stopped"
@@ -620,6 +623,8 @@ def show(ui: Any, main: mainline.Base | None = None) -> None:
     if made and main is not None:
         for line in catchup.old_branches(folder, now):  # after catching up: twinloop deletes none of them
             r.line(f"  {line}", "yellow")
+        for line, style in together.said(ui, now, main):  # the branch of all unmerged work, and the last test of it
+            r.line(f"  {line}", style)
         r.dim(f"  {main.about(time.time())}")
     if ui.queue_run is None:
         if any(i.state == WAITING or _in_box(ui, i) for i in items):
@@ -892,6 +897,7 @@ class Run:
             if not again:  # the base may have moved: the branches of the goals before this one are rebuilt on it first (catchup.py)
                 if why := await catchup.run(ui, agent=True):
                     return why
+                await together.refresh(ui)  # the branches may have been rebuilt: all of them together, again
             try:
                 loop = await self._ready(item, again, here, answer)
             except (OSError, ValueError) as exc:
