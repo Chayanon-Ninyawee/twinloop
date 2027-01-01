@@ -185,9 +185,10 @@ def _to_show(show: list[str]) -> str:
             + "\n".join(show)) if show else ""
 
 
-def first_prompt(goal: str, check: str, frozen: list[str] | None = None, show: list[str] | None = None) -> str:
+def first_prompt(goal: str, check: str, frozen: list[str] | None = None, show: list[str] | None = None, topics: str = "") -> str:
+    """topics: what topics.told() says about the goals before this one and the branch to work on."""
     return (f"{goal}\n\n---\n\ntwinloop: this is a goal. {RULES}\n{CONCLUDE}{_frozen(frozen or [])}\n{WITH_CHECK.format(check=check)}"
-            f"{_to_show(show or [])}")
+            f"{_to_show(show or [])}" + (f"\n{topics}" if topics else ""))
 
 
 def _go_on(goal: str, said: str, frozen: list[str] | None) -> list[str]:
@@ -493,7 +494,12 @@ class GoalLoop:
     async def _rounds(self, again: bool) -> str:
         """Why it stopped; empty: the goal is reached."""
         ui = self.ui
-        send = None if again else first_prompt(whole(self.goal, self.also), self.check, self.frozen, self.show)
+        send = None
+        if not again:  # the goals before it and the base, read in a thread: it replays commits (topics.py)
+            from twinloop import topics
+
+            about = await asyncio.to_thread(topics.told, ui, self.queued) if self.queued else ""
+            send = first_prompt(whole(self.goal, self.also), self.check, self.frozen, self.show, about)
         if send is None:  # the first check runs before any task: take in what you changed meanwhile
             await ui.fill_box()
         while True:

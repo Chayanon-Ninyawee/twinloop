@@ -189,8 +189,8 @@ done
 """
 
 
-def _argv(common: Path, base_sha: str, words: list[str]) -> list[str] | None:
-    """The box for one replay. None: there is no bwrap here."""
+def _argv(common: Path, base_sha: str, words: list[str], script: str = "") -> list[str] | None:
+    """The box for one replay (or for `script`, which only reads). None: there is no bwrap here."""
     bwrap = sandbox.bwrap_path()
     if bwrap is None:
         return None
@@ -205,7 +205,7 @@ def _argv(common: Path, base_sha: str, words: list[str]) -> list[str] | None:
     for n, pair in enumerate(box_git.QUIET[1::2]):  # no hooks, no watcher: as for every git of yours twinloop runs
         key, _, value = pair.partition("=")
         env[f"GIT_CONFIG_KEY_{n}"], env[f"GIT_CONFIG_VALUE_{n}"] = key, value
-    return [*wall.args(mounts, env, Path(SCRATCH), bwrap), "--", "/bin/bash", "-c", REPLAY, "replay", base_sha, *words]
+    return [*wall.args(mounts, env, Path(SCRATCH), bwrap), "--", "/bin/bash", "-c", script or REPLAY, "replay", base_sha, *words]
 
 
 @dataclass(frozen=True)
@@ -259,3 +259,40 @@ def where(project: Path, main: Base, chains: list[list[tuple[str, list[str]]]]) 
             state = GONE if c["G"] else UNSURE if c["C"] or c["U"] else IN if not c["L"] else NOT if not c["E"] else PART
             out[key] = Part(state, c["E"], len(commits))
     return out
+
+
+# The names of the files each commit changes against its first parent, each ended by a NUL byte.
+FILES = r"""
+shift
+mkdir -p "$GIT_OBJECT_DIRECTORY"
+none=$(git hash-object -w -t tree /dev/null) || exit 3
+for c in "$@"; do
+  git cat-file -e "$c^{commit}" 2>/dev/null || continue
+  git diff-tree -r --no-renames --name-only -z "$(git rev-parse -q --verify "$c^1" 2>/dev/null || echo "$none")" "$c" 2>/dev/null
+done
+"""
+MOST_NAMES = 1 << 20  # bytes of file names read
+
+
+def files(project: Path, commits: list[str]) -> list[str]:
+    """The files these commits of yours change, in the order they first come,
+    found in the same kind of box as the replay: nothing is written to your
+    repository and no hook runs. Commits that are gone are left out.
+    ValueError: it couldn't be found out, and why."""
+    repo = box_git.find(project)
+    if not isinstance(repo, box_git.Repo):
+        raise ValueError("the project is no git repository")
+    if not all(box_git.SHA.fullmatch(c) for c in commits) or len(commits) > MOST:
+        raise ValueError("a goal's commits aren't noted as twinloop writes them")
+    if not commits:
+        return []
+    argv = _argv(repo.common, "-", commits, FILES)
+    if argv is None:
+        raise ValueError("there is no sandbox here to read the commits in")
+    try:
+        r = subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True, timeout=SECONDS, env={}, start_new_session=True)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise ValueError(f"reading the commits didn't end ({type(exc).__name__})") from None
+    if r.returncode != 0:
+        raise ValueError(f"reading the commits failed (exit {r.returncode})")
+    return list(dict.fromkeys(n for n in r.stdout[:MOST_NAMES].decode("utf-8", "replace").split("\0") if n))
