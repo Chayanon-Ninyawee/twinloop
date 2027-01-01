@@ -2,7 +2,8 @@
 
     you: goal, check -> agent works in the box -> twinloop runs the check
                              ^                          |
-                             +---- failed: the output --+-- passed: the reviewer
+                             +---- failed: the output --+-- passed: all unmerged work together (together.py)
+                             +---- it fails there, or doesn't replay: the output --+-- passed, or one branch only: the reviewer
                              +---- not met: its reasons ------------+-- met: the tester, if you turned it on
                              |                                              |
                              +---- does not work: its problems -------------+-- works: the work comes out
@@ -367,6 +368,8 @@ class GoalLoop:
         self.shown: list[tuple[str, Any]] = []  # each with how it ended (workshop.Checked), or why it didn't run
         self.round = 0
         self.last: Any = None              # how the latest check ended
+        self.last_of = check               # the command that was: the goal's own, or one of another goal on all unmerged work together
+        self.joint: Any = None             # together.Built: the latest test of all unmerged work together, if there was one
         self.changed: dict[str, str] = {}  # what the agent changed, as of the latest check
         self.put_back: dict[str, str] = {}  # files you froze and it changed, in any round
         self.progress = Progress()
@@ -474,6 +477,11 @@ class GoalLoop:
             if self._sub_wait is not None:
                 self._sub_wait.cancel()
             gate.end_goal()
+            if why and self.joint is not None:  # not reached: the version built with its work is thrown away
+                from twinloop import together
+
+                await together.forget(self.joint)
+                self.joint = None
             if self.queued:
                 goalqueue.ended(self, why)
             self._save(why)
@@ -518,14 +526,21 @@ class GoalLoop:
             if got is None:
                 return "you stopped it"
             self.last, self.changed = got
+            self.last_of = self.check
             self._show_put_back()
+            joint = None
             if self.last.passed:
                 if self._halted:
                     return "you stopped it"
-                send = await self._passed()
-                if send is None:
-                    return self._end
-                continue
+                joint = await self._together()  # before the reviewer: it can only hold the goal back
+                if isinstance(joint, str):
+                    return joint
+                if joint is None:
+                    send = await self._passed()
+                    if send is None:
+                        return self._end
+                    continue
+                self.last, self.last_of = joint.checked, joint.command or "all unmerged work together"
             self.progress.add(found := failures(self.last.output))
             stuck = self.progress.stuck
             how = f"exit {self.last.code}" if self.last.code is not None else self.last.why
@@ -540,9 +555,46 @@ class GoalLoop:
                 return f"{stuck} round{'s' * (stuck != 1)} without progress"
             if why := self._used_up():
                 return why
-            send = next_prompt(whole(self.goal, self.also), self.check, self.last, stuck, ui.take_for_round(), self.frozen)
+            if joint is not None:  # counted like a round after a failed check
+                from twinloop import together
+
+                send = "\n".join([together.told(joint), *_go_on(whole(self.goal, self.also), ui.take_for_round(), self.frozen)])
+            else:
+                send = next_prompt(whole(self.goal, self.also), self.check, self.last, stuck, ui.take_for_round(), self.frozen)
             if self.gave_up:
                 send = f"{GAVE_UP.format(why=self.gave_up[1])}\n\n{send}"
+
+    async def _together(self) -> Any:
+        """The goal's own check passed: all unmerged work of the goals, with
+        this goal's commits, built and tested in a throwaway box
+        (together.py). None: nothing stands against the goal. A str: why the
+        goal is held. Else the version that didn't pass, for the agent's
+        next round (`checked` stands for the failed check)."""
+        from twinloop import together
+        from twinloop.workshop import Checked
+
+        ui = self.ui
+        await together.forget(self.joint)  # of a round before: the work changed since
+        self.joint = None
+        if not self.queued:
+            return None
+        try:
+            found = await ui.busy("the test of all unmerged work together", together.for_goal(ui, self.check))
+        except (OSError, ValueError) as exc:
+            return f"all unmerged work together couldn't be tested: {exc}"
+        if found is None or self._halted:
+            await together.forget(found or None)
+            return "you stopped it"
+        if found is False:  # one branch only, none, or it is turned off
+            return None
+        if found.state == together.PASSED:
+            self.joint = found
+            return None
+        if not found.agent:
+            return f"all unmerged work together is held: {found.why}"
+        if found.checked is None:  # a clash: no check ran
+            found.checked = Checked(None, found.why, "the branches don't replay together")
+        return found
 
     def _run_check(self) -> Awaitable[Any]:
         args = (self.check, self.cfg.check_minutes * 60)
@@ -814,7 +866,7 @@ class GoalLoop:
         r.line(f"  check: {shown(self.check)}")
         if self.last is not None and (self.last.passed if not why else not self.last.passed):
             # Also when it passed: what the check really printed, for example how many tests ran.
-            r.output(f"check  {self.check}", COLOUR.sub("", self.last.output), **({} if why else {"most": CHECK_LINES}))
+            r.output(f"check  {self.last_of}", COLOUR.sub("", self.last.output), **({} if why else {"most": CHECK_LINES}))
         self._report_shown()
         if not why and self.review is not None and self.review.met:
             r.line("  a reviewer who saw only the goal and the project agrees:")
@@ -844,6 +896,10 @@ class GoalLoop:
             ui.show_changes()
             if not whole:
                 r.warn("  so your project isn't exactly what the check ran on")
+            if self.joint is not None:  # the version of all unmerged work that passed with this goal: now its commits are yours
+                from twinloop import together
+
+                await together.bring(ui, self.joint)
             self._report_conclusion()
         ui.mail.goal(outcome(self, why)[0], self.goal, why, seconds, self.tokens, whole)
         await ui.tell(f"goal {'not reached' if why else 'reached'}")
