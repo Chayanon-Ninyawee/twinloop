@@ -466,6 +466,48 @@ Area 4, the gate:
   answer is only text for the model, and nothing outside the box decides by it
   (CLAUDE.md); a goal is reached only by the real check's exit code.
 
+Area 2, the network (examined through the code and the existing tests; no new
+hole):
+- Reach a host other than the exact registries through the install proxy (index
+  URLs, git dependencies, `resolved` fields, redirects). Stopped: the proxy is
+  CONNECT-only to the exact hosts on port 443, and the upstream address is
+  twinloop's, not the request's (`test_installs.py`).
+- Reach the internet or your machine from a box command, the browser, the
+  screen or a VM. Stopped: the box has only loopback (`test_old_attacks.py`),
+  and the browser, screen and VM run inside it.
+- `uv pip install -r <file>` names a source file, so it is copied into the
+  networked download box. Low impact, not changed: the data reaches only the
+  registry, which the agent can already do with package names typed directly,
+  and the file must parse as requirements.
+
+Area 6, the other boxes (the check's, the show commands', the reviewer's, the
+tester's, a sub-agent's):
+- Make the reviewer or tester pass work by a missing or unclear answer. Stopped:
+  only the exact last line with a random mark is a yes; anything else holds work
+  back (`test_reviewer.py`, `test_tester.py`).
+- Write outside the box, or read the project, as a sub-agent or the reviewer.
+  Stopped: those gates only read, in a read-only box, and allow nothing outside
+  (`test_subagents.py`, `test_box_gate.py`).
+- Plant something in a writable place that a fresh box then uses (the tester's
+  box throws changes away; the check and show boxes get an empty `/tmp` and
+  fresh packages from the lock file). Covered by `test_workshop.py`. Accepted
+  limit: with no lock file the check uses the box's own packages, which the
+  agent can change; the report says so ("Not solved yet", above).
+
+Area 7, a goal (the check, the frozen files, the show lines):
+- Change a frozen file so the check runs on the agent's version. Stopped: frozen
+  files are put back before the check, and a link or folder in the way stops the
+  check (`test_goal.py`). Accepted limit: the code the check runs is the agent's
+  (a sibling `conftest.py` next to a frozen test, a root `pytest.ini`); only the
+  reviewer, the tester or you can notice that ("Not solved yet", above).
+- Change the check command, the frozen list or the show lines from inside the
+  box. Stopped: they are only what you typed or said yes to, kept outside the
+  repository; the building agent is told the show commands only, and can't set
+  them (`test_result.py`, `test_goal.py`).
+- Fake the check's result. Stopped: only exit code 0 of the real process passes;
+  the report's changed-test list is twinloop's own diff, not the agent's words
+  (`test_goal.py`, `test_result.py`).
+
 ## Measured (2026-12-24, `experiments/box_tools/`)
 
 Three small tasks, three runs each, real Claude (claude-opus-5-5):
