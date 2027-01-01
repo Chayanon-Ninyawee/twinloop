@@ -219,6 +219,10 @@ class Repl:
         self._decisions_next = ""  # the list of decisions you saw last, for the agent with your next message (questions.listed)
         self._both_news: list[str] = []           # files you and the agent both changed, until the agent heard
         self._both_told: set[str] = set()
+        self._commit_news: list[str] = []         # commits that didn't come out and why, until the agent heard
+        self._commits_told: list[str] = []
+        self._behind_news = False                 # the box's git wasn't renewed from yours, until the agent heard
+        self._behind_told = False
         self._seqs: list[Any] | None = None       # skill_hints.found(), read once
         self._seqs_hinted: set[tuple[str, ...]] = set()  # each at most once while twinloop runs
         self._seq_now: Any = None                 # the one this task got a hint for
@@ -1686,7 +1690,10 @@ class Repl:
             self._both_news = [b for b in both if b not in self._both_told]  # the agent hears of each once
         self._both_told = set(both)
         self._still_both = list(both)
-        if behind := self.gate.shop.git_behind():
+        behind = self.gate.shop.git_behind()
+        self._behind_news = bool(behind) and (self._behind_news or not self._behind_told)  # the agent hears of it once
+        self._behind_told = bool(behind)
+        if behind:
             where = self._some([b for b in behind if b])
             self.r.dim(f"your new commits{f' ({where})' if where else ''} aren't in the box yet: commits of the agent's are still in "
                        f"it, and taking yours in would lose them · {PREFIX}waiting says why they didn't come out")
@@ -1722,6 +1729,8 @@ class Repl:
         self.last_out = res, waiting
         if not kept:
             self._still_held, self._still_both, self._still_commits = [h.path for h in res.held], [h.path for h in res.both], list(waiting)
+            self._commit_news = list(waiting) if list(waiting) != self._commits_told else []  # the agent hears of each state once
+            self._commits_told = list(waiting)
         self._show_refused_notes()
         if moved:
             self.r.dim(f"commits: {self._some(moved)}")
@@ -3119,6 +3128,17 @@ class Repl:
                         + ". The project has the user's version; the box still has yours, and you can't see theirs. The user decides which one "
                         "stays. Until then don't build on your version of these files more than the task needs, and say so in your answer.]")
             self._both_news = []
+        if self._commit_news:  # only words: what the user was shown after the task (box_git.bring_commits)
+            news.append("[twinloop: these commits of yours didn't come out of the box after the last task, so the user's repository "
+                        "doesn't have them: " + "; ".join(cut(shown(n), 300) for n in self._commit_news[:10]) + ". A branch only moves "
+                        "forward from where the user's is. Don't tell the user that this work is in their repository. If you can, put "
+                        "it where it can come out, such as new commits on a new branch, and say what is left in the box.]")
+            self._commit_news = []
+        if self._behind_news:  # only words
+            news.append("[twinloop: the box's git wasn't renewed from the user's before this task, because commits of yours are still "
+                        "in it that didn't come out. The user has commits that you can't see here, so the branches in the box can be "
+                        "older than theirs. Say so where your answer depends on the state of their repository.]")
+            self._behind_news = False
         scope = self.memory.scope("project") if self.memory is not None else None
         away = scope is not None and scope.needs_trust and scope.name in self.memory.untrusted and scope.root.is_dir()
         if away and not self._memory_away_told:  # only words: Box._note_waits keeps such a commit in the box

@@ -3,6 +3,7 @@ the agent both changed: yours stays, and you choose in `:waiting`."""
 
 import io
 import os
+import subprocess
 import sys
 
 import pytest
@@ -236,3 +237,47 @@ async def test_the_agent_hears_of_it_once(gate, proj, log):  # noqa: F811
 
 def test_held_keeps_its_shape():
     assert Held("a", "why", None) == Held("a", "why", None, None)             # older callers and kept work still fit
+
+
+# -- the agent hears what became of its commits ------------------------------------------------
+
+
+@needs_bwrap
+async def test_the_agent_hears_once_that_its_commits_did_not_come_out(gate, proj, log):  # noqa: F811
+    """Until now only you were told ("commits still in the box"), and the agent
+    went on as if its commits were in your repository."""
+    ok, _, text = await sh(gate, "git -c user.name=a -c user.email=a@b.c commit -q --amend -m rewritten")
+    assert ok, text
+    ui, out = chat(gate, log, Say("ok"))
+    await ui.run_one("one")
+    assert "commits still in the box: main: it rewrites commits you already have" in out.getvalue()
+    await ui.run_one("two")
+    sent = ui.engine.history[1]
+    assert "[twinloop: these commits of yours didn't come out of the box after the last task" in sent
+    assert "main: it rewrites commits you already have" in sent and sent.endswith("two")
+    await ui.run_one("three")
+    assert "didn't come out of the box" not in ui.engine.history[2]
+
+
+@needs_bwrap
+async def test_the_agent_hears_once_that_the_boxs_git_is_older_than_yours(gate, proj, log):  # noqa: F811
+    ok, _, text = await sh(gate, "git -c user.name=a -c user.email=a@b.c commit -q --amend -m rewritten")
+    assert ok, text
+    ui, out = chat(gate, log, Say("ok"))
+    await ui.run_one("one")
+    assert "wasn't renewed" not in ui.engine.history[0]
+    subprocess.run(["git", "-C", str(proj), "-c", "user.name=u", "-c", "user.email=u@b.c", "commit", "-q", "--allow-empty", "-m", "yours"],
+                   check=True)
+    await ui.run_one("two")
+    assert "aren't in the box yet" in out.getvalue() and ":waiting says why they didn't come out" in out.getvalue()
+    assert "[twinloop: the box's git wasn't renewed from the user's before this task" in ui.engine.history[1]
+    await ui.run_one("three")
+    assert "wasn't renewed" not in ui.engine.history[2]
+
+
+def test_the_agent_is_told_whose_git_it_sees():
+    from twinloop import gate as g
+
+    text = next(v for v in vars(g).values() if isinstance(v, str) and "# How your work reaches the user" in v)
+    assert "The box's git is a copy of the user's, renewed before a task when theirs changed." in text
+    assert "an unfinished rebase or cherry-pick are the user's as they were then" in text
