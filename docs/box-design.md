@@ -542,6 +542,12 @@ Area 4, the gate:
   exact tool and input; a different input leaves the approval untouched and is
   judged on its own, and the approved one is consumed once, so a repeat is judged
   again (`gate.use`/`_ready`).
+- Real try + test: swap the input that actually runs after the call was judged.
+  With the gate's result in hand, an engine passes a different input (or a second
+  check on the same call id does) to `runnable_input`. Stopped: the input to run
+  is pinned to the call id, so the first one is remembered and returned again even
+  when a different one is passed, and a call id that was never checked raises,
+  which callers treat as deny (`gate.runnable_input`).
 - Already covered, not re-tried: draw twinloop's own lines or an approval on the
   screen with a file name, file content or the model's words (`test_result.py`;
   every screen line of the model's words or a program's output carries the bar);
