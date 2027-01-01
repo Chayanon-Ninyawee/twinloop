@@ -33,8 +33,10 @@ import os
 import stat
 import tempfile
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from twinloop import box_git, secretfiles
 from twinloop.copyback import GITDIR_MARKERS, MAX_BYTES, MAX_DELETES, CopyBack
@@ -146,7 +148,8 @@ class Box:
     def __init__(self, project: Path, state: Path, *, unread: list[Rule] | tuple[Rule, ...] = (),
                  kept_folders: list[str] | tuple[str, ...] = (), kept_rules: list[str] | tuple[str, ...] = (),
                  on_path: tuple[list[str], str] = ([], ""), show_secrets: bool = False, notes: str | None = None,
-                 place: Path | None = None, by: Path | None = None, max_deletes: int = MAX_DELETES):
+                 place: Path | None = None, by: Path | None = None, max_deletes: int = MAX_DELETES,
+                 protected: Callable[[], Any] | None = None):
         """place: where to keep it, for a folder opened next to a project
         (folderdoor.py): it can be a project of its own, with its own box.
         by: that project, if you let its agent change the folder too."""
@@ -159,6 +162,7 @@ class Box:
         self.show_secrets = show_secrets
         self.by = by
         self.max_deletes = max_deletes  # yours, from the user config
+        self.protected = protected  # protected.Reader.now: your protected branches, read when commits come out
         self.notes = notes  # the memory folder in the project, if it is there
         self.kept = {"kept_folders": kept_folders, "kept_rules": kept_rules, "on_path": on_path}
         self.base: dict[str, Entry] = {}
@@ -540,7 +544,8 @@ class Box:
 
         record: dict = {}
         try:
-            moved, waiting = box_git.bring_commits(repo, there, seen["branches"], seen["head"], held, record, have, note)
+            moved, waiting = box_git.bring_commits(repo, there, seen["branches"], seen["head"], held, record, have, note,
+                                                   self._protected())
         except box_git.GitError as exc:  # the other repositories can still come out
             moved, waiting = [], [str(exc)]
         finally:  # also when it was interrupted halfway
@@ -566,6 +571,15 @@ class Box:
             # is left to come out: without this your later commits stayed out of the box for good.
             seen["box"] = self._own_mark(rel)
         return moved, waiting
+
+    def _protected(self) -> Callable[[str], str | None]:
+        """Your protected branches, read now from your files outside the box. Unreadable: every branch counts as one."""
+        if self.protected is None:
+            return lambda name: None
+        try:
+            return self.protected().holds
+        except Exception:
+            return lambda name: name.removeprefix("refs/heads/")
 
     @staticmethod
     def _holds_no_commit_of_its_own(there: Path, repo: box_git.Repo, seen: dict) -> bool:

@@ -67,10 +67,15 @@ def abilities(rules: Any, project: Path) -> list[Ability]:
     ]
 
 
-def doors(rules: Any, project: Path) -> list[Ability]:
-    """What leaves the box or comes into it (`:access`). Inside it nothing asks."""
+def doors(rules: Any, project: Path, protected: tuple[str, ...] = ()) -> list[Ability]:
+    """What leaves the box or comes into it (`:access`). Inside it nothing asks.
+    protected: the branches you protect ([git] protected)."""
     from twinloop import commanddoor
 
+    names = ", ".join(protected)
+    kept = [Ability(f"a push to a branch you protect ({names}): the question says so", _sh(*(f"{OUTSIDE_PREFIX} git push origin {n}" for n in protected))),
+            Ability(f"commits on the branches you protect ({names}): they stay in the box, and the branch is never moved or made "
+                    "(:config: protected under [git])", verdict=Verdict.DENY)] if protected else []
     return [
         *(Ability(f"exactly this command on your computer, from your home folder: {c}", _sh(f"{OUTSIDE_PREFIX} {c}"))
           for c in commanddoor.listed(project)),
@@ -86,6 +91,7 @@ def doors(rules: Any, project: Path) -> list[Ability]:
         Ability("a web search: its text can carry data out", (("WebSearch", {"query": "x"}),)),
         Ability("other files and folders on your computer", verdict=Verdict.DENY),
         Ability("rewriting commits you already have", verdict=Verdict.DENY),
+        *kept,
         Ability("your Claude login, whatever the settings say", verdict=Verdict.DENY),
     ]
 

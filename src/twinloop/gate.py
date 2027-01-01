@@ -331,10 +331,15 @@ class PermissionGate:
         box: bool = False,
         box_config: Any = None,
         approvals: Any = None,
+        protected: Any = None,
     ):
         from twinloop.openbox import BoxConfig
+        from twinloop.protected import Reader
 
         self.project_root = project_root.resolve()
+        # protected.Reader: the branches commits never come out to. Without one only the project's own files say.
+        self.protected = protected or Reader(self.project_root)
+        self.protected_told: tuple[str, ...] | None = None  # what the agent last heard (system_prompt, and the UI's news)
         self.approvals = approvals  # rules.Approvals: from the user config only; None: the defaults above
         self.box_config = box_config or BoxConfig()  # openbox.BoxConfig: your limits, from the user config only
         # box.Box: the agent works on a private copy of the project, and
@@ -419,7 +424,8 @@ class PermissionGate:
                    show_secrets=getattr(self.rules, "secrets", "hide") == "show",
                    notes=None if folder else next((str(Path(m).relative_to(root)) for m in getattr(self.rules, "memory", ())
                                                    if Path(m).is_relative_to(root)), None),
-                   place=place, by=self.project_root if folder else None, max_deletes=self.box_config.max_deletes)
+                   place=place, by=self.project_root if folder else None, max_deletes=self.box_config.max_deletes,
+                   protected=(self.protected.elsewhere(root) if folder else self.protected).now)
 
     def _unread(self) -> list[Any]:
         return [r for r in getattr(self.rules, "deny", ()) if r.tool in ("Read", "Grep") and r.pattern is not None]
@@ -859,7 +865,7 @@ class PermissionGate:
         from twinloop.box_git import GitError
 
         try:
-            return pushdoor.plan(command, self.project_root, [b.project for b in self.shop.writable])
+            return pushdoor.plan(command, self.project_root, [b.project for b in self.shop.writable], self.protected.now().holds)
         except (GitError, OSError, ValueError):
             return None
 
@@ -1441,6 +1447,15 @@ class PermissionGate:
             from twinloop.vm import missing_text as no_vm
 
             parts.append(NO_TOOL.format(tool=VM, why=no_vm(lacks)))
+        if self.box is not None and not self.reviewing and not self.task_only and not self.notes_only:
+            from twinloop.protected import prompt_section
+
+            try:
+                state = self.protected.now()
+                self.protected_told = state.names
+                parts.append(prompt_section(state))
+            except Exception:  # it is only told here: what holds commits back reads the files itself
+                pass
         for section in self.prompt_sections:
             try:
                 text = section()
@@ -1448,7 +1463,7 @@ class PermissionGate:
                 continue
             if text:
                 parts.append(text)
-        return "\n\n".join(parts)
+        return "\n\n".join(p for p in parts if p)
 
     def runnable_input(self, tool: str, tool_input: dict[str, Any], result: GateResult,
                        tool_id: str | None = None) -> dict[str, Any]:

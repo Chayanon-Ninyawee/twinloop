@@ -192,7 +192,7 @@ def sections(gate: Any, mounts: list[Mount], preview: Callable) -> list[Section]
             lines.append(f"         no virtual machine: your settings name no image ([doors] images, in your own file only) · KVM is {'open' if fast else 'closed'}")
     out: list[Section] = [("In the box, without asking (it has no network)", lines)]
 
-    found, _ = grouped(gate.rules, project, preview, doors(gate.rules, project))
+    found, _ = grouped(gate.rules, project, preview, doors(gate.rules, project, tuple(shown(n) for n in gate.protected.now().names)))
     for verdict, title in ((Verdict.ALLOW, "Doors that open by themselves"), (Verdict.ASK, "Doors that need your yes"),
                            (Verdict.DENY, "Never")):
         if found[verdict]:
