@@ -32,7 +32,7 @@ _DOORS = """
 # [doors]
 # folders  = [{ path = "~/Downloads" }, { path = "~/git/other", access = "write" }]   # folders the agent can read, or change too
 # tools    = ["rg"]                                # programs of yours outside /usr, to use in the box
-# commands = ["git fetch origin"]                  # run on your computer without asking, exactly these words
+# commands = ["systemctl --user restart myapp"]   # run on your computer without asking, exactly these words
 # sites    = ["docs.example.org"]                  # pages that open without asking
 # mcp      = [{ name = "db", command = "uv run db-server" }]   # MCP servers, started in the box
 #
