@@ -302,6 +302,51 @@ the summary says where the goal's version is.
 
 There is no `:queue` and no `:goal always` any more: typing one says where it went.
 
+## Where a goal's work is: its branch, and whether it is in main
+
+A goal's commits come out on a branch, and later you push that branch and merge it. twinloop notes with each goal what it brought out,
+and `:goal` shows it under every finished goal:
+
+```
+   1  passed   add a --json option
+      branch feat/json (twinloop made it) · 3 commits · in main
+   2  passed   add a --csv option
+      branch feat/csv (twinloop made it) · 2 commits · not merged · :goal merged 2 if it is merged
+  in main or not: measured against origin/main as of your last fetch, 2 hours ago
+```
+
+- **What is noted.** The branch, the commits, whether twinloop made that branch or it was yours before, and every commit twinloop set
+  the branch to. The note comes from what twinloop itself brought out of the box, never from what the agent says, and it lies with the
+  list of goals, which the agent can't reach. Only goals are noted: a branch from a plain task comes out as always and is left alone.
+- **"in main" is found without a model.** twinloop replays the goal's commits on the main branch in a small throwaway box. What comes
+  out empty is in main already. So it is found after "Rebase and merge", where the commits get new names, and after "Squash and
+  merge", where they become one. The box holds only the system's programs and your `.git` folder to read: none of your hooks runs, and
+  nothing in your repository changes. It is worked out again only when the main branch or the goal's commits changed.
+- **"3 of 5 commits in main, the rest not merged"** means what it says: a part was merged.
+- **When twinloop can't tell, it says so and guesses nothing**: a maintainer changed the work while merging, the commits are gone
+  from your repository, or the project is no git repository. Then you say it: `:goal merged 2` notes that the work of goal 2 is
+  merged, and the list shows "merged, as you said". The same command again takes it back. Only you can say it, in the command line.
+- **The last line says how old your last fetch is**, because twinloop fetches nothing by itself: it measures against the main
+  branch as your repository has it. After a merge on the remote, `git fetch` first, then `:goal`.
+- "the branch is gone" and "the branch was changed since twinloop last set it" are said when that is so: you deleted it after the
+  merge, or committed on it yourself.
+- A finished goal whose work isn't in main stays in the list when new goals come. The others go as before, and `:goal remove <n>`
+  takes one out.
+
+**Which branch is the main branch.** Without a setting it is the main branch of `origin` as of your last fetch, and in a project
+without a remote your own main branch. Where that is wrong, as in a fork whose work goes to another repository, one line says it:
+
+```toml
+[git]
+base = "upstream/main"
+```
+
+It can stand in the project's `.twinloop.toml`, for everyone, and in your own `.twinloop.local.toml`, which wins when both say it.
+It opens nothing, so the shared file's line counts at once, and the start names it. Your settings for all projects don't take this
+line, like `protected`. A name that isn't in your repository is said in the list, with nothing measured.
+
+All of this is only shown. Nothing decides by it, and it starts, moves or deletes nothing.
+
 ## Mails while you're away (`:notify`)
 
 twinloop can email you when a goal passed, failed or needs you, when several goals have ended, and when an approval has waited for some minutes.

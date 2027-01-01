@@ -57,6 +57,7 @@ Commands are typed on the command line: Esc, then `:`. `:help` lists them in twi
 | `:todo` | the agent's task list for longer work | [The task list](chat.md#the-task-list-todo) |
 | `:show` | unfolds long output (Ctrl+O) | [While a task runs](chat.md#while-a-task-runs) |
 | `:goal` | `<what you want>`: the agent asks you first and proposes a check, then works until it passes; with a `check:` line it starts as written; `show:` lines are commands whose real output the end shows; several wait their turn | [Goals](goals.md#goals-goal) |
+| `:goal merged` | `<number>`: you say that this goal's work is merged into the main branch, where twinloop can't tell by itself; `:goal` alone shows each finished goal's branch and whether its work is in main | [Goals](goals.md#where-a-goals-work-is-its-branch-and-whether-it-is-in-main) |
 | `:notify` | mails to you while you're away | [Mails](goals.md#mails-while-youre-away-notify) |
 | `:access` | what the agent can reach, what asks you, what never happens | [What the agent can do](box.md#what-the-agent-can-do) |
 | `:waiting` | changes that wait for your yes before they reach the project | [The box](box.md#the-box) |

@@ -51,6 +51,7 @@ What must hold:
   reason and is told. Deleting or emptying a page needs a yes to both versions shown; a commit that does so waits. twinloop itself never commits: the agent may.
 - **Protected branches** (`protected.py`, `[git] protected`): only in the two project files, read outside the box when commits come
   out; names only add up. `box_git.bring_commits` never moves, makes or follows to one. The reminder is words only. Tests: `test_protected_branch.py`.
+- **What a goal made** (`goalqueue.note_made`, `mainline.py`): noted only from what twinloop brought out; "in main" by a replay in a box with `/usr` and your `.git` read only. Only shown: nothing decides by it. `:goal merged` only from ui.py. Tests: `test_goal_commits.py`.
 - **Shared, outside engines**: `policy.py` is a pure function returning allow, ask or deny. `gate.py` runs policy, then
   approval, then the final verdict, plus the step limit (it asks "keep going?", and anything but yes sets `limit_hit`). It
   fails closed. `log.py` is the JSONL log, written by `session.run_task` and the gate.

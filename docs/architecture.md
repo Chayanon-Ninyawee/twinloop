@@ -810,6 +810,36 @@ twinloop's own lines never start with it. So a line without it is twinloop's.
   from the tester's words, which stand above it behind the bar.
 - Nothing of this decides. Only exit code 0 of the check reaches a goal; the reviewer and the tester can only hold work back.
 
+## What a goal made, and whether it is in main (`goalqueue.note_made`, `mainline.py`)
+
+- **The note.** `Box._bring_repo()` calls `box_git.came_out()` after commits came out of the project's repository: for each branch
+  twinloop moved, the commits that are new there (`rev-list` with your git and `QUIET`, leaving out what your other branches and your
+  remotes had before; a commit two moved branches got counts for the one that has fewer), and the commits that waited. It reaches
+  `gate.came_out` in `gate.empty_box()`. `Repl.empty_box()` hands it to `goalqueue.note_made()` with the goal's id: `kept` for a goal
+  that stopped, else `Repl.made_by`, which `GoalLoop._report()` and `:goal out` set around the emptying. Without an id nothing is
+  written, so a plain task is not noted. `Item.made` holds `{branch, old, new, commits, at}`; `branches.json` next to `queue.json`
+  holds for each branch whether twinloop made it (no tip before, in a goal) and the tips it set (`MOST_TIPS`). Both lie next to the
+  box, where no tool reaches. A commit that waited (`Item.waits`) is noted with its goal when a later task brings it out.
+- **The base.** `[git] base` is read by `protected.Reader.base()` from the two project files, the local one first; `protected.base_of()`
+  checks one value, and `not_for_all()` refuses it in the user config with the rest of `[git]`. `projectfile.parsed()` puts the shared
+  file's value into `ProjectFile.stricter`, so the start names it: no `Want`. `mainline.base()` turns it into a commit by reading ref
+  files as text (loose, then packed, never through a link): the named branch, else what `refs/remotes/origin/HEAD` names, else
+  `origin/main` or `master`, else another remote's, else your own `main` or `master`. `fetched` is the time of `FETCH_HEAD`.
+- **The replay** (`mainline.where()`). One `bwrap` with `wall.args`: `/usr`, your repository's `.git` folder read only, and an empty
+  tmpfs `/twinloop-replay` that is git's object directory, with yours as an alternate. No network, no project files, no home. The
+  script `REPLAY` runs `git merge-tree --write-tree --merge-base=<parent>` and `commit-tree` with `box_git.QUIET` as environment
+  settings, so no hook, filter or fsmonitor of yours runs and nothing is written to your repository. For each chain (one branch, its goals in
+  the order they came out) it first replays the whole segment of a goal at once: an empty result is `in main` (this finds a squash).
+  Else commit by commit: empty ones are inside, the others are kept on the replayed tip for what follows. All empty: `in main`;
+  none: `not merged`; some: `part`; a conflict: `can't tell`; a missing commit: `gone`. At most `MOST` commits and `SECONDS` seconds.
+- **The list.** `goalqueue.look()` (from `Repl._show_goals`, in a thread) builds the chains and keeps the answer in `Item.where` under a
+  key made of the base's commit and the goal's commits, so it runs again only when one of them changed. `_made_lines()` prints one
+  line per branch. An error of the replay is shown as "twinloop can't tell: ..."; nothing is guessed. `said_merged()` (`:goal merged
+  <n>`, only from `cmd_goal`) sets `Item.merged`, and again clears it. `put()` keeps finished goals for which `unmerged()` holds.
+- **Limits.** What twinloop brought out is all it knows: a commit you made on the branch yourself is not the goal's. A merge
+  commit inside a goal's commits is replayed as its change against its first parent. The repository of a folder opened to change
+  and nested repositories are not noted.
+
 ## Several goals in one command (`goalqueue.blocks`, `Repl._new_goals`)
 
 - **Reading.** `goalqueue.blocks()` cuts what follows `:goal` at every further line that starts with `:goal` (the whole word, at the start of
@@ -910,6 +940,7 @@ causes. Memory pages changed during a goal come out of the box only when the goa
 | The mark on a model's words (a reply that imitates twinloop's lines, the running reply and thinking, a copied code block, twinloop's own lines without it, once in a real terminal), the passed check's output, `show:` lines (real output, a failed one, one that changes the project or reaches outside, the building agent can't change them, a draft's), the tester's commands with their output, long output folded | `test_result.py` |
 | A goal waits for the usage limit (agent, reviewer, tester, sub-agents; the setting, Ctrl+C, the mail, what the SDK engine reads) | `test_limit_wait.py` |
 | The list of goals (`:goal` starts or waits, `continue`, `aside`, `move`, `remove`; `:queue` is gone) | `test_goal_queue.py` |
+| What a goal made and where it is: the note for commits on one branch and on two, none, a plain task, a branch twinloop made and one of yours, every tip, a commit that waited, a damaged note; `[git] base` in each file, yours winning, wrong values, the user config refusing it, origin's main branch, no remote, read as text; the replay after a rebase and a squash, not merged, a part, changed work, gone commits, no hook and nothing changed; what `:goal` shows, `:goal merged`, that the agent can do neither | `test_goal_commits.py` |
 | Several goals in one command, and the command line that holds them | `test_goals_at_once.py` |
 | Mails, `:notify` | `test_notify.py` (with a fake mail program) |
 | Sub-agents | `test_subagents.py` |
