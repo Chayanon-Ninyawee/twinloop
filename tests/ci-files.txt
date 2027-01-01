@@ -74,6 +74,7 @@ test_goal_limits.py         bubblewrap  31 of 44 tests build a box and would ski
 test_goal_queue.py          bubblewrap  all 66 tests build a box and would skip
 test_goal_topics.py         bubblewrap  15 of 19 tests build a box and would skip
 test_goals_at_once.py       bubblewrap  6 of 13 tests build a box and would skip
+test_goals_together.py      bubblewrap  29 of 30 tests build a box and would skip
 test_helpers.py             bubblewrap  1 of 2 tests build a box and would fail
 test_installs.py            nothing
 test_instructions.py        nothing
