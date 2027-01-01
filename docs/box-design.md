@@ -562,22 +562,25 @@ Area 5, the doors:
   other scheme is never a plain push (`pushdoor._url`).
 - Test: point a push remote at `backup://evil/x` (an unknown scheme) to make git
   run `git-remote-backup`. **Stopped by the same fix.**
-- Examined + `test_projectfile.py`, `test_box.py`: write a door into
-  `.twinloop.toml` from inside the box and hope it opens. Stopped: a door opens
-  only through `projectdoors` after the user's yes; a file that came out of the
-  box opens nothing by itself and asks at the next start.
-- Examined + `test_push_door.py`: turn a plain push into one that sends more or
-  runs a program (`--force`, `--mirror`, `--receive-pack`, `pushurl=ext::sh`,
-  `credential.helper`, the scp form). Stopped: any such form or config makes
-  `plan()` return `None`, so it falls back to an ordinary command question.
-- Examined + `test_command_door.py`: make a configured command do something else
-  by changing a word, the program, or the file it runs. Stopped: exact text, no
-  shell, the program pinned by its contents, re-checked right before it runs;
-  deny and ask rules come first.
-- Examined + `test_sites.py`: add a trusted site where strangers can post, or one
-  that can carry data, to fetch without asking. Stopped: exact hosts only, none
-  in `STRANGERS_POST` (re-checked on every load), and addresses that may carry
-  data still ask.
+- Real try + test: load a `.twinloop.toml` (as happens when one comes out of the
+  box or on a pull) that names a command to run on your computer without asking.
+  Stopped: loading opens nothing; the command is at most a request that waits for
+  your yes at the next start, and the command store stays empty.
+- Real try + test: a `.twinloop.toml` ask rule for a path you deny, to turn your
+  flat no into a question the agent's output could talk you past. Stopped: after
+  applying everything the file brings, deny still beats ask in policy, so the
+  read is denied, never merely asked.
+- Attack + test: write a door into `.twinloop.toml` from inside the box and hope
+  it opens. Stopped: a door opens only through `projectdoors` after the user's
+  yes; a file that came out of the box opens nothing by itself and asks at the
+  next start (the control test `…_still_opens_it` proves :config itself still
+  works for a door the user really typed).
+- Already covered, not re-tried: turn a plain push into one that sends more or
+  runs a program, `--force`/`--mirror`/`--receive-pack`/`pushurl=ext::sh`/
+  `credential.helper`/the scp form (`test_push_door.py`); make a configured
+  command do something else by changing a word, the program or the file it runs
+  (`test_command_door.py`); add a trusted site where strangers can post or one
+  that can carry data (`test_sites.py`).
 
 Area 6, the other boxes (the check's, the show commands', the reviewer's, the
 tester's, a sub-agent's):
