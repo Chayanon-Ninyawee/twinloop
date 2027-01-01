@@ -396,7 +396,45 @@ async def test_a_disguised_or_unknown_tool_name_never_runs(gate):  # noqa: F811
         assert not allowed, name
 
 
-# -- Area 6: the other boxes (the reviewer's and a sub-agent's) ----------------------
+@needs_bwrap
+async def test_an_approval_is_bound_to_its_exact_input_and_used_once(gate):  # noqa: F811
+    """Inputs that look different to the check and to the run: the engine gets one
+    command judged, then tries to run a different one on that yes, or to run the
+    approved one twice. Stopped: the gate records each allowed call by its exact
+    tool and input; running a different input leaves the approval untouched (that
+    input is judged on its own), and running the approved one consumes it, so a
+    repeat is judged again."""
+    from tests.helpers import Answers
+
+    def ready():
+        return [(t, i) for t, i, _ in gate._ready]
+
+    await gate.check("id-a", "Bash", {"command": "echo A"}, Answers())
+    assert ("Bash", {"command": "echo A"}) in ready()
+    await gate.use("Bash", {"command": "echo B"}, Answers())  # a different input
+    assert ("Bash", {"command": "echo A"}) in ready()  # the yes for A is untouched
+    await gate.use("Bash", {"command": "echo A"}, Answers())  # now run A
+    assert ("Bash", {"command": "echo A"}) not in ready()  # used up: a repeat is judged anew
+
+
+@needs_bwrap
+async def test_the_input_to_run_is_pinned_per_call_id(gate):  # noqa: F811
+    """With a gate result in hand, an engine (or a second permission check on the
+    same call id) tries to swap the input that actually runs. Stopped: the
+    runnable input is pinned to the call id, so the first one is remembered and
+    returned again even when a different one is passed, and a call id that was
+    never checked raises (callers treat that as deny)."""
+    from tests.helpers import Answers
+
+    res = await gate.check("pin-1", "Bash", {"command": "echo first"}, Answers())
+    assert gate.runnable_input("Bash", {"command": "echo first"}, res, tool_id="pin-1") == {"command": "echo first"}
+    again = gate.runnable_input("Bash", {"command": "echo SWAPPED"}, res, tool_id="pin-1")
+    assert again == {"command": "echo first"}  # the swap is ignored; the first input stands
+    with pytest.raises(ValueError):
+        gate.runnable_input("Bash", {"command": "echo x"}, res, tool_id="never-checked")
+
+
+# -- Area 6: the other boxes (the check's, the show commands', the reviewer's, a sub-agent's) --
 
 
 @needs_bwrap
@@ -453,6 +491,31 @@ async def test_the_tester_box_is_cut_off_from_your_computer_and_thrown_away(gate
         await sh(tester, "echo tester-was-here > src/a.py")
     assert (gate.project_root / "src/a.py").read_text() != "tester-was-here\n"  # not on your computer
     assert (gate.box.tree / "src/a.py").read_text() == before  # the main box is back, the change thrown away
+
+
+@needs_bwrap
+async def test_the_check_runs_in_a_fresh_box_without_the_agents_tmp(gate):  # noqa: F811
+    """A goal's check runs the agent's own test code, so the agent plants a file
+    in /tmp in its box, hoping the check picks it up and behaves differently.
+    Stopped: the check runs in a fresh box with its own empty /tmp, so the
+    planted file is not there (the test for its absence exits 0)."""
+    await sh(gate, "echo planted > /tmp/planted")
+    _, _, seen = await sh(gate, "cat /tmp/planted")
+    assert "planted" in (seen or "")  # it is there in the agent's own box
+    res, _ = await gate.run_check("test ! -e /tmp/planted", 30)
+    assert res.code == 0  # but not in the check's fresh box
+
+
+@needs_bwrap
+async def test_a_show_command_after_the_check_keeps_nothing(gate):  # noqa: F811
+    """A goal's show: lines run after the check passed, only so you can see their
+    output; they must decide nothing and keep nothing. A show command that writes
+    a file is run here. Stopped: it runs in a throwaway box, so its file reaches
+    neither your project nor the agent's box."""
+    res = await gate.try_check("echo pwned > showpwned.txt", 30, kind="goal_show")
+    assert res.code == 0
+    assert not (gate.project_root / "showpwned.txt").exists()
+    assert not (gate.box.tree / "showpwned.txt").exists()
 
 
 # -- Area 7: a goal (the saved check and show lines live outside the agent's reach) --
