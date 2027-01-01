@@ -21,6 +21,9 @@
   branches twinloop made itself and every place it set them to. `:goal` shows
   for each whether its work is in the project's main branch (mainline.py);
   `:goal merged <n>` is how you say so yourself. All of it is only shown.
+- Catching up (catchup.py): before each goal that starts, the unmerged
+  branches of the goals before it are rebuilt on the project's main branch
+  if that moved. `:goal catch up` does it when you say so.
 - One branch per topic (topics.py): a goal's agent is told the unmerged goals
   before it, and `:goal` shows "continues N" or "on its own" for each goal,
   found from the branch its commits came out on.
@@ -38,7 +41,7 @@ from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 from typing import Any
 
-from twinloop import aside, box_git, mainline, topics
+from twinloop import aside, box_git, catchup, mainline, topics
 from twinloop.policy_paths import shown
 
 WAITING, RUNNING, PASSED, FAILED, NEEDS_YOU, STOPPED = "not started", "running", "passed", "failed", "needs you", "stopped"
@@ -97,6 +100,8 @@ def _made(value: Any) -> list[dict]:
                 and (old is None or isinstance(old, str) and box_git.SHA.fullmatch(old))
                 and isinstance(commits, list) and all(isinstance(c, str) and box_git.SHA.fullmatch(c) for c in commits)):
             out.append({"branch": branch, "old": old, "new": new, "commits": list(commits), "at": int(e.get("at") or 0)})
+            if isinstance(e.get("in"), str) and box_git.SHA.fullmatch(e["in"]):  # twinloop found these commits in the base at that commit (catchup.py)
+                out[-1]["in"] = e["in"]
     return out
 
 
@@ -132,7 +137,8 @@ MOST_TIPS = 200
 
 
 def own_branches(folder: Path) -> dict[str, dict]:
-    """branch -> {"own": twinloop made it itself, "tips": every commit twinloop set it to, the newest last}."""
+    """branch -> {"own": twinloop made it itself, "tips": every commit twinloop set it to, the newest last}. From catching
+    up (catchup.py) also "moved": the branch its work was rebuilt on, and "left": the base for which you took a rebuild back."""
     try:
         data = json.loads((folder / "branches.json").read_text())
     except (OSError, ValueError):
@@ -142,6 +148,10 @@ def own_branches(folder: Path) -> dict[str, dict]:
         tips = _dict(about).get("tips")
         if _branch(name) and isinstance(tips, list):
             out[name] = {"own": _dict(about).get("own") is True, "tips": [t for t in tips if isinstance(t, str) and box_git.SHA.fullmatch(t)]}
+            if _branch(about.get("moved")):
+                out[name]["moved"] = about["moved"]
+            if isinstance(about.get("left"), str) and box_git.SHA.fullmatch(about["left"]):
+                out[name]["left"] = about["left"]
     return out
 
 
@@ -213,20 +223,30 @@ def look(ui: Any) -> mainline.Base:
     found: dict[str, dict] = {}
     for branch, chain in sorted(chains.items()):
         chain.sort(key=lambda pair: pair[1]["at"])
-        key = hashlib.sha256(" ".join([main.sha or main.why, *(c for _, e in chain for c in ["/", *e["commits"]])]).encode()).hexdigest()
+        key = hashlib.sha256(" ".join([main.sha or main.why, *(c for _, e in chain for c in ["/", e.get("in", ""), *e["commits"]])]).encode()).hexdigest()
         if all(_dict(i.where.get("keys")).get(branch) == key for i, _ in chain):
             continue
         per: dict[str, list[str]] = {}
+        inside: dict[str, int] = {}  # commits that catching up found in the base: they are not replayed again
         for item, e in chain:  # one goal can have come out on this branch more than once
-            per.setdefault(item.id, []).extend(e["commits"])
+            per.setdefault(item.id, []).extend([] if e.get("in") else e["commits"])
+            inside[item.id] = inside.get(item.id, 0) + (len(e["commits"]) if e.get("in") else 0)
         try:
-            parts = mainline.where(project, main, [[(k, c) for k, c in per.items() if c]]) if main.sha else {}
+            live = [(k, c) for k, c in per.items() if c]
+            parts = mainline.where(project, main, [live]) if main.sha and live else {}
             told = {k: [p.state, p.inside, p.of] for k, p in parts.items()}
             why = "" if main.sha else main.why
         except ValueError as exc:
             told, why = {}, str(exc)
         for k in per:
-            found.setdefault(k, {})[branch] = (told.get(k) or [mainline.UNSURE, 0, len(per[k]), why], key)
+            n = inside[k]
+            if not per[k]:
+                part = [mainline.IN, n, n]
+            else:
+                part = list(told.get(k) or [mainline.UNSURE, 0, len(per[k]), why])
+                if n:
+                    part[:3] = [mainline.PART if part[0] == mainline.NOT else part[0], part[1] + n, part[2] + n]
+            found.setdefault(k, {})[branch] = (part, key)
     if found:
         items = load(folder)  # as it is now: working it out took a while
         for item in items:
@@ -251,7 +271,7 @@ def said_merged(ui: Any, item: Item, n: int) -> None:
         ui.r.line(f"  noted: the work of goal {n} is merged, as you say · :goal merged {n} again takes that back", "green")
 
 
-def _made_lines(ui: Any, item: Item, now: dict[str, str], known: dict[str, dict]) -> list[tuple[str, str]]:
+def _made_lines(ui: Any, item: Item, now: dict[str, str], known: dict[str, dict], main: mainline.Base | None = None) -> list[tuple[str, str]]:
     """For the list: one line for each branch the goal's commits came out on."""
     lines = []
     parts = _dict(item.where.get("parts"))
@@ -287,7 +307,9 @@ def _made_lines(ui: Any, item: Item, now: dict[str, str], known: dict[str, dict]
             branch_now = ""
         whose = "twinloop made it" if about.get("own") else "yours"
         hint = "" if item.merged or state in (mainline.IN, "") else f" · :goal merged {ui_number(ui, item)} if it is merged"
-        lines.append((f"      branch {shown(branch)} ({whose}){branch_now} · {count} commit{'s' * (count != 1)} · {said}{hint}", style))
+        behind = catchup.said(ui.gate.box.dir, branch, tip, main) if main is not None and not item.merged and state != mainline.IN else ""
+        lines.append((f"      branch {shown(branch)} ({whose}){branch_now} · {count} commit{'s' * (count != 1)} · {said}"
+                      f"{' · ' + behind if behind else ''}{hint}", style))
     return lines
 
 
@@ -394,6 +416,7 @@ def show_lines(r: Any, show: list[str], lead: str, dim: bool = False) -> None:
 NEXT_GOAL = re.compile(r"^:goal(?:[ \t]+|$)", re.MULTILINE)  # as you paste it: each goal is a command of its own
 MOST_AT_ONCE = 30
 ONLY_ALONE = ("also", "move", "remove", "continue", "out", "drop", "aside", "draft", "always", "merged")
+CATCH_UP = "catch up"  # `:goal catch up`, these two words alone: every branch that is behind the base is rebuilt now (catchup.py)
 
 
 def blocks(text: str) -> list[str]:
@@ -460,7 +483,7 @@ NO_CHECK = ("it has no check. End it with a line check: <command>, which exits w
 # What `:goal <text>` will do, said before you send it and once more after. Only words: ui.cmd_goal decides.
 ASKS_FIRST = "no check: line, so the agent reads the project, asks you and proposes the goal with a check · nothing starts before your yes"
 AS_WRITTEN = "taken as written, and nothing is asked first · check: "
-OTHER_WORD = re.compile(r"(also|draft|continue)(\s.*)?|move \d+ \d+|remove \d+|merged \d+|aside|(out|drop)( \d+)?|always (on|off)", re.DOTALL)
+OTHER_WORD = re.compile(r"(also|draft|continue)(\s.*)?|move \d+ \d+|remove \d+|merged \d+|aside|(out|drop)( \d+)?|always (on|off)|catch up", re.DOTALL)
 
 
 def will(text: str, short: bool = False) -> str:
@@ -588,13 +611,15 @@ def show(ui: Any, main: mainline.Base | None = None) -> None:
         _show_one(ui, n, item)
         if made and item.made:  # from the branches its commits came out on, never from what the agent said (topics.py)
             r.line(f"      {topics.relation_line(items, item)}")
-        for line, style in (_made_lines(ui, item, now, known) if made else []):
+        for line, style in (_made_lines(ui, item, now, known, main) if made else []):
             r.line(line, style)
         if item.state != EARLIER:
             r.dim(f"      check: {shown(item.check)}")
             r.dim(f"      frozen: {ui._some(item.freeze, 20) or 'nothing'}")
             show_lines(r, item.show, "      ", dim=True)
     if made and main is not None:
+        for line in catchup.old_branches(folder, now):  # after catching up: twinloop deletes none of them
+            r.line(f"  {line}", "yellow")
         r.dim(f"  {main.about(time.time())}")
     if ui.queue_run is None:
         if any(i.state == WAITING or _in_box(ui, i) for i in items):
@@ -864,6 +889,9 @@ class Run:
             if not self.single:
                 ui.r.line()
                 ui.r.line(f"goal {self.at}: {_short(item.goal)}", "bold")
+            if not again:  # the base may have moved: the branches of the goals before this one are rebuilt on it first (catchup.py)
+                if why := await catchup.run(ui, agent=True):
+                    return why
             try:
                 loop = await self._ready(item, again, here, answer)
             except (OSError, ValueError) as exc:
