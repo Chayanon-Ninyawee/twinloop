@@ -85,6 +85,25 @@ async def test_the_start_names_the_branches_a_project_protects(start):
     assert "ignoring" in await start('[git]\nprotected = "main"\n')
 
 
+def test_the_main_branch_a_project_names_counts_without_a_yes_and_opens_nothing(project):
+    """`[git] base` only says what "in main" is measured against: it is shown, so it is no want and no door."""
+    pf = rules(project, '[git]\nbase = "upstream/main"\n')
+    assert pf.stricter == ("its main branch is upstream/main",) and not pf.wants and not pf.doors and not pf.error
+    pf = rules(project, '[git]\nprotected = ["main"]\nbase = "main"\n')
+    assert pf.stricter == ("protected branch: main", "its main branch is main") and not pf.wants and not pf.doors
+    assert pf.with_yes(Rules(), ()).describe() == Rules().describe()  # no rule of yours changes by it
+    for bad in ('base = 3', 'base = ""', 'base = ["main"]', 'base = "refs/remotes/origin/main"', 'base = "a..b"', 'base = "-x"', 'base = "a b"'):
+        pf = rules(project, f"[git]\n{bad}\n")
+        assert "[git] base" in pf.error and not pf.stricter, bad  # a mistake is said, and nothing of the file counts
+
+
+async def test_the_start_names_the_main_branch_a_project_sets(start):
+    said = await start('[git]\nbase = "upstream/main"\n', local='[git]\nbase = "mine/main"\n')
+    assert ".twinloop.toml makes twinloop stricter in this project: its main branch is upstream/main" in said
+    assert ".twinloop.local.toml makes twinloop stricter in this project: its main branch is mine/main" in said
+    assert "ignoring" in await start('[git]\nbase = "refs/heads/main"\n')
+
+
 def test_stricter_is_measured_against_your_own_settings(project):
     text = '[permissions]\nweb = "docs"\nsecrets = "hide"\nallow = ["WebSearch"]\n'
     pf = rules(project, text, Rules(web="deny", secrets="show"))

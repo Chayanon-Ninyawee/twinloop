@@ -12,6 +12,11 @@ shared file counts at once, like every rule that only makes things stricter.
 `protected = []` is a decision too: commits on the main branch are fine here.
 It protects nothing, and only ends the reminder (`reminder()`).
 
+`base = "upstream/main"` stands beside it, in the same two files: the branch
+that counts as the project's main branch (mainline.py). It opens nothing
+either, and there your own file wins: it only says what your agent's work is
+measured against.
+
 The setting is read here, from your files outside the box, each time commits
 come out (`Box.bring_commits`): never from the box's copy, and never from what
 the agent says. `box_git.bring_commits` is what holds the commits back.
@@ -42,14 +47,28 @@ MAX_FILES = 50   # workflow files looked at
 MAX_REFS = 2000  # branches of a remote looked at
 
 
+KEYS = ("protected", "base")
+
+
+def base_of(data: Any, source: str) -> str | None:
+    """`base` under [git] of one file: a branch, with its remote before it if it is one of a remote. None: it doesn't say."""
+    if not isinstance(data, dict) or "base" not in data:
+        return None
+    name = data["base"]
+    if not isinstance(name, str) or not NAME.fullmatch(name) or name.startswith("refs/") or not _plain(name):
+        raise RulesError(f'{source}: [git] base: {str(name)[:60]!r} isn\'t a branch, such as "upstream/main" or "main"')
+    return name
+
+
 def parse(data: Any, source: str) -> tuple[str, ...] | None:
     """The names under [git] of one file. None: it doesn't say."""
     if data is None:
         return None
     if not isinstance(data, dict):
         raise RulesError(f"{source}: [git] must be a table")
-    if unknown := set(data) - {"protected"}:
-        raise RulesError(f"{source}: unknown git setting(s): {', '.join(sorted(map(str, unknown)))} (there is: protected)")
+    if unknown := set(data) - set(KEYS):
+        raise RulesError(f"{source}: unknown git setting(s): {', '.join(sorted(map(str, unknown)))} (there is: {', '.join(KEYS)})")
+    base_of(data, source)  # a wrong base is a mistake in the file too
     if "protected" not in data:
         return None
     names = data["protected"]
@@ -107,6 +126,7 @@ class Reader:
     def __init__(self, project: Path):
         self.project = project
         self._last: dict[str, tuple[str, ...] | None] = {}
+        self._base: dict[str, str | None] = {}
 
     def elsewhere(self, folder: Path) -> Reader:
         """The same for a folder you opened to change: its own files."""
@@ -117,7 +137,8 @@ class Reader:
         decided, errors = False, []
         for label, path in ((PROJECT_FILE, self.project / PROJECT_FILE), (LOCAL_FILE, self.project / LOCAL_FILE)):
             try:
-                self._last[label] = _of(path, label, self.project)
+                table = _of(path, label, self.project)
+                self._last[label], self._base[label] = parse(table, str(path)), base_of(table, str(path))
             except (OSError, ValueError, RecursionError) as exc:
                 errors.append(f"{label}: {str(exc) or type(exc).__name__}")
             found = self._last.get(label)
@@ -126,9 +147,14 @@ class Reader:
                 names += [(n, label) for n in found if n not in dict(names)]
         return Protected(tuple(n for n, _ in names), decided, tuple(names), tuple(errors))
 
+    def base(self) -> tuple[str, str]:
+        """(`base` under [git], the file that says it), or ("", ""): no file says. Your own file wins."""
+        self.now()
+        return next(((found, label) for label in (LOCAL_FILE, PROJECT_FILE) if (found := self._base.get(label))), ("", ""))
 
-def _of(path: Path, label: str, project: Path) -> tuple[str, ...] | None:
-    """What one file says. None: it isn't there, or doesn't say."""
+
+def _of(path: Path, label: str, project: Path) -> Any:
+    """The [git] table of one file. None: it isn't there, or has none."""
     if not os.path.lexists(path):
         return None
     if label == LOCAL_FILE:
@@ -143,7 +169,7 @@ def _of(path: Path, label: str, project: Path) -> tuple[str, ...] | None:
         raw = f.read(MAX_BYTES + 1)
     if len(raw) > MAX_BYTES:
         raise ValueError("it's too big")
-    return parse(tomllib.loads(raw.decode("utf-8")).get("git"), str(path))
+    return tomllib.loads(raw.decode("utf-8")).get("git")
 
 
 # -- for the agent ------------------------------------------------------------------
