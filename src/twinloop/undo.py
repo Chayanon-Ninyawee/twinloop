@@ -706,6 +706,11 @@ def _undo_run(meta: dict, project: Path, state: Path | None = None, strict: bool
             done, left = undo_commits(root / sub, record)
         except GitError as exc:
             done, left = [], [f"commits ({exc})"]
+        if done and record.get("catch_up") and isinstance(record.get("notes"), dict):  # the goals point to their old commits again
+            from twinloop import catchup
+
+            with contextlib.suppress(OSError, ValueError, KeyError, TypeError):
+                catchup.unnote(record["notes"])
         res.restored += [f"{sub}: {x}" if sub else x for x in done]
         res.skipped += [f"{sub}: {x}" if sub else x for x in left]
 
