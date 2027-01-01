@@ -830,7 +830,11 @@ class GoalLoop:
             if self.hints:
                 r.line("  the work stays in the box: :goal continue · :goal out brings it to your project anyway · :goal drop throws it away")
         else:
-            whole = await (ui.empty_with_notes(self.goal) if self.queued else ui.empty_box())
+            ui.made_by = self.queued  # the commits that come out now are this goal's (goalqueue.note_made)
+            try:
+                whole = await (ui.empty_with_notes(self.goal) if self.queued else ui.empty_box())
+            finally:
+                ui.made_by = ""
             ui.show_changes()
             if not whole:
                 r.warn("  so your project isn't exactly what the check ran on")

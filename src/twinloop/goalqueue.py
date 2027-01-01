@@ -15,11 +15,18 @@
   what you typed, and only `:goal <text>` and `:goal continue` start anything.
 - What a passed goal leaves behind (files that wait for your yes, conflicts)
   is set aside too, and `:waiting` goes through it.
+- What each goal made: when its commits come out of the box, the branch and
+  the commits are noted with it (`note_made`), from what twinloop itself
+  brought out (`box_git.came_out`). `branches.json` beside the list says which
+  branches twinloop made itself and every place it set them to. `:goal` shows
+  for each whether its work is in the project's main branch (mainline.py);
+  `:goal merged <n>` is how you say so yourself. All of it is only shown.
 """
 
 from __future__ import annotations
 
 import fcntl
+import hashlib
 import json
 import os
 import re
@@ -28,7 +35,7 @@ from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 from typing import Any
 
-from twinloop import aside
+from twinloop import aside, box_git, mainline
 from twinloop.policy_paths import shown
 
 WAITING, RUNNING, PASSED, FAILED, NEEDS_YOU, STOPPED = "not started", "running", "passed", "failed", "needs you", "stopped"
@@ -51,6 +58,11 @@ class Item:
     also: list[str] = field(default_factory=list)  # as in goal.Saved, for work that was set aside
     told: int = 0
     show: list[str] = field(default_factory=list)  # your commands whose real output the report shows, once the check passed
+    # What it made, as twinloop brought it out: {"branch", "old" (None: the branch was made), "new", "commits" (oldest first), "at"}.
+    made: list[dict] = field(default_factory=list)
+    waits: dict[str, str] = field(default_factory=dict)  # branch -> its commit in the box that didn't come out yet
+    merged: str = ""                                     # "you": you said its work is merged (:goal merged)
+    where: dict = field(default_factory=dict)            # what mainline.where() last found: {"key", "parts": {branch: [state, in main, of]}}
 
 
 def _item(data: Any) -> Item:
@@ -58,7 +70,31 @@ def _item(data: Any) -> Item:
     lists = {k: [str(x) for x in data.get(k, [])] for k in ("freeze", "held", "also", "show")}
     if not texts["id"].isalnum():
         raise ValueError("no id")
-    return Item(**texts, **lists, state=str(data.get("state") or WAITING), told=int(data.get("told", 0)))
+    return Item(**texts, **lists, state=str(data.get("state") or WAITING), told=int(data.get("told", 0)), made=_made(data.get("made")),
+                waits={str(k): str(v) for k, v in _dict(data.get("waits")).items() if box_git.SHA.fullmatch(str(v))},
+                merged="you" if data.get("merged") == "you" else "", where=_dict(data.get("where")))
+
+
+def _dict(value: Any) -> dict:
+    return value if isinstance(value, dict) else {}
+
+
+def _branch(name: Any) -> bool:
+    return isinstance(name, str) and f"refs/heads/{name}" in box_git.branches_named([f"refs/heads/{name}"])
+
+
+def _made(value: Any) -> list[dict]:
+    """Only entries as note_made() writes them: a damaged one is left out."""
+    out = []
+    for e in value if isinstance(value, list) else []:
+        if not isinstance(e, dict):
+            continue
+        branch, old, new, commits = e.get("branch"), e.get("old"), e.get("new"), e.get("commits")
+        if (_branch(branch) and isinstance(new, str) and box_git.SHA.fullmatch(new)
+                and (old is None or isinstance(old, str) and box_git.SHA.fullmatch(old))
+                and isinstance(commits, list) and all(isinstance(c, str) and box_git.SHA.fullmatch(c) for c in commits)):
+            out.append({"branch": branch, "old": old, "new": new, "commits": list(commits), "at": int(e.get("at") or 0)})
+    return out
 
 
 def load(folder: Path) -> list[Item]:
@@ -85,6 +121,175 @@ def save(folder: Path, items: list[Item]) -> None:
     tmp = folder / "queue.json.tmp"
     tmp.write_text(json.dumps([asdict(i) for i in items]))
     os.replace(tmp, folder / "queue.json")
+
+
+# -- what each goal made -------------------------------------------------------------------
+
+MOST_TIPS = 200
+
+
+def own_branches(folder: Path) -> dict[str, dict]:
+    """branch -> {"own": twinloop made it itself, "tips": every commit twinloop set it to, the newest last}."""
+    try:
+        data = json.loads((folder / "branches.json").read_text())
+    except (OSError, ValueError):
+        return {}
+    out = {}
+    for name, about in _dict(data).items():
+        tips = _dict(about).get("tips")
+        if _branch(name) and isinstance(tips, list):
+            out[name] = {"own": _dict(about).get("own") is True, "tips": [t for t in tips if isinstance(t, str) and box_git.SHA.fullmatch(t)]}
+    return out
+
+
+def note_made(folder: Path, key: str, out: dict) -> None:
+    """Commits came out of the box (`out`: box_git.came_out). They are noted
+    with the goal `key` whose work that was; "" after a plain task, whose
+    commits aren't tracked. A commit of an earlier goal that had to wait
+    (for your yes to a file in it) is noted with that goal when it comes.
+    Nothing here is the agent's word: only ui.py calls this, with what
+    twinloop itself just moved in your repository."""
+    moved, waits = _dict(out.get("moved")), _dict(out.get("waits"))
+    items = load(folder)
+    if not moved and not (key and any(i.id == key for i in items)):
+        return
+    known, at, noted = own_branches(folder), time.time_ns(), False
+
+    def add(item: Item, branch: str, old: str | None, new: str, commits: list[str]) -> None:
+        nonlocal noted
+        noted = True
+        item.made.append({"branch": branch, "old": old, "new": new, "commits": commits, "at": at})
+        item.where = {}
+        about = known.setdefault(branch, {"own": old is None, "tips": []})
+        about["tips"] = [*about["tips"], new][-MOST_TIPS:]
+
+    for name, (old, new, commits) in sorted(moved.items()):
+        branch = name.removeprefix("refs/heads/")
+        if not _branch(branch):
+            continue
+        for item in items:  # first what waited from an earlier goal, up to the commit that goal left in the box
+            tip = item.waits.get(name)
+            if tip and item.id != key and (tip in commits or tip == new):
+                upto = commits.index(tip) + 1 if tip in commits else len(commits)
+                if commits[:upto]:
+                    add(item, branch, old, tip, commits[:upto])
+                old, commits = tip, commits[upto:]
+                del item.waits[name]
+        item = next((i for i in items if i.id == key and i.state != EARLIER), None) if key else None
+        if item is not None and commits:
+            add(item, branch, old, new, commits)
+    if key and (item := next((i for i in items if i.id == key and i.state != EARLIER), None)) is not None:
+        item.waits = {n: s for n, s in waits.items() if box_git.NAME.fullmatch(n) and box_git.SHA.fullmatch(s)}
+    save(folder, items)
+    if noted:
+        tmp = folder / "branches.json.tmp"
+        tmp.write_text(json.dumps(known))
+        os.replace(tmp, folder / "branches.json")
+
+
+def unmerged(item: Item) -> bool:
+    """It made commits, and neither twinloop found them all in main nor did you say so."""
+    if not item.made or item.merged:
+        return False
+    parts = _dict(item.where.get("parts"))
+    return not parts or any(not isinstance(p, list) or not p or p[0] != mainline.IN for p in parts.values()) or set(parts) != {e["branch"] for e in item.made}
+
+
+def look(ui: Any) -> mainline.Base:
+    """Work out, for the goals that made commits, what of them is in the
+    project's main branch, and keep it with the list. Only when the main
+    branch or the commits changed since it was last worked out. It starts,
+    moves and deletes nothing."""
+    folder, project = ui.gate.box.dir, ui.gate.project_root
+    main = mainline.base(project, getattr(ui.gate, "protected", None))
+    items = load(folder)
+    chains: dict[str, list[tuple[Item, dict]]] = {}
+    for item in items:
+        for e in item.made:
+            chains.setdefault(e["branch"], []).append((item, e))
+    found: dict[str, dict] = {}
+    for branch, chain in sorted(chains.items()):
+        chain.sort(key=lambda pair: pair[1]["at"])
+        key = hashlib.sha256(" ".join([main.sha or main.why, *(c for _, e in chain for c in ["/", *e["commits"]])]).encode()).hexdigest()
+        if all(_dict(i.where.get("keys")).get(branch) == key for i, _ in chain):
+            continue
+        per: dict[str, list[str]] = {}
+        for item, e in chain:  # one goal can have come out on this branch more than once
+            per.setdefault(item.id, []).extend(e["commits"])
+        try:
+            parts = mainline.where(project, main, [[(k, c) for k, c in per.items() if c]]) if main.sha else {}
+            told = {k: [p.state, p.inside, p.of] for k, p in parts.items()}
+            why = "" if main.sha else main.why
+        except ValueError as exc:
+            told, why = {}, str(exc)
+        for k in per:
+            found.setdefault(k, {})[branch] = (told.get(k) or [mainline.UNSURE, 0, len(per[k]), why], key)
+    if found:
+        items = load(folder)  # as it is now: working it out took a while
+        for item in items:
+            if item.id in found:
+                parts, keys = _dict(item.where.get("parts")), _dict(item.where.get("keys"))
+                for branch, (part, key) in found[item.id].items():
+                    parts[branch], keys[branch] = part, key
+                item.where = {"parts": parts, "keys": keys}
+        save(folder, items)
+    return main
+
+
+def said_merged(ui: Any, item: Item, n: int) -> None:
+    """`:goal merged <n>`: you say that this goal's work is merged. Said again, it is taken back. Only what you typed gets here."""
+    if not item.made:
+        ui.r.warn(f"goal {n} made no commits that twinloop noted, so there is nothing to call merged")
+        return
+    update(ui.gate.box.dir, item.id, merged="" if item.merged else "you")
+    if item.merged:
+        ui.r.line(f"  taken back: twinloop looks again whether the work of goal {n} is in main", "green")
+    else:
+        ui.r.line(f"  noted: the work of goal {n} is merged, as you say · :goal merged {n} again takes that back", "green")
+
+
+def _made_lines(ui: Any, item: Item, now: dict[str, str], known: dict[str, dict]) -> list[tuple[str, str]]:
+    """For the list: one line for each branch the goal's commits came out on."""
+    lines = []
+    parts = _dict(item.where.get("parts"))
+    for branch in dict.fromkeys(e["branch"] for e in item.made):
+        entries = [e for e in item.made if e["branch"] == branch]
+        count = sum(len(e["commits"]) for e in entries)
+        about = known.get(branch, {})
+        tip = now.get("refs/heads/" + branch)
+        part = parts.get(branch)
+        state, inside, of, why = ([*part, "", "", ""][:4] if isinstance(part, list) and part else ["", 0, 0, ""])
+        if item.merged:
+            said, style = "merged, as you said", "green"
+        elif state == mainline.IN:
+            said, style = "in main", "green"
+        elif state == mainline.NOT:
+            said, style = "not merged", "yellow"
+        elif state == mainline.PART:
+            said, style = f"{inside} of {of} commits in main, the rest not merged", "yellow"
+        elif state == mainline.GONE:
+            said, style = "twinloop can't tell: its commits are gone from your repository", "yellow"
+        elif state == mainline.UNSURE and why:
+            said, style = f"twinloop can't tell: {shown(str(why))[:300]}", "yellow"
+        elif state == mainline.UNSURE:
+            said, style = ("twinloop can't tell: its commits don't replay on main as it is now (it isn't merged and main changed the same "
+                           "lines, or it was changed while merging)"), "yellow"
+        else:
+            said, style = "not looked at yet", "dim"
+        if tip is None:
+            branch_now = " · the branch is gone"
+        elif tip not in about.get("tips", ()):
+            branch_now = " · the branch was changed since twinloop last set it"
+        else:
+            branch_now = ""
+        whose = "twinloop made it" if about.get("own") else "yours"
+        hint = "" if item.merged or state in (mainline.IN, "") else f" · :goal merged {ui_number(ui, item)} if it is merged"
+        lines.append((f"      branch {shown(branch)} ({whose}){branch_now} · {count} commit{'s' * (count != 1)} · {said}{hint}", style))
+    return lines
+
+
+def ui_number(ui: Any, item: Item) -> int:
+    return next((n for n, i in enumerate(load(ui.gate.box.dir), 1) if i.id == item.id), 0)
 
 
 def update(folder: Path, key: str, **values: Any) -> Item | None:
@@ -185,7 +390,7 @@ def show_lines(r: Any, show: list[str], lead: str, dim: bool = False) -> None:
 
 NEXT_GOAL = re.compile(r"^:goal(?:[ \t]+|$)", re.MULTILINE)  # as you paste it: each goal is a command of its own
 MOST_AT_ONCE = 30
-ONLY_ALONE = ("also", "move", "remove", "continue", "out", "drop", "aside", "draft", "always")
+ONLY_ALONE = ("also", "move", "remove", "continue", "out", "drop", "aside", "draft", "always", "merged")
 
 
 def blocks(text: str) -> list[str]:
@@ -252,7 +457,7 @@ NO_CHECK = ("it has no check. End it with a line check: <command>, which exits w
 # What `:goal <text>` will do, said before you send it and once more after. Only words: ui.cmd_goal decides.
 ASKS_FIRST = "no check: line, so the agent reads the project, asks you and proposes the goal with a check · nothing starts before your yes"
 AS_WRITTEN = "taken as written, and nothing is asked first · check: "
-OTHER_WORD = re.compile(r"(also|draft|continue)(\s.*)?|move \d+ \d+|remove \d+|aside|(out|drop)( \d+)?|always (on|off)", re.DOTALL)
+OTHER_WORD = re.compile(r"(also|draft|continue)(\s.*)?|move \d+ \d+|remove \d+|merged \d+|aside|(out|drop)( \d+)?|always (on|off)", re.DOTALL)
 
 
 def will(text: str, short: bool = False) -> str:
@@ -310,7 +515,7 @@ def put(ui: Any, goal: str, check: str, freeze: list[str], show: list[str] | tup
     r, folder = ui.r, ui.gate.box.dir
     items = load(folder)
     if not any(i.state in (WAITING, RUNNING) or i.id == ui._saved_goal().queued for i in items):  # those before are all over
-        items = [i for i in items if aside.kept(folder, i.id)]
+        items = [i for i in items if aside.kept(folder, i.id) or unmerged(i)]  # work that isn't in main yet stays listed
     item = Item(str(time.time_ns()), goal, check, list(freeze), show=list(show))
     items.append(item)
     save(folder, items)
@@ -366,23 +571,36 @@ def _remove(ui: Any, items: list[Item], at: int) -> None:
         ui.r.line(f"  removed: {_short(item.goal)}", "green")
 
 
-def show(ui: Any) -> None:
+def show(ui: Any, main: mainline.Base | None = None) -> None:
+    """main: what look() found the project's main branch to be; without it the list says nothing about "in main"."""
     r, folder = ui.r, ui.gate.box.dir
     items = load(folder)
     if not items:
         r.dim("  no goals are listed")
         return
+    made = main is not None and any(i.made for i in items)
+    now = _branches_now(ui) if made else {}
+    known = own_branches(folder) if made else {}
     for n, item in enumerate(items, 1):
         _show_one(ui, n, item)
+        for line, style in (_made_lines(ui, item, now, known) if made else []):
+            r.line(line, style)
         if item.state != EARLIER:
             r.dim(f"      check: {shown(item.check)}")
             r.dim(f"      frozen: {ui._some(item.freeze, 20) or 'nothing'}")
             show_lines(r, item.show, "      ", dim=True)
+    if made and main is not None:
+        r.dim(f"  {main.about(time.time())}")
     if ui.queue_run is None:
         if any(i.state == WAITING or _in_box(ui, i) for i in items):
             r.dim("  :goal continue works on them · :goal move <n> <to> · :goal remove <n>")
         r.dim("  when one fails or needs you: " + ("the next one starts, and its work is set aside" if ui.goal_config.queue == "skip" else
                                                    "the goals after it wait") + ' ([goal] queue = "stop" or "skip")')
+
+
+def _branches_now(ui: Any) -> dict[str, str]:
+    repo = box_git.find(ui.gate.project_root)
+    return box_git.branches(repo.common) if isinstance(repo, box_git.Repo) else {}
 
 
 def _show_one(ui: Any, n: int, item: Item) -> None:

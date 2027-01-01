@@ -219,6 +219,7 @@ class Repl:
         self._decisions_next = ""  # the list of decisions you saw last, for the agent with your next message (questions.listed)
         self._both_news: list[str] = []           # files you and the agent both changed, until the agent heard
         self._both_told: set[str] = set()
+        self.made_by = ""                          # the goal whose work comes out of the box now (goal.py, :goal out): its id in the list
         self._commit_news: list[str] = []         # commits that didn't come out and why, until the agent heard
         self._commits_told: list[str] = []
         self._behind_news = False                 # the box's git wasn't renewed from yours, until the agent heard
@@ -1727,6 +1728,8 @@ class Repl:
             self.r.warn(f"the work is still in the box, it couldn't be brought out: {clean(str(exc))}")
             return False
         self.last_out = res, waiting
+        with contextlib.suppress(OSError, ValueError):  # the list of goals: which goal's commits these were (never a plain task's)
+            goalqueue.note_made(self.gate.box.dir, kept or self.made_by, getattr(self.gate, "came_out", None) or {})
         if not kept:
             self._still_held, self._still_both, self._still_commits = [h.path for h in res.held], [h.path for h in res.both], list(waiting)
             self._commit_news = list(waiting) if list(waiting) != self._commits_told else []  # the agent hears of each state once
@@ -1797,7 +1800,10 @@ class Repl:
             self.r.warn(f"{PREFIX}goal always is gone: always_continue = true or false under [goal] in your settings now · {PREFIX}config user "
                         "opens them in your editor")
         elif not arg:
-            self._show_goal(saved)
+            await self._show_goals(saved)
+        elif re.fullmatch(r"merged \d+", arg):  # only what you typed: the agent has no way to say that work is merged
+            if (item := self._goal_numbered(word, rest)) is not None:
+                goalqueue.said_merged(self, item, int(rest))
         elif arg == "also" or arg.startswith("also "):
             self._add_to_goal(arg[4:].strip())
         elif re.fullmatch(r"move \d+ \d+", arg):
@@ -1818,11 +1824,14 @@ class Repl:
                                                     if any(aside.kept(folder, i.id) for i in goalqueue.load(folder)) else ""))
         elif arg == "out":
             goalqueue.mark(folder, saved.queued, "out")
-            task = saved.goal
+            task, self.made_by = saved.goal, saved.queued
             saved.over()
             saved.save(folder)
             self.gate.start_run()  # its own step for :undo
-            await self.empty_with_notes(task)
+            try:
+                await self.empty_with_notes(task)
+            finally:
+                self.made_by = ""
             self.show_changes()
         elif arg == "drop":
             ans = await self.read_line("  d throw away everything in the box that isn't in your project · Enter keep it ", "approval")
@@ -2030,10 +2039,20 @@ class Repl:
             saved.old_told = True
             saved.save(self.gate.box.dir)
 
-    def _show_goal(self, saved: Saved, listed: bool = True) -> None:
+    async def _show_goals(self, saved: Saved) -> None:
+        """`:goal` alone: the list, with where each goal's work is. Working that out reads your repository and changes nothing."""
+        main = None
+        if any(i.made for i in goalqueue.load(self.gate.box.dir)):
+            try:
+                main = await asyncio.to_thread(goalqueue.look, self)
+            except (OSError, ValueError) as exc:
+                self.r.dim(f"  where the goals' work is couldn't be worked out: {clean(str(exc))}")
+        self._show_goal(saved, main=main)
+
+    def _show_goal(self, saved: Saved, listed: bool = True, main: Any = None) -> None:
         """`:goal` alone: the list. listed=False: only a goal that stopped (at start, where one line names the rest)."""
         if listed and goalqueue.load(self.gate.box.dir):
-            goalqueue.show(self)
+            goalqueue.show(self, main)
         elif saved.goal:
             self.r.line(f"stopped: {shown(saved.why)}", "yellow")
             self.r.line(f"  goal: {cut(shown(" ".join(saved.goal.split())), 300)}")
