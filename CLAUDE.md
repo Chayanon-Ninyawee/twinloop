@@ -165,7 +165,12 @@ What must hold:
        records lie with the folder and carry `by`; `undo._runs_everywhere` joins them to the task. Its installed packages
        are throwaway layers, like the project's.
      - `bring_out()` holds what runs by itself, with the exact content for the yes; your version wins a conflict, and the agent's replaces it only by your yes to both versions shown (`box.Over`); your git
-       reads only the box's object files. Commits only move forward. It runs none of your hooks (`box_git.QUIET`): they may
+       reads only the box's object files. Commits only move forward, with one exception: catching up (`catchup.out`)
+       replaces your branch with its rebuild only if all of this holds, checked outside the box when the commits come out: twinloop
+       made the branch itself; its tip is the one twinloop last set; the remote's copy of it, as of your last fetch, is missing or a
+       tip twinloop set; it is not protected and not the base; and you have no uncommitted changes on it. The old tip is written
+       down first, so `:undo` brings the branch back. In every other case, and in any doubt, the rebuilt work comes out under a new
+       branch name and your branch stays. twinloop never deletes a branch and never pushes. It runs none of your hooks (`box_git.QUIET`): they may
        call a script the agent just changed.
      - Repositories (`box_git.find`, `Box.repos`): a `.git` file is followed only when the other side points back, else a
        planted one brings in another repository. Your git never looks further up than the repository meant
