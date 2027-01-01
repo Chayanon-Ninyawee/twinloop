@@ -40,6 +40,7 @@ _DOORS = """
 # protected = ["main"]                             # the agent's commits never reach these branches; []: commits on main are fine
 # base = "upstream/main"                           # the project's main branch, which goals are measured against; without it: origin's
 # catch_up = "always"                              # the goals' branches are rebuilt when that branch moved; "needed": only when they no longer fit
+# together = false                                 # no branch twinloop/together, and no test of all unmerged goals' work as a whole
 #
 # [permissions]
 # deny = ["Read(private/**)"]
