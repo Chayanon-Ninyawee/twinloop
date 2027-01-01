@@ -84,6 +84,15 @@ class Protected:
         return ", ".join(shown(n) for n in self.names)
 
 
+def named_in(command: str, state: Protected) -> str | None:
+    """The protected branch a git command names, or None. A reading aid for the question about a command on your
+    computer: it can miss one, and decides nothing."""
+    words = [w for w in re.split(r"[\s:'\"=+;&|()^~]+", command) if w]
+    if not state.names or not any(w == "git" or w.endswith("/git") for w in words):
+        return None
+    return next((kept for w in words for part in (w, w.rpartition("/")[2], w.removeprefix("refs/heads/")) if (kept := state.holds(part))), None)
+
+
 class Reader:
     """Reads the three files for one project. A file that can't be read keeps
     what it last said here: a typing mistake never takes a name away."""

@@ -187,7 +187,8 @@ names and can never take one of yours away, so its line counts at once, without 
 - This is decided where commits come out of the box, from your files outside it. Nothing the agent does in the box changes it:
   a change it makes to `.twinloop.toml` waits for your yes like every change to that file, and counts only after it.
 - Upper and lower case count as the same name (`Main` is `main`): on many disks they are the same file.
-- The question for a `git push` says in red when it goes to a protected branch. `:access` lists the branches.
+- The question for a `git push` says in red when it goes to a protected branch. The question for any other git command on your
+  computer says when the command names one. That note is a reading aid and can miss a command. `:access` lists the branches.
 - The files the agent changed still come into your project as uncommitted changes, as for every commit that waits.
 - It holds for the box. With `--no-box` every commit is a command that asks you anyway.
 

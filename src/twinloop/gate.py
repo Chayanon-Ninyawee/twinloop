@@ -1712,6 +1712,12 @@ class PermissionGate:
                 changes, diff, same, checks = await self._what_changed(risk.changed, seen)
                 if same:  # back to how they were: nothing left to warn about
                     risk = assess(tool, tool_input, self.project_root, recent=[r for r in recent if r[0] not in same])
+            if tool == "Bash" and push is None:  # not a plain push: any other git command that names a protected branch
+                from twinloop.policy_paths import shown
+                from twinloop.protected import named_in
+
+                if kept := named_in(str(tool_input.get("command", "")), self.protected.now()):
+                    risk.add("medium", f"a git command that names {shown(kept)}, a branch you protect ([git] protected): here it can move it")
         except Exception as exc:  # never let the analysis hide an action: treat as high
             from twinloop.risk import Assessment
 

@@ -208,6 +208,10 @@ def test_the_agents_change_to_the_file_counts_only_after_your_yes(proj):  # noqa
     (box.tree / PROJECT_FILE).write_text(NONE)
     res = box.bring_out()
     assert [h.path for h in res.held] == [PROJECT_FILE] and read.now().names == ("main",)      # it asked you: nothing counts yet
+    (proj / PROJECT_FILE).unlink()                             # and with no line of yours, its empty list ends no reminder
+    (proj / "release-please-config.json").write_text("{}")
+    assert not read.now().decided and protected.reminder(proj, read.now())
+    (proj / PROJECT_FILE).write_text(MAIN)
     box.bring_out(approved={h.path: h.entry for h in res.held})                                 # your yes
     assert read.now() == Protected((), True)
 
@@ -379,6 +383,27 @@ async def test_the_push_question_names_a_protected_branch(gate, proj, tmp_path):
     assert ev.risk == "high" and git(there, "log", "--format=%s", "main") == "one"
     [ev], _ = await push(gate, "git push origin side", ok=False)
     assert "protect" not in "\n".join(ev.about) and ev.risk == "medium"            # another branch: as before
+
+
+@pytest.mark.parametrize("command,kept", [
+    ("git push origin feat:main", "main"), ("git push -f origin main", "main"), ("git merge feat && git branch -f Main feat", "main"),
+    ("/usr/bin/git update-ref refs/heads/main abc", "main"), ("git push origin HEAD:refs/heads/main", "main"), ("git push origin feat", None),
+    ("git rebase origin/main", "main"), ("echo main", None), ("git switch maintenance", None), ("make main", None)])
+def test_another_git_command_that_names_a_protected_branch_is_noticed(command, kept):
+    assert protected.named_in(command, Protected(("main",), True)) == kept
+    assert protected.named_in(command, Protected()) is None
+
+
+@needs_bwrap
+async def test_the_question_for_such_a_command_says_so(gate, proj):  # noqa: F811
+    """Not a plain push, so it asks as a command on your computer. The question names the branch; nothing else changes."""
+    from tests.test_push_door import push
+
+    [ev], _ = await push(gate, "git push origin feat:main", ok=False)
+    assert "protect" not in str(ev.notes)
+    (proj / PROJECT_FILE).write_text(MAIN)
+    [ev], _ = await push(gate, "git push origin feat:main", ok=False)
+    assert any("a git command that names main, a branch you protect ([git] protected)" in note for _, note in ev.notes)
 
 
 # -- :access ------------------------------------------------------------------------------------------------------
