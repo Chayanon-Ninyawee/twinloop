@@ -75,6 +75,7 @@ class GoalConfig:
     draft_steps: int = 60           # tool calls for one answer of the agent that writes a goal down before it starts (draft.py)
     draft_minutes: int = 20         # for one such answer
     max_questions: int = 20         # the most it asks you before one goal starts; 0: it asks nothing
+    on_conflict: str = "redo"       # a finished goal's commits no longer fit on the moved main branch (again.py): "redo" works the goal again, "stop" stops and tells you
 
     @classmethod
     def parse(cls, data: Any, source: str) -> GoalConfig:
@@ -102,6 +103,8 @@ class GoalConfig:
                 raise ValueError(f"{source}: goal.{name} must be a model name")
         if data.get("queue", "stop") not in ("stop", "skip"):
             raise ValueError(f'{source}: goal.queue must be "stop" or "skip"')
+        if data.get("on_conflict", "redo") not in ("redo", "stop") or not isinstance(data.get("on_conflict", "redo"), str):
+            raise ValueError(f'{source}: goal.on_conflict must be "redo" or "stop"')
         return cls(**data)
 
 
@@ -394,6 +397,8 @@ class GoalLoop:
         self._limit_waited = 0.0           # seconds, in all
         self._limit_tries = 0              # waits in a row without knowing when it resets
         self._sub_wait: asyncio.Future[str] | None = None  # the wait its sub-agents share
+        self.again: Any = None             # again.Again: a finished goal that is worked again on the moved main branch (again.py)
+        self.ended = ""                    # why it stopped, once it did; empty: reached
 
     # -- limits: the Repl reports every Usage event here
 
@@ -484,6 +489,7 @@ class GoalLoop:
                 self.joint = None
             if self.queued:
                 goalqueue.ended(self, why)
+            self.ended = why
             self._save(why)
             # "split": who used the tokens, as the limits counted them (usage.py reads it; logs from before have none).
             split = {**self.split, self._who: self.split[self._who] + self._now}
@@ -492,6 +498,8 @@ class GoalLoop:
         return not why
 
     def _save(self, why: str) -> None:
+        if self.again is not None:  # nothing of it stays in the box, so there is nothing to continue (again.py)
+            return
         saved = Saved.load(self.folder)
         saved.over()
         if why:
@@ -507,6 +515,8 @@ class GoalLoop:
             from twinloop import topics
 
             about = await asyncio.to_thread(topics.told, ui, self.queued) if self.queued else ""
+            if self.again is not None:  # worked again: where its version from before is, and the branch to build
+                about = self.again.told
             send = first_prompt(whole(self.goal, self.also), self.check, self.frozen, self.show, about)
         if send is None:  # the first check runs before any task: take in what you changed meanwhile
             await ui.fill_box()
@@ -597,6 +607,8 @@ class GoalLoop:
         return found
 
     def _run_check(self) -> Awaitable[Any]:
+        if self.again is not None:  # its own check, on the committed files of its new version alone (again.py)
+            return self.again.checked(self)
         args = (self.check, self.cfg.check_minutes * 60)
         return self.ui.gate.run_check(*args, self.frozen) if self.frozen else self.ui.gate.run_check(*args)
 
@@ -863,6 +875,8 @@ class GoalLoop:
             r.line(f"■ goal not reached: {shown(why)} · {' · '.join(facts)}", "bold yellow")
         else:
             r.line(f"✓ goal reached: the check passed · {' · '.join(facts)}", "bold green")
+        if self.again is not None:
+            r.line(f"  {self.again.named}")
         r.line(f"  check: {shown(self.check)}")
         if self.last is not None and (self.last.passed if not why else not self.last.passed):
             # Also when it passed: what the check really printed, for example how many tests ran.
@@ -887,6 +901,14 @@ class GoalLoop:
                 r.line("  answer with :goal continue <your answer>", "bold")
             if self.hints:
                 r.line("  the work stays in the box: :goal continue · :goal out brings it to your project anyway · :goal drop throws it away")
+            if self.again is not None:
+                r.line(f"  nothing is replaced: the version from before is still on branch {shown(self.again.job.branch)}, untouched", "yellow")
+        elif self.again is not None:  # its new version replaces the one from before, through catching up's door
+            if not await self.again.out(self):
+                whole = False
+                r.warn(f"  but its new version did not come out: {shown(self.again.failed)} · nothing is replaced, and the version from "
+                       f"before is still on branch {shown(self.again.job.branch)}")
+            self._report_conclusion()
         else:
             ui.made_by = self.queued  # the commits that come out now are this goal's (goalqueue.note_made)
             try:
