@@ -900,8 +900,9 @@ twinloop's own lines never start with it. So a line without it is twinloop's.
   stands on the base, holds no merge and none of the old commits, has a commit that is not empty with the same message for
   every commit the replay did not find in the base, in order, and has the frozen files as the base or the old branch has them.
   Then the same check and the same door. `gate.box_shut()` keeps the task's work from coming out by the usual way, and
-  `gate.drop_box()` empties the box afterwards. A refusal stops the goals once (`Pass.stop`) and is noted, so it isn't tried
-  again for the same base and tip until `:goal catch up`.
+  `gate.drop_box()` empties the box afterwards (`Pass.new_box`). After a refusal the goal is worked again (`again.py`, below).
+  Where that isn't possible, the refusal stops the goals once (`Pass.stop`) and is noted, so it isn't tried again for the same
+  base and tip until `:goal catch up`.
 - **The notes** (`catchup.note_rebuilt`). Each `Item.made` entry of the branch gets the new commits and, after a new name, the new
   branch. An entry whose commits the replay found in the base gets `"in": <base>`, which `goalqueue.look()` reads as `in main`
   from then on. `branches.json` gets the new tip, `moved` for an old branch whose work has a new name, and `left` after `:undo`.
@@ -913,6 +914,46 @@ twinloop's own lines never start with it. So a line without it is twinloop's.
   branch fitting when every commit replays, and runs no check for that. A branch without a finished goal that has a check is
   left alone. A merge commit on the branch always goes to the agent. Nested repositories and folders opened to change are not
   caught up.
+
+## A goal worked again (`again.py`, `[goal] on_conflict`)
+
+- **When.** `catchup.Pass._to_agent()` gave the branch to the agent and `_take()` refused its rebuild (or the agent ended with
+  an error). With `on_conflict = "redo"` (`goal.GoalConfig`, the default) `again.goal()` then names the goal: the owner of the
+  commit that didn't replay (`catchup._owner`), or, when all replayed and the check failed, the goal whose check that was
+  (`Job.last`). No goal is named for a commit that is gone or no goal's, or a goal that never passed: then the branch is noted
+  `STUCK` as before. The same after Ctrl+C.
+- **The setting.** `"stop"`: `_to_agent()` returns before any task when a commit doesn't replay (`Rebuilt.stuck`), notes the
+  branch and sets `Pass.stop`, so the goals don't go on. A check that fails after a clean replay still goes to the agent, but
+  no goal is worked again. `Pass.on_conflict` is read from `ui.goal_config`, which `cli.py` fills from the user config alone.
+  `[goal]` and `[git] on_conflict` in a project file are not read.
+- **The goal** (`again.work`). A `goal.GoalLoop` with the item's text, check, `also` and `show`, and `loop.again` set to an
+  `again.Again`. It has no `queued` id, so the list is not touched by the loop, no topics are told and the together test
+  doesn't run. Four places in `goal.py` ask `self.again`: the first prompt gets `Again.told` (`again.text()`, held by
+  `test_plain_instructions.py`) in place of the topics, `_run_check()` is `Again.checked()`, `_save()` writes no `goal.json`
+  (nothing of it stays in the box), and `_report()` calls `Again.out()` instead of emptying the box.
+- **The version from before.** It is the branch in your repository. The box's git is a copy of it, so `git show <commit>` works
+  there, and the text names the goal's commits. twinloop writes nothing into the box for it.
+- **The check of a round** (`Again.checked`, under `gate.box_shut()`). The branch `again/<branch>` is read from the box's git
+  like `catch-up/<branch>` in `_take()`: it must stand on the base, hold no merge and none of the old commits, and have the
+  frozen files as the base or the old tip has them (`catchup.info(frozen=)`). The commits of other work on the branch
+  (`before`, `after`) must be there by message, at the start and at the end, and between them at least one commit that is not
+  empty. Then `catchup.checkout()` and `gate._check_rebuilt(kind="again")` run the goal's check on the committed tree, and the
+  check of the later work (`Job.check`) if there is later work and it is another command. Anything wrong comes back as a
+  `Checked` without an exit code (`again.NOT_RUN`), so the loop counts it like a failed check. The frozen files are not put
+  back in the box for this loop (`frozen=[]`): "yours" there would be the branch you are on.
+- **The way out** (`Again.out`). Only if the box's branch is still at the commit that passed: `Pass._out(shut=True)`, so
+  `catchup.out()`, `why_not_replaced()`, the `undo.Backup` and `note_rebuilt()` are those of every catching up. The goal's
+  new commits go in as `extra`, the matched ones as `made`. `Item.again` (`again.note`) keeps the state, the reason, the base
+  and the old tip. `before_notes()` and `unnote()` carry it, so `:undo` takes it back too. `Pass.new_box()` empties the box
+  before the return, passed or not.
+- **When it doesn't pass.** `Item.again` gets `failed` with the loop's reason, the branch is `STUCK` in `catchup.json` (not
+  tried again for the same base and tip until `:goal catch up`), and `Pass.stop` carries the sentence that `Run._goals()`
+  returns. `note_rebuilt()` clears a `failed` note once the branch is rebuilt.
+- **What is shown.** `again.said()` gives the line under the goal in `goalqueue.show()`, and `GoalLoop._report()` prints
+  `Again.named`. The log has `goal_again` and `goal_again_end`, and the check records carry `"again": true`.
+- **Limits.** One goal is worked again in one pass of a branch: later goals on it are brought over by the same agent as
+  commits, not opened as goals. Work the agent didn't commit is lost with the box. A redo that is interrupted by the end of
+  twinloop leaves its work in the box like an interrupted task, without a note.
 
 ## The together branch (`together.py`, `[git] together`)
 
@@ -1054,6 +1095,7 @@ causes. Memory pages changed during a goal come out of the box only when the goa
 | What a goal made and where it is: the note for commits on one branch and on two, none, a plain task, a branch twinloop made and one of yours, every tip, a commit that waited, a damaged note; `[git] base` in each file, yours winning, wrong values, the user config refusing it, origin's main branch, no remote, read as text; the replay after a rebase and a squash, not merged, a part, changed work, gone commits, no hook and nothing changed; what `:goal` shows, `:goal merged`, that the agent can do neither | `test_goal_commits.py` |
 | One branch per topic: what the agent is told at a goal's start (the unmerged goals before it with first line, branch and files, none for a first goal, merged ones and gone branches left out, many files, hostile names, nothing changed in your repository), a goal that continues, a goal on its own, two branches, your words in the goal's text, that the list goes by the branch and never by words, the note on the list of decisions, a base on another remote, a project without a remote or without a main branch, no repository, protected branches | `test_goal_topics.py` |
 | Catching up: a base that did not move, someone else's work in it, a part or all merged, a squash, two branches, a rebuild without a model and its check, a conflict and a failed check that go to the agent, a branch replaced and `:undo` of it, each reason for a new name, the note on the forced push, `catch_up` with both values, a wrong one and the own file winning, `:goal catch up`, a goal that runs during the merge, the notes after a rebuild, what `:goal` shows, no hook of yours, and the attacks (work called merged that isn't, a rebuild without a commit or with empty ones, onto a protected branch, a branch named like yours, a branch you or someone else added to) | `test_catching_up.py` |
+| A goal worked again: a conflict the agent resolves (nothing is worked again), a goal that is worked again and passes, the version from before readable in the box, before a goal, the check on committed files only, a failed check after a clean replay, other goals' commits around it, one that doesn't pass (the list stops, the branch, files and notes as before), trying again, no progress, the reviewer's no, each version that is not what it must be, a branch you committed on meanwhile, `:undo`, `on_conflict` with both values, a wrong one and a project file that tries, what `:goal` and the report show | `test_goal_again.py` |
 | The together branch: two branches that pass together and the branch that comes out, no model and before the reviewer, two that fail together and the agent's round, a failure counted like a failed check, two that don't replay and the goal that moves, one branch only, an old branch named, the checks of two goals each once, the first failure stops it, the order, nothing else leaving the throwaway box, a goal whose own check failed, a timeout and an error, after catching up and `:undo`, after you merged it (also as one commit), a branch you committed on or made, a protected name, `together` with both values, a wrong one and the own file winning, what `:goal` shows | `test_goals_together.py` |
 | Several goals in one command, and the command line that holds them | `test_goals_at_once.py` |
 | Mails, `:notify` | `test_notify.py` (with a fake mail program) |
