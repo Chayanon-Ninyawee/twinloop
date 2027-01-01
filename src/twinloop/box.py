@@ -400,7 +400,15 @@ class Box:
             files += [(os.path.relpath(os.path.join(folder, n), common), Path(folder, n)) for n in sorted(found)]
         for name, f in files:
             try:
-                h.update(f"{name}\0".encode("utf-8", "surrogateescape") + f.read_bytes() + b"\0")
+                st = os.lstat(f)
+                if stat.S_ISLNK(st.st_mode):
+                    data = os.readlink(f).encode("utf-8", "surrogateescape")  # a link among refs: its target, not what it points at
+                elif stat.S_ISREG(st.st_mode):
+                    with open(f, "rb") as fh:
+                        data = fh.read(MAX_BYTES)  # a ref is tiny; a huge planted file can't stall this
+                else:
+                    continue  # a pipe, device or socket planted in refs would block or never end
+                h.update(f"{name}\0".encode("utf-8", "surrogateescape") + data + b"\0")
             except OSError:
                 continue
         return h.hexdigest()
