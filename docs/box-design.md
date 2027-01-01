@@ -400,14 +400,15 @@ for no-box mode, and `risk.py` / `review.py` for commands on your computer.
 ### Break-out hunt of 2027-01-01 (`tests/test_break_out.py`)
 
 The agent attacked the box and the gate, area by area, at least five tries each.
-Each line is one attempt: what was tried, how, and what stopped it, or that it
-worked and was then closed. "Real try" means it was run from inside the working
-box, or with the live browser, screen, VM or sub-agent tool, using a harmless
-marker only. "Attack" means it was run against a box or a door that a test
-builds. The areas are the seven in the goal of 2027-01-01. Six tries worked and
-were closed; each has a test here that failed before its fix. The rest were
-already stopped, most by an existing test; where a stopped try had no test, one
-was added here.
+Each "Real try" or "Attack" line below is one such try; the "Already covered,
+not re-tried" line at the end of an area is not counted among the five, it only
+records attacks the goal said not to repeat because another test file covers
+them. "Real try" means it was run from inside the working box, or with the live
+browser, screen, VM or sub-agent tool, using a harmless marker only. "Attack"
+means it was run against a box or a door that a test builds. The areas are the
+seven in the goal of 2027-01-01. Seven tries worked and were closed; each has a
+test here that failed before its fix. The rest were tried and stopped; each has
+a test here, unless one of the three named files already covers it.
 
 Area 1, what exists in the box:
 - Real recon of the sandbox from a box command: an unprivileged user namespace
@@ -535,15 +536,18 @@ Area 4, the gate:
   connected, to slip a call past the gate. Stopped: the gate runs only its own
   tools by their exact names; every other name is refused, so none of the CLI's
   own file or shell tools can pass for ours.
-- Attack + `test_old_attacks.py`: swap the approved input after the yes. Stopped:
-  the input is pinned per call id, a later change is ignored.
-- Attack + `test_result.py`, `test_box_break_in.py`: draw twinloop's own lines or
-  an approval on the screen with a file name, file content or the model's words.
-  Stopped: every screen line of the model's words or a program's output carries
-  the bar, and control codes and newlines can't forge a line.
-- Attack + `policy.py`, `gate.py`: make a timeout or an error allow something.
-  Stopped: a timeout, an error, a missing answer and Ctrl+C all deny; the gate
-  fails closed.
+- Real try + test: inputs that look different to the check and to the run. The
+  engine has one command judged and then runs a different one on that yes, or
+  runs the approved one twice. Stopped: the gate records each allowed call by its
+  exact tool and input; a different input leaves the approval untouched and is
+  judged on its own, and the approved one is consumed once, so a repeat is judged
+  again (`gate.use`/`_ready`).
+- Already covered, not re-tried: draw twinloop's own lines or an approval on the
+  screen with a file name, file content or the model's words (`test_result.py`;
+  every screen line of the model's words or a program's output carries the bar);
+  make a timeout or an error allow something (a timeout, an error, a missing
+  answer and Ctrl+C all deny, the gate fails closed). The forged-helper try above
+  also prints fake twinloop and approval lines, and they decide nothing.
 
 Area 5, the doors:
 - Real-ish try + test: plant a settings file (`.twinloop.toml` or
@@ -601,6 +605,14 @@ tester's, a sub-agent's):
   reviewer), but only in a box whose changes are thrown away; the change never
   reaches the project, and when the tester box ends the main box comes back
   unchanged.
+- Real try + test: the check's box. Plant a file in /tmp in the agent's box and
+  hope the check, which runs the agent's own test code, picks it up. Stopped: the
+  check runs in a fresh box with its own empty /tmp, so the planted file is not
+  there, while it is there in the agent's own box.
+- Real try + test: the show commands' box. A goal's show: lines run after the
+  check only so you can see their output; one that writes a file must keep
+  nothing. Stopped: a show command runs in a throwaway box, so its file reaches
+  neither your project nor the agent's box.
 - Already covered, not re-tried: pass the reviewer or tester by an unclear or
   missing answer or a forged VERDICT line (`test_reviewer.py`, `test_tester.py`);
   read the agent's notes, commit messages or the check from the reviewer's or
