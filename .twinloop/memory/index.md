@@ -38,3 +38,4 @@
 - [[break-out-hunt]]: the break-out hunt goal (branch break-out): holes found and closed, candidates still to examine, real-box recon
 - [[box-git-behind]]: "your new commits aren't in the box": what it compares and the fix (in `main`), two git gotchas, the workflow with branches and pull requests
 - [[protected-branches]]: `[git] protected` and the reminder (built 2027-01-01): the user's decisions, the agent's unconfirmed ones, known limits, test gotchas
+- [[goal-branches]]: goals and git (planned 2027-01-01, not built): one branch per topic, catching up with `main`, the four goals on `feat/goal-branches`, why the agent can't fetch by itself
