@@ -135,6 +135,8 @@ def branches(gitdir: Path) -> dict[str, str]:
                 out[name] = sha
     except OSError:
         pass
+    if os.path.islink(gitdir / "refs") or os.path.islink(gitdir / "refs" / "heads"):
+        return out  # a link in place of the refs folder would read another repository
     for folder, _dirs, files in os.walk(gitdir / "refs" / "heads"):
         for f in files:
             path = Path(folder, f)

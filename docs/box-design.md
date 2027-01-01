@@ -418,6 +418,13 @@ Area 1, what exists in the box:
   skips a pipe, device or socket (`Box._mark`).
 
 Area 3, what comes out of the box:
+- Replace the box repository's `refs/heads` with a link to another git
+  directory, so that twinloop (reading branches outside the box, as the user)
+  takes another repository's refs for the agent's. A ref that is a link, and a
+  link to a folder one level down, were already refused (`O_NOFOLLOW`, and
+  `os.walk` does not follow a subfolder link). **Worked, now closed:** `os.walk`
+  does follow its top when that top is itself a link, so a linked `refs` or
+  `refs/heads` was read. `branches()` now refuses to walk when either is a link.
 - Empty every project file with a single space, to destroy work past the
   deletion limit. **Worked, now closed:** the limit counted only files made
   truly zero bytes, while memory pages already counted whitespace-only as
