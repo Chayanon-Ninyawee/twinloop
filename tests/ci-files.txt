@@ -43,6 +43,7 @@ test_browser.py             browser     starts Chromium in a box, so it needs bu
 test_btw.py                 bubblewrap  5 of 47 tests build a box and would skip
 test_busy_input.py          nothing
 test_busy_terminal.py       bubblewrap  5 of 17 tests build a box and would skip, 5 more would fail
+test_catching_up.py         bubblewrap  41 of 44 tests build a box and would skip
 test_ci_tests.py            nothing
 test_claude_sdk_engine.py   nothing
 test_command_door.py        bubblewrap  all 72 tests build a box and would skip
