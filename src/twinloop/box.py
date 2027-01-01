@@ -578,6 +578,31 @@ class Box:
             seen["box"] = self._own_mark(rel)
         return moved, waiting
 
+    def replace_branch(self, objects: Path, branch: str, old: str, new: str, about: dict, base: Any, notes: dict, *,
+                       session: int | None = None, task: int | None = None) -> Any:
+        """A rebuilt branch comes out (catchup.out): your branch is replaced
+        only if everything there holds, read now from your repository and your
+        files; else the work gets a new name. What undo needs is written
+        before a branch moves."""
+        from twinloop import catchup
+
+        with locked(self.tree, self.state), locked(self.project, self.state):
+            repo = box_git.find(self.project)
+            if not isinstance(repo, box_git.Repo):
+                raise box_git.GitError("the project is no git repository any more")
+            secret, here = self._not_for_the_agent(), Entry("file", "")
+            cb = CopyBack(self.tree, self.project, **self.kept)
+
+            def held(name: str) -> str | None:
+                return None if self._is_note(name) else self._why_held(cb, name, here, secret)
+
+            def write(record: dict) -> None:
+                backup = Backup(self.project, self.state, f"catching up: branch {branch} rebuilt", session, task=task, by=self.by)
+                backup.meta["git"] = {**record, "repo": "", "notes": notes}
+                backup.write()
+
+            return catchup.out(repo, objects, branch, old, new, about, base, self._protected(), held, write)
+
     def _protected(self) -> Callable[[str], str | None]:
         """Your protected branches, read now from your files outside the box. Unreadable: every branch counts as one."""
         if self.protected is None:

@@ -7,7 +7,9 @@ object files, packs the new commits, and checks every object (`index-pack
 
 A branch only moves forward from where it was when the box last took it in,
 and not while one of its commits holds a file that waits for your yes:
-checking such a commit out later would put that file in place.
+checking such a commit out later would put that file in place. The one
+exception is catching up (catchup.out): a branch twinloop made itself is
+replaced by its rebuild on the new base, when that is safe.
 """
 
 from __future__ import annotations
@@ -470,9 +472,12 @@ def undo_commits(root: Path, record: dict) -> tuple[list[str], list[str]]:
                 left.append(f"commits on {short} (it has newer ones)")
             elif name in busy:
                 left.append(f"branch {short} (in use in another worktree or a rebase)")
+            elif old and record.get("catch_up") and name == back:  # a rebuilt branch you are on: your files go back with it
+                git(root, "reset", "--keep", "-q", old)
+                done.append(f"branch {short} as it was before it was rebuilt")
             elif old:
                 git(root, "update-ref", "-m", "twinloop: undo", name, old, new)
-                done.append(f"commits on {short}")
+                done.append(f"commits on {short}" if not record.get("catch_up") else f"branch {short} as it was before it was rebuilt")
             elif name == back:
                 left.append(f"branch {short} (you're on it)")
             else:
