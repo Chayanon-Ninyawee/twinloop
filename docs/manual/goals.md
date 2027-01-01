@@ -144,6 +144,7 @@ draft_steps = 60            # tool calls for one answer of the agent that propos
 draft_minutes = 20          # for one such answer
 limit_wait_hours = 6        # the longest a goal waits, in all, for your plan's usage limit to reset; 0: it stops instead
 queue = "stop"              # when a goal fails or needs you and others wait; "skip": go on with the next one
+on_conflict = "redo"        # when a finished goal's commits no longer fit on the moved main branch: work the goal again; "stop": stop and tell you
 ```
 
 The tokens of the reviewer, the tester and sub-agents count too. The token and time limits are checked between steps and each time the engine reports its use, so a
@@ -400,9 +401,9 @@ looks at every branch that holds unmerged work of a goal, and rebuilds the ones 
 - **The agent gets a branch only when that fails**: a commit doesn't replay, or the check fails on the result. It is told which
   commits are in the main branch already and which are not, and it rebuilds the branch in the box. twinloop then compares its
   rebuild with your branch: it must stand on the main branch, hold one commit with the same message for every commit that was
-  not merged, leave the files you froze as they are, and pass the same check. If it doesn't, your branch stays as it is, the
-  goals stop, and twinloop says why. `:goal catch up` tries again. This happens before a goal and with `:goal catch up`. Before a
-  plain task twinloop only does what needs no model, and says that a branch waits for the agent.
+  not merged, leave the files you froze as they are, and pass the same check. If it doesn't, the goal that no longer fits
+  is [worked again](#a-goal-worked-again-when-its-commits-no-longer-fit-on_conflict). This happens before a goal and with
+  `:goal catch up`. Before a plain task twinloop only does what needs no model, and says that a branch waits for the agent.
 - **No commit is dropped silently.** Every commit of the branch that is not in the main branch is in the rebuild, also one you
   made there yourself. The agent can't leave one out, and its word that something is merged counts for nothing.
 - **Never in the middle of a goal.** A goal that runs while you merge finishes on the old main branch, and its branch is moved
@@ -440,6 +441,70 @@ has what your last fetch saw, so it can't overwrite what someone pushed in betwe
 **The notes follow the work.** After a rebuild each goal points to its commits on the rebuilt branch, so "in main", "continues"
 and the next catching up go on from there. A goal leaves the unmerged ones only when twinloop itself found its work in the main
 branch or you said `:goal merged <n>`.
+
+### A goal worked again, when its commits no longer fit (`on_conflict`)
+
+Sometimes bringing the commits over one by one is not enough. The main branch changed the same code in another way, and the
+agent can't put the two together, or it does and the check fails on the result. Then twinloop opens **that goal** again, on the
+main branch as it is now:
+
+- **Which goal.** The goal whose commit doesn't replay. When every commit replays and only the check fails, it is the goal whose
+  check that is: the last finished one on the branch.
+- **It is a goal like every goal.** The agent gets the goal's text as you wrote it, with its own check and its frozen files.
+  Your limits hold (rounds, minutes, tokens), and so do the reviewer and, if you turned it on, the tester.
+- **The version from before is at hand.** Your branch is in the box's git, and the agent is told its commits. So it reads the
+  code and the tests it wrote then, and reuses what still fits instead of starting from nothing.
+- **Only the goal's own check says that the new version is right.** twinloop takes the files as the agent committed them,
+  puts them alone into a fresh box and runs the check there. What lies in the box without a commit is not part of it. Files you
+  froze must be as the main branch or the version from before has them.
+- **Other work on the same branch stays.** If other goals have commits on the branch, or you do, the agent has to bring each
+  over as one commit with its message unchanged, before or after the goal's new commits as they were. twinloop compares that,
+  and runs the check of the later work too.
+- **The version from before stays untouched until the new one passed.** Then the branch is replaced through the same door as
+  in every catching up, under the same conditions, or the new version gets a new name such as `feat/json-2`. `:undo` brings
+  the version from before back.
+- **If it doesn't pass within your limits, nothing is replaced.** The list of goals stops, and twinloop says which goal it was
+  and why. Your branch, your files and the notes are as they were, and nothing of the attempt stays in the box.
+  `:goal catch up` tries again.
+- **It asks you nothing and opens nothing.** The agent has what it has in every goal, and no more.
+
+```
+catching up: branch feat/json is behind origin/main · the commit 3f2a9c1d07be (feat: read json) doesn't replay on origin/main · the agent gets it
+catching up: branch feat/json stays as it is: it made no branch catch-up/feat/json · so its goal is worked again
+catching up: goal 2 is worked again on origin/main, with its version from before at hand · branch feat/json stays as it is until the new version passed
+...
+✓ goal reached: the check passed · 2 rounds · 6m
+  this is goal 2, worked again on origin/main, because its work on branch feat/json no longer fitted: the commit 3f2a9c1d07be (feat: read json) doesn't replay on origin/main
+  ✓ the check passed · branch feat/json is rebuilt on origin/main · :undo brings the old one back
+```
+
+`:goal` shows it with the goal from then on:
+
+```
+  2 ✓ passed
+      Read the settings from a json file.
+      worked again on origin/main, because its work no longer fitted: the commit 3f2a9c1d07be (feat: read json) doesn't replay on origin/main · the version from before was at 8c41d2e7a90b
+```
+
+After an attempt that did not pass, the line says so instead, with the reason, until the branch is rebuilt or the main branch
+moves again.
+
+**To turn it off**, in your own settings (`:config user`):
+
+```toml
+[goal]
+on_conflict = "stop"
+```
+
+Then twinloop stops at the first commit that doesn't replay and tells you which one. The agent doesn't get the branch, no goal
+is worked again, and the goals after it wait. What twinloop can rebuild by itself, without a model, it still does.
+`"redo"` is the default. Only your own settings are read for this: a line in `.twinloop.toml` or `.twinloop.local.toml`
+changes nothing, because a project must not decide how much the agent works on your account.
+
+What it doesn't do: a goal that never passed is not worked again, and neither is a commit that is no goal's (one you made
+on the branch yourself). Then the branch stays as it is and twinloop says so, as before. While a goal is worked again, the
+test of [all unmerged work together](#all-unmerged-work-as-one-branch-twinlooptogether) waits. It runs right after, on the
+new branch.
 
 ### Always, or only when needed (`catch_up`)
 
