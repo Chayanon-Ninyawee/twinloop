@@ -302,6 +302,45 @@ the summary says where the goal's version is.
 
 There is no `:queue` and no `:goal always` any more: typing one says where it went.
 
+## One branch per topic: a goal continues, or stands on its own
+
+A branch is a topic, and you make one pull request of it. So a goal that builds on work that isn't merged yet stays on the branch
+of that work, and a goal that has nothing to do with it starts a new branch from the main branch.
+
+- **At its start the agent is told the goals before it whose work isn't in main**: for each the first line of its text, its branch
+  and the files it changed. twinloop reads the files from the commits it brought out, in the same throwaway box as "in main" below.
+  A goal whose work is in main, that you called merged, or whose branch is gone is not named.
+- **A goal that continues** works on that goal's branch, on top of its commits. **A goal on its own** starts a new branch from the
+  base: the main branch of `origin` as of your last fetch, your own main branch in a project without a remote, or what `base` under
+  `[git]` names (see below). The agent can't fetch, and you aren't asked to. So `git fetch` before a goal if the remote moved.
+- **You can say which it is in the goal's text**, in your own words: "this continues the goal before", "on its own", or "stay on
+  the branch you find". Then the agent follows that and chooses nothing. twinloop doesn't read these words itself: they are for the agent.
+- **If you say nothing, the agent chooses**, and the choice stands with its reason on
+  [the list of what it decided for you](#what-the-agent-decided-for-you) at the end of the goal. In doubt it continues the earlier
+  work, because a goal that needs that work would not run without it.
+- **A first goal, with nothing unmerged before it,** stands alone and starts from the base. One exception is left to the agent: if
+  the branch you are on holds work of yours that the goal needs, it stays there and notes that as a decision.
+- **`:goal` shows which it was**, in a line under each goal that made commits:
+
+```
+   1  passed   add a --json option
+      on its own
+      branch feat/json (twinloop made it) · 3 commits · not merged · :goal merged 1 if it is merged
+   2  passed   make --json faster
+      continues 1
+      branch feat/json (twinloop made it) · 1 commit · not merged · :goal merged 2 if it is merged
+   3  passed   add a --csv option
+      on its own
+      branch feat/csv (twinloop made it) · 2 commits · not merged · :goal merged 3 if it is merged
+```
+
+  twinloop finds this from the branch the commits came out on, never from what the agent said or what the goal's text says: a goal
+  continues the goal in the list whose commits came out on the same branch last before its own. A goal with commits on two branches
+  names both, as in "continues 1 (feat/json) · on its own (feat/csv)". A goal without commits has no such line.
+- **Nothing else changes.** The agent only gets words. Commits come out as always, your checkout follows the agent's branch as
+  always, and [a protected branch](box.md#protected-branches) stays protected: a commit on one stays in the box. Nothing here asks
+  you anything or opens anything.
+
 ## Where a goal's work is: its branch, and whether it is in main
 
 A goal's commits come out on a branch, and later you push that branch and merge it. twinloop notes with each goal what it brought out,
