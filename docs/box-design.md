@@ -420,6 +420,16 @@ Area 5, the doors:
   question. Now, when the file couldn't be parsed before the edit, nothing
   opens without a question; each door asks at the next start, as a door that
   got in another way always does (`Repl.cmd_config`, `projectdoors.edited`).
+- Point a push remote at a `file://` URL for a bare repository inside the
+  project (whose server-side hooks the agent wrote), so the user's push runs
+  them. **Worked, now closed:** the scp-form match (`host:path`) also matched
+  `file://…` and any `scheme://…`, so the check of where the URL points was
+  skipped for every URL with a scheme. The scheme is now read first: only
+  http(s), ssh and git are plain remotes; `file://` goes through the
+  "inside the agent's folder" check; any other scheme runs a remote helper and
+  is never a plain push (`pushdoor._url`).
+- Point a push remote at `backup://evil/x` (an unknown scheme), to make git run
+  `git-remote-backup`. **Stopped by the same fix.**
 
 ## Measured (2026-12-24, `experiments/box_tools/`)
 
