@@ -482,7 +482,7 @@ git fetch
 ```
 
 5. Type the next goal, or `:goal catch up`. twinloop finds which goals are in the main branch now and rebuilds the branches that
-   are not. A branch it replaced and that was pushed before needs the forced push it prints. The pull request of that branch
+   are not. With more than one unmerged branch you can also push `twinloop/together` and merge that one pull request instead. A branch it replaced and that was pushed before needs the forced push it prints. The pull request of that branch
    then shows the rebuilt commits.
 
 ### The whole flow in someone else's project
@@ -524,6 +524,78 @@ Both are in the repository's settings on GitHub, and twinloop changes neither.
 - **"Require branches to be up to date before merging"**, in the rules of the main branch, lets a pull request be merged only
   when its branch holds the newest main branch. With it, keep `catch_up = "always"`, fetch before you go on, and push the
   rebuilt branch with the forced push twinloop prints.
+
+## All unmerged work as one branch (`twinloop/together`)
+
+Each topic has its own branch, and each branch passed its own check. That doesn't say that they work together. So when
+the unmerged goals are on more than one branch, twinloop keeps one more branch, `twinloop/together`: the main branch plus all
+of them, tested as a whole. One pull request from it takes everything.
+
+- **When it is built.** After a goal's own check passed and before the reviewer looks, and again after
+  [catching up](#catching-up-when-the-main-branch-moved).
+- **How.** Without a model, in a small throwaway box: the main branch as of your last fetch, then the commits of each unmerged
+  branch replayed on it, with message, author and date unchanged. The branches come in the order their goals finished, so the
+  goal that just finished is last. None of your hooks runs.
+- **The test.** On that version twinloop runs the check of every unmerged goal, each in a box of its own. A command that two
+  goals share runs once. It stops at the first that fails.
+- **Only a version that passed comes out**, and only as this one branch. Your topic branches and your files stay as they are.
+  Nothing else of the throwaway box reaches your project, your git, the agent's box or the memory.
+- **It can only hold work back.** It never makes up for a goal's own check that failed: then it doesn't even run.
+
+```
+checking: pytest -q
+together: origin/main with the branches feat/json, feat/csv, built in a box of its own
+  checking all of it: pytest -q tests/test_json.py
+  checking all of it: pytest -q
+  ✓ all of it passes together (2 checks)
+✓ goal reached: the check passed · 1 round · 4m
+together: the branch twinloop/together holds origin/main and the branches feat/json, feat/csv · one pull request from it takes all of them
+```
+
+**When a check fails there**, the goal that just finished is not passed. The agent gets the output and another round, which
+counts like a round after a failed check, with the same limits. It fixes the work of its own goal, and the other branches
+stay as they are. The version is built from commits, so work the agent didn't commit is not in it.
+
+**When a commit doesn't replay**, two branches change the same lines. The agent is told the files, and moves its goal's work
+on top of the branch it clashes with. The goal then shows as "continues N" in `:goal`, and the two reach you as one branch.
+
+**A timeout or an error is never a pass.** When a check doesn't end in time, can't be used, or the version can't be built, the
+goal is held: it stops like a goal that failed, with the reason, and its work stays in the box. The same holds when two
+branches of earlier goals clash with each other, which the agent of this goal can't solve. `:goal continue` tries again.
+
+**The branch is replaced under the same conditions as every branch of twinloop's own**, and never otherwise: it must still be
+at a commit twinloop set it to, its copy on the remote must be one too, it must not be protected, and you must have no
+uncommitted changes on it. `:undo` brings the version before back. A branch of that name that you made, or one you committed
+on, is left alone. twinloop says so, and the goal still passes. Delete or rename yours, and the next time it is made anew.
+
+**After catching up** the branch is built and tested again, from the rebuilt branches. Nothing is tested twice: as long as the
+main branch, the branches and the checks are the same, the last result stands. `:goal catch up` tests it in any case. Outside
+a goal nobody can fix a failure, so then the branch stays at the version that passed before, and `:goal` says what failed.
+
+**When you merged it**, fetch, and type the next goal or `:goal catch up`. twinloop finds every goal's work in the main branch,
+and `:goal` names the topic branches and `twinloop/together` as no longer needed. twinloop deletes none of them.
+
+**With one unmerged branch there is none**: that branch is the pull request. An old `twinloop/together` is named as no longer
+needed.
+
+**`:goal` shows it under the list**: the branch, what it holds, and the last result with the checks that ran.
+
+```
+  together: branch twinloop/together holds origin/main and the branches feat/json, feat/csv · the last test of all of it passed: pytest -q tests/test_json.py · pytest -q
+```
+
+### Turning it off (`together`)
+
+```toml
+[git]
+together = false
+```
+
+Then there is no such branch and no test of all work together, and `:goal` says so under the list. This is for projects
+where every branch is its own pull request and a full test run is long. The line stands where `base` and `catch_up` stand: in
+the project's `.twinloop.toml`, for everyone, and in your own `.twinloop.local.toml`, which wins when both say it. It opens
+nothing, so the shared file's line counts at once, and the start names it. Another value than `true` or `false` is a mistake
+that the start says.
 
 ## Mails while you're away (`:notify`)
 
