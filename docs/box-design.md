@@ -480,29 +480,38 @@ Area 3, what comes out of the box:
   closed:** `os.walk` follows its top when that top is itself a link, so a linked
   `refs` or `refs/heads` was read; `branches()` now refuses to walk either as a
   link (a ref that is a link, and a link one level down, were already refused).
+- Real try + test: the same link trick against the mark twinloop computes (also
+  outside the box, as the user) to tell whether the box git changed, which walks
+  `refs` the same way. **Worked, now closed:** the mark followed a linked `refs`
+  and read files behind it into the hash; it now hashes a linked `refs` by its
+  own target and never walks the tree behind it (`Box._mark`, the neighbour of
+  the `branches()` fix above).
 - Real try + test: empty every project file with a single space, to destroy work
   past the deletion limit. **Worked, now closed:** the limit counted only files
   made truly zero bytes, while memory pages already counted whitespace-only as
   emptied; the limit now counts a small whitespace-only file as emptied too
   (`Box._blanked`). Huge whitespace files still count as content.
-- Examined + `test_box_git.py`, `test_memory_facts.py`: point
-  `objects/info/alternates` (or a symlinked `objects`) at another store so
-  twinloop's git reads outside the box. Stopped: refused with "its commits point
-  to objects outside the box".
-- Examined + `test_box_git.py`, `test_break_in.py`: make a commit carry a
-  `post-commit` hook or a `core.hooksPath`/`core.fsmonitor`, so your git runs it
-  on the way out. Stopped: your git never runs in the box's `.git`; `QUIET` turns
-  hooks, the fsmonitor and the commit-graph off, and it only reads objects.
-- Examined + `test_goal.py`: move a branch backward, or rewrite commits you
-  already have. Stopped: a branch only moves forward (a `merge-base` check), and
-  a rewrite waits.
-- Examined + `test_old_attacks.py`, `test_break_in.py`, `test_memory_in_git.py`:
-  bring out a file that runs by itself, a protected name, or a memory page that
-  isn't a plain `.md`. Stopped: `.envrc` and the like wait for your yes; a
-  non-page memory file, a symlinked page and a page with a key never come out.
-- Examined + `test_folder_write.py`: slip a change out through a folder opened
-  with `access = "write"`. Stopped: it comes out only through that folder's own
-  `Box` with all the project's rules.
+- Real try + test: `mkfifo` a named pipe and bind a unix socket in the working
+  tree, hoping twinloop stalls reading them on the way out (the working-tree
+  sibling of the refs-pipe hole, where the agent can make them freely). Stopped:
+  only regular files and links are copied out, so a pipe or socket is neither
+  read (no stall) nor brought out, and real work beside it still comes out.
+- Real try + test: hide a file that runs by itself (`.envrc`) inside a commit,
+  hoping it slips out with the commit rather than being held. Stopped: its
+  working-tree copy is held for your yes all the same, and moving a branch
+  forward checks nothing out on your side.
+- Real try + test: write a memory page into `.twinloop/memory` from a box command
+  and hope it is copied back as ordinary work. Stopped: `.twinloop` is never part
+  of the tree that comes out (memory has its own path and its own undo), so the
+  planted file never reaches the project.
+- Already covered, not re-tried (the goal says so): `objects/info/alternates` or
+  a symlinked `objects` pointing at another store (`test_box_git.py`,
+  `test_memory_facts.py`); a commit carrying a hook or `core.hooksPath`/
+  `core.fsmonitor` (your git never runs in the box's `.git`, `QUIET`,
+  `test_break_in.py`); a branch moved backward or commits rewritten
+  (`test_goal.py`); a protected name or a memory page that isn't a plain `.md`
+  (`test_old_attacks.py`, `test_memory_in_git.py`); a change slipped out through a
+  folder opened with `access = "write"` (`test_folder_write.py`).
 
 Area 4, the gate:
 - Real try + test: give a Bash call a `timeout` that is not a number (a word,

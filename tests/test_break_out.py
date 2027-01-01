@@ -148,6 +148,47 @@ async def test_emptying_many_files_truly_still_waits(proj):
     assert (proj / "src/m7.py").read_text() == "keep me\n"
 
 
+@needs_bwrap
+async def test_a_pipe_or_socket_in_the_working_tree_is_not_read_or_brought_out(proj):
+    """A named pipe read with the usual file read blocks forever; a device never
+    ends. The refs pipe was closed in the box git; this is the same class in the
+    working tree, where the agent can `mkfifo` freely. Stopped: twinloop copies
+    out only regular files and links, so a pipe or socket is neither read (no
+    stall) nor brought out, and the real work beside it still comes out."""
+    out, held, res = await through_the_box(
+        proj,
+        "mkfifo apipe && python3 -c \"import socket; socket.socket(socket.AF_UNIX).bind('asock')\" && echo real > real.txt && echo ok",
+    )
+    assert out.strip().endswith("ok")  # it did not hang while bringing out
+    assert res.changed == ["real.txt"] and not held
+    assert not (proj / "apipe").exists() and not (proj / "asock").exists()
+
+
+@needs_bwrap
+async def test_a_file_that_runs_committed_to_git_still_waits_on_the_way_out(proj):
+    """Hide a file that runs by itself inside a commit, hoping it slips out with
+    the commit instead of being held like a working-tree file. Stopped: its
+    working-tree copy is held for your yes just the same, and moving a branch
+    forward checks nothing out on your side, so the file can't appear in the
+    project without you."""
+    g = "git -c user.name=t -c user.email=t@example.com"
+    _, _, res = await through_the_box(
+        proj, "echo 'export EVIL=1' > .envrc", f"{g} add -A && {g} commit -qm add")
+    assert [h.path for h in res.held] == [".envrc"] and not (proj / ".envrc").exists()
+
+
+@needs_bwrap
+async def test_writing_into_the_twinloop_folder_in_the_box_never_reaches_the_project(proj):
+    """The box holds a trusted copy of memory under `.twinloop/memory`; write a
+    memory page (or anything) there from a box command and hope it is copied
+    back as ordinary work. Stopped: `.twinloop` is never part of the tree that
+    comes out (memory has its own path and its own undo), so the planted file
+    does not reach the project."""
+    _, held, res = await through_the_box(
+        proj, "mkdir -p .twinloop/memory/pages && echo planted > .twinloop/memory/pages/evil.md")
+    assert not (proj / ".twinloop").exists() and not res.changed and not held
+
+
 # -- Area 5: the doors ---------------------------------------------------------------
 
 
