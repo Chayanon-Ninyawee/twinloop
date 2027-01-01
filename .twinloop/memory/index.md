@@ -36,4 +36,5 @@
 - [[ask-first]]: one way to start a goal, the questions before it, the numbered list of decisions (built 2027-01-01): not tried with a real model, decisions the user has not confirmed, terminal and test gotchas, what comes next
 - [[result]]: the bar on every line of a model's words, `show:` lines, the passed check's output and the tester's commands in a goal's report (built 2027-01-01): decisions the user has not confirmed, the known limits, test gotchas
 - [[break-out-hunt]]: the break-out hunt goal (branch break-out): holes found and closed, candidates still to examine, real-box recon
-- [[box-git-behind]]: "your new commits aren't in the box": what it compares, the fix of 2027-01-01 on `fix/box-git-stuck`, no command empties the box without a stopped goal
+- [[box-git-behind]]: "your new commits aren't in the box": what it compares and the fix (in `main`), two git gotchas, the workflow with branches and pull requests
+- [[protected-branches]]: `[git] protected` and the reminder (built 2027-01-01): the user's decisions, the agent's unconfirmed ones, known limits, test gotchas
