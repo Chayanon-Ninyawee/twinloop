@@ -506,6 +506,19 @@ on the branch yourself). Then the branch stays as it is and twinloop says so, as
 test of [all unmerged work together](#all-unmerged-work-as-one-branch-twinlooptogether) waits. It runs right after, on the
 new branch.
 
+**Which setting wins.** `on_conflict` answers one question only: what happens when a commit no longer replays. The other
+settings answer other questions, and where two meet, the stricter one holds:
+
+- `catch_up` decides *when* a branch is rebuilt, and `on_conflict` decides what happens when that can't be done. So `"stop"`
+  holds with `"always"` and with `"needed"`, and a project's `catch_up` line can't make the agent work on a conflict.
+- `:goal catch up` overrules `catch_up = "needed"`, and it does not overrule `on_conflict = "stop"`.
+- The limits of a goal and its reviewer hold while a goal is worked again. When a limit is used up, the goals stop, also with
+  `"redo"`.
+- A protected branch is never written, whatever `on_conflict` says.
+- A goal that stopped with its work in the box comes first: nothing is caught up and nothing is worked again until it is over.
+- `together` is apart from it. When the goal that is finishing clashes with another branch in the test of all work together,
+  its own agent gets that, also with `"stop"`, because that goal is still open and nothing finished is worked again.
+
 ### Always, or only when needed (`catch_up`)
 
 ```toml
