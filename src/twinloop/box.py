@@ -647,6 +647,17 @@ class Box:
                 self._save()
         return res
 
+    def _blanked(self, rel: str) -> bool:
+        """The agent's file holds only whitespace: emptied in all but bytes,
+        so it counts toward the deletion limit, as notes.py does for a page
+        (strip()). Huge files are never an emptying: they still have content."""
+        try:
+            if os.lstat(self.tree / rel).st_size > 1 << 16:
+                return False
+            return not (self.tree / rel).read_bytes().strip()
+        except OSError:
+            return False
+
     def _sort(self, res: Brought, cb: CopyBack, mine: dict[str, Entry], theirs: dict[str, Entry], secret: set[str],
               approved: dict, answering: bool) -> tuple[list[tuple[str, Entry | None]], list[tuple[str, Entry | None]]]:
         """Which changes wait and why (into res), which may go out, and which
@@ -677,7 +688,8 @@ class Box:
             elif not answering or ok:  # answering about held files moves nothing else
                 todo.append((rel, t))
         gone = [(r, t) for r, t in todo if r not in approved
-                and (t is None or (t.digest == EMPTY and t.kind == "file" and r in self.base))]
+                and (t is None or (t.kind == "file" and r in self.base
+                                   and (t.digest == EMPTY or self._blanked(r))))]
         if len(gone) > self.max_deletes:
             res.held += [Held(r, f"one of {len(gone)} files it deleted or emptied", t, batch=True) for r, t in gone]
             todo = [x for x in todo if x not in gone]
