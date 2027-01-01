@@ -172,6 +172,7 @@ What must hold:
        down first, so `:undo` brings the branch back. In every other case, and in any doubt, the rebuilt work comes out under a new
        branch name and your branch stays. twinloop never deletes a branch and never pushes. It runs none of your hooks (`box_git.QUIET`): they may
        call a script the agent just changed.
+     - The together branch (`together.py`) only holds work back: `twinloop/together` gets only a version on which every unmerged goal's check ended with 0; a timeout or an error is no pass, and a branch of that name that is yours is left alone.
      - Repositories (`box_git.find`, `Box.repos`): a `.git` file is followed only when the other side points back, else a
        planted one brings in another repository. Your git never looks further up than the repository meant
        (`GIT_CEILING_DIRECTORIES`).
