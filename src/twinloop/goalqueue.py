@@ -27,6 +27,9 @@
 - One branch per topic (topics.py): a goal's agent is told the unmerged goals
   before it, and `:goal` shows "continues N" or "on its own" for each goal,
   found from the branch its commits came out on.
+- Worked again (again.py): when a finished goal's commits no longer fit on
+  the moved main branch and the agent can't resolve it, that goal is opened
+  again on the new base, and `:goal` shows it as such.
 - Together (together.py): when the unmerged goals are on more than one
   branch, all of it is tested as a whole after a goal's own check, and the
   version that passed is the branch twinloop/together.
@@ -44,7 +47,7 @@ from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 from typing import Any
 
-from twinloop import aside, box_git, catchup, mainline, together, topics
+from twinloop import again, aside, box_git, catchup, mainline, together, topics
 from twinloop.policy_paths import shown
 
 WAITING, RUNNING, PASSED, FAILED, NEEDS_YOU, STOPPED = "not started", "running", "passed", "failed", "needs you", "stopped"
@@ -72,6 +75,7 @@ class Item:
     waits: dict[str, str] = field(default_factory=dict)  # branch -> its commit in the box that didn't come out yet
     merged: str = ""                                     # "you": you said its work is merged (:goal merged)
     where: dict = field(default_factory=dict)            # what mainline.where() last found: {"key", "parts": {branch: [state, in main, of]}}
+    again: dict = field(default_factory=dict)            # it was worked again on a moved main branch (again.note): how that ended, and why
 
 
 def _item(data: Any) -> Item:
@@ -81,7 +85,7 @@ def _item(data: Any) -> Item:
         raise ValueError("no id")
     return Item(**texts, **lists, state=str(data.get("state") or WAITING), told=int(data.get("told", 0)), made=_made(data.get("made")),
                 waits={str(k): str(v) for k, v in _dict(data.get("waits")).items() if box_git.SHA.fullmatch(str(v))},
-                merged="you" if data.get("merged") == "you" else "", where=_dict(data.get("where")))
+                merged="you" if data.get("merged") == "you" else "", where=_dict(data.get("where")), again=_dict(data.get("again")))
 
 
 def _dict(value: Any) -> dict:
@@ -612,6 +616,8 @@ def show(ui: Any, main: mainline.Base | None = None) -> None:
     known = own_branches(folder) if made else {}
     for n, item in enumerate(items, 1):
         _show_one(ui, n, item)
+        if (line := again.said(item, main))[0]:  # twinloop's own note: what the agent said of it is not read
+            r.line(f"      {line[0]}", line[1])
         if made and item.made:  # from the branches its commits came out on, never from what the agent said (topics.py)
             r.line(f"      {topics.relation_line(items, item)}")
         for line, style in (_made_lines(ui, item, now, known, main) if made else []):

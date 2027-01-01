@@ -11,6 +11,7 @@ the goals are rebuilt on it before new work starts.
                passed -> out(): your branch is replaced, or the work gets a new name
             one doesn't replay, or that check fails -> the agent gets the branch
                (a task, in the box) -> its rebuild is compared, checked, and comes out the same way
+               it can't, or the check fails on its rebuild -> that goal is worked again on the base (again.py)
 
 - twinloop never fetches. The base is what your repository has.
 - The replay is git alone (mainline._argv): no model, no project file, no
@@ -414,8 +415,8 @@ def before_notes(folder: Path, branch: str, base: str) -> dict:
     from twinloop import goalqueue
 
     return {"folder": str(folder), "branch": branch, "base": base, "branches": goalqueue.own_branches(folder),
-            "items": {i.id: {"made": copy.deepcopy(i.made), "where": copy.deepcopy(i.where)} for i in goalqueue.load(folder)
-                      if any(e["branch"] == branch for e in i.made)}}
+            "items": {i.id: {"made": copy.deepcopy(i.made), "where": copy.deepcopy(i.where), "again": copy.deepcopy(i.again)} for i in goalqueue.load(folder)
+                      if any(e["branch"] == branch for e in i.made)}}  # "again" was added later: an old record has none
 
 
 def note_rebuilt(folder: Path, branch: str, target: str, base: str, tip: str, made: dict[str, str], inside: set[str],
@@ -469,6 +470,8 @@ def unnote(notes: dict) -> None:
     for item in items:
         if isinstance(was := notes["items"].get(item.id), dict):
             item.made, item.where = goalqueue._made(was.get("made")), {}
+            if "again" in was:  # a goal worked again (again.py) is the one from before again
+                item.again = was["again"] if isinstance(was["again"], dict) else {}
     goalqueue.save(folder, items)
     known = goalqueue.own_branches(folder)
     for name, about in (notes.get("branches") or {}).items():
@@ -531,6 +534,7 @@ class Job:
     tip: str
     goals: list[Any]                 # goalqueue.Item, in the order their commits came out there
     check: str = ""                  # of the last finished goal on it
+    last: str = ""                   # that goal
     frozen: list[str] = field(default_factory=list)
     skip: set[str] = field(default_factory=set)  # commits of goals you said are merged
 
@@ -554,8 +558,8 @@ def jobs(folder: Path, now: dict[str, str]) -> list[Job]:
         if not open_ones or tip is None:
             continue
         last = next((i for i in reversed(goals) if i.state == goalqueue.PASSED and i.check), None)
-        found[branch] = Job(branch, tip, open_ones, last.check if last else "", list(last.freeze) if last else [],
-                            {c for i in goals if i.merged for e in i.made if e["branch"] == branch for c in e["commits"]})
+        found[branch] = Job(branch, tip, open_ones, last.check if last else "", last.id if last else "", list(last.freeze) if last else [],
+                            skip={c for i in goals if i.merged for e in i.made if e["branch"] == branch for c in e["commits"]})
     return [found[b] for b in sorted(found, key=lambda b: order[b][0][0])]
 
 
@@ -573,6 +577,7 @@ class Pass:
         self.repo = box_git.find(ui.gate.project_root)
         self.memo = load(self.folder)
         self.stop = ""     # why the goals should not go on
+        self.on_conflict = getattr(ui.goal_config, "on_conflict", "redo")  # [goal] on_conflict, from your own settings only (again.py)
         self.did = False   # something was said or done
 
     def _same(self, job: Job) -> dict | None:
@@ -693,6 +698,13 @@ class Pass:
     async def _to_agent(self, job: Job, res: Rebuilt, why: str, short: str) -> None:
         """A commit doesn't replay, or the check fails: the agent gets the branch, if this is the time for it."""
         ui, r, name, base = self.ui, self.ui.r, shown(job.branch), shown(self.main.name)
+        if res.stuck[0] and self.on_conflict == "stop":  # your setting: the agent gets nothing, and nothing is worked again
+            self._note(job, STUCK if self.agent else AGENT, f'{short}, and on_conflict is "stop"')
+            if self.agent:
+                self.stop = f'catching up stopped at branch {job.branch}: {short} (on_conflict = "stop")'
+            r.warn(f"catching up: branch {name} is behind {base} and stays as it is: {shown(short)} · on_conflict = \"stop\" under [goal] in "
+                   "your settings, so the agent doesn't get it and no goal is worked again")
+            return
         if not self.agent:
             self._note(job, AGENT, short)
             r.line(f"catching up: branch {name} is behind {base} and twinloop can't rebuild it by itself: {shown(short)} · "
@@ -706,6 +718,7 @@ class Pass:
         common = self.repo.common
         scratch = self._scratch()
         work = WORK.format(branch=job.branch)
+        bad, done = "", None
         try:
             facts, _ = await asyncio.to_thread(info, common, [old for _, old, _ in res.lines], scratch)
             row = lambda kinds: [(c, facts.get(c, ("", ""))[1]) for c in res.of(kinds)]  # noqa: E731
@@ -720,16 +733,34 @@ class Pass:
                 bad = "the agent stopped before it was done"
             else:
                 bad = await self._take(job, scratch, work, need, facts)
-            if bad:
-                self._note(job, STUCK, f"{short}, and the agent didn't rebuild it: {bad}")
-                self.stop = f"catching up stopped at branch {job.branch}: {bad}"
-                r.warn(f"catching up: branch {name} stays as it is: {shown(bad)} · :goal catch up tries again")
         finally:
             await asyncio.to_thread(sandbox.remove_tree, scratch)
-            try:
-                await self.gate.drop_box()  # what it built is out or refused: nothing of this task stays in the box
-            except (OSError, ValueError) as exc:
-                r.warn(f"the box couldn't be made new: {shown(str(exc))}")
+            await self.new_box()  # what it built is out or refused: nothing of this task stays in the box
+        if not bad:
+            return
+        from twinloop import again
+
+        item, none = (None, 'on_conflict is "stop"') if self.on_conflict == "stop" else again.goal(job, res)
+        if item is None or ui.exit_requested or done is None or done.reason == "cancelled":  # also when you stopped it: nothing more starts
+            self._note(job, STUCK, f"{short}, and the agent didn't rebuild it: {bad}")
+            self.stop = f"catching up stopped at branch {job.branch}: {bad}"
+            r.warn(f"catching up: branch {name} stays as it is: {shown(bad)} · :goal catch up tries again")
+            if item is None and self.on_conflict != "stop":
+                r.dim(f"  no goal is worked again: {shown(none)}")
+            return
+        r.line(f"catching up: the agent didn't rebuild branch {name}: {shown(bad)}", "yellow")
+        failed = await again.work(self, job, res, item, f"{why}\n{again.WHY_AGENT.format(bad=bad)}", short)
+        if failed:
+            self._note(job, STUCK, f"{short}, and {failed}")
+            self.stop = failed
+            r.warn(f"catching up: {shown(failed)} · nothing is replaced, and branch {name} stays as it is · :goal catch up tries again")
+
+    async def new_box(self) -> None:
+        """The box is a copy of your project again. Only for work twinloop itself started here: the agent's rebuild, and a goal worked again (again.py)."""
+        try:
+            await self.gate.drop_box()
+        except (OSError, ValueError) as exc:
+            self.ui.r.warn(f"the box couldn't be made new: {shown(str(exc))}")
 
     async def _take(self, job: Job, scratch: Path, work: str, need: list[str], facts: dict[str, tuple[str, str]]) -> str:
         """The agent's rebuild, read from the box's git while the box is shut.
