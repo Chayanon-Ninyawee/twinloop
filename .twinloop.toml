@@ -8,6 +8,9 @@
 # sites    = ["docs.example.org"]                  # pages that open without asking
 # mcp      = [{ name = "db", command = "uv run db-server" }]   # MCP servers, started in the box
 #
+[git]
+protected = ["main"]                               # the agent's commits never reach these branches: work comes in by pull request
+
 [permissions]
 # deny = ["Read(private/**)"]
 # ask  = ["Edit(migrations/**)"]
