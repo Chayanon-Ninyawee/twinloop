@@ -252,7 +252,8 @@ What must hold:
 6. Logs go outside the repo, by default `~/.local/state/twinloop/logs`. Log events and decisions only, never the
    environment.
 7. Git: small commits, one per step. No co-author or "generated with" lines. No remote, no push. Don't change
-   git config. The first line starts with `feat:`, `fix:`, `docs:`, `test:`, `refactor:`, `perf:`, `chore:`, `ci:` or
+   git config. Work on a branch of its own: never commit to `main`, merge into it or move it. The user brings a branch
+   into `main` by pull request. The first line starts with `feat:`, `fix:`, `docs:`, `test:`, `refactor:`, `perf:`, `chore:`, `ci:` or
    `style:` (`!` before the colon if it breaks something): releases count by it. `feat:`/`fix:` only for what users notice.
 8. Check the current Agent SDK docs before changing `claude_sdk.py`. Don't rely on memory.
 
