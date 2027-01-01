@@ -294,6 +294,9 @@ def parsed(raw: bytes, path: Path, base: Rules, name: str = PROJECT_FILE) -> Pro
             shown += (f"its main branch is {main}",)
         if how := protected.catch_up_of(data.get("git"), str(path)):  # it opens nothing either: when the goals' branches are rebuilt
             shown += ("its goals' branches are rebuilt " + ("as soon as the main branch moved" if how == "always" else "only when they no longer fit"),)
+        if (whole := protected.together_of(data.get("git"), str(path))) is not None:  # nor this: whether the goals' work is tested as a whole
+            shown += ("the unmerged goals' work is tested together and kept as the branch twinloop/together" if whole else
+                      "no branch twinloop/together and no test of all unmerged work together",)
     except UnknownTool as exc:
         return ProjectFile(path, error=str(exc), stops=True)
     except (UnicodeDecodeError, tomllib.TOMLDecodeError, RecursionError, RulesError) as exc:

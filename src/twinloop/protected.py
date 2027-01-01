@@ -21,6 +21,10 @@ measured against.
 again: whether the goals' branches are rebuilt as soon as that main branch
 moved, or only once they no longer fit on it (catchup.py).
 
+`together = false` stands there as well, and your own file wins: twinloop then
+keeps no branch `twinloop/together` and does not test the unmerged goals' work
+as a whole (together.py). Without the line it does.
+
 The setting is read here, from your files outside the box, each time commits
 come out (`Box.bring_commits`): never from the box's copy, and never from what
 the agent says. `box_git.bring_commits` is what holds the commits back.
@@ -51,7 +55,7 @@ MAX_FILES = 50   # workflow files looked at
 MAX_REFS = 2000  # branches of a remote looked at
 
 
-KEYS = ("protected", "base", "catch_up")
+KEYS = ("protected", "base", "catch_up", "together")
 CATCH_UP = ("always", "needed")  # the first is what counts when no file says
 
 
@@ -76,6 +80,17 @@ def catch_up_of(data: Any, source: str) -> str | None:
     return value
 
 
+def together_of(data: Any, source: str) -> bool | None:
+    """`together` under [git] of one file. None: it doesn't say."""
+    if not isinstance(data, dict) or "together" not in data:
+        return None
+    value = data["together"]
+    if not isinstance(value, bool):
+        raise RulesError(f"{source}: [git] together: {str(value)[:60]!r} isn't true (the unmerged goals' work is tested as a whole and kept "
+                         "as the branch twinloop/together) or false (no such branch and no such test)")
+    return value
+
+
 def parse(data: Any, source: str) -> tuple[str, ...] | None:
     """The names under [git] of one file. None: it doesn't say."""
     if data is None:
@@ -86,6 +101,7 @@ def parse(data: Any, source: str) -> tuple[str, ...] | None:
         raise RulesError(f"{source}: unknown git setting(s): {', '.join(sorted(map(str, unknown)))} (there is: {', '.join(KEYS)})")
     base_of(data, source)  # a wrong base is a mistake in the file too
     catch_up_of(data, source)
+    together_of(data, source)
     if "protected" not in data:
         return None
     names = data["protected"]
@@ -145,6 +161,7 @@ class Reader:
         self._last: dict[str, tuple[str, ...] | None] = {}
         self._base: dict[str, str | None] = {}
         self._catch: dict[str, str | None] = {}
+        self._together: dict[str, bool | None] = {}
 
     def elsewhere(self, folder: Path) -> Reader:
         """The same for a folder you opened to change: its own files."""
@@ -158,6 +175,7 @@ class Reader:
                 table = _of(path, label, self.project)
                 self._last[label], self._base[label] = parse(table, str(path)), base_of(table, str(path))
                 self._catch[label] = catch_up_of(table, str(path))
+                self._together[label] = together_of(table, str(path))
             except (OSError, ValueError, RecursionError) as exc:
                 errors.append(f"{label}: {str(exc) or type(exc).__name__}")
             found = self._last.get(label)
@@ -176,6 +194,11 @@ class Reader:
         """(`catch_up` under [git], the file that says it). No file says: ("always", ""). Your own file wins."""
         self.now()
         return next(((found, label) for label in (LOCAL_FILE, PROJECT_FILE) if (found := self._catch.get(label))), (CATCH_UP[0], ""))
+
+    def together(self) -> tuple[bool, str]:
+        """(`together` under [git], the file that says it). No file says: (True, ""). Your own file wins."""
+        self.now()
+        return next(((found, label) for label in (LOCAL_FILE, PROJECT_FILE) if (found := self._together.get(label)) is not None), (True, ""))
 
 
 def _of(path: Path, label: str, project: Path) -> Any:
