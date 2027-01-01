@@ -35,3 +35,4 @@
 - [[openai-engine]]: the openai engine for OpenAI-compatible providers (built 2026-12-30): tried with no real provider, decisions the user has not confirmed, what is open, test gotchas
 - [[ask-first]]: one way to start a goal, the questions before it, the numbered list of decisions (built 2027-01-01): not tried with a real model, decisions the user has not confirmed, terminal and test gotchas, what comes next
 - [[result]]: the bar on every line of a model's words, `show:` lines, the passed check's output and the tester's commands in a goal's report (built 2027-01-01): decisions the user has not confirmed, the known limits, test gotchas
+- [[break-out-hunt]]: the break-out hunt goal (branch break-out): holes found and closed, candidates still to examine, real-box recon

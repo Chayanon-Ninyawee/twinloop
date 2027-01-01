@@ -20,7 +20,7 @@
 
 ## Test helpers and environment
 
-- pytest sets its own `sys.stdout` after fixtures run, so break-in's `start()` patches `sys.stdout` inside the test body (the test calls `start()`), not in the fixture. <!-- src: tests/test_break_in.py · seen: 2026-12-23 · checked: 2026-12-30 -->
+- pytest sets its own `sys.stdout` after fixtures run, so break-in's `start()` patches `sys.stdout` inside the test body (the test calls `start()`), not in the fixture. <!-- src: tests/test_break_in.py · seen: 2026-12-23 · checked: 2027-01-01 -->
 - An agent change the user hasn't reviewed is made in tests with `helpers.agent_edit`. Tests about paths outside the project use `/srv/project` (`tests/test_risk.py`), because pytest's own folders are in `/tmp`. <!-- src: tests/helpers.py, tests/test_risk.py · seen: 2026-12-25 · checked: 2027-01-01 -->
 - To test the SDK tool server as the CLI calls it, use `claude_agent_sdk._internal.sdk_mcp_bridge.SdkMcpBridge` with raw JSON-RPC; the installed `mcp` has no `request_handlers`. <!-- src: tests/test_box_gate.py · seen: 2026-12-24 · checked: 2027-01-01 -->
 - Goal-queue tests: `rounds=1` still runs two rounds, `max_rounds=1` runs one; a temporary `Fail` waits minutes. <!-- src: tests/test_goal_queue.py, tests/test_goal.py · seen: 2026-12-25 · checked: 2027-01-01 -->
