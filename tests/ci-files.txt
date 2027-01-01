@@ -38,7 +38,7 @@ test_box_git.py             bubblewrap  all 29 tests build a box and would skip
 test_box_limits.py          bubblewrap  10 of 34 tests build a box and would skip
 test_box_repos.py           bubblewrap  all 24 tests build a box and would skip
 test_break_in.py            bubblewrap  44 of 183 tests build a box and would skip
-test_break_out.py           bubblewrap  all tests build a box and would skip
+test_break_out.py           bubblewrap  6 of 17 tests build a box and would skip, 2 more would fail
 test_browser.py             browser     starts Chromium in a box, so it needs bubblewrap too; it fails and never skips without them (20 of 63 tests)
 test_btw.py                 bubblewrap  5 of 47 tests build a box and would skip
 test_busy_input.py          nothing
