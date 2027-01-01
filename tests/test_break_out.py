@@ -148,3 +148,19 @@ def test_a_symlinked_refs_heads_does_not_read_another_repository(tmp_path):
     (box / "refs").mkdir(parents=True)
     (box / "refs" / "heads").symlink_to(other)
     assert branches(box) == {}
+
+
+# -- Area 4: the gate (an input the check does not validate but the runner chokes on) -
+
+
+@pytest.mark.parametrize("bad", ["x", None, [5], float("nan")])
+async def test_a_bad_timeout_does_not_crash_a_command_on_your_computer(tmp_path, bad):
+    """The timeout of a Bash call reaches a command that runs on your computer
+    (an approved one, or a push). A value that is not a number was turned into
+    a float only after the command had already started, inside a try that
+    caught only a real timeout, so it crashed twinloop mid-command. A bad value
+    must fall back to the default instead."""
+    from twinloop.workshop import on_computer
+
+    ans = await on_computer("echo hi", tmp_path, timeout=bad)
+    assert not ans.error and "hi" in ans.text
