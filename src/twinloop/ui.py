@@ -219,6 +219,7 @@ class Repl:
         self._decisions_next = ""  # the list of decisions you saw last, for the agent with your next message (questions.listed)
         self._both_news: list[str] = []           # files you and the agent both changed, until the agent heard
         self._both_told: set[str] = set()
+        self.catching = False                      # the agent rebuilds a branch (catchup.py): what it makes stays in the box, for twinloop to look at
         self.made_by = ""                          # the goal whose work comes out of the box now (goal.py, :goal out): its id in the list
         self._commit_news: list[str] = []         # commits that didn't come out and why, until the agent heard
         self._commits_told: list[str] = []
@@ -1801,6 +1802,13 @@ class Repl:
                         "opens them in your editor")
         elif not arg:
             await self._show_goals(saved)
+        elif arg == goalqueue.CATCH_UP:  # only what you typed starts it here: the agent has no way to this word
+            if busy:
+                self.r.warn(f"{PREFIX}goal catch up: not while a task is running")
+            else:
+                from twinloop import catchup
+
+                await catchup.run(self, asked=True, agent=True)
         elif re.fullmatch(r"merged \d+", arg):  # only what you typed: the agent has no way to say that work is merged
             if (item := self._goal_numbered(word, rest)) is not None:
                 goalqueue.said_merged(self, item, int(rest))
@@ -2074,7 +2082,7 @@ class Repl:
         """A goal's work leaves the box when its check passes. After a goal
         that stopped, your next task brings it out, but a compaction or a
         handoff doesn't."""
-        return self._in_box and (self.goal is not None or kind != "task" and bool(self._saved_goal().goal))
+        return self._in_box and (self.goal is not None or self.catching or kind != "task" and bool(self._saved_goal().goal))
 
     def _goal_is_over(self) -> None:
         """An ordinary task brought everything out, a stopped goal's work too."""
@@ -3253,6 +3261,10 @@ class Repl:
         around a compaction (not part of the conversation's turns);
         "goal_round": a goal's task goes on. send: what the agent gets, if
         it's more than you typed."""
+        if kind == "task" and self.goal is None and self.queue_run is None and not self.catching and self._in_box:
+            from twinloop import catchup  # the base may have moved: what twinloop can rebuild by itself, it does before the task
+
+            await catchup.run(self)
         self.running = True
         self._sigints = 0
         self._interrupt.clear()
