@@ -201,10 +201,12 @@ class Rebuilt:
         return {old: new for kind, old, new in self.lines if kind == "L"}
 
 
-def rebuilt(common: Path, base: str, tip: str, commits: list[str], owner: dict[str, str], skip: set[str], scratch: Path) -> Rebuilt:
+def rebuilt(common: Path, base: str, tip: str, commits: list[str], owner: dict[str, str], skip: set[str], scratch: Path,
+            more: Path | None = None) -> Rebuilt:
     """Replay `commits` (the oldest first) on the base. owner: commit -> its
     goal, so that a goal merged as one commit is found (a squash). skip: the
-    commits of goals you said are merged."""
+    commits of goals you said are merged. more: the box's objects, to read
+    (together.py: the commits of the goal that is finishing)."""
     words = [f"*{commits[0]}:{commits[-1]}"] if commits and not skip & set(commits) else []
     run: list[str] = []
 
@@ -223,7 +225,7 @@ def rebuilt(common: Path, base: str, tip: str, commits: list[str], owner: dict[s
         run.append(c)
     close()
     out = Rebuilt(base, tip)
-    for line in _sandboxed(common, base, words, REBUILD, scratch).splitlines():
+    for line in _sandboxed(common, base, words, REBUILD, scratch, more).splitlines():
         w = line.split()
         if len(w) >= 2 and w[0] in tuple("ELCMUKG") and box_git.SHA.fullmatch(w[1]):
             out.lines.append((w[0], w[1], w[2] if len(w) > 2 and box_git.SHA.fullmatch(w[2]) else ""))
@@ -334,14 +336,11 @@ def fresh_name(repo: box_git.Repo, branch: str, protected: Any) -> str:
     raise GitError("no free branch name")
 
 
-def out(repo: box_git.Repo, objects: Path, branch: str, old: str, new: str, about: dict, base: Any, protected: Any, held: Any,
-        write: Any) -> Out:
-    """The rebuilt commits come into your repository, checked like every
-    commit from the box (`index-pack --strict`), and a branch is set to them:
-    yours, if why_not_replaced() finds nothing against it, else a new one.
-    write(record): called before a branch moves, with what undo needs.
-    GitError: nothing was moved."""
-    root, ref = repo.root, f"refs/heads/{branch}"
+def take_in(repo: box_git.Repo, objects: Path, new: str, base: Any) -> None:
+    """The commits of a rebuilt branch come into your repository's store,
+    checked like every commit from the box (`index-pack --strict`). No
+    branch moves here. GitError: they didn't come."""
+    root = repo.root
     if objects.is_symlink() or any(os.path.lexists(objects / "info" / n) for n in ("alternates", "http-alternates")):
         raise GitError("its commits point to objects outside")
     if git(root, "cat-file", "-t", new, objects=objects).strip() != b"commit":
@@ -354,6 +353,17 @@ def out(repo: box_git.Repo, objects: Path, branch: str, old: str, new: str, abou
         raise GitError(f"more than {box_git.MAX_PACK >> 30} GiB")
     git(root, "index-pack", "--stdin", "--strict", "--fix-thin", data=pack)
     git(root, "rev-list", "--objects", "--quiet", new, "--not", "--all")  # all there, without the scratch folder
+
+
+def out(repo: box_git.Repo, objects: Path, branch: str, old: str, new: str, about: dict, base: Any, protected: Any, held: Any,
+        write: Any) -> Out:
+    """The rebuilt commits come into your repository, checked like every
+    commit from the box (`index-pack --strict`), and a branch is set to them:
+    yours, if why_not_replaced() finds nothing against it, else a new one.
+    write(record): called before a branch moves, with what undo needs.
+    GitError: nothing was moved."""
+    root, ref = repo.root, f"refs/heads/{branch}"
+    take_in(repo, objects, new, base)
     try:
         why = why_not_replaced(repo, branch, old, new, about, base, protected, held)
     except (GitError, OSError, ValueError) as exc:
