@@ -6,6 +6,8 @@ Each test says which area it belongs to. Tests marked "stopped" prove a way
 that twinloop already blocks, so that the block can't quietly go away.
 """
 
+import os
+
 import pytest
 
 from tests.helpers import through_the_box
@@ -97,3 +99,33 @@ async def test_push_to_https_is_still_a_plain_push(proj, remote):  # noqa: F811
     git(proj, "commit", "-q", "--allow-empty", "-m", "more")
     git(proj, "config", "remote.origin.url", "https://example.com/x.git")
     assert pushdoor.plan("git push origin main", proj) is not None
+
+
+# -- Area 1: what exists in the box (a planted file attacks what reads it outside) ---
+
+
+def test_a_fifo_in_the_box_git_refs_does_not_hang_the_mark(tmp_path):
+    """twinloop marks the box's git (refs, HEAD, ...) at the end of every task
+    by reading each file. A named pipe, a device or a link to an endless device
+    planted among the refs must not block that read or exhaust memory: only
+    OSError was caught, and a read of such a file never ends."""
+    import threading
+
+    from twinloop.box import Box
+
+    gitdir = tmp_path / "git"
+    (gitdir / "refs" / "heads").mkdir(parents=True)
+    (gitdir / "HEAD").write_text("ref: refs/heads/main\n")
+    (gitdir / "refs" / "heads" / "main").write_text("0" * 40 + "\n")
+    os.mkfifo(gitdir / "refs" / "heads" / "trap")  # blocks a reader with no writer
+
+    done = threading.Event()
+    result = {}
+
+    def run():
+        result["mark"] = Box._mark(gitdir, gitdir)
+        done.set()
+
+    threading.Thread(target=run, daemon=True).start()
+    assert done.wait(10), "reading a named pipe in the refs hung the mark"
+    assert isinstance(result["mark"], str)
