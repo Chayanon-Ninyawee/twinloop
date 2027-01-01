@@ -189,16 +189,25 @@ done
 """
 
 
-def _argv(common: Path, base_sha: str, words: list[str], script: str = "") -> list[str] | None:
-    """The box for one replay (or for `script`, which only reads). None: there is no bwrap here."""
+def _argv(common: Path, base_sha: str, words: list[str], script: str = "", scratch: Path | None = None,
+          more: Path | None = None) -> list[str] | None:
+    """The box for one replay (or for `script`). None: there is no bwrap here.
+    scratch: a folder of twinloop's that takes what git writes, instead of one
+    in memory (catchup.py keeps a rebuilt branch there until its check
+    passed). more: another folder of objects, to read: the box's."""
     bwrap = sandbox.bwrap_path()
     if bwrap is None:
         return None
     at = str(common)
     mounts = [*wall.system(), wall.Mount("read", at, at, wall.PROJECT, "your repository's git folder, to read"),
-              wall.Mount("empty", "", SCRATCH, wall.OWN, "what the replay writes, thrown away")]
+              wall.Mount("empty", "", SCRATCH, wall.OWN, "what the replay writes, thrown away") if scratch is None else
+              wall.Mount("write", str(scratch), SCRATCH, wall.OWN, "what the replay writes, in a folder of twinloop's")]
+    others = f"{at}/objects"
+    if more is not None:
+        mounts.append(wall.Mount("read", str(more), f"{SCRATCH}-more", wall.OWN, "the objects of the agent's commits, to read"))
+        others += f":{SCRATCH}-more"
     env = {"PATH": "/usr/bin:/bin", "HOME": SCRATCH, "LANG": "C", "GIT_DIR": at, "GIT_OBJECT_DIRECTORY": f"{SCRATCH}/objects",
-           "GIT_ALTERNATE_OBJECT_DIRECTORIES": f"{at}/objects", "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_SYSTEM": "/dev/null",
+           "GIT_ALTERNATE_OBJECT_DIRECTORIES": others, "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_SYSTEM": "/dev/null",
            "GIT_CONFIG_COUNT": str(len(box_git.QUIET) // 2), "GIT_NO_LAZY_FETCH": "1", "GIT_TERMINAL_PROMPT": "0",
            "GIT_AUTHOR_NAME": "twinloop", "GIT_AUTHOR_EMAIL": "twinloop@localhost", "GIT_COMMITTER_NAME": "twinloop",
            "GIT_COMMITTER_EMAIL": "twinloop@localhost"}
