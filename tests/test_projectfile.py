@@ -116,6 +116,29 @@ def test_when_a_project_s_branches_catch_up_counts_without_a_yes_and_opens_nothi
         assert "[git] catch_up" in pf.error and not pf.stricter, bad  # a mistake is said, and nothing of the file counts
 
 
+def test_whether_a_project_s_goals_are_tested_together_counts_without_a_yes_and_opens_nothing(project):
+    """`[git] together` only says whether the unmerged goals' work is tested as a whole and kept as one branch: it is shown, so it is
+    no want and no door."""
+    pf = rules(project, "[git]\ntogether = false\n")
+    assert pf.stricter == ("no branch twinloop/together and no test of all unmerged work together",) and not pf.wants and not pf.doors and not pf.error
+    pf = rules(project, '[git]\nprotected = ["main"]\ncatch_up = "needed"\ntogether = true\n')
+    assert pf.stricter == ("protected branch: main", "its goals' branches are rebuilt only when they no longer fit",
+                           "the unmerged goals' work is tested together and kept as the branch twinloop/together")
+    assert not pf.wants and not pf.doors and pf.with_yes(Rules(), ()).describe() == Rules().describe()  # no rule of yours changes by it
+    assert rules(project, '[git]\nbase = "main"\n').stricter == ("its main branch is main",)          # without the line nothing is said about it
+    for bad in ('together = "false"', "together = 0", 'together = ""', "together = [false]", 'together = "no"', "together = 1.0"):
+        pf = rules(project, f"[git]\n{bad}\n")
+        assert "[git] together" in pf.error and not pf.stricter, bad  # a mistake is said, and nothing of the file counts
+
+
+async def test_the_start_names_whether_a_project_s_goals_are_tested_together(start):
+    said = await start("[git]\ntogether = false\n", local="[git]\ntogether = true\n")
+    assert ".twinloop.toml makes twinloop stricter in this project: no branch twinloop/together and no test of all unmerged work together" in said
+    assert (".twinloop.local.toml makes twinloop stricter in this project: the unmerged goals' work is tested together and kept as the "
+            "branch twinloop/together") in said
+    assert "ignoring" in await start('[git]\ntogether = "sometimes"\n')
+
+
 async def test_the_start_names_when_a_project_s_branches_catch_up(start):
     said = await start('[git]\ncatch_up = "always"\n', local='[git]\ncatch_up = "needed"\n')
     assert ".twinloop.toml makes twinloop stricter in this project: its goals' branches are rebuilt as soon as the main branch moved" in said
