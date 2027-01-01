@@ -34,7 +34,7 @@ def commit(proj, change, msg="work"):
 
 
 def boxed(proj, names=("main",)):
-    """A box whose commits come out under these protected branches, as if your settings named them."""
+    """A box whose commits come out under these protected branches, as if your files named them."""
     git(proj, "config", "user.name", "a")
     git(proj, "config", "user.email", "a@example.com")
     return make(proj, protected=lambda: Protected(tuple(names), True))
@@ -68,30 +68,47 @@ def test_a_wrong_setting_says_so(bad):
         protected.parse(bad, "cfg.toml")
 
 
-def test_each_of_the_three_files_counts_and_their_names_add_up(proj, tmp_path):  # noqa: F811
-    user = settings(tmp_path, "")
-    read = Reader(proj, user)
+def test_each_of_the_two_files_counts_and_their_names_add_up(proj):  # noqa: F811
+    read = Reader(proj)
     assert read.now() == Protected()                                                # no file says: as before
-    user.write_text('[git]\nprotected = ["main"]\n')
-    assert read.now().names == ("main",) and read.now().decided
     (proj / PROJECT_FILE).write_text('[git]\nprotected = ["release", "main"]\n')
-    (proj / LOCAL_FILE).write_text('[git]\nprotected = ["mine"]\n')
+    assert read.now().names == ("release", "main") and read.now().decided
+    (proj / LOCAL_FILE).write_text('[git]\nprotected = ["mine", "main"]\n')
     state = read.now()
-    assert state.names == ("main", "release", "mine")
-    assert state.where == (("main", "your settings"), ("release", PROJECT_FILE), ("mine", LOCAL_FILE))
-    user.unlink()
-    assert Reader(proj, user).now().names == ("release", "main", "mine")            # each alone counts too
+    assert state.names == ("release", "main", "mine")
+    assert state.where == (("release", PROJECT_FILE), ("main", PROJECT_FILE), ("mine", LOCAL_FILE))
     (proj / PROJECT_FILE).unlink()
-    assert Reader(proj, user).now().names == ("mine",)
-    assert Reader(proj).now().names == ("mine",)                                    # without your settings: the project's files
+    assert Reader(proj).now().names == ("mine", "main")                             # each alone counts too
+
+
+def test_your_user_config_cannot_say_it(tmp_path, proj):  # noqa: F811
+    """A branch belongs to one repository: the line is a project's, and your settings for all projects refuse it."""
+    import inspect
+
+    from twinloop import cli, configfile
+
+    protected.not_for_all(None, "cfg.toml")                                         # without [git] nothing is said
+    for data in ({"protected": ["main"]}, {"protected": []}, {}):
+        with pytest.raises(RulesError, match=r"cfg.toml: \[git\] belongs to one project.*\.twinloop\.toml or \.twinloop\.local\.toml"):
+            protected.not_for_all(data, "cfg.toml")
+    user = settings(tmp_path, MAIN)
+    with pytest.raises(RulesError, match="belongs to one project"):
+        Repl._user_rules(user)                                                      # :config on your own file says so too
+    assert 'protected.not_for_all(own.get("git")' in inspect.getsource(cli.amain)   # and the start stops
+    assert "[git]" not in configfile.TEMPLATES[configfile.USER]
+    assert "[git]" in configfile.TEMPLATES[PROJECT_FILE] and "[git]" in configfile.TEMPLATES[LOCAL_FILE]
+    assert not hasattr(Reader(proj), "user")                                        # and nothing reads it there
 
 
 @pytest.mark.parametrize("theirs", ["[git]\nprotected = []\n", "[git]\n", "", "[permissions]\nweb = 'deny'\n"])
-def test_a_project_file_cannot_take_a_name_of_yours_away(proj, tmp_path, theirs):  # noqa: F811
+def test_a_project_file_cannot_take_a_name_of_yours_away(proj, theirs):  # noqa: F811
+    (proj / LOCAL_FILE).write_text(MAIN)
     (proj / PROJECT_FILE).write_text(theirs)
-    (proj / LOCAL_FILE).write_text("[git]\nprotected = []\n")
-    state = Reader(proj, settings(tmp_path, MAIN)).now()
+    state = Reader(proj).now()
     assert state.names == ("main",) and state.holds("refs/heads/main") == "main"
+    (proj / LOCAL_FILE).write_text(NONE)                                            # and your empty list takes none of the project's
+    (proj / PROJECT_FILE).write_text(MAIN)
+    assert Reader(proj).now().names == ("main",)
 
 
 def test_the_shared_file_counts_at_once_and_the_start_says_so(proj):  # noqa: F811
@@ -108,23 +125,14 @@ def test_your_own_file_in_git_is_not_yours_alone(proj):  # noqa: F811
     assert not Reader(proj).now().decided
 
 
-def test_a_file_with_a_mistake_keeps_what_it_last_said(proj, tmp_path):  # noqa: F811
-    user = settings(tmp_path, MAIN)
-    read = Reader(proj, user)
+def test_a_file_with_a_mistake_keeps_what_it_last_said(proj):  # noqa: F811
+    (proj / LOCAL_FILE).write_text(MAIN)
+    read = Reader(proj)
     assert read.now().names == ("main",)
-    user.write_text("[git\nprotected = [")
+    (proj / LOCAL_FILE).write_text("[git\nprotected = [")
     state = read.now()
-    assert state.names == ("main",) and state.errors and "your settings" in state.errors[0]
-    assert Reader(proj, user).now().names == ()                                     # a new start: the start itself refuses this file
-
-
-def test_the_start_refuses_a_mistake_in_your_settings():
-    import inspect
-
-    from twinloop import cli, ui
-
-    assert 'protected.parse(own.get("git")' in inspect.getsource(cli.amain)
-    assert 'protected.parse(data.get("git")' in inspect.getsource(ui.Repl._user_rules)
+    assert state.names == ("main",) and state.errors and LOCAL_FILE in state.errors[0]
+    assert Reader(proj).now().names == ()                                           # a new start: the start itself reports this file
 
 
 def test_upper_and_lower_case_are_one_name():
@@ -452,9 +460,8 @@ def origin(proj, *branches):  # noqa: F811
     git(proj, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
 
 
-def remind(proj, user=None):  # noqa: F811
-    read = Reader(proj, user)
-    return protected.reminder(proj, read.now())
+def remind(proj):  # noqa: F811
+    return protected.reminder(proj, Reader(proj).now())
 
 
 def test_without_a_sign_of_pull_requests_nothing_is_said(proj):  # noqa: F811
@@ -512,14 +519,13 @@ def test_on_another_branch_nothing_is_said(proj):  # noqa: F811
     assert remind(proj) == ""
 
 
-@pytest.mark.parametrize("where", ["yours", PROJECT_FILE, LOCAL_FILE])
+@pytest.mark.parametrize("where", [PROJECT_FILE, LOCAL_FILE])
 @pytest.mark.parametrize("line", [MAIN, NONE])
-def test_either_line_in_any_of_the_three_files_ends_it(proj, tmp_path, where, line):  # noqa: F811
+def test_either_line_in_either_file_of_the_project_ends_it(proj, where, line):  # noqa: F811
     (proj / "release-please-config.json").write_text("{}")
-    user = settings(tmp_path, "")
-    assert remind(proj, user)
-    (user if where == "yours" else proj / where).write_text(line)
-    assert remind(proj, user) == ""
+    assert remind(proj)
+    (proj / where).write_text(line)
+    assert remind(proj) == ""
 
 
 def test_the_signs_are_read_as_text_and_start_no_program(proj, monkeypatch):  # noqa: F811

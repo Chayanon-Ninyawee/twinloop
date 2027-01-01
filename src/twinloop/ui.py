@@ -2519,7 +2519,7 @@ class Repl:
             return Rules()
         data = load_toml(user)
         BoxConfig.parse(data.get("box"), str(user))
-        protected.parse(data.get("git"), str(user))
+        protected.not_for_all(data.get("git"), str(user))
         Approvals.parse(data.get("approvals"), str(user))
         limits.load(data, str(user))  # checked only: they count from the next start
         SubagentConfig.parse(data.get("subagents"), str(user))
