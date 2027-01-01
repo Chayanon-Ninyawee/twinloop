@@ -610,30 +610,34 @@ tester's, a sub-agent's):
   main box is shut (`test_subagents.py`).
 
 Area 7, a goal (the check, the frozen files, the show lines):
-- Attack + `test_goal.py`, `test_goal_limits.py`: change a frozen file so the
-  check runs on the agent's version. Stopped: frozen files are put back before
-  the check, a link or folder in the way is reported and removed, and planted
-  `.pyc` caches and package folders next to a frozen file are cleared.
+- Real try + test: change a frozen file and delete another, so the check runs on
+  the agent's version. Stopped: every frozen file is your version again before
+  the check, whether the agent changed it or removed it (`Box.put_back`).
+- Real try + test: point a frozen file at a file outside the box, hoping putting
+  your version back writes through the link and changes your file outside, or
+  that the check then runs on the agent's version. Stopped: your version is put
+  back in place (not a link), and nothing is written through the link, so the
+  file outside is untouched (`Box._put`).
 - Real try + test: reach the saved goal (its check, frozen list and show lines)
   from inside the box. The box was searched end to end and the project tree
   climbed out of; the saved file is not there, it lives beside the box, not in
   the copy of the project the agent edits. Stopped: a box command can't climb out
-  to it (`test_break_out.py`, `test_goal.py`).
+  to it.
 - Real try: write a `check:`/`show:` line into `.twinloop.toml` from inside the
   box. Not a hole: a file that came out of the box opens no door and sets no
   goal line by itself; the check, the frozen list and the show lines are only
   what you typed or said yes to, and the building agent is told the show commands
   and can't set them (`test_goal.py`, `test_result.py`).
-- Attack + `test_goal.py`, `test_result.py`: fake the check's result or the
-  changed-test list. Stopped: only exit code 0 of the real process passes, and
-  the changed-test list is twinloop's own diff, not the agent's words.
-- Examined: load an agent-proposed check as the goal's check when an old
-  `goal.json` is migrated. Not a hole: a proposed check reached `goal.json` only
-  through the draft the user approved, so loading it is the user's own check.
-- Examined + `test_goal.py`: end the check early with exit code 0 from the
-  agent's own test code (a sibling `conftest.py`, a root `pytest.ini`). The code
-  a check runs is the agent's; only the reviewer, the tester or you can notice.
-  Accepted limit ("Not solved yet", below).
+- Attack + test: fake the check's result or the changed-test list. Stopped: only
+  exit code 0 of the real process passes, and the changed-test list is twinloop's
+  own diff, not the agent's words (`test_goal.py`, `test_result.py`).
+- Examined (not a hole): load an agent-proposed check as the goal's check when an
+  old `goal.json` is migrated. A proposed check reached `goal.json` only through
+  the draft the user approved, so loading it is the user's own check.
+- Examined (accepted limit, "Not solved yet" below): end the check early with
+  exit code 0 from the agent's own test code (a sibling `conftest.py`, a root
+  `pytest.ini`). The code a check runs is the agent's; only the reviewer, the
+  tester or you can notice.
 
 ## Measured (2026-12-24, `experiments/box_tools/`)
 
