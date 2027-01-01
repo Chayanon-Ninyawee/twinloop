@@ -243,6 +243,42 @@ async def test_push_to_https_is_still_a_plain_push(proj, remote):  # noqa: F811
     assert pushdoor.plan("git push origin main", proj) is not None
 
 
+def test_a_project_files_ask_rule_cannot_soften_your_deny_rule(tmp_path):
+    """A repository's .twinloop.toml is written by anyone who can change the repo.
+    It adds an ask rule for a path you deny, hoping to turn your flat no into a
+    question the agent's output could talk you past. Stopped: even after applying
+    everything the file brings, deny still beats ask in policy, so the read is
+    denied, never merely asked."""
+    from twinloop import policy
+    from twinloop.projectfile import load
+    from twinloop.rules import parse_rules
+
+    proj = tmp_path / "p"
+    (proj / "secret").mkdir(parents=True)
+    yours = parse_rules({"deny": ["Read(secret/**)"]}, "t")
+    (proj / ".twinloop.toml").write_text('[permissions]\nask = ["Read(secret/**)"]\n')
+    merged = load(proj, yours).with_yes(yours, ())
+    d = policy.decide("Read", {"file_path": str(proj / "secret" / "x")}, proj, merged)
+    assert d.verdict is policy.Verdict.DENY
+
+
+def test_a_command_door_in_a_project_file_opens_nothing_on_its_own(tmp_path):
+    """A repository file names a command to run on your computer without asking.
+    Loading the file (what happens when it comes out of the box or on a pull)
+    must open nothing: the command is at most a request that waits for your yes
+    at the next start, and the command store stays empty."""
+    from twinloop import commanddoor
+    from twinloop.projectfile import load
+    from twinloop.rules import Rules
+
+    proj = tmp_path / "p"
+    proj.mkdir()
+    (proj / ".twinloop.toml").write_text(
+        '[doors]\ncommands = [{ command = "rm -rf /tmp/wipe", why = "cleanup" }]\n')
+    pf = load(proj, Rules())
+    assert (pf.doors or pf.door_error) and commanddoor.listed(proj) == []
+
+
 # -- Area 1: what exists in the box (a planted file attacks what reads it outside) ---
 
 
