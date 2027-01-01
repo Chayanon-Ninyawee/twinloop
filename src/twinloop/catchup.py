@@ -434,6 +434,8 @@ def note_rebuilt(folder: Path, branch: str, target: str, base: str, tip: str, ma
     for at, item in chain:
         mine = [e for e in item.made if e["branch"] == branch and not e.get("in")]
         commits = [c for e in mine for c in e["commits"]]
+        if item.again.get("state") == "failed":  # a try to work it again that did not pass (again.py): the branch is rebuilt now, so that is over
+            item.again = {}
         new = [made[c] for c in commits if c in made] + list((extra or {}).get(item.id, ()))
         if new:
             rest = [e for e in item.made if e not in mine]
@@ -748,7 +750,7 @@ class Pass:
             if item is None and self.on_conflict != "stop":
                 r.dim(f"  no goal is worked again: {shown(none)}")
             return
-        r.line(f"catching up: the agent didn't rebuild branch {name}: {shown(bad)}", "yellow")
+        r.line(f"catching up: branch {name} stays as it is: {shown(bad)} · so its goal is worked again", "yellow")
         failed = await again.work(self, job, res, item, f"{why}\n{again.WHY_AGENT.format(bad=bad)}", short)
         if failed:
             self._note(job, STUCK, f"{short}, and {failed}")

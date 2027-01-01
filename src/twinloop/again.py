@@ -146,6 +146,12 @@ class Again:
         version changes against the base). The branch is read from the box's
         git while the box is shut. If it isn't what it must be, no check
         runs, and the agent is told why."""
+        try:
+            return await self._checked(loop)
+        except GitError as exc:  # as the loop takes a check that couldn't run
+            raise ValueError(str(exc) or "git failed") from None
+
+    async def _checked(self, loop: Any) -> tuple[Any, dict[str, str]]:
         from twinloop.workshop import Checked
 
         p, job, base, work = self.p, self.job, self.p.main, self.work

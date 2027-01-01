@@ -230,6 +230,21 @@ async def test_one_that_does_not_pass_stops_the_list_and_the_version_from_before
 
 
 @needs_bwrap
+async def test_after_one_that_did_not_pass_goal_catch_up_tries_again(gate, proj, log):  # noqa: F811
+    ui, out = await begun(gate, proj, log, CANT, [Say("Not this time.")], CANT, [bash(REDO)], [bash("true")], max_rounds=1)
+    old = tip(proj)
+    upstream(proj, files={"a": "theirs\n"})
+    assert "did not pass: your limit of 1 rounds is used up" in await catch_up(ui, out) and tip(proj) == old
+    tasks = sent(ui)
+    await ui.run_one("a plain task")                                                         # not by itself: the same main branch, the same branch
+    assert tasks == ["a plain task"] and tip(proj) == old
+    ui.engine.scripts.insert(0, CANT)                                                        # the plain task took one script
+    said = await catch_up(ui, out)
+    assert "goal 1 is worked again on origin/main" in said and "✓ goal reached" in said and tip(proj) != old
+    assert items(gate)[0].again["state"] == "passed" and "it did not pass" not in await listed(ui, out)
+
+
+@needs_bwrap
 async def test_no_rounds_without_progress_go_on_for_ever(gate, proj, log):  # noqa: F811
     ui, out = await begun(gate, proj, log, CANT, [Say("I did nothing.")], rounds=2)
     old = refs(proj)
