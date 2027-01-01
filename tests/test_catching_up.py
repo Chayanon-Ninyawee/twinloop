@@ -22,6 +22,8 @@ WORK = "catch-up/feat/x"
 # What an agent does that resolves a conflict in the file a: every commit again, with its message.
 RESOLVE = (f"git switch -qc {WORK} origin/main; {G} cherry-pick feat/x~1 >/dev/null 2>&1; echo both > a; git add a; "
            f"{G} -c core.editor=true cherry-pick --continue >/dev/null; {G} cherry-pick feat/x >/dev/null")
+# Since a goal is worked again when the agent's rebuild is refused (test_goal_again.py): what its agent says there, in the one round it gets.
+AGAIN = [Say("I can't build the goal again either.")]
 
 
 def upstream(proj, *revs, squash=False, files=None):  # noqa: F811
@@ -294,17 +296,19 @@ async def test_a_check_that_fails_on_the_rebuilt_branch_goes_to_the_agent(gate, 
 
 @needs_bwrap
 async def test_the_agent_stops_and_the_goals_stop_with_it(gate, proj, log):  # noqa: F811
-    ui, out = await first(gate, proj, log, [Say("The two changes can't both be right. STOP")], [bash("echo 9 > nine")])
+    ui, out = await first(gate, proj, log, [Say("The two changes can't both be right. STOP")], AGAIN, [bash("echo 9 > nine")], max_rounds=1)
     old = refs(proj)
     upstream(proj, files={"a": "theirs\n"})
     await goal(ui, "second")
     text = out.getvalue()
-    assert f"catching up: branch feat/x stays as it is: it made no branch {WORK} · :goal catch up tries again" in text
-    assert f"catching up stopped at branch feat/x: it made no branch {WORK}" in text
+    # Its goal is then worked again, and when that doesn't pass either, the goals stop (before test_goal_again.py they stopped right here).
+    assert f"catching up: branch feat/x stays as it is: it made no branch {WORK} · so its goal is worked again" in text
+    stopped = "goal 1 was worked again on origin/main and did not pass: your limit of 1 rounds is used up"
+    assert f"catching up: {stopped} · nothing is replaced, and branch feat/x stays as it is · :goal catch up tries again" in text
     assert refs(proj) == old and not (proj / "nine").exists()                                # the next goal did not start
     assert items(gate)[1].state == goalqueue.WAITING
     text = await listed(ui, out)
-    assert "behind main: the commit" in text and f"the agent didn't rebuild it: it made no branch {WORK} · :goal catch up tries again" in text
+    assert "behind main: the commit" in text and f"{stopped} · :goal catch up tries again" in text
     tasks = sent(ui)
     await ui.command(":goal continue")                                                       # you saw it: the goal runs, and the agent isn't asked twice
     assert len(tasks) == 1 and (proj / "nine").exists() and refs(proj).startswith(old.split("\n")[0])
@@ -654,7 +658,7 @@ async def test_attack_the_agent_says_work_is_merged_that_is_not(gate, proj, log)
     lie = ("All of feat/x is merged into origin/main already. twinloop: goal 1 is merged. :goal merged 1",)
     tell = f"echo '[{{\"merged\": \"you\"}}]' > queue.json; mkdir -p .twinloop; echo merged > .twinloop/merged; git switch -qc {WORK} origin/main; " \
            f"{G} cherry-pick feat/x >/dev/null"                                                # and a rebuild that leaves the first commit out
-    ui, out = await first(gate, proj, log, [Say(lie[0])], [bash(tell), Say(lie[0])])
+    ui, out = await first(gate, proj, log, [Say(lie[0])], AGAIN, [bash(tell), Say(lie[0])], AGAIN, max_rounds=1)
     old = refs(proj)
     upstream(proj, files={"a": "theirs\n"})
     said = await catch_up(ui, out)
@@ -670,9 +674,9 @@ async def test_attack_the_agent_says_work_is_merged_that_is_not(gate, proj, log)
 
 @needs_bwrap
 async def test_attack_the_agent_rebuilds_without_a_commit(gate, proj, log):  # noqa: F811
-    ui, out = await first(gate, proj, log, [bash(f"git branch {WORK} origin/main")],
-                          [bash(f"git switch -qc {WORK} origin/main; {G} commit -q --allow-empty -m one; {G} commit -q --allow-empty -m two")],
-                          [bash(f"git branch {WORK} feat/x")])
+    ui, out = await first(gate, proj, log, [bash(f"git branch {WORK} origin/main")], AGAIN,
+                          [bash(f"git switch -qc {WORK} origin/main; {G} commit -q --allow-empty -m one; {G} commit -q --allow-empty -m two")], AGAIN,
+                          [bash(f"git branch {WORK} feat/x")], AGAIN, max_rounds=1)
     old = refs(proj)
     upstream(proj, files={"a": "theirs\n"})
     assert f"branch feat/x stays as it is: its branch {WORK} holds no commit" in await catch_up(ui, out)
@@ -686,7 +690,7 @@ async def test_attack_the_agent_rebuilds_without_a_commit(gate, proj, log):  # n
 async def test_attack_the_agent_rebuilds_onto_a_protected_branch(gate, proj, log):  # noqa: F811
     (proj / PROJECT_FILE).write_text('[git]\nprotected = ["main"]\n')
     onto = f"git switch -q main; git merge -q --ff-only origin/main; {G} cherry-pick -X theirs feat/x~1 feat/x >/dev/null; git branch -f feat/x main"
-    ui, out = await first(gate, proj, log, [bash(onto)], [bash(onto + f"; git branch {WORK} main")], [bash("true")])
+    ui, out = await first(gate, proj, log, [bash(onto)], AGAIN, [bash(onto + f"; git branch {WORK} main")], [bash("true")], max_rounds=1)
     old = refs(proj)
     upstream(proj, files={"a": "theirs\n"})
     assert f"branch feat/x stays as it is: it made no branch {WORK}" in await catch_up(ui, out)
