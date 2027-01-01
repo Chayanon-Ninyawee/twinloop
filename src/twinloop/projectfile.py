@@ -4,6 +4,9 @@
     deny = ["Read(private/**)"]
     web = "ask"
 
+    [git]                    # protected.py
+    protected = ["main"]
+
     [doors]
     check    = "uv run pytest -q"
     folders  = [{ name = "library", access = "read", why = "shared types" }]
@@ -16,7 +19,8 @@ Anyone who can change the repository can write this file, so nothing in it
 opens a door by being there (a line you wrote with `:config` is your yes:
 projectdoors.edited):
 - rules that only make things stricter count at once (more names in
-  `secret_files` too; each name in `not_secret` is a question);
+  `secret_files` too; each name in `not_secret` is a question), and so do
+  protected branches: a file adds names and never takes one away;
 - everything else is a Want: a question for you, one at a time. Your answer is
   kept outside every project and is for exactly those words. A changed one is
   a new question, and one that is gone from the file is closed again;
@@ -46,7 +50,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from twinloop import localfile
+from twinloop import localfile, protected
 from twinloop.rules import EDIT_FAMILY, LOCAL_FILE, PROJECT_FILE, Rules, RulesError, UnknownTool, parse_rules
 
 FILES = (PROJECT_FILE, LOCAL_FILE)
@@ -282,7 +286,10 @@ def parsed(raw: bytes, path: Path, base: Rules, name: str = PROJECT_FILE) -> Pro
         if len(raw) > MAX_BYTES:
             raise RulesError("it's too big")
         data = tomllib.loads(raw.decode("utf-8"))
+        branches = protected.parse(data.get("git"), str(path))  # more protected branches only keep commits back
         rules, strict, shown, wants = _split(data.get("permissions"), str(path), base, name)
+        if branches:
+            shown += (f"protected branch{'es' * (len(branches) != 1)}: {', '.join(branches)}",)
     except UnknownTool as exc:
         return ProjectFile(path, error=str(exc), stops=True)
     except (UnicodeDecodeError, tomllib.TOMLDecodeError, RecursionError, RulesError) as exc:

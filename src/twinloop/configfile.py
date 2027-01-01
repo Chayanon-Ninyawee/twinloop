@@ -36,6 +36,9 @@ _DOORS = """
 # sites    = ["docs.example.org"]                  # pages that open without asking
 # mcp      = [{ name = "db", command = "uv run db-server" }]   # MCP servers, started in the box
 #
+# [git]
+# protected = ["main"]                             # the agent's commits never reach these branches; []: commits on main are fine
+#
 # [permissions]
 # deny = ["Read(private/**)"]
 # ask  = ["Edit(migrations/**)"]
@@ -55,6 +58,7 @@ TEMPLATES = {
           "# [auth]\n# env = \"stop\"             # stop when a key, another address or provider is in the environment; without it: the claude CLI uses it\n#\n"
           "# [auth.work]               # a sign-in: where requests go for some projects; never a key (keys stay in your environment)\n# set = { CLAUDE_CODE_USE_BEDROCK = \"1\", AWS_REGION = \"us-east-1\" }\n# projects = [\"~/git/work\"]  # or: default = true\n#\n"
           "# [btw]\n# model = \"haiku\"           # for side questions (:btw); without it: the model the main agent uses\n#\n"
+          "# [git]\n# protected = [\"main\"]      # the agent's commits never reach these branches, in any project\n#\n"
           "# [box]\n# max_deletes = 25\n# memory_percent = 75\n# processes = 2000\n# disk_free_mb = 2048\n# run_lines = 5000\n",
 }
 
