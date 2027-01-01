@@ -339,6 +339,7 @@ class PermissionGate:
         self.project_root = project_root.resolve()
         # protected.Reader: the branches commits never come out to. Without one only the project's own files say.
         self.protected = protected or Reader(self.project_root)
+        self.came_out: dict = {}  # box_git.came_out() of the last empty_box(): which branches moved, with which commits
         self.protected_told: tuple[str, ...] | None = None  # what the agent last heard (system_prompt, and the UI's news)
         self.approvals = approvals  # rules.Approvals: from the user config only; None: the defaults above
         self.box_config = box_config or BoxConfig()  # openbox.BoxConfig: your limits, from the user config only
@@ -540,6 +541,7 @@ class PermissionGate:
             self._notes_leave(shop)
             out = shop.bring_out(approved, self.started_ns, self.task_ns)
             self.notes_apart = self._notes_apart(shop)
+            self.came_out = dict(getattr(shop.copy, "came_out", None) or {})  # for the list of goals; only ui.py reads it
             return out
 
         async with self.on_box, self.shop.shut(wait):

@@ -171,6 +171,7 @@ class Box:
         self.git_behind: list[str] = []  # you committed, and so did the agent: yours aren't in the box
         self.git_left_out: list[str] = []  # repositories that aren't in the box, and why
         self.repos: list[str] = []  # folders in the project with a .git, as of the last scan
+        self.came_out: dict = {}  # box_git.came_out(), as of the last bring_commits(): the project's own repository only
         self.note_commits: tuple[str, str, set[str], dict[str, str]] | None = None  # box_git.pages_in_commits(), as of the last bring_commits()
         self._load()
 
@@ -501,6 +502,7 @@ class Box:
         """After bring_out(): (branches moved, what waits and why)."""
         moved: list[str] = []
         waiting: list[str] = []
+        self.came_out = {}
         if not self.gits():
             return moved, waiting
         with locked(self.tree, self.state), locked(self.project, self.state):
@@ -543,6 +545,7 @@ class Box:
                 return False
 
         record: dict = {}
+        before, base = box_git.branches(repo.common), dict(seen["branches"])
         try:
             moved, waiting = box_git.bring_commits(repo, there, seen["branches"], seen["head"], held, record, have, note,
                                                    self._protected())
@@ -553,6 +556,9 @@ class Box:
                 backup = Backup(self.project, self.state, "the agent's commits", session, task=task, by=self.by)
                 backup.meta["git"] = {**record, "repo": rel}
                 backup.write()
+            if not rel:  # for the list of goals (goalqueue.note_made): facts from your repository, never the agent's words
+                with contextlib.suppress(box_git.GitError, OSError, ValueError):
+                    self.came_out = box_git.came_out(repo, there, before, record.get("moved", {}), base)
         if moved:
             yours, own = box_git.branches(repo.common), box_git.branches(there)
             seen["branches"] = {**seen["branches"], **{n: s for n, s in yours.items() if own.get(n) == s}}
