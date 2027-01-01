@@ -18,7 +18,7 @@ import re
 import shutil
 import stat
 import subprocess
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -149,8 +149,12 @@ def branches(gitdir: Path) -> dict[str, str]:
                 out[name] = sha
         if len(out) > MAX_REFS:
             break
-    return {n: s for n, s in out.items() if ".." not in n and "//" not in n and not n.endswith((".lock", "/", "."))
-            and "/." not in n}
+    return {n: out[n] for n in branches_named(out)}
+
+
+def branches_named(names: Iterable[str]) -> list[str]:
+    """Those that are names of branches as git would take them: refs/heads/..., without the tricks."""
+    return [n for n in names if NAME.fullmatch(n) and ".." not in n and "//" not in n and not n.endswith((".lock", "/", ".")) and "/." not in n]
 
 
 def head(gitdir: Path) -> str | None:
@@ -384,6 +388,34 @@ def bring_commits(repo: Repo, box_git: Path, base: dict[str, str], base_head: st
         except GitError as exc:
             waiting.append(str(exc))
     return moved, waiting
+
+
+MOST_COMMITS = 1000
+
+
+def came_out(repo: Repo, box_git: Path, before: dict[str, str], moved: dict[str, list], base: dict[str, str]) -> dict:
+    """What bring_commits() just did, as facts for the list of goals:
+    "moved": branch -> [where yours was (None: it was made), where it is now,
+    the new commits from the oldest on], and "waits": branch -> the box's
+    commit that didn't come out. Read from your repository, after the move.
+    `base`: your branches when the box last took them in."""
+    out: dict = {"moved": {}, "waits": {}}
+    new_ones: dict[str, list[str]] = {}
+    for name, (old, new) in moved.items():
+        if not NAME.fullmatch(name) or not new:
+            continue
+        known = [s for n, s in before.items() if n != name] + ([old] if old else [])
+        raw = git(repo.root, "rev-list", "--reverse", "--topo-order", f"--max-count={MOST_COMMITS + 1}", new, "--not", "--remotes",
+                  *known, "--")
+        new_ones[name] = [c for c in raw.decode().split() if SHA.fullmatch(c)]
+    counted: set[str] = set()
+    for name in sorted(new_ones, key=lambda n: (len(new_ones[n]), n)):  # a commit two branches got is the one's that has less: it is under the other
+        commits = [c for c in new_ones[name] if c not in counted]
+        counted |= set(commits)
+        out["moved"][name] = [moved[name][0], moved[name][1], commits if len(new_ones[name]) <= MOST_COMMITS else []]
+    yours = branches(repo.common)
+    out["waits"] = {n: s for n, s in branches(box_git).items() if yours.get(n) != s and base.get(n) != s}
+    return out
 
 
 def _why_protected(short: str, kept: str, yours: str | None) -> str:
