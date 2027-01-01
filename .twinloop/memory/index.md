@@ -1,41 +1,42 @@
-- [[build-and-test]]: the test suite (about 2 minutes in one run, up to 12 at once), the causes of flaky tests and how to reproduce them (2026-12-30), where the time of the 19 goals went, reading twinloop's logs, installed copy vs repo, test helpers
-- [[sdk-and-terminal]]: SDK facts (hooks, mid-task messages, usage limit), prompt_toolkit and terminal gotchas, new commands and the manual, how to look at the real UI with the scripted engine
-- [[release]]: versions and releases: release-please on GitHub, the release pull request, `0.1.0` in `pyproject.toml` and the manifest
-- [[open-source]]: open-sourcing and sign-ins (decisions of 2026-12-29): the API key as the documented sign-in, `[auth]` settings, what is not tried
-- [[current-work]]: the box and the project doors (`.twinloop.toml`, `.twinloop.local.toml`): built and in use; the user's decisions on the box and approvals; gotchas; what still needs the user
-- [[subagents]]: the `Subagents` tool (built): open items, why the main box shuts, a test gotcha
-- [[feature-queue]]: features planned as queued goals (`:queue` is gone since 2026-12-27: goals wait under `:goal`), what the user asked for, open questions
-- [[screen]]: the `Screen` tool (built): what is untested, SwayFX without a GPU, why not `wtype`
-- [[vm]]: the `VM` tool and `:vm` (built): what is untested, the test system in `tests/tiny_vm`, QEMU gotchas
-- [[tester]]: the tester of a goal (built): not tried with a real model, decisions the user hasn't confirmed
-- [[browser]]: the `Browser` tool (built): what is untested, DevTools gotchas, a test-order trap with `cli.amain`
-- [[questions]]: the `Question` tool (built): not tried with a real model, decisions the user hasn't confirmed
-- [[todo]]: the `Todo` task list tool (built): not tried with a real model, decisions the user hasn't confirmed
-- [[skills]]: the `Skill` tool and `:skill` (built): not tried with a real model, decisions the user hasn't confirmed
-- [[mcp]]: MCP servers in the box, `:mcp` (built): not tried with a published server or the real model, decisions the user hasn't confirmed, a gotcha with schemas
-- [[search]]: the `:search` command (built): not tried with the real CLI, decisions the user hasn't confirmed
-- [[mentions]]: `@` files in the input box (built): an open hole with `--no-box`, decisions the user hasn't confirmed
-- [[rewind]]: the `:rewind` command (built): not tried with a real model, decisions the user hasn't confirmed, a gotcha with undo stamps
-- [[notify]]: mails while away, `:notify` (built): a real mail arrived 2026-12-27 (msmtp), whether a goal's mails arrive is unseen, decisions the user hasn't confirmed
-- [[review-command]]: the `:review` command (built): not tried with a real model, decisions the user hasn't confirmed, a git gotcha
-- [[drop]]: files dragged into the input box, `:drop`, uploads over SSH (built): not tried with a real file manager or `scp`, decisions the user hasn't confirmed
-- [[feature-review]]: going through all features with the user one at a time: where we are, what was changed and decided, what is put off (`--no-box`), "one way to do a thing"
-- [[usage]]: the `:usage` command (built): not tried on real logs, decisions the user hasn't confirmed, a sub-agent count seen on the way
-- [[restart]]: the `:restart` command (built): tried only with the fake engine, decisions the user has not confirmed, two test gotchas
-- [[review-goals]]: what to change for each reviewed feature, noted only: becomes `:goal` blocks at the end of the review
-- [[principles]]: the ideas behind twinloop: the settings are the whole truth, the user always knows what the agent can and cannot do, one way to do a thing
-- [[rule-names]]: unknown tool names in rules are refused (built): where the known names are listed, decisions the user has not confirmed
-- [[secret-names]]: `secret_files`, `not_secret` and the start line for secret-looking files in git (built): a test gotcha with the program-wide lists, decisions the user has not confirmed
-- [[limit-settings]]: limits as settings in the user config (`[undo]`, `[drop]`, `[subagents]`, `[search]`; built): two test gotchas, names and bounds the user has not confirmed
-- [[continue-lost]]: continuing a conversation the engine deleted (built): what the real CLI reports, not tried with the real model, decisions the user has not confirmed
-- [[pictures]]: pictures as files, Ctrl+V into the dropped files, the note to the agent, Read's check (built): not tried with the real model or clipboard, decisions the user hasn't confirmed, two gotchas
-- [[btw]]: the `:btw` side questions (built): not tried with the real model or CLI, decisions the user hasn't confirmed, where the record builder lives now, test gotchas
-- [[memory-in-git]]: memory pages committed to git (built 2026-12-30): the file and the commit on their two ways out of the box, what waits in `:waiting`, decisions the user has not confirmed, two gotchas
-- [[plain-instructions]]: the texts for the agent in whole sentences (built 2026-12-30): the test that holds them, a gotcha with reasons read by their first words, what was not rewritten
-- [[openai-engine]]: the openai engine for OpenAI-compatible providers (built 2026-12-30): tried with no real provider, decisions the user has not confirmed, what is open, test gotchas
-- [[ask-first]]: one way to start a goal, the questions before it, the numbered list of decisions (built 2027-01-01): not tried with a real model, decisions the user has not confirmed, terminal and test gotchas, what comes next
-- [[result]]: the bar on every line of a model's words, `show:` lines, the passed check's output and the tester's commands in a goal's report (built 2027-01-01): decisions the user has not confirmed, the known limits, test gotchas
-- [[break-out-hunt]]: the break-out hunt goal (branch break-out): seven holes found and closed, the attacks tried and judged, accepted limits
-- [[box-git-behind]]: "your new commits aren't in the box": what it compares and the fix (in `main`), two git gotchas, the workflow with branches and pull requests
-- [[protected-branches]]: `[git] protected` and the reminder (built 2027-01-01): the user's decisions, the agent's unconfirmed ones, known limits, test gotchas
-- [[goal-branches]]: goals and git (all 5 goals built on `feat/goal-branches`: what a goal made, `base`, `:goal merged`; topics; catching up, `catch_up`; the together branch, `together`; a goal worked again, `on_conflict`): the user's decisions, mine that are unconfirmed, gotchas, why the agent can't fetch by itself
+- [[build-and-test]]: test suite, flaky-test causes, test helpers, reading logs
+- [[sdk-and-terminal]]: SDK facts, prompt_toolkit and terminal gotchas, scripted UI
+- [[release]]: versions and releases (release-please, `0.1.0`)
+- [[open-source]]: open-sourcing decisions, sign-ins, `[auth]`
+- [[current-work]]: handoff: box and project doors, decisions, gotchas, what waits for the user
+- [[subagents]]: the `Subagents` tool
+- [[feature-queue]]: features planned as queued goals, open questions
+- [[screen]]: the `Screen` tool, untested parts
+- [[vm]]: the `VM` tool and `:vm`, test system, QEMU gotchas
+- [[tester]]: a goal's tester, untried with a real model
+- [[browser]]: the `Browser` tool, DevTools and test-order gotchas
+- [[questions]]: the `Question` tool
+- [[todo]]: the `Todo` task list tool
+- [[skills]]: the `Skill` tool and `:skill`
+- [[mcp]]: MCP servers in the box and `:mcp`, schema gotcha
+- [[search]]: the `:search` command
+- [[mentions]]: `@` files in the input box, open `--no-box` hole
+- [[rewind]]: the `:rewind` command, undo-stamp gotcha
+- [[notify]]: mails while away, `:notify`
+- [[review-command]]: the `:review` command, git gotcha
+- [[drop]]: dragged files, `:drop`, uploads over SSH
+- [[feature-review]]: feature-by-feature review with the user, decisions, what is put off
+- [[usage]]: the `:usage` command
+- [[restart]]: the `:restart` command, test gotchas
+- [[review-goals]]: changes per reviewed feature, to become `:goal` blocks
+- [[principles]]: core ideas of twinloop
+- [[rule-names]]: unknown tool names in rules are refused
+- [[secret-names]]: secret file lists and the start line for secret-looking files
+- [[limit-settings]]: limits as user-config settings, test gotchas
+- [[continue-lost]]: continuing a conversation the engine deleted
+- [[pictures]]: pictures as files, Ctrl+V, Read's check
+- [[btw]]: the `:btw` side questions
+- [[memory-in-git]]: memory pages committed to git, `:waiting`
+- [[plain-instructions]]: agent texts in whole sentences
+- [[openai-engine]]: the OpenAI-compatible engine
+- [[ask-first]]: asking before a goal starts, the numbered decisions
+- [[result]]: the bar on model words and goal reports
+- [[break-out-hunt]]: the break-out goal: holes closed, accepted limits
+- [[box-git-behind]]: "your new commits aren't in the box", its fix, git gotchas
+- [[protected-branches]]: `[git] protected` and its reminder
+- [[goal-branches]]: goals on git branches, catching up, the together branch
+- [[ui-review]]: going through all screens for a better look (started 2027-01-02): the plan the user took, what is wrong in `:waiting` with my sketch, how to see held files in the real UI
