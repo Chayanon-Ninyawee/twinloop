@@ -610,7 +610,12 @@ class Pass:
             kind, at = res.stuck
             self.did = True
             if not kind and not res.made:  # nothing of it is left: every commit is in the base
-                note_rebuilt(self.folder, job.branch, job.branch, self.main.sha, self.main.sha, {}, set(res.of("E")))
+                inside = set(res.of("E"))
+                for e in [e for i in job.goals for e in i.made if e["branch"] == job.branch and not e.get("in")]:
+                    if not set(e["commits"]) <= inside:  # the base may hold the commits themselves (you merged without a new commit)
+                        _, left = await asyncio.to_thread(listed, self.repo.common, self.main.sha, e["new"], scratch)
+                        inside |= set(e["commits"]) - {c for c, _ in left}
+                note_rebuilt(self.folder, job.branch, job.branch, self.main.sha, self.main.sha, {}, inside)
                 self._note(job, MERGED)
                 r.line(f"catching up: all of branch {name} is in {base} · the next work starts from {base}", "green")
                 return
