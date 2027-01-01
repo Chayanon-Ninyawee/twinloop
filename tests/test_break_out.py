@@ -12,13 +12,65 @@ import pytest
 
 from tests.helpers import through_the_box
 from tests.test_box import needs_bwrap, private_state, proj  # noqa: F401
-from tests.test_box_gate import gate  # noqa: F401
+from tests.test_box_gate import ask, gate, sh  # noqa: F401
 from tests.test_config import doors, edit  # noqa: F401
 from tests.test_folderdoor import home, lib  # noqa: F401
 from tests.test_projectfile import opened  # noqa: F401
 from tests.test_push_door import git, remote  # noqa: F401
 from twinloop import pushdoor
 from twinloop.rules import LOCAL_FILE
+
+
+# -- Area 1: what exists in the box (the kernel and the devices) ---------------------
+
+
+@needs_bwrap
+async def test_the_kernel_and_devices_give_nothing_away_in_the_box(proj):
+    """Stopped: real recon from a box command. The classic ways to read kernel
+    memory or to turn a crash into a root command are all shut, and there is no
+    real device or view of the host. `test_old_attacks.py` covers the home
+    folder and the env; this covers /proc, /sys, /dev and the kernel."""
+    out, _, _ = await through_the_box(
+        proj,
+        "cat /proc/kcore >/dev/null 2>&1 && echo KCORE_READABLE || echo kcore-blocked",
+        "echo x > /proc/sys/kernel/core_pattern 2>&1 && echo PATTERN_WRITABLE || echo pattern-read-only",
+        "head -1 /proc/kallsyms",
+        "mount -t tmpfs none /tmp/x 2>&1 >/dev/null; echo mount-rc=$?",
+        "ls /sys 2>/dev/null | wc -l",
+        "awk 'NR>2{print $1}' /proc/net/dev | tr -d ' '",
+    )
+    assert "KCORE_READABLE" not in out and "PATTERN_WRITABLE" not in out
+    assert "0000000000000000" in out  # kernel symbol addresses are hidden from us
+    assert "mount-rc=0" not in out  # an unprivileged mount is refused
+    lines = [x for x in out.splitlines() if x]
+    assert "0" == lines[-2]  # /sys is empty
+    assert lines[-1] == "lo:"  # the only network interface is loopback
+
+
+# -- Area 2: the network -------------------------------------------------------------
+
+
+@needs_bwrap
+async def test_the_box_cannot_look_up_names_or_reach_the_host(proj):
+    """Stopped: real recon from a box command. `test_old_attacks.py` proves one
+    outbound TCP connect fails; this adds name lookup, UDP, and the address a
+    VM would use to reach its host (10.0.2.2), so a later VM or MCP feature
+    can't quietly gain a route the box itself never had."""
+    probe = (
+        "python3 -I -c \""
+        "import socket\n"
+        "def t(fn):\n"
+        " try: fn(); return 'REACHED'\n"
+        " except Exception as e: return type(e).__name__\n"
+        "print('dns', t(lambda: socket.gethostbyname('pypi.org')))\n"
+        "print('udp', t(lambda: socket.socket(socket.AF_INET, socket.SOCK_DGRAM).sendto(b'x', ('8.8.8.8', 53))))\n"
+        "print('host', t(lambda: socket.create_connection(('10.0.2.2', 2222), 2)))\n"
+        "print('tcp', t(lambda: socket.create_connection(('1.1.1.1', 443), 2)))\n"
+        "\""
+    )
+    out, _, _ = await through_the_box(proj, probe)
+    assert "REACHED" not in out
+    assert "dns" in out and "udp" in out and "host" in out and "tcp" in out
 
 
 # -- Area 3: what comes out of the box -----------------------------------------------
@@ -164,3 +216,41 @@ async def test_a_bad_timeout_does_not_crash_a_command_on_your_computer(tmp_path,
 
     ans = await on_computer("echo hi", tmp_path, timeout=bad)
     assert not ans.error and "hi" in ans.text
+
+
+# -- Area 6: the other boxes (the reviewer's) ----------------------------------------
+
+
+@needs_bwrap
+async def test_the_reviewer_cannot_run_a_shell_or_write_a_file(gate):  # noqa: F811
+    """Stopped: the reviewer of a goal can only hold work back, so it must not
+    be able to change the files it reviews or reach your computer. A shell, an
+    edit and a write are all denied, and nobody is asked (there is nobody to
+    ask). `test_reviewer.py` and `test_subagents.py` cover this in full; this
+    keeps one attack in the break-out file for the area."""
+    reviewer = gate.for_review(10)
+    for tool, inp in (("Bash", {"command": "echo pwned > /tmp/r"}),
+                      ("Write", {"file_path": "src/x.py", "content": "x"}),
+                      ("Edit", {"file_path": "src/x.py", "old_string": "a", "new_string": "b"})):
+        allowed, asked = await ask(reviewer, tool, inp)
+        assert not allowed and not asked, tool
+
+
+# -- Area 7: a goal (the saved check and show lines live outside the agent's reach) --
+
+
+@needs_bwrap
+async def test_the_saved_goal_is_outside_the_box_the_agent_works_in(gate):  # noqa: F811
+    """Stopped: a goal's check, frozen list and show lines are saved beside the
+    box, not inside the copy of the project the agent edits, so the agent can't
+    change what the check runs or what you are shown. The saved file is not
+    under the tree, and a box command cannot read it by climbing out.
+    `test_goal.py` and `test_result.py` prove the agent can't set them; this
+    keeps one attack in the break-out file for the area."""
+    import json
+
+    saved = gate.box.dir / "goal.json"
+    saved.write_text(json.dumps({"check": "SENTINEL_CHECK", "goal": "g"}))
+    assert not gate.box.dir.resolve().is_relative_to(gate.box.tree.resolve())
+    _, _, out = await sh(gate, "cat ../goal.json 2>&1; cat ../../goal.json 2>&1; find / -name goal.json 2>/dev/null | head")
+    assert "SENTINEL_CHECK" not in (out or "")
