@@ -251,6 +251,28 @@ def test_a_symlinked_refs_heads_does_not_read_another_repository(tmp_path):
     assert branches(box) == {}
 
 
+def test_a_symlinked_refs_folder_is_not_walked_when_marking_the_box_git(tmp_path):
+    """The box's .git is a writable mount, so the agent can replace its `refs`
+    folder with a link to your home folder or `/`. twinloop marks the box git
+    outside the box, as the user, to tell whether it changed; the mark walks
+    `refs`, and os.walk follows its top even when that top is a symlink. So it
+    must not follow a linked `refs`: otherwise it reads files behind the link
+    into the hash and stalls on a huge tree. Same mistake as branches() had
+    next door. Proof: the mark must not change when a file behind the link does."""
+    from twinloop.box import Box
+
+    outside = tmp_path / "outside" / "sub"
+    outside.mkdir(parents=True)
+    (outside / "leaked").write_text("ONE")
+    gitdir = tmp_path / "git"
+    gitdir.mkdir()
+    (gitdir / "HEAD").write_text("ref: refs/heads/main\n")
+    (gitdir / "refs").symlink_to(tmp_path / "outside")
+    before = Box._mark(gitdir)
+    (outside / "leaked").write_text("TWO is different")
+    assert Box._mark(gitdir) == before, "a linked refs folder was walked: files behind the link were read"
+
+
 # -- Area 4: the gate (an input the check does not validate but the runner chokes on) -
 
 
