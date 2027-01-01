@@ -848,6 +848,7 @@ causes. Memory pages changed during a goal come out of the box only when the goa
 | Installs | `test_installs.py`, with a fake registry (`-m live`: the real ones) |
 | Installs: fresh packages for a check | `test_fresh_packages.py` |
 | Undo | `test_edit_undo.py`, `test_box.py`, `test_old_attacks.py` |
+| The break-out hunt of 2027-01-01 (the agent attacks the box and the gate, area by area; every way that worked is a test that failed before it was closed): emptying files with whitespace, `:config` on a broken settings file, a `file://` or unknown-scheme push URL, a pipe in the box git refs, a symlinked refs folder, a non-numeric timeout; and stopped attempts. The attempts are listed in `docs/box-design.md`, "Break-out hunt of 2027-01-01" | `test_break_out.py` |
 | Old `/tmp` folders of the box (`sandbox.clean_tmp`) | `test_tmp_cleanup.py` |
 | Memory, and its exception in the rules | `test_memory.py` |
 | Commits that notes name: the lookup, and cleanup edits that are refused | `test_memory_facts.py` |
